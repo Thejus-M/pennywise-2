@@ -361,8 +361,8 @@ pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
     live_txn(tx, &a.txn_id)?;
     tx.execute(
         &format!(
-            "UPDATE bill SET link_state = 'linked', txn_id = ?2, certainty = 3, source = 'user', updated_at = {NOW_SQL} \
-             WHERE id = ?1"
+            "UPDATE bill SET link_state = 'linked', txn_id = ?2, certainty = 3, source = 'user', filed_as = NULL, \
+             updated_at = {NOW_SQL} WHERE id = ?1"
         ),
         params![a.id, a.txn_id],
     )?;
@@ -397,6 +397,41 @@ pub fn unlink(tx: &Transaction, a: &BillId) -> R<Value> {
     Ok(json!({ "id": a.id }))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct File {
+    pub id: String,
+    /// `cash` or `ignored`; null takes the bill back to the ones to link.
+    #[serde(rename = "as")]
+    pub filed_as: Option<String>,
+}
+
+/// `bill.file`: the bill is paid in cash or is not a bill, so it waits for no
+/// payment; null puts it back with the bills to link. A link it had is dropped.
+pub fn file(tx: &Transaction, a: &File) -> R<Value> {
+    live_bill(tx, &a.id)?;
+    if let Some(f) = a.filed_as.as_deref()
+        && f != "cash"
+        && f != "ignored"
+    {
+        return Err(rejected("file a bill as cash or ignored"));
+    }
+    match a.filed_as {
+        Some(_) => tx.execute(
+            &format!(
+                "UPDATE bill SET filed_as = ?2, link_state = 'none', txn_id = NULL, certainty = NULL, \
+                 source = 'user', updated_at = {NOW_SQL} WHERE id = ?1"
+            ),
+            params![a.id, a.filed_as],
+        )?,
+        None => tx.execute(
+            &format!("UPDATE bill SET filed_as = NULL, updated_at = {NOW_SQL} WHERE id = ?1"),
+            [&a.id],
+        )?,
+    };
+    Ok(json!({ "id": a.id, "as": a.filed_as }))
+}
+
 /// `bill.remove`: the bill is hidden (soft); undo brings it back.
 pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
     live_bill(tx, &a.id)?;
@@ -420,6 +455,8 @@ pub struct BillView {
     pub tax_minor: Option<i64>,
     pub details: Option<Value>,
     pub link_state: String,
+    /// `cash` or `ignored` when the user filed it without a payment.
+    pub filed_as: Option<String>,
     pub certainty: Option<i64>,
     pub source: Option<String>,
     pub txn: Option<Value>,
@@ -428,7 +465,7 @@ pub struct BillView {
 
 const BILL_SQL: &str = "SELECT b.id, b.state, b.error, b.merchant, b.bill_on, b.total_minor, b.tax_minor, b.details, \
      b.link_state, b.certainty, b.source, b.created_at, t.id, t.booked_on, t.amount_minor, t.text, \
-     (SELECT p.name FROM d_txn d JOIN payee p ON p.id = d.payee_id WHERE d.txn_id = t.id AND d.line_no = 0) \
+     (SELECT p.name FROM d_txn d JOIN payee p ON p.id = d.payee_id WHERE d.txn_id = t.id AND d.line_no = 0), b.filed_as \
      FROM bill b LEFT JOIN txn t ON t.id = b.txn_id WHERE b.deleted_at IS NULL";
 
 fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
@@ -451,6 +488,7 @@ fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
             .get::<_, Option<String>>(7)?
             .and_then(|s| serde_json::from_str(&s).ok()),
         link_state: r.get(8)?,
+        filed_as: r.get(17)?,
         certainty: r.get(9)?,
         source: r.get(10)?,
         created_at: r.get(11)?,

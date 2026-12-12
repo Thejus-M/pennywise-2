@@ -207,6 +207,12 @@ pub struct TripView {
     /// Spending by category id ("" when none).
     pub by_category: Vec<(String, i64)>,
     pub txns: Vec<TripTxn>,
+    /// The category ids in `by_category` that are what a trip costs (travel, stay,
+    /// food out); the rest were also bought in the trip's dates.
+    pub cost_categories: Vec<String>,
+    /// Where the trip stands on the day asked for; only from [`list_on`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<pennywise_core::trip::Progress>,
 }
 
 type TripRow = (
@@ -221,6 +227,22 @@ type TripRow = (
 
 /// Every trip, newest first, with its payments (taken-out ones listed too).
 pub fn list(conn: &Connection) -> crate::Result<(Vec<TripView>, Vec<String>)> {
+    list_on(conn, None)
+}
+
+/// [`list`], and with `today` each trip's [`Progress`](pennywise_core::trip::Progress).
+pub fn list_on(
+    conn: &Connection,
+    today: Option<pennywise_core::calendar::Date>,
+) -> crate::Result<(Vec<TripView>, Vec<String>)> {
+    // A category's top-level name, to tell trip costs from other spending.
+    let top: std::collections::HashMap<String, String> = conn
+        .prepare(
+            "SELECT c.id, coalesce(p.name, c.name) FROM category c \
+             LEFT JOIN category p ON p.id = c.parent_id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     let never: Vec<String> = conn
         .prepare("SELECT category_id FROM trip_never WHERE deleted_at IS NULL")?
         .query_map([], |r| r.get(0))?
@@ -292,6 +314,24 @@ pub fn list(conn: &Connection) -> crate::Result<(Vec<TripView>, Vec<String>)> {
         }
         let mut by_category: Vec<(String, i64)> = cats.into_iter().collect();
         by_category.sort_by_key(|c| std::cmp::Reverse(c.1));
+        let cost_categories = by_category
+            .iter()
+            .filter(|(c, _)| {
+                top.get(c)
+                    .is_some_and(|n| pennywise_core::trip::is_trip_cost(n))
+            })
+            .map(|(c, _)| c.clone())
+            .collect();
+        let progress = match (
+            today,
+            pennywise_core::calendar::Date::parse(&start_on),
+            pennywise_core::calendar::Date::parse(&end_on),
+        ) {
+            (Some(t), Some(s), Some(e)) => {
+                Some(pennywise_core::trip::progress(s, e, t, spent, budget_minor))
+            }
+            _ => None,
+        };
         out.push(TripView {
             id,
             name,
@@ -303,6 +343,8 @@ pub fn list(conn: &Connection) -> crate::Result<(Vec<TripView>, Vec<String>)> {
             spent_minor: spent,
             by_category,
             txns,
+            cost_categories,
+            progress,
         });
     }
     Ok((out, never))

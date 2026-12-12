@@ -404,3 +404,43 @@ fn a_bill_typed_by_hand_and_my_part_of_a_split_get_their_own_category() {
     assert_eq!(mine, groceries);
     v.healthy();
 }
+
+#[test]
+fn a_bill_filed_as_cash_waits_for_no_payment() {
+    let mut v = bill_vault();
+    let other = v.txn_id(OTHER);
+    let id = add_bill(&mut v, Some(&other));
+    let (c, _) = v
+        .run("bill.file", json!({ "id": id, "as": "cash" }))
+        .unwrap();
+    let b = &pennywise_store::bill::list(&v.v.main).unwrap()[0];
+    assert_eq!(b.filed_as.as_deref(), Some("cash"));
+    assert_eq!(bill_state(&v, &id), ("none".into(), None));
+    // Not a filing the bill can have.
+    assert!(
+        v.run("bill.file", json!({ "id": id, "as": "lost" }))
+            .is_err()
+    );
+    // Undo puts the link back.
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(other.clone())));
+    v.run("bill.file", json!({ "id": id, "as": "ignored" }))
+        .unwrap();
+    v.run("bill.file", json!({ "id": id, "as": null })).unwrap();
+    assert!(
+        pennywise_store::bill::list(&v.v.main).unwrap()[0]
+            .filed_as
+            .is_none()
+    );
+    // Linking a filed bill takes it out of the filing.
+    v.run("bill.file", json!({ "id": id, "as": "cash" }))
+        .unwrap();
+    v.run("bill.link", json!({ "id": id, "txn_id": other }))
+        .unwrap();
+    assert!(
+        pennywise_store::bill::list(&v.v.main).unwrap()[0]
+            .filed_as
+            .is_none()
+    );
+    v.healthy();
+}
