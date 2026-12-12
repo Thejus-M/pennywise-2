@@ -1,0 +1,115 @@
+/* Pennywise 2.0 design tokens: "Khata Night". The rules are in DESIGN.md.
+   Dark is the default; <html data-theme="light"> switches every role. */
+
+@import '@fontsource-variable/anek-latin/wght.css';
+@import '@fontsource-variable/baloo-2/wght.css';
+
+:root {
+	/* ground and pages */
+	--bg: #150e0e;
+	--cover: #3d0f12;
+	--on-cover: #fff5f2;
+	--on-cover-muted: #e0b8b2;
+	--surface: #1f1516;
+	--raised: #2a1c1d;
+	--line: #2e1f20;
+	--margin: rgb(255 154 143 / 0.32);
+	--fg: #f6ece8;
+	--fg-rgb: 246 236 232;
+	--muted: #b39a95;
+
+	/* the gold string */
+	--accent: #f2b705;
+	--accent-rgb: 242 183 5;
+	--accent-ink: #f2b705;
+	--on-accent: #3d0f12;
+	--cover-accent: #f2b705;
+	--on-cover-accent: #3d0f12;
+
+	/* money and states */
+	--out: #ff9a8f;
+	--in: #77d69c;
+	--warn: #f2b705;
+	--warn-bg: #3e2d08;
+	--danger: #ff6b5e;
+	--danger-bg: #3b1a19;
+	--ok-bg: #18301f;
+
+	--scrim: rgb(8 3 3 / 0.62);
+	--elev: 0 18px 48px rgb(0 0 0 / 0.5), 0 3px 10px rgb(0 0 0 / 0.35);
+	--press: rgb(var(--fg-rgb) / 0.07);
+
+	/* type */
+	--font: 'Anek Latin Variable', system-ui, sans-serif;
+	--brand: 'Baloo 2 Variable', 'Anek Latin Variable', system-ui, sans-serif;
+	--t-xs: 12px;
+	--t-sm: 13px;
+	--t-md: 15px;
+	--t-row: 17px;
+	--t-lg: 20px;
+	--t-xl: 28px;
+	--t-figure: 40px;
+
+	/* space and shape */
+	--s-1: 4px;
+	--s-2: 8px;
+	--s-3: 12px;
+	--s-4: 16px;
+	--s-5: 20px;
+	--s-6: 24px;
+	--s-8: 32px;
+	--side: 18px;
+	--radius-sm: 10px;
+	--radius: 14px;
+	--radius-sheet: 22px;
+	--margin-x: 70px;
+
+	/* motion */
+	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+	--t-fast: 120ms;
+	--t-mid: 200ms;
+	--t-slow: 320ms;
+
+	/* bank rings (Banks page): each bank's own colour, the same in both themes */
+	--bank-sbi: #1a3c8f;
+	--bank-hdfc: #004c8f;
+	--bank-icici: #ae282e;
+	--bank-axis: #97144d;
+	--bank-indmoney: #2f5d50;
+	--on-bank: #ffffff;
+	/* a QR code is scanned off white: the tile under it never follows the theme */
+	--qr-tile: #ffffff;
+
+	color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+	--bg: #ffffff;
+	--cover: #8f1c1c;
+	--on-cover: #ffffff;
+	--on-cover-muted: #f6d3cf;
+	--surface: #fbf4f3;
+	--raised: #ffffff;
+	--line: #f0dcdc;
+	--margin: rgb(179 38 30 / 0.28);
+	--fg: #1d1515;
+	--fg-rgb: 29 21 21;
+	--muted: #7a6563;
+
+	--accent: #9e1b1b;
+	--accent-rgb: 158 27 27;
+	--accent-ink: #9e1b1b;
+	--on-accent: #ffffff;
+
+	--out: #b3261e;
+	--in: #1f7a4d;
+	--warn: #865a00;
+	--warn-bg: #fcefc8;
+	--danger: #b3261e;
+	--danger-bg: #fbe4e1;
+	--ok-bg: #ddf1e5;
+
+	--scrim: rgb(40 10 10 / 0.38);
+	--elev: 0 18px 48px rgb(60 10 10 / 0.18), 0 3px 10px rgb(60 10 10 / 0.1);
+	color-scheme: light;
+}

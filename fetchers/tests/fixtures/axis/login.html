@@ -1,0 +1,41 @@
+<!-- Synthetic: a fake Axis login with the OTP step and a security question. -->
+<html><body>
+<div id="form">
+  <input id="custid"><input id="pass" type="password"><button id="APLOGIN" onclick="otp()">Login</button>
+</div>
+<div id="otp" style="display:none">
+  <p>Enter OTP</p>
+  <span id="boxes"></span>
+  <button class="submitbtn" id="otp_CNFOTP1" disabled onclick="check()">Submit</button>
+  <a id="resendOTP">RESEND OTP</a>
+</div>
+<div id="sec" style="display:none">
+  <h2>Verification of Security Questions</h2>
+  <p>Q1. What is the name of your first school?</p>
+  <input id="ans"><button id="conf" onclick="done()">Confirm</button>
+</div>
+<div id="home" style="display:none"><a id="navList1">ACCOUNTS</a></div>
+<script>
+  window.seen = {};
+  function otp() {
+    window.seen.user = document.getElementById('custid').value;
+    window.seen.pass = document.getElementById('pass').value;
+    document.getElementById('form').style.display = 'none';
+    const b = document.getElementById('boxes');
+    for (let i = 0; i < 6; i++) { const x = document.createElement('input'); x.className = 'designotp';
+      x.oninput = () => { document.getElementById('otp_CNFOTP1').disabled =
+        [...document.querySelectorAll('input.designotp')].some(e => !e.value); }; b.appendChild(x); }
+    document.getElementById('otp').style.display = 'block';
+  }
+  function check() {
+    window.seen.otp = [...document.querySelectorAll('input.designotp')].map(e => e.value).join('');
+    document.getElementById('otp').style.display = 'none';
+    document.getElementById('sec').style.display = 'block';
+  }
+  function done() {
+    window.seen.answer = document.getElementById('ans').value;
+    document.getElementById('sec').style.display = 'none';
+    document.getElementById('home').style.display = 'block';
+  }
+</script>
+</body></html>

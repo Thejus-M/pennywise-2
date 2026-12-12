@@ -1,0 +1,982 @@
+//! Insights: spend pace, totals, changed categories, top payees, balance lines
+//! (build step 9).
+
+#![allow(clippy::inconsistent_digit_grouping)] // amounts are written as rupees_paise
+
+use pennywise_crypto::Dek;
+use pennywise_store::bank::{self, Read, ReadAccount, ReadBalance, ReadLine};
+use pennywise_store::check;
+use pennywise_store::cmd::{self, Command};
+use pennywise_store::command::{CmdError, CmdMeta};
+use pennywise_store::ledger;
+use pennywise_store::vault::Vault;
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static N: AtomicU64 = AtomicU64::new(0);
+
+struct V {
+    _dir: tempfile::TempDir,
+    v: Vault,
+}
+
+fn vault() -> V {
+    let dir = tempfile::tempdir().unwrap();
+    let id = uuid::Uuid::now_v7().to_string();
+    let mut v = Vault::create(dir.path(), &id, &Dek::generate().unwrap()).unwrap();
+    ledger::seed(&mut v.main).unwrap();
+    V { _dir: dir, v }
+}
+
+const SAV: &str = "sbi:savings:1234";
+
+const HDFC: &str = "sbi:savings:5678";
+
+fn line(day: &str, amt: i64, text: &str, bal: i64, ord: i64) -> ReadLine {
+    on(SAV, day, amt, text, bal, ord)
+}
+
+fn on(acc: &str, day: &str, amt: i64, text: &str, bal: i64, ord: i64) -> ReadLine {
+    ReadLine {
+        ext_ref: acc.into(),
+        posted_on: day.into(),
+        text: text.into(),
+        amount_minor: amt,
+        balance_minor: Some(bal),
+        ordinal: ord,
+    }
+}
+
+fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
+    Read {
+        accounts: vec![
+            ReadAccount {
+                ext_ref: SAV.into(),
+                kind: "savings".into(),
+                last4: Some("1234".into()),
+                name: "SBI savings ••1234".into(),
+            },
+            ReadAccount {
+                ext_ref: HDFC.into(),
+                kind: "savings".into(),
+                last4: Some("5678".into()),
+                name: "Second savings ••5678".into(),
+            },
+        ],
+        lines,
+        balances: vec![ReadBalance {
+            ext_ref: SAV.into(),
+            as_of: as_of.into(),
+            amount_minor: balance,
+        }],
+    }
+}
+
+impl V {
+    fn run(&mut self, name: &str, args: Value) -> Result<(String, Value), CmdError> {
+        let id = format!("b{}", N.fetch_add(1, Ordering::SeqCst));
+        let c = Command::parse(name, &args).map_err(CmdError::Rejected)?;
+        let meta = CmdMeta {
+            cmd_id: &id,
+            name,
+            args: &args,
+            client: "test",
+        };
+        cmd::run(&mut self.v.main, &meta, c).map(|o| (id, o.result))
+    }
+
+    fn import(&mut self, conn: &str, r: &Read) -> Result<(String, Value), CmdError> {
+        let id = format!("b{}", N.fetch_add(1, Ordering::SeqCst));
+        let args = json!({ "connector_id": conn });
+        let meta = CmdMeta {
+            cmd_id: &id,
+            name: "import.commit",
+            args: &args,
+            client: "fetcher",
+        };
+        bank::commit(&mut self.v.main, &meta, conn, "2026-12-10T10:00:00Z", r)
+            .map(|o| (id, o.result))
+    }
+
+    fn healthy(&mut self) {
+        assert_eq!(check::ledger(&self.v.main).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            check::derived(&mut self.v.main).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+}
+
+use pennywise_core::calendar::{Date, Month};
+use pennywise_store::insights;
+
+#[test]
+fn insights_add_up_and_skip_transfers() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line(
+                    "2026-11-03",
+                    -300_00,
+                    "UPI/DR/111122223333/SWIGGY/YESB/swiggy@ybl/a",
+                    99_700_00,
+                    0,
+                ),
+                line(
+                    "2026-12-01",
+                    -412_00,
+                    "UPI/DR/111122223334/SWIGGY/YESB/swiggy@ybl/b",
+                    99_288_00,
+                    1,
+                ),
+                line(
+                    "2026-12-02",
+                    -100_00,
+                    "UPI/DR/111122223335/ZOMATO/YESB/z@ybl/c",
+                    99_188_00,
+                    2,
+                ),
+                line(
+                    "2026-12-03",
+                    65_000_00,
+                    "BY TRANSFER-NEFT*HDFC0000123*N1234*ACME SALARY--",
+                    164_188_00,
+                    3,
+                ),
+            ],
+            164_188_00,
+            "2026-12-03",
+        ),
+    )
+    .unwrap();
+    v.healthy();
+    let today = Date::parse("2026-12-03").unwrap();
+    let i = insights::insights(&v.v.main, Month::parse("2026-12").unwrap(), today).unwrap();
+    assert_eq!(i.days, 31);
+    assert_eq!(i.spend_by_day, vec![412_00, 512_00, 512_00]);
+    assert_eq!(i.month_totals.spend_minor, 512_00);
+    assert_eq!(i.month_totals.income_minor, 65_000_00);
+    // November is the only history: the pace is its own cumulative spend.
+    assert_eq!(i.pace_by_day.len(), 31);
+    assert_eq!(i.pace_by_day[1], 0);
+    assert_eq!(i.pace_by_day[2], 300_00);
+    assert_eq!(i.top_payees[0].name, "Swiggy");
+    assert_eq!(i.top_sources.len(), 1);
+    // The FY (from April) holds both months.
+    assert_eq!(i.fy, 2026);
+    assert_eq!(i.fy_totals.spend_minor, 812_00);
+
+    let lines = insights::balance_lines(&v.v.main, today).unwrap();
+    let l = &lines[0];
+    assert_eq!(l.points.len(), 91);
+    assert_eq!(
+        l.points.last().unwrap(),
+        &("2026-12-03".to_string(), 164_188_00)
+    );
+    let on = |d: &str| l.points.iter().find(|p| p.0 == d).unwrap().1;
+    assert_eq!(on("2026-12-02"), 99_188_00);
+    assert_eq!(on("2026-11-03"), 99_700_00);
+}
+
+#[test]
+fn search_by_amount_size_dates_and_direction() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line(
+                    "2026-12-01",
+                    -3_200_00,
+                    "UPI/DR/1/SWIGGY/YESB/s@ybl/a",
+                    96_800_00,
+                    0,
+                ),
+                line(
+                    "2026-12-02",
+                    -150_000_00,
+                    "UPI/DR/2/LANDLORD/YESB/l@ybl/b",
+                    -53_200_00,
+                    1,
+                ),
+                line(
+                    "2026-12-03",
+                    2_000_00,
+                    "UPI/CR/3/RAVIKUMAR/YESB/r@ybl/c",
+                    -51_200_00,
+                    2,
+                ),
+            ],
+            -51_200_00,
+            "2026-12-03",
+        ),
+    )
+    .unwrap();
+    let find = |f: pennywise_store::views::TxnFilter| -> Vec<i64> {
+        pennywise_store::views::txns(&v.v.main, &f)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.amount_minor)
+            .collect()
+    };
+    use pennywise_store::views::TxnFilter;
+    let q = |s: &str| TxnFilter {
+        q: Some(s.into()),
+        ..Default::default()
+    };
+    assert_eq!(find(q("3,200")), vec![-3_200_00]);
+    assert_eq!(find(q("1.5l")), vec![-150_000_00]);
+    assert_eq!(find(q("2k")), vec![2_000_00]);
+    assert_eq!(find(q("swiggy")), vec![-3_200_00]);
+    assert_eq!(
+        find(TxnFilter {
+            min_minor: Some(2_000_00),
+            max_minor: Some(5_000_00),
+            ..Default::default()
+        }),
+        vec![2_000_00, -3_200_00]
+    );
+    assert_eq!(
+        find(TxnFilter {
+            dir: Some("in".into()),
+            ..Default::default()
+        }),
+        vec![2_000_00]
+    );
+    assert_eq!(
+        find(TxnFilter {
+            from: Some("2026-12-02".into()),
+            to: Some("2026-12-02".into()),
+            ..Default::default()
+        }),
+        vec![-150_000_00]
+    );
+}
+
+#[test]
+fn bulk_categorise_is_one_undo() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line(
+                    "2026-12-01",
+                    -100_00,
+                    "UPI/DR/1/TEA STALL/YESB/t@ybl/a",
+                    99_900_00,
+                    0,
+                ),
+                line(
+                    "2026-12-02",
+                    -120_00,
+                    "UPI/DR/2/TEA STALL/YESB/t@ybl/b",
+                    99_780_00,
+                    1,
+                ),
+            ],
+            99_780_00,
+            "2026-12-02",
+        ),
+    )
+    .unwrap();
+    let ids: Vec<String> = pennywise_store::views::txns(&v.v.main, &Default::default())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    let cat: String =
+        v.v.main
+            .query_row("SELECT id FROM category WHERE key = 'groceries'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let count = |v: &V| -> i64 {
+        v.v.main
+            .query_row(
+                "SELECT count(*) FROM d_txn WHERE category_id = ?1",
+                [&cat],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let (c, r) = v
+        .run(
+            "txn.categorise_many",
+            json!({ "ids": ids, "category_id": cat }),
+        )
+        .unwrap();
+    assert_eq!(r["n"], 2);
+    assert_eq!(count(&v), 2);
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(count(&v), 0);
+    assert!(
+        v.run(
+            "txn.categorise_many",
+            json!({ "ids": [], "category_id": cat })
+        )
+        .is_err()
+    );
+    v.healthy();
+}
+
+#[test]
+fn reconcile_locks_and_unlock_is_undoable() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line(
+                    "2026-12-01",
+                    -100_00,
+                    "UPI/DR/1/TEA STALL/YESB/t@ybl/a",
+                    99_900_00,
+                    0,
+                ),
+                line(
+                    "2026-12-05",
+                    -120_00,
+                    "UPI/DR/2/TEA STALL/YESB/t@ybl/b",
+                    99_780_00,
+                    1,
+                ),
+            ],
+            99_780_00,
+            "2026-12-05",
+        ),
+    )
+    .unwrap();
+    let acc: String =
+        v.v.main
+            .query_row("SELECT account_id FROM txn LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+    let at = pennywise_store::lock::balance_at(&v.v.main, &acc, "2026-12-01").unwrap();
+    // A wrong balance is refused, with the difference.
+    assert!(
+        v.run(
+            "account.reconcile",
+            json!({ "account_id": acc, "up_to": "2026-12-01", "balance_minor": at + 5_00 })
+        )
+        .is_err()
+    );
+    v.run(
+        "account.reconcile",
+        json!({ "account_id": acc, "up_to": "2026-12-01", "balance_minor": at }),
+    )
+    .unwrap();
+    let ids: Vec<(String, String)> = {
+        let mut st =
+            v.v.main
+                .prepare("SELECT id, booked_on FROM txn ORDER BY booked_on")
+                .unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect()
+    };
+    let cat: String =
+        v.v.main
+            .query_row("SELECT id FROM category WHERE key = 'groceries'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    // Locked: the 1st. Open: the 5th.
+    assert!(
+        v.run(
+            "txn.categorise",
+            json!({ "id": ids[0].0, "category_id": cat })
+        )
+        .is_err()
+    );
+    v.run(
+        "txn.categorise",
+        json!({ "id": ids[1].0, "category_id": cat }),
+    )
+    .unwrap();
+    let (c, _) = v
+        .run("account.unlock", json!({ "account_id": acc }))
+        .unwrap();
+    v.run(
+        "txn.categorise",
+        json!({ "id": ids[0].0, "category_id": null }),
+    )
+    .unwrap();
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert!(
+        pennywise_store::lock::of_account(&v.v.main, &acc)
+            .unwrap()
+            .is_some()
+    );
+    v.healthy();
+}
+
+#[test]
+fn split_counts_only_my_part_and_settles() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line(
+                    "2026-12-01",
+                    -900_00,
+                    "UPI/DR/1/PIZZA PLACE/YESB/p@ybl/a",
+                    99_100_00,
+                    0,
+                ),
+                line(
+                    "2026-12-03",
+                    300_00,
+                    "UPI/CR/2/RIYA S/HDFC/r@ok/b",
+                    99_400_00,
+                    1,
+                ),
+            ],
+            99_400_00,
+            "2026-12-03",
+        ),
+    )
+    .unwrap();
+    let (pizza, credit): (String, String) = {
+        let g = |amt: i64| -> String {
+            v.v.main
+                .query_row("SELECT id FROM txn WHERE amount_minor = ?1", [amt], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        (g(-900_00), g(300_00))
+    };
+    let spend = |v: &V| -> i64 {
+        v.v.main
+            .query_row(
+                "SELECT expense_minor FROM d_month WHERE month = '2026-12'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let income = |v: &V| -> i64 {
+        v.v.main
+            .query_row(
+                "SELECT income_minor FROM d_month WHERE month = '2026-12'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let before = spend(&v);
+    // Too much is refused.
+    assert!(
+        v.run(
+            "split.set",
+            json!({ "txn_id": pizza, "shares": [{ "name": "Riya", "amount_minor": 1000_00 }] })
+        )
+        .is_err()
+    );
+    v.run(
+        "split.set",
+        json!({ "txn_id": pizza, "shares": [{ "name": "Riya", "amount_minor": 300_00 }, { "name": "Arjun", "amount_minor": 300_00 }], "detail": { "people": ["Riya", "Arjun"] } }),
+    )
+    .unwrap();
+    assert_eq!(spend(&v), before - 600_00, "only my ₹300 is spending");
+    let people = pennywise_store::split::people(&v.v.main).unwrap();
+    assert_eq!(people.len(), 2);
+    assert!(people.iter().all(|p| p.owes_minor == 300_00));
+    let riya = people.iter().find(|p| p.name == "Riya").unwrap();
+    let share = riya.shares[0].id.clone();
+    let inc0 = income(&v);
+    let (c, _) = v
+        .run("split.settle", json!({ "id": share, "txn_id": credit }))
+        .unwrap();
+    let flow = |v: &V| -> Option<String> {
+        v.v.main
+            .query_row("SELECT flow FROM d_txn WHERE txn_id = ?1", [&credit], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        flow(&v).as_deref(),
+        Some("repaid"),
+        "money paid back is not income"
+    );
+    assert_eq!(income(&v), inc0);
+    let people = pennywise_store::split::people(&v.v.main).unwrap();
+    assert_eq!(
+        people.iter().find(|p| p.name == "Riya").unwrap().owes_minor,
+        0
+    );
+    // A settled split cannot be changed.
+    assert!(v.run("split.remove", json!({ "txn_id": pizza })).is_err());
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_ne!(flow(&v).as_deref(), Some("repaid"));
+    v.run("split.remove", json!({ "txn_id": pizza })).unwrap();
+    assert_eq!(spend(&v), before);
+    // All of it for one person: the payment is money lent.
+    v.run(
+        "split.set",
+        json!({ "txn_id": pizza, "shares": [{ "name": "riya", "amount_minor": 900_00 }] }),
+    )
+    .unwrap();
+    assert_eq!(spend(&v), before - 900_00);
+    assert_eq!(
+        pennywise_store::split::people(&v.v.main).unwrap().len(),
+        2,
+        "same name, same person"
+    );
+    v.healthy();
+}
+
+#[test]
+fn recurring_found_tracked_and_late() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line(
+                    "2026-08-01",
+                    -20_000_00,
+                    "UPI/DR/11/MR LANDLORD/HDFC/l@ok/rent",
+                    80_000_00,
+                    0,
+                ),
+                line(
+                    "2026-09-01",
+                    -20_000_00,
+                    "UPI/DR/12/MR LANDLORD/HDFC/l@ok/rent",
+                    60_000_00,
+                    1,
+                ),
+                line(
+                    "2026-10-02",
+                    -20_000_00,
+                    "UPI/DR/13/MR LANDLORD/HDFC/l@ok/rent",
+                    40_000_00,
+                    2,
+                ),
+                line(
+                    "2026-11-01",
+                    -20_000_00,
+                    "UPI/DR/14/MR LANDLORD/HDFC/l@ok/rent",
+                    20_000_00,
+                    3,
+                ),
+            ],
+            20_000_00,
+            "2026-11-01",
+        ),
+    )
+    .unwrap();
+    v.run("payee.scan", json!({})).unwrap();
+    let d = |s: &str| pennywise_core::calendar::Date::parse(s).unwrap();
+    let sug = pennywise_store::recurring::suggestions(&v.v.main, d("2026-11-20")).unwrap();
+    assert_eq!(sug.len(), 1, "{sug:?}");
+    let s = &sug[0];
+    assert_eq!(
+        (s.cadence.as_str(), s.amount_minor, s.next_on.as_str()),
+        ("monthly", -20_000_00, "2026-12-01")
+    );
+    v.run(
+        "recurring.add",
+        json!({ "name": "Rent", "kind": "rent", "payee_id": s.payee_id, "amount_minor": s.amount_minor, "cadence": "monthly", "start_on": "2026-08-01" }),
+    )
+    .unwrap();
+    assert!(
+        pennywise_store::recurring::suggestions(&v.v.main, d("2026-11-20"))
+            .unwrap()
+            .is_empty()
+    );
+    let st = |v: &V, day: &str| {
+        pennywise_store::recurring::series(&v.v.main, d(day))
+            .unwrap()
+            .remove(0)
+    };
+    let a = st(&v, "2026-11-20");
+    assert_eq!(
+        (a.state.as_str(), a.next_on.as_deref()),
+        ("paid", Some("2026-12-01"))
+    );
+    assert_eq!(
+        st(&v, "2026-11-29").state,
+        "due",
+        "a few days early is the next cycle"
+    );
+    let late = st(&v, "2026-12-09");
+    assert_eq!((late.state.as_str(), late.in_days), ("late", Some(-8)));
+    let missed = st(&v, "2026-12-25");
+    assert_eq!(
+        (
+            missed.state.as_str(),
+            missed.missed_on.as_deref(),
+            missed.due_on.as_deref()
+        ),
+        ("due", Some("2026-12-01"), Some("2027-01-01"))
+    );
+    let (c, _) = v
+        .run(
+            "recurring.end",
+            json!({ "id": a.id, "ended_on": "2026-12-01" }),
+        )
+        .unwrap();
+    assert_eq!(st(&v, "2026-12-09").state, "ended");
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(st(&v, "2026-12-09").state, "late");
+    v.healthy();
+}
+
+#[test]
+fn own_categories_with_icons() {
+    let mut v = vault();
+    let food: String =
+        v.v.main
+            .query_row("SELECT id FROM category WHERE key = 'food_out'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    // The widget's subcategories are built in now.
+    let lunch: i64 =
+        v.v.main
+            .query_row(
+                "SELECT count(*) FROM category WHERE key = 'food_out.lunch'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(lunch, 1);
+    let (_, r) = v
+        .run(
+            "category.create",
+            json!({ "name": "Late-night snacks", "parent_id": food, "icon": "moon" }),
+        )
+        .unwrap();
+    let id = r["id"].as_str().unwrap().to_string();
+    let (flow, icon): (String, String) =
+        v.v.main
+            .query_row(
+                "SELECT flow_default, icon FROM category WHERE id = ?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+    assert_eq!((flow.as_str(), icon.as_str()), ("expense", "moon"));
+    assert!(
+        v.run(
+            "category.create",
+            json!({ "name": "late-night  snacks", "parent_id": food })
+        )
+        .is_err(),
+        "same name"
+    );
+    assert!(
+        v.run(
+            "category.create",
+            json!({ "name": "Deeper", "parent_id": id })
+        )
+        .is_err(),
+        "two levels only"
+    );
+    assert!(
+        v.run("category.create", json!({ "name": "Bad", "icon": "<svg>" }))
+            .is_err()
+    );
+    let (_, r) = v
+        .run(
+            "category.create",
+            json!({ "name": "Side gigs", "direction": "income", "icon": "guitar" }),
+        )
+        .unwrap();
+    let gig = r["id"].as_str().unwrap().to_string();
+    v.run(
+        "category.update",
+        json!({ "id": gig, "name": "Side gigs & tips", "icon": "" }),
+    )
+    .unwrap();
+    let (c, _) = v
+        .run("category.archive", json!({ "id": gig, "archived": true }))
+        .unwrap();
+    let cats = pennywise_store::views::categories(&v.v.main).unwrap();
+    let g = cats.iter().find(|c| c.id == gig).unwrap();
+    assert!(g.archived && g.icon.is_none() && g.name == "Side gigs & tips" && g.flow == "income");
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert!(
+        !pennywise_store::views::categories(&v.v.main)
+            .unwrap()
+            .iter()
+            .find(|c| c.id == gig)
+            .unwrap()
+            .archived
+    );
+    v.healthy();
+}
+
+#[test]
+fn demo_data_fills_every_screen() {
+    let mut v = vault();
+    let today = pennywise_core::calendar::Date::parse("2026-12-11").unwrap();
+    pennywise_store::demo::fill(&mut v.v, today).unwrap();
+    let n: i64 =
+        v.v.main
+            .query_row("SELECT count(*) FROM txn", [], |r| r.get(0))
+            .unwrap();
+    assert!(n > 100, "{n}");
+    assert!(
+        pennywise_store::check::ledger(&v.v.main)
+            .unwrap()
+            .is_empty()
+    );
+    let people = pennywise_store::split::people(&v.v.main).unwrap();
+    assert_eq!(people.len(), 3);
+    let n = |sql: &str| -> i64 { v.v.main.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        n("SELECT count(*) FROM bill WHERE deleted_at IS NULL AND state = 'read'"),
+        3
+    );
+    assert_eq!(
+        n("SELECT count(*) FROM bill WHERE deleted_at IS NULL AND state = 'failed'"),
+        1
+    );
+    assert!(n("SELECT count(*) FROM transfer_link WHERE deleted_at IS NULL AND kind = 'own'") >= 3);
+    assert!(
+        n("SELECT count(*) FROM transfer_link WHERE deleted_at IS NULL AND kind = 'card_bill'")
+            >= 2
+    );
+    assert_eq!(
+        n("SELECT count(*) FROM refund_link WHERE deleted_at IS NULL"),
+        1
+    );
+    assert_eq!(
+        n("SELECT count(*) FROM account_lock WHERE deleted_at IS NULL"),
+        1
+    );
+    assert_eq!(
+        n("SELECT count(*) FROM split_share WHERE settled_at IS NOT NULL"),
+        1
+    );
+    assert_eq!(n("SELECT count(*) FROM category WHERE icon = 'moon'"), 1);
+}
+
+#[test]
+fn demo_recurring_payments_are_seen() {
+    let mut v = vault();
+    let today = pennywise_core::calendar::Date::parse("2026-12-11").unwrap();
+    pennywise_store::demo::fill(&mut v.v, today).unwrap();
+    let s = pennywise_store::recurring::series(&v.v.main, today).unwrap();
+    let rent = s.iter().find(|x| x.name == "Rent").unwrap();
+    assert!(rent.amount_minor < 0);
+    assert_eq!(rent.state, "paid", "{}", rent.state);
+}
+
+#[test]
+fn plan_numbers_from_demo() {
+    let mut v = vault();
+    let today = pennywise_core::calendar::Date::parse("2026-12-11").unwrap();
+    pennywise_store::demo::fill(&mut v.v, today).unwrap();
+    let p = pennywise_store::plan::plan(&v.v.main, today).unwrap();
+    eprintln!("{p:#?}");
+    assert_eq!(p.days_left, 21);
+    assert_eq!(p.income_minor, 7_200_000);
+    assert!(p.spent_minor > 0 && p.safe_minor > 0);
+    // Claude Pro and Jio are due on the 12th; rent and Netflix are paid.
+    assert_eq!(p.bills_due_minor, 195_000 + 29_900);
+    assert_eq!(
+        p.safe_minor,
+        p.income_minor - p.spent_minor - p.bills_due_minor
+    );
+    assert!(p.forecast_minor > p.spent_minor);
+    assert!(!p.savings.is_empty());
+    assert!(p.emergency_months_x10.unwrap() > 0);
+    assert!(!p.fy.is_empty());
+    assert!(
+        p.leaks.iter().any(|l| l.name.contains("Chai Point")),
+        "{:?}",
+        p.leaks
+    );
+}
+
+#[test]
+fn goals_track_an_account_or_a_number() {
+    let mut v = vault();
+    let today = pennywise_core::calendar::Date::parse("2026-12-11").unwrap();
+    pennywise_store::demo::fill(&mut v.v, today).unwrap();
+    let p = pennywise_store::plan::plan(&v.v.main, today).unwrap();
+    let trip = p.goals.iter().find(|g| g.name == "Goa trip").unwrap();
+    assert_eq!(trip.saved_minor, 1_200_000);
+    assert_eq!(trip.months_left, Some(6));
+    assert_eq!(trip.monthly_minor, Some((3_000_000 - 1_200_000) / 6));
+    let rainy = p.goals.iter().find(|g| g.account_name.is_some()).unwrap();
+    assert!(rainy.saved_minor > 12_000_000);
+}
+
+#[test]
+fn guesses_are_checked_and_go_when_taken() {
+    let mut v = vault();
+    let today = pennywise_core::calendar::Date::parse("2026-12-11").unwrap();
+    pennywise_store::demo::fill(&mut v.v, today).unwrap();
+    use pennywise_store::guess;
+    let demo = guess::list(&v.v.main).unwrap();
+    assert!(!demo.is_empty(), "the demo shows guesses");
+    // Ask about the rest: candidates never include transfers or split payments.
+    let rows = guess::candidates(&v.v.main, 500).unwrap();
+    assert!(!rows.is_empty());
+    for r in &rows {
+        let t = r["text"].as_str().unwrap();
+        assert!(!t.contains("Self/"), "{t}");
+        assert!(!t.contains("Toit"), "{t}");
+    }
+    let out_row = rows
+        .iter()
+        .find(|r| r["amount_minor"].as_i64().unwrap() < 0)
+        .unwrap();
+    let id = out_row["id"].as_str().unwrap().to_string();
+    let cats = guess::categories(&v.v.main).unwrap();
+    let income = cats
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["type"] == "income")
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let expense = cats
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["type"] == "expense")
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // A made-up name and a money-in category for money out are both dropped.
+    for bad in ["Made up", income.as_str()] {
+        let kept = guess::save(&v.v.main, "m", &[json!({"id": id, "category": bad})]).unwrap();
+        assert_eq!(kept, 0, "{bad}");
+    }
+    assert!(guess::of_txn(&v.v.main, &id).unwrap().is_none());
+    let kept = guess::save(
+        &v.v.main,
+        "m",
+        &[json!({"id": id, "category": expense.to_uppercase(), "subcategory": "nope"})],
+    )
+    .unwrap();
+    assert_eq!(kept, 1);
+    let g = guess::of_txn(&v.v.main, &id).unwrap().expect("kept");
+    // A kept guess counts at once, marked as the model's.
+    let src = |v: &Vault| -> (Option<String>, String) {
+        v.main
+            .query_row(
+                "SELECT category_id, cat_source FROM d_txn WHERE txn_id = ?1 AND line_no = 0",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(src(&v.v), (Some(g.category_id.clone()), "guess".into()));
+    // Switched off, it is only a suggestion again.
+    v.run("setting.set", json!({"key": "guess.auto", "value": false}))
+        .unwrap();
+    assert_eq!(src(&v.v).1, "none");
+    v.run("setting.set", json!({"key": "guess.auto", "value": true}))
+        .unwrap();
+    assert_eq!(src(&v.v).1, "guess");
+    // Taking it the normal way makes the guess go.
+    v.run(
+        "txn.categorise",
+        json!({"id": id, "category_id": g.category_id}),
+    )
+    .unwrap();
+    assert!(guess::of_txn(&v.v.main, &id).unwrap().is_none());
+    assert_eq!(src(&v.v).1, "txn");
+    // A dismissed guess is not asked about again.
+    let other = demo[0].txn_id.clone();
+    guess::dismiss(&v.v.main, &other).unwrap();
+    assert!(guess::of_txn(&v.v.main, &other).unwrap().is_none());
+    assert!(
+        !guess::candidates(&v.v.main, 500)
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == other.as_str())
+    );
+}
+
+#[test]
+fn wealth_tax_and_tips_from_demo() {
+    let mut v = vault();
+    let today = pennywise_core::calendar::Date::parse("2026-12-11").unwrap();
+    pennywise_store::demo::fill(&mut v.v, today).unwrap();
+    let w = pennywise_store::wealth::wealth(&v.v.main, today).unwrap();
+    let nw = &w.net_worth;
+    assert!(
+        nw.lines
+            .iter()
+            .any(|l| l.source == "holding" && l.value_minor < 0),
+        "a loan is owed"
+    );
+    assert_eq!(nw.net_minor, nw.has_minor - nw.owes_minor);
+    assert!(nw.projection[3].value_minor > nw.net_minor);
+    assert_eq!(w.tax.fy, 2026);
+    assert!(
+        (3..=4).contains(&w.tax.months_seen),
+        "{}",
+        w.tax.months_seen
+    );
+    assert!(
+        w.tax.old.tax_minor > w.tax.new.tax_minor,
+        "the new regime is lower for the demo"
+    );
+    assert_eq!(w.tax.better, "new");
+    assert!(w.tax.income_year_minor > 0);
+    assert!(w.tax.old.deductions_minor > 0);
+    assert!(!w.tips.is_empty());
+    assert!(
+        w.tips.iter().any(|t| t.title.contains("Personal loan")),
+        "the 14.5% loan is called out"
+    );
+    // A holding can be changed and removed, with undo.
+    let id = nw
+        .lines
+        .iter()
+        .find(|l| l.name == "Gold coins")
+        .unwrap()
+        .id
+        .clone();
+    v.run("holding.update", json!({"id": id, "name": "Gold", "kind": "gold", "value_minor": 7_000_000, "as_of": "2026-12-11"}))
+        .unwrap();
+    v.run("holding.remove", json!({"id": id})).unwrap();
+    assert!(
+        v.run(
+            "holding.add",
+            json!({"name": "x", "kind": "spaceship", "value_minor": 1, "as_of": "2026-12-11"})
+        )
+        .is_err()
+    );
+}

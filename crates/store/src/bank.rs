@@ -1,0 +1,559 @@
+//! Banks the server fetches from (docs/PROTOCOL.md), and the import of what a
+//! fetch read.
+//!
+//! A fetch never edits a payment. It adds the lines the ledger does not have
+//! yet (`pennywise_core::matcher`), links the ones it has, and holds the ones
+//! it cannot place. One fetch is one command, `import.commit`, so it has
+//! history and undo like every other change.
+
+use crate::command::{self, CmdError, CmdMeta, Outcome};
+use crate::db::Db;
+use crate::{NOW_SQL, new_id};
+use pennywise_core::account::Kind;
+use pennywise_core::calendar::Date;
+use pennywise_core::matcher::{self, Decision, Existing, Line};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+type R<T> = Result<T, CmdError>;
+
+fn rejected(msg: impl Into<String>) -> CmdError {
+    CmdError::Rejected(msg.into())
+}
+
+/// The banks Pennywise can fetch from, as stored in `connector.bank`.
+pub const BANKS: &[&str] = &["sbi", "hdfc", "icici", "axis", "indmoney"];
+
+/// Banks the user logs in to by scanning a QR code with the bank's app. They
+/// keep no stored user id or password.
+pub const QR_BANKS: &[&str] = &["hdfc", "icici"];
+
+/// True when a fetch needs a saved user id and password for `bank`.
+pub fn needs_login(bank: &str) -> bool {
+    !QR_BANKS.contains(&bank) && bank != "indmoney"
+}
+
+/// The bank's name as people write it.
+pub fn bank_name(bank: &str) -> &'static str {
+    match bank {
+        "sbi" => "SBI",
+        "hdfc" => "HDFC",
+        "icici" => "ICICI",
+        "axis" => "Axis",
+        "indmoney" => "INDmoney",
+        _ => "Bank",
+    }
+}
+
+// ------------------------------------------------------------------ connectors
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewConnector {
+    pub bank: String,
+    pub label: Option<String>,
+}
+
+/// `bank.add`: the connector row. The login goes to `set_secret` (blobs.db).
+pub fn connector_create(tx: &Transaction, a: &NewConnector) -> R<Value> {
+    if !BANKS.contains(&a.bank.as_str()) {
+        return Err(rejected("bank: one of SBI, HDFC, ICICI, Axis or INDmoney"));
+    }
+    let label = a
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(bank_name(&a.bank));
+    if label.chars().count() > 60 {
+        return Err(rejected("name: at most 60 characters"));
+    }
+    let id = new_id();
+    tx.execute(
+        &format!(
+            "INSERT INTO connector (id, bank, label, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, {NOW_SQL}, {NOW_SQL})"
+        ),
+        params![id, a.bank, label],
+    )?;
+    Ok(json!({ "id": id }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectorId {
+    pub id: String,
+}
+
+/// `bank.remove`: the connector goes; its accounts and payments stay.
+pub fn connector_remove(tx: &Transaction, a: &ConnectorId) -> R<Value> {
+    tx.execute(
+        &format!(
+            "UPDATE connector_account SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} \
+             WHERE connector_id = ?1 AND deleted_at IS NULL"
+        ),
+        [&a.id],
+    )?;
+    let n = tx.execute(
+        &format!(
+            "UPDATE connector SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} \
+             WHERE id = ?1 AND deleted_at IS NULL"
+        ),
+        [&a.id],
+    )?;
+    if n == 0 {
+        return Err(rejected("no such bank"));
+    }
+    Ok(json!({ "id": a.id }))
+}
+
+/// The bank of a live connector.
+pub fn connector_bank(conn: &Connection, id: &str) -> crate::Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT bank FROM connector WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Save a bank login (a JSON object) in `blobs.db`, replacing the old one.
+pub fn set_secret(blobs: &Connection, connector_id: &str, secret: &Value) -> crate::Result<()> {
+    blobs.execute(
+        &format!(
+            "INSERT INTO bank_secret (connector_id, secret, saved_at) VALUES (?1, ?2, {NOW_SQL}) \
+             ON CONFLICT (connector_id) DO UPDATE SET secret = excluded.secret, saved_at = excluded.saved_at"
+        ),
+        params![connector_id, secret.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Forget a bank login (blobs.db refuses deletes, so the value is blanked).
+pub fn clear_secret(blobs: &Connection, connector_id: &str) -> crate::Result<()> {
+    blobs.execute(
+        &format!(
+            "UPDATE bank_secret SET secret = '{{}}', saved_at = {NOW_SQL} WHERE connector_id = ?1"
+        ),
+        [connector_id],
+    )?;
+    blobs.execute(
+        &format!(
+            "UPDATE bank_profile SET data = x'', saved_at = {NOW_SQL} WHERE connector_id = ?1"
+        ),
+        [connector_id],
+    )?;
+    Ok(())
+}
+
+/// Save the bank's browser profile (tar.gz bytes), replacing the old one.
+pub fn set_profile(blobs: &Connection, connector_id: &str, data: &[u8]) -> crate::Result<()> {
+    blobs.execute(
+        &format!(
+            "INSERT INTO bank_profile (connector_id, data, saved_at) VALUES (?1, ?2, {NOW_SQL}) \
+             ON CONFLICT (connector_id) DO UPDATE SET data = excluded.data, saved_at = excluded.saved_at"
+        ),
+        params![connector_id, data],
+    )?;
+    Ok(())
+}
+
+/// The saved browser profile; None when there is none (or it was forgotten).
+pub fn profile(blobs: &Connection, connector_id: &str) -> crate::Result<Option<Vec<u8>>> {
+    let d: Option<Vec<u8>> = blobs
+        .query_row(
+            "SELECT data FROM bank_profile WHERE connector_id = ?1",
+            [connector_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(d.filter(|d| !d.is_empty()))
+}
+
+pub fn secret(blobs: &Connection, connector_id: &str) -> crate::Result<Option<Value>> {
+    let s: Option<String> = blobs
+        .query_row(
+            "SELECT secret FROM bank_secret WHERE connector_id = ?1",
+            [connector_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(s.and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+/// Where the next read starts: the earliest of the connector's accounts' last
+/// saved day. None before the first fetch (read everything the bank shows).
+pub fn window_from(conn: &Connection, connector_id: &str) -> crate::Result<Option<String>> {
+    Ok(conn.query_row(
+        "SELECT min(last) FROM (SELECT (SELECT max(t.booked_on) FROM txn t \
+           WHERE t.account_id = ca.account_id AND t.origin = 'import' AND t.deleted_at IS NULL) AS last \
+         FROM connector_account ca WHERE ca.connector_id = ?1 AND ca.deleted_at IS NULL)",
+        [connector_id],
+        |r| r.get(0),
+    )?)
+}
+
+// ------------------------------------------------------------------ a read
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ReadAccount {
+    pub ext_ref: String,
+    pub kind: String,
+    pub last4: Option<String>,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ReadLine {
+    pub ext_ref: String,
+    pub posted_on: String,
+    pub text: String,
+    pub amount_minor: i64,
+    pub balance_minor: Option<i64>,
+    pub ordinal: i64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ReadBalance {
+    pub ext_ref: String,
+    pub as_of: String,
+    pub amount_minor: i64,
+}
+
+/// Everything one fetch read, as the server staged it from the protocol lines.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct Read {
+    pub accounts: Vec<ReadAccount>,
+    pub lines: Vec<ReadLine>,
+    pub balances: Vec<ReadBalance>,
+}
+
+fn day(s: &str) -> R<Date> {
+    Date::parse(s).ok_or_else(|| rejected("the bank sent a date that is not YYYY-MM-DD"))
+}
+
+/// The account an ext_ref is tied to, made on first sight. Its opening
+/// balance is set so that opening + every line read = the bank's balance.
+fn account_for(
+    tx: &Transaction,
+    connector_id: &str,
+    a: &ReadAccount,
+    read: &Read,
+) -> R<(String, bool)> {
+    let known: Option<String> = tx
+        .query_row(
+            "SELECT account_id FROM connector_account WHERE connector_id = ?1 AND ext_ref = ?2 AND deleted_at IS NULL",
+            params![connector_id, a.ext_ref],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = known {
+        return Ok((id, false));
+    }
+    let kind: Kind = a
+        .kind
+        .parse()
+        .map_err(|_| rejected("the bank sent an account kind Pennywise does not know"))?;
+    let lines: Vec<&ReadLine> = read
+        .lines
+        .iter()
+        .filter(|l| l.ext_ref == a.ext_ref)
+        .collect();
+    let balance = read.balances.iter().find(|b| b.ext_ref == a.ext_ref);
+    let sum: i64 = lines.iter().map(|l| l.amount_minor).sum();
+    let oldest = lines.iter().map(|l| l.posted_on.as_str()).min();
+    let (opening, opening_date) = match (oldest, balance) {
+        (Some(d), Some(b)) => (
+            b.amount_minor - sum,
+            day(d)?.add_days(-1).map(|d| d.to_string()),
+        ),
+        (Some(d), None) => (0, day(d)?.add_days(-1).map(|d| d.to_string())),
+        (None, Some(b)) => (b.amount_minor, Some(day(&b.as_of)?.to_string())),
+        (None, None) => (0, None),
+    };
+    let opening_date = match opening_date {
+        Some(d) => d,
+        None => tx.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?,
+    };
+    let last4 = a
+        .last4
+        .clone()
+        .filter(|s| s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit()));
+    let name: String = a.name.chars().take(60).collect();
+    let bank = connector_bank(tx, connector_id)?.unwrap_or_default();
+    let made = crate::ledger::account_create(
+        tx,
+        &crate::ledger::NewAccount {
+            name: if name.trim().is_empty() {
+                "Bank account".into()
+            } else {
+                name
+            },
+            kind,
+            purpose: None,
+            institution: Some(bank_name(&bank).into()),
+            last4,
+            opening: Some(crate::ledger::Amount::Minor { minor: opening }),
+            opening_date,
+            min_balance: None,
+            card: None,
+        },
+    )?;
+    let id = made["id"].as_str().unwrap_or_default().to_string();
+    tx.execute(
+        &format!(
+            "INSERT INTO connector_account (id, connector_id, ext_ref, account_id, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, {NOW_SQL}, {NOW_SQL})"
+        ),
+        params![new_id(), connector_id, a.ext_ref, id],
+    )?;
+    Ok((id, true))
+}
+
+/// `import.commit`: one fetch into the ledger.
+pub fn import_commit(
+    tx: &Transaction,
+    connector_id: &str,
+    started_at: &str,
+    read: &Read,
+) -> R<Value> {
+    if connector_bank(tx, connector_id)?.is_none() {
+        return Err(rejected("no such bank"));
+    }
+    for l in &read.lines {
+        if !read.accounts.iter().any(|a| a.ext_ref == l.ext_ref) {
+            return Err(rejected(
+                "the bank sent a line for an account it did not name",
+            ));
+        }
+        if l.amount_minor == 0 {
+            return Err(rejected("the bank sent a line of zero"));
+        }
+        if l.text.chars().count() > 500 {
+            return Err(rejected("the bank sent a line text that is too long"));
+        }
+    }
+
+    let run_id = new_id();
+    tx.execute(
+        &format!(
+            "INSERT INTO import_run (id, connector_id, started_at, lines, added, matched, held, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, 0, 0, 0, {NOW_SQL}, {NOW_SQL})"
+        ),
+        params![run_id, connector_id, started_at, read.lines.len() as i64],
+    )?;
+
+    let (mut added, mut matched, mut held) = (0i64, 0i64, 0i64);
+    let mut per_account: BTreeMap<String, i64> = BTreeMap::new();
+    for a in &read.accounts {
+        let (account_id, is_new) = account_for(tx, connector_id, a, read)?;
+        let mut lines: Vec<&ReadLine> = read
+            .lines
+            .iter()
+            .filter(|l| l.ext_ref == a.ext_ref)
+            .collect();
+        lines.sort_by(|x, y| {
+            (x.posted_on.as_str(), x.ordinal).cmp(&(y.posted_on.as_str(), y.ordinal))
+        });
+
+        if lines.is_empty() && !is_new {
+            let has: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM txn WHERE account_id = ?1 AND origin = 'import' AND deleted_at IS NULL)",
+                [&account_id],
+                |r| r.get(0),
+            )?;
+            if has {
+                return Err(rejected(format!(
+                    "{} showed no lines at all, though it has payments; nothing was saved. Fetch again.",
+                    a.name
+                )));
+            }
+        }
+
+        let parsed: Vec<Line> = lines
+            .iter()
+            .map(|l| {
+                Ok(Line {
+                    day: day(&l.posted_on)?,
+                    amount_minor: l.amount_minor,
+                    text: l.text.clone(),
+                })
+            })
+            .collect::<R<_>>()?;
+        let from = parsed.iter().map(|l| l.day).min();
+        let mut existing = Vec::new();
+        if let Some(from) = from {
+            let mut st = tx.prepare(
+                "SELECT id, booked_on, amount_minor, text FROM txn WHERE account_id = ?1 AND origin = 'import' \
+                 AND status <> 'void' AND deleted_at IS NULL AND booked_on >= ?2",
+            )?;
+            let rows = st.query_map(params![account_id, from.to_string()], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, d, amount_minor, text) = row?;
+                existing.push(Existing {
+                    id,
+                    day: day(&d)?,
+                    amount_minor,
+                    text,
+                });
+            }
+        }
+
+        for (l, decision) in lines.iter().zip(matcher::plan(&existing, &parsed)) {
+            let (txn_id, held_ids) = match decision {
+                Decision::Link(id) => {
+                    matched += 1;
+                    (Some(id), None)
+                }
+                Decision::New => {
+                    added += 1;
+                    *per_account.entry(a.name.clone()).or_default() += 1;
+                    let id = new_id();
+                    tx.execute(
+                        &format!(
+                            "INSERT INTO txn (id, account_id, booked_on, amount_minor, status, text, origin, created_at, updated_at) \
+                             VALUES (?1, ?2, ?3, ?4, 'settled', ?5, 'import', {NOW_SQL}, {NOW_SQL})"
+                        ),
+                        params![id, account_id, l.posted_on, l.amount_minor, l.text],
+                    )?;
+                    (Some(id), None)
+                }
+                Decision::Hold(ids) => {
+                    held += 1;
+                    (None, Some(serde_json::to_string(&ids).unwrap_or_default()))
+                }
+            };
+            tx.execute(
+                &format!(
+                    "INSERT INTO observation (id, run_id, account_id, posted_on, amount_minor, text, balance_minor, \
+                     ordinal, txn_id, held_ids, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, {NOW_SQL}, {NOW_SQL})"
+                ),
+                params![
+                    new_id(),
+                    run_id,
+                    account_id,
+                    l.posted_on,
+                    l.amount_minor,
+                    l.text,
+                    l.balance_minor,
+                    l.ordinal,
+                    txn_id,
+                    held_ids
+                ],
+            )?;
+        }
+
+        if let Some(b) = read.balances.iter().find(|b| b.ext_ref == a.ext_ref) {
+            tx.execute(
+                &format!(
+                    "INSERT INTO balance_reading (id, account_id, as_of, amount_minor, source, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, ?4, 'import', {NOW_SQL}, {NOW_SQL})"
+                ),
+                params![new_id(), account_id, day(&b.as_of)?.to_string(), b.amount_minor],
+            )?;
+        }
+    }
+
+    tx.execute(
+        &format!("UPDATE import_run SET added = ?2, matched = ?3, held = ?4, updated_at = {NOW_SQL} WHERE id = ?1"),
+        params![run_id, added, matched, held],
+    )?;
+    // New payments may be transfers: link the sure ones, suggest the rest.
+    crate::payee::scan(tx)?;
+    let transfers = crate::transfer::scan(tx)?;
+    let refunds = crate::refund::scan(tx)?;
+    let bills = crate::bill::scan(tx)?;
+    Ok(
+        json!({ "run_id": run_id, "lines": read.lines.len(), "added": added, "matched": matched, "held": held,
+                "transfers": transfers, "refunds": refunds, "bills": bills }),
+    )
+}
+
+/// Run `import.commit` through the command bus. `meta.args` should be small
+/// (the connector and run ids); the lines themselves are history rows.
+pub fn commit(
+    db: &mut Db,
+    meta: &CmdMeta,
+    connector_id: &str,
+    started_at: &str,
+    read: &Read,
+) -> Result<Outcome, CmdError> {
+    command::execute(db, meta, |tx| {
+        import_commit(tx, connector_id, started_at, read)
+    })
+}
+
+// ------------------------------------------------------------------ views
+
+#[derive(Debug, Serialize)]
+pub struct ConnectorView {
+    pub id: String,
+    pub bank: String,
+    pub label: String,
+    pub has_login: bool,
+    pub accounts: Vec<Value>,
+    pub last_run: Option<Value>,
+    pub held: i64,
+}
+
+pub fn connectors(main: &Connection, blobs: &Connection) -> crate::Result<Vec<ConnectorView>> {
+    let mut st = main.prepare(
+        "SELECT id, bank, label FROM connector WHERE deleted_at IS NULL ORDER BY created_at",
+    )?;
+    let rows: Vec<(String, String, String)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut out = Vec::new();
+    for (id, bank, label) in rows {
+        let mut st = main.prepare(
+            "SELECT ca.ext_ref, a.id, a.name FROM connector_account ca JOIN account a ON a.id = ca.account_id \
+             WHERE ca.connector_id = ?1 AND ca.deleted_at IS NULL ORDER BY a.sort",
+        )?;
+        let accounts = st
+            .query_map([&id], |r| {
+                Ok(json!({ "ext_ref": r.get::<_, String>(0)?, "account_id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)? }))
+            })?
+            .collect::<Result<_, _>>()?;
+        let last_run = main
+            .query_row(
+                "SELECT started_at, lines, added, matched, held FROM import_run \
+                 WHERE connector_id = ?1 AND deleted_at IS NULL ORDER BY started_at DESC LIMIT 1",
+                [&id],
+                |r| {
+                    Ok(json!({ "at": r.get::<_, String>(0)?, "lines": r.get::<_, i64>(1)?,
+                        "added": r.get::<_, i64>(2)?, "matched": r.get::<_, i64>(3)?, "held": r.get::<_, i64>(4)? }))
+                },
+            )
+            .optional()?;
+        let held: i64 = main.query_row(
+            "SELECT count(*) FROM observation o JOIN connector_account ca ON ca.account_id = o.account_id \
+             WHERE ca.connector_id = ?1 AND ca.deleted_at IS NULL AND o.txn_id IS NULL AND o.deleted_at IS NULL",
+            [&id],
+            |r| r.get(0),
+        )?;
+        // A QR bank (and INDmoney) needs no saved login: it can always fetch.
+        let has_login =
+            !needs_login(&bank) || secret(blobs, &id)?.is_some_and(|v| v.get("username").is_some());
+        out.push(ConnectorView {
+            id,
+            bank,
+            label,
+            has_login,
+            accounts,
+            last_run,
+            held,
+        });
+    }
+    Ok(out)
+}

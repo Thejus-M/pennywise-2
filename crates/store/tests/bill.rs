@@ -1,0 +1,406 @@
+//! Bills: photos, the reader's result, linking to a payment
+//! (build step 15).
+
+#![allow(clippy::inconsistent_digit_grouping)] // amounts are written as rupees_paise
+
+use pennywise_crypto::Dek;
+use pennywise_store::bank::{self, Read, ReadAccount, ReadBalance, ReadLine};
+use pennywise_store::check;
+use pennywise_store::cmd::{self, Command};
+use pennywise_store::command::{CmdError, CmdMeta};
+use pennywise_store::ledger;
+use pennywise_store::vault::Vault;
+use pennywise_store::views;
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static N: AtomicU64 = AtomicU64::new(0);
+
+struct V {
+    _dir: tempfile::TempDir,
+    v: Vault,
+}
+
+fn vault() -> V {
+    let dir = tempfile::tempdir().unwrap();
+    let id = uuid::Uuid::now_v7().to_string();
+    let mut v = Vault::create(dir.path(), &id, &Dek::generate().unwrap()).unwrap();
+    ledger::seed(&mut v.main).unwrap();
+    V { _dir: dir, v }
+}
+
+const SAV: &str = "sbi:savings:1234";
+
+const HDFC: &str = "sbi:savings:5678";
+
+fn line(day: &str, amt: i64, text: &str, bal: i64, ord: i64) -> ReadLine {
+    on(SAV, day, amt, text, bal, ord)
+}
+
+fn on(acc: &str, day: &str, amt: i64, text: &str, bal: i64, ord: i64) -> ReadLine {
+    ReadLine {
+        ext_ref: acc.into(),
+        posted_on: day.into(),
+        text: text.into(),
+        amount_minor: amt,
+        balance_minor: Some(bal),
+        ordinal: ord,
+    }
+}
+
+fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
+    Read {
+        accounts: vec![
+            ReadAccount {
+                ext_ref: SAV.into(),
+                kind: "savings".into(),
+                last4: Some("1234".into()),
+                name: "SBI savings ••1234".into(),
+            },
+            ReadAccount {
+                ext_ref: HDFC.into(),
+                kind: "savings".into(),
+                last4: Some("5678".into()),
+                name: "Second savings ••5678".into(),
+            },
+        ],
+        lines,
+        balances: vec![ReadBalance {
+            ext_ref: SAV.into(),
+            as_of: as_of.into(),
+            amount_minor: balance,
+        }],
+    }
+}
+
+impl V {
+    fn run(&mut self, name: &str, args: Value) -> Result<(String, Value), CmdError> {
+        let id = format!("b{}", N.fetch_add(1, Ordering::SeqCst));
+        let c = Command::parse(name, &args).map_err(CmdError::Rejected)?;
+        let meta = CmdMeta {
+            cmd_id: &id,
+            name,
+            args: &args,
+            client: "test",
+        };
+        cmd::run(&mut self.v.main, &meta, c).map(|o| (id, o.result))
+    }
+
+    fn import(&mut self, conn: &str, r: &Read) -> Result<(String, Value), CmdError> {
+        let id = format!("b{}", N.fetch_add(1, Ordering::SeqCst));
+        let args = json!({ "connector_id": conn });
+        let meta = CmdMeta {
+            cmd_id: &id,
+            name: "import.commit",
+            args: &args,
+            client: "fetcher",
+        };
+        bank::commit(&mut self.v.main, &meta, conn, "2026-12-10T10:00:00Z", r)
+            .map(|o| (id, o.result))
+    }
+
+    fn healthy(&mut self) {
+        assert_eq!(check::ledger(&self.v.main).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            check::derived(&mut self.v.main).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+}
+
+impl V {
+    fn txn_id(&self, text: &str) -> String {
+        self.v
+            .main
+            .query_row("SELECT id FROM txn WHERE text = ?1", [text], |r| r.get(0))
+            .unwrap()
+    }
+}
+
+const KIRANA: &str = "UPI/DR/111122223333/DEMO KIRANA/YESB/kirana@ybl/x";
+const OTHER: &str = "UPI/DR/444455556666/SOMEONE ELSE/YESB/else@ybl/x";
+
+fn bill_vault() -> V {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line("2026-12-09", -402_00, KIRANA, 99_598_00, 0),
+                line("2026-12-10", -150_00, OTHER, 99_448_00, 1),
+                line(
+                    "2026-12-10",
+                    -150_00,
+                    "UPI/DR/777788889999/THIRD/YESB/t@ybl/x",
+                    99_298_00,
+                    2,
+                ),
+            ],
+            99_298_00,
+            "2026-12-10",
+        ),
+    )
+    .unwrap();
+    v
+}
+
+fn add_bill(v: &mut V, txn: Option<&str>) -> String {
+    let blob =
+        pennywise_store::bill::put_photo(&v.v.blobs, b"fake jpeg bytes", "image/jpeg").unwrap();
+    let (_, r) = v
+        .run(
+            "bill.add",
+            json!({ "blob_id": blob, "mime": "image/jpeg", "txn_id": txn }),
+        )
+        .unwrap();
+    r["id"].as_str().unwrap().to_string()
+}
+
+fn bill_state(v: &V, id: &str) -> (String, Option<String>) {
+    v.v.main
+        .query_row(
+            "SELECT link_state, txn_id FROM bill WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_clear_bill_links_itself_and_shows_on_the_payment() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    let (_, r) = v
+        .run(
+            "bill.read",
+            json!({ "id": id, "merchant": "Demo Kirana Store", "date": "2026-12-09", "total": 402.0,
+                    "tax_total": 19.16, "details": { "items": [{ "description": "Toor Dal", "amount": 165.0 }] } }),
+        )
+        .unwrap();
+    assert_eq!(r["link"], "linked");
+    let kirana = v.txn_id(KIRANA);
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(kirana.clone())));
+    let d = views::txn(&v.v.main, &kirana).unwrap().unwrap();
+    assert_eq!(d.bills.len(), 1);
+    assert_eq!(d.bills[0].total_minor, Some(402_00));
+    let photo = pennywise_store::bill::photo(&v.v.main, &v.v.blobs, &id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(photo.1, b"fake jpeg bytes");
+    v.healthy();
+}
+
+#[test]
+fn rivals_are_suggested_and_a_no_is_remembered() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    let args = json!({ "id": id, "merchant": null, "date": "2026-12-10", "total": 150.0 });
+    v.run("bill.read", args.clone()).unwrap();
+    let (state, first) = bill_state(&v, &id);
+    assert_eq!(state, "suggested");
+    let first = first.unwrap();
+    let (c, _) = v.run("bill.unlink", json!({ "id": id })).unwrap();
+    assert_eq!(bill_state(&v, &id), ("rejected".into(), None));
+    // A second read does not bring the same payment back.
+    v.run("bill.read", args).unwrap();
+    let (_, again) = bill_state(&v, &id);
+    assert_ne!(again.as_deref(), Some(first.as_str()));
+    // Undo is generic.
+    let _ = c;
+    v.run("bill.link", json!({ "id": id, "txn_id": first }))
+        .unwrap();
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(first.clone())));
+    let (c, _) = v.run("bill.remove", json!({ "id": id })).unwrap();
+    assert!(pennywise_store::bill::list(&v.v.main).unwrap().is_empty());
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(pennywise_store::bill::list(&v.v.main).unwrap().len(), 1);
+    v.healthy();
+}
+
+#[test]
+fn a_bill_added_to_a_payment_keeps_that_link() {
+    let mut v = bill_vault();
+    let other = v.txn_id(OTHER);
+    let id = add_bill(&mut v, Some(&other));
+    let (_, r) = v
+        .run(
+            "bill.read",
+            json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0 }),
+        )
+        .unwrap();
+    assert_eq!(r["link"], "kept");
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(other)));
+    // The server-only commands are not client commands.
+    assert!(Command::parse_client("bill.read", &json!({ "id": id })).is_err());
+    assert!(
+        Command::parse_client("bill.add", &json!({ "blob_id": "x", "mime": "image/jpeg" }))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_bill_read_before_its_payment_links_when_the_payment_arrives() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let id = add_bill(&mut v, None);
+    let (_, r) = v
+        .run(
+            "bill.read",
+            json!({ "id": id, "merchant": "Demo Kirana Store", "date": "2026-12-09", "total": 402.0 }),
+        )
+        .unwrap();
+    assert_eq!(r["link"], "none");
+    v.import(
+        &conn,
+        &read(
+            vec![line("2026-12-09", -402_00, KIRANA, 99_598_00, 0)],
+            99_598_00,
+            "2026-12-09",
+        ),
+    )
+    .unwrap();
+    let kirana = v.txn_id(KIRANA);
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(kirana)));
+    v.healthy();
+}
+
+fn cat_id(v: &V, key: &str) -> String {
+    v.v.main
+        .query_row("SELECT id FROM category WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
+        .unwrap()
+}
+
+#[test]
+fn envelopes_hold_a_month_and_spending_comes_out() {
+    let mut v = bill_vault();
+    let (_, r) = v.run("envelope.seed", json!({})).unwrap();
+    assert_eq!(r["made"], 17);
+    let kirana = v.txn_id(KIRANA);
+    let groceries = cat_id(&v, "groceries");
+    v.run(
+        "txn.categorise",
+        json!({ "id": kirana, "category_id": groceries }),
+    )
+    .unwrap();
+    let plan = pennywise_store::envelope::view(&v.v.main, "2026-12").unwrap();
+    let g = plan
+        .envelopes
+        .iter()
+        .find(|e| e.name == "Groceries")
+        .unwrap();
+    let food = plan
+        .envelopes
+        .iter()
+        .find(|e| e.name == "Food out")
+        .unwrap();
+    let (gid, fid) = (g.id.clone(), food.id.clone());
+    v.run(
+        "envelope.assign",
+        json!({ "month": "2026-12", "amounts": { gid.clone(): 1000_00 } }),
+    )
+    .unwrap();
+    v.run(
+        "envelope.move",
+        json!({ "month": "2026-12", "from": gid, "to": fid, "amount_minor": 100_00 }),
+    )
+    .unwrap();
+    let plan = pennywise_store::envelope::view(&v.v.main, "2026-12").unwrap();
+    let g = plan.envelopes.iter().find(|e| e.id == gid).unwrap();
+    assert_eq!(
+        (g.assigned_minor, g.spent_minor, g.left_minor),
+        (900_00, 402_00, 498_00)
+    );
+    assert_eq!(plan.assigned_minor, 1000_00);
+    // A second seed makes nothing.
+    let (_, r) = v.run("envelope.seed", json!({})).unwrap();
+    assert_eq!(r["made"], 0);
+    assert!(
+        v.run(
+            "envelope.assign",
+            json!({ "month": "2026-13", "amounts": {} })
+        )
+        .is_err()
+    );
+    v.healthy();
+}
+
+#[test]
+fn a_trip_takes_the_payments_in_its_dates() {
+    let mut v = bill_vault();
+    let (_, r) = v
+        .run(
+            "trip.add",
+            json!({ "name": "Goa", "start_on": "2026-12-09", "end_on": "2026-12-10", "budget_minor": 1000_00 }),
+        )
+        .unwrap();
+    let trip = r["id"].as_str().unwrap().to_string();
+    let (t, _) = pennywise_store::trip::list(&v.v.main).unwrap();
+    assert_eq!(t[0].spent_minor, 702_00);
+    let other = v.txn_id(OTHER);
+    v.run(
+        "trip.member",
+        json!({ "trip_id": trip, "txn_id": other, "mode": "remove" }),
+    )
+    .unwrap();
+    let (t, _) = pennywise_store::trip::list(&v.v.main).unwrap();
+    assert_eq!(t[0].spent_minor, 552_00);
+    assert_eq!(t[0].txns.len(), 3);
+    assert!(
+        v.run(
+            "trip.add",
+            json!({ "name": "x", "start_on": "2026-12-10", "end_on": "2026-12-01" })
+        )
+        .is_err()
+    );
+    v.healthy();
+}
+
+#[test]
+fn a_bill_typed_by_hand_and_my_part_of_a_split_get_their_own_category() {
+    let mut v = bill_vault();
+    let kirana = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, Some(&kirana));
+    // Not read yet: a normal edit is refused, a hand-typed bill becomes read.
+    assert!(
+        v.run("bill.edit", json!({ "id": id, "merchant": "X" }))
+            .is_err()
+    );
+    v.run(
+        "bill.edit",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+                "details": { "manual": true, "items": [{ "description": "Dal", "qty": 1, "amount": 402.0 }] } }),
+    )
+    .unwrap();
+    let d = views::txn(&v.v.main, &kirana).unwrap().unwrap();
+    assert_eq!(d.bills[0].total_minor, Some(402_00));
+    v.run(
+        "split.set",
+        json!({ "txn_id": kirana, "shares": [{ "name": "Asha", "amount_minor": 201_00 }] }),
+    )
+    .unwrap();
+    let groceries = cat_id(&v, "groceries");
+    v.run(
+        "split.category",
+        json!({ "txn_id": kirana, "category_id": groceries }),
+    )
+    .unwrap();
+    let mine: String =
+        v.v.main
+            .query_row(
+                "SELECT category_id FROM d_txn WHERE txn_id = ?1 AND coalesce(flow, '') <> 'lent'",
+                [&kirana],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(mine, groceries);
+    v.healthy();
+}

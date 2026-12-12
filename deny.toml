@@ -1,0 +1,24 @@
+# cargo-deny policy (run: cargo deny check)
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "CC0-1.0", "MPL-2.0", "OpenSSL",
+    # SQLCipher bundle (sqlcipher-src): SQLite blessing (public domain) and libtomcrypt (WTFPL)
+    "blessing", "WTFPL"]
+
+# Our own crates are private (publish = false) and have no public licence.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace path dependencies have no version; allowed for private crates only.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -1,0 +1,39 @@
+[package]
+name = "pennywise-server"
+description = "pennywised: the multi-user daemon."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pennywised"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["macros"] }
+data-encoding = "2.11.1"
+mime_guess = "2"
+pennywise-core = { path = "../core" }
+pennywise-crypto = { path = "../crypto" }
+pennywise-store = { path = "../store" }
+rust-embed = "8"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net", "process", "io-util"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+totp-rs = "6"
+uuid = { version = "1.29.3", features = ["v7"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["set-header", "limit", "trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+zeroize = { version = "1.9.2", features = ["serde"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tempfile = "3.27.0"
+tokio = { version = "1", features = ["rt", "macros"] }

@@ -1,0 +1,34 @@
+# Rust
+/target/
+
+# Data: never commit real or test vaults, system DBs or secrets
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+/data/
+/vaults/
+/backups/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Web (web/ has its own .gitignore too)
+node_modules/
+
+# Editors and OS
+.idea/
+.DS_Store
+
+# UI review captures (kept on disk for the promo video, never committed)
+.impeccable/review/
+.impeccable/questions/

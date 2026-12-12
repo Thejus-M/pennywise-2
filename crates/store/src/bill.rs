@@ -1,0 +1,594 @@
+//! Bills (build step 15, `docs/FEATURES.md`): a photographed bill, what the
+//! local reader found on it (`readers/`, pwread), and the payment it belongs to.
+//!
+//! The photo goes to blobs.db, keyed by its SHA-256. The bill row is in
+//! main.db, so it has history and undo like every user fact. After a read,
+//! the core matcher (`pennywise_core::bill`) links the bill to its payment
+//! when it is sure, or suggests the best payment.
+
+use crate::command::CmdError;
+use crate::{NOW_SQL, new_id};
+use pennywise_core::bill as core;
+use pennywise_core::calendar::Date;
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+type R<T> = Result<T, CmdError>;
+
+fn rejected(msg: impl Into<String>) -> CmdError {
+    CmdError::Rejected(msg.into())
+}
+
+pub const MIMES: &[&str] = &["image/jpeg", "image/png", "image/webp"];
+
+/// Save a bill photo in blobs.db (once per content). Returns its id.
+pub fn put_photo(blobs: &Connection, bytes: &[u8], mime: &str) -> crate::Result<String> {
+    let id: String = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    blobs.execute(
+        &format!(
+            "INSERT OR IGNORE INTO blob (id, mime, size, bytes, created_at) VALUES (?1, ?2, ?3, ?4, {NOW_SQL})"
+        ),
+        params![id, mime, bytes.len() as i64, bytes],
+    )?;
+    Ok(id)
+}
+
+/// A bill's photo: (mime, bytes).
+pub fn photo(
+    main: &Connection,
+    blobs: &Connection,
+    bill_id: &str,
+) -> crate::Result<Option<(String, Vec<u8>)>> {
+    let blob: Option<String> = main
+        .query_row(
+            "SELECT blob_id FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+            [bill_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(blob) = blob else { return Ok(None) };
+    Ok(blobs
+        .query_row("SELECT mime, bytes FROM blob WHERE id = ?1", [blob], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Add {
+    pub blob_id: String,
+    pub mime: String,
+    /// The payment the user added this bill to, if any.
+    #[serde(default)]
+    pub txn_id: Option<String>,
+}
+
+fn live_txn(tx: &Transaction, id: &str) -> R<()> {
+    let ok: bool = tx.query_row(
+        "SELECT count(*) > 0 FROM txn WHERE id = ?1 AND deleted_at IS NULL",
+        [id],
+        |r| r.get(0),
+    )?;
+    if ok {
+        Ok(())
+    } else {
+        Err(rejected("that payment no longer exists"))
+    }
+}
+
+/// `bill.add` (the server, after an upload): a bill waiting for the reader.
+pub fn add(tx: &Transaction, a: &Add) -> R<Value> {
+    if !MIMES.contains(&a.mime.as_str()) {
+        return Err(rejected("a bill is a JPEG, PNG or WebP photo"));
+    }
+    if a.blob_id.len() != 64 {
+        return Err(rejected("bad photo id"));
+    }
+    if let Some(t) = &a.txn_id {
+        live_txn(tx, t)?;
+    }
+    let id = new_id();
+    let (state, source) = match a.txn_id {
+        Some(_) => ("linked", Some("user")),
+        None => ("none", None),
+    };
+    tx.execute(
+        &format!(
+            "INSERT INTO bill (id, blob_id, mime, state, txn_id, link_state, certainty, source, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, 'reading', ?4, ?5, ?6, ?7, {NOW_SQL}, {NOW_SQL})"
+        ),
+        params![id, a.blob_id, a.mime, a.txn_id, state, a.txn_id.as_ref().map(|_| 3), source],
+    )?;
+    Ok(json!({ "id": id }))
+}
+
+/// What the reader found (`pwread`'s bill line), as the server passes it on.
+#[derive(Debug, Deserialize)]
+pub struct Read {
+    pub id: String,
+    #[serde(default)]
+    pub merchant: Option<String>,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub total: Option<f64>,
+    #[serde(default)]
+    pub tax_total: Option<f64>,
+    /// Items, taxes, fees and the reader's category, kept as they came.
+    #[serde(default)]
+    pub details: Option<Value>,
+}
+
+fn minor(rupees: Option<f64>) -> Option<i64> {
+    rupees
+        .filter(|r| r.is_finite() && r.abs() < 1e9)
+        .map(|r| (r * 100.0).round() as i64)
+}
+
+/// `bill.read` (the server, when the reader is done): keep what it found and
+/// link the bill when the matcher is sure.
+pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
+    let row: Option<(String, Option<String>)> = tx
+        .query_row(
+            "SELECT link_state, rejected_txn_id FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+            [&a.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((link_state, rejected_txn)) = row else {
+        return Err(rejected("that bill no longer exists"));
+    };
+    let merchant = a
+        .merchant
+        .as_deref()
+        .map(|m| m.chars().take(120).collect::<String>());
+    let day = a
+        .date
+        .as_deref()
+        .and_then(|d| Date::parse(d.get(..10).unwrap_or(d)));
+    let total = minor(a.total).filter(|t| *t >= 0);
+    let details = a
+        .details
+        .as_ref()
+        .map(|d| d.to_string())
+        .filter(|s| s.len() < 8_000_000);
+    tx.execute(
+        &format!(
+            "UPDATE bill SET state = 'read', error = NULL, merchant = ?2, bill_on = ?3, total_minor = ?4, \
+             tax_minor = ?5, details = ?6, updated_at = {NOW_SQL} WHERE id = ?1"
+        ),
+        params![a.id, merchant, day.map(|d| d.to_string()), total, minor(a.tax_total), details],
+    )?;
+    if link_state == "linked" {
+        return Ok(json!({ "id": a.id, "link": "kept" }));
+    }
+    let Some(total) = total else {
+        return Ok(json!({ "id": a.id, "link": "none" }));
+    };
+    let state = link_one(tx, &a.id, total, day, merchant, rejected_txn)?;
+    Ok(json!({ "id": a.id, "link": state }))
+}
+
+/// Rank the payments for one read bill: link a sure one, else suggest the best.
+fn link_one(
+    tx: &Transaction,
+    id: &str,
+    total: i64,
+    day: Option<Date>,
+    merchant: Option<String>,
+    rejected_txn: Option<String>,
+) -> R<&'static str> {
+    let b = core::Bill {
+        total_minor: total,
+        day,
+        merchant,
+    };
+    let txns = candidates(tx, day)?
+        .into_iter()
+        .filter(|t| Some(&t.txn.id) != rejected_txn.as_ref())
+        .collect::<Vec<_>>();
+    // Pennywise 1's strict rules first (only payments with no bill, not transfers).
+    let free: Vec<core::Txn> = txns
+        .iter()
+        .filter(|t| t.free)
+        .map(|t| t.txn.clone())
+        .collect();
+    if let Some((t, how)) = core::strict_pick(&b, &free) {
+        tx.execute(
+            &format!(
+                "UPDATE bill SET link_state = 'linked', txn_id = ?2, certainty = 3, source = 'auto', \
+                 details = json_set(coalesce(details, '{{}}'), '$.linked_by', ?3), updated_at = {NOW_SQL} \
+                 WHERE id = ?1"
+            ),
+            params![id, t, how],
+        )?;
+        return Ok("linked");
+    }
+    let txns: Vec<core::Txn> = txns.into_iter().map(|t| t.txn).collect();
+    let ranked = core::rank(&b, &txns);
+    let (state, txn, certainty, source) = if let Some(t) = core::auto_pick(&ranked) {
+        ("linked", Some(t.to_string()), Some(3), Some("auto"))
+    } else if let Some((t, s)) = ranked.first() {
+        (
+            "suggested",
+            Some(t.clone()),
+            Some(core::certainty(*s)),
+            Some("auto"),
+        )
+    } else {
+        ("none", None, None, None)
+    };
+    tx.execute(
+        &format!(
+            "UPDATE bill SET link_state = ?2, txn_id = ?3, certainty = ?4, source = ?5, updated_at = {NOW_SQL} \
+             WHERE id = ?1"
+        ),
+        params![id, state, txn, certainty, source],
+    )?;
+    Ok(state)
+}
+
+type Waiting = (String, i64, Option<String>, Option<String>, Option<String>);
+
+/// After new payments arrive: bills read before their payment came in find
+/// it now. Only bills not linked by hand and not yet linked are looked at.
+pub fn scan(tx: &Transaction) -> R<i64> {
+    let waiting: Vec<Waiting> = tx
+        .prepare(
+            "SELECT id, total_minor, bill_on, merchant, rejected_txn_id FROM bill \
+             WHERE deleted_at IS NULL AND state = 'read' AND total_minor IS NOT NULL \
+             AND link_state IN ('none', 'suggested') AND coalesce(source, 'auto') = 'auto'",
+        )?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut linked = 0;
+    for (id, total, day, merchant, rejected) in waiting {
+        let day = day.as_deref().and_then(Date::parse);
+        if link_one(tx, &id, total, day, merchant, rejected)? == "linked" {
+            linked += 1;
+        }
+    }
+    Ok(linked)
+}
+
+struct Cand {
+    txn: core::Txn,
+    /// No other bill linked to it and not a transfer between own accounts.
+    free: bool,
+}
+
+/// Money out near the bill's day (the last 30 days when the bill has none).
+fn candidates(tx: &Transaction, day: Option<Date>) -> R<Vec<Cand>> {
+    let (from, to) = match day {
+        Some(d) => (
+            d.add_days(-core::MAX_DAYS).map(|d| d.to_string()),
+            d.add_days(core::MAX_DAYS).map(|d| d.to_string()),
+        ),
+        None => (None, None),
+    };
+    let mut st = tx.prepare(
+        "SELECT t.id, t.booked_on, t.amount_minor, t.text || ' ' || coalesce(p.name, ''), \
+          coalesce(a.kind = 'credit_card', 0), \
+          NOT EXISTS (SELECT 1 FROM bill o WHERE o.txn_id = t.id AND o.link_state = 'linked' AND o.deleted_at IS NULL) \
+          AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
+           AND l.state = 'linked' AND l.deleted_at IS NULL) \
+         FROM txn t JOIN account a ON a.id = t.account_id \
+         LEFT JOIN d_txn d ON d.txn_id = t.id AND d.line_no = 0 LEFT JOIN payee p ON p.id = d.payee_id \
+         WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' AND t.amount_minor < 0 \
+         AND (?1 IS NULL OR t.booked_on BETWEEN ?1 AND ?2) \
+         AND (?1 IS NOT NULL OR t.booked_on >= date('now', '-30 days'))",
+    )?;
+    let rows = st
+        .query_map(params![from, to], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, bool>(4)?,
+                r.get::<_, bool>(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, d, amount_minor, words, card, free)| {
+            Date::parse(&d).map(|day| Cand {
+                txn: core::Txn {
+                    id,
+                    day,
+                    amount_minor,
+                    words,
+                    card,
+                },
+                free,
+            })
+        })
+        .collect())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Failed {
+    pub id: String,
+    pub error: String,
+}
+
+/// `bill.failed` (the server): the reader could not read it.
+pub fn failed(tx: &Transaction, a: &Failed) -> R<Value> {
+    let msg: String = a.error.chars().take(200).collect();
+    tx.execute(
+        &format!("UPDATE bill SET state = 'failed', error = ?2, updated_at = {NOW_SQL} WHERE id = ?1 AND deleted_at IS NULL"),
+        params![a.id, msg],
+    )?;
+    Ok(json!({ "id": a.id }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    pub id: String,
+    pub txn_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BillId {
+    pub id: String,
+}
+
+fn live_bill(tx: &Transaction, id: &str) -> R<(String, Option<String>)> {
+    tx.query_row(
+        "SELECT link_state, txn_id FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()?
+    .ok_or_else(|| rejected("that bill no longer exists"))
+}
+
+/// `bill.link`: this bill is for that payment.
+pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
+    live_bill(tx, &a.id)?;
+    live_txn(tx, &a.txn_id)?;
+    tx.execute(
+        &format!(
+            "UPDATE bill SET link_state = 'linked', txn_id = ?2, certainty = 3, source = 'user', updated_at = {NOW_SQL} \
+             WHERE id = ?1"
+        ),
+        params![a.id, a.txn_id],
+    )?;
+    Ok(json!({ "id": a.id }))
+}
+
+/// `bill.confirm`: the suggested payment is right.
+pub fn confirm(tx: &Transaction, a: &BillId) -> R<Value> {
+    let (state, txn) = live_bill(tx, &a.id)?;
+    if state != "suggested" || txn.is_none() {
+        return Err(rejected("this bill has no suggested payment"));
+    }
+    tx.execute(
+        &format!(
+            "UPDATE bill SET link_state = 'linked', certainty = 3, source = 'user', updated_at = {NOW_SQL} WHERE id = ?1"
+        ),
+        [&a.id],
+    )?;
+    Ok(json!({ "id": a.id }))
+}
+
+/// `bill.unlink`: the bill is not for this payment (it is not suggested again).
+pub fn unlink(tx: &Transaction, a: &BillId) -> R<Value> {
+    let (_, txn) = live_bill(tx, &a.id)?;
+    tx.execute(
+        &format!(
+            "UPDATE bill SET link_state = 'rejected', rejected_txn_id = ?2, txn_id = NULL, certainty = NULL, \
+             source = 'user', updated_at = {NOW_SQL} WHERE id = ?1"
+        ),
+        params![a.id, txn],
+    )?;
+    Ok(json!({ "id": a.id }))
+}
+
+/// `bill.remove`: the bill is hidden (soft); undo brings it back.
+pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
+    live_bill(tx, &a.id)?;
+    tx.execute(
+        &format!("UPDATE bill SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE id = ?1"),
+        [&a.id],
+    )?;
+    Ok(json!({ "id": a.id }))
+}
+
+// ------------------------------------------------------------------ views
+
+#[derive(Debug, Serialize)]
+pub struct BillView {
+    pub id: String,
+    pub state: String,
+    pub error: Option<String>,
+    pub merchant: Option<String>,
+    pub bill_on: Option<String>,
+    pub total_minor: Option<i64>,
+    pub tax_minor: Option<i64>,
+    pub details: Option<Value>,
+    pub link_state: String,
+    pub certainty: Option<i64>,
+    pub source: Option<String>,
+    pub txn: Option<Value>,
+    pub created_at: String,
+}
+
+const BILL_SQL: &str = "SELECT b.id, b.state, b.error, b.merchant, b.bill_on, b.total_minor, b.tax_minor, b.details, \
+     b.link_state, b.certainty, b.source, b.created_at, t.id, t.booked_on, t.amount_minor, t.text, \
+     (SELECT p.name FROM d_txn d JOIN payee p ON p.id = d.payee_id WHERE d.txn_id = t.id AND d.line_no = 0) \
+     FROM bill b LEFT JOIN txn t ON t.id = b.txn_id WHERE b.deleted_at IS NULL";
+
+fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
+    let txn = match r.get::<_, Option<String>>(12)? {
+        Some(id) => Some(json!({
+            "id": id, "booked_on": r.get::<_, String>(13)?, "amount_minor": r.get::<_, i64>(14)?,
+            "text": r.get::<_, String>(15)?, "payee": r.get::<_, Option<String>>(16)?,
+        })),
+        None => None,
+    };
+    Ok(BillView {
+        id: r.get(0)?,
+        state: r.get(1)?,
+        error: r.get(2)?,
+        merchant: r.get(3)?,
+        bill_on: r.get(4)?,
+        total_minor: r.get(5)?,
+        tax_minor: r.get(6)?,
+        details: r
+            .get::<_, Option<String>>(7)?
+            .and_then(|s| serde_json::from_str(&s).ok()),
+        link_state: r.get(8)?,
+        certainty: r.get(9)?,
+        source: r.get(10)?,
+        created_at: r.get(11)?,
+        txn,
+    })
+}
+
+pub fn list(conn: &Connection) -> crate::Result<Vec<BillView>> {
+    let mut st = conn.prepare(&format!("{BILL_SQL} ORDER BY b.created_at DESC LIMIT 500"))?;
+    Ok(st.query_map([], bill_row)?.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn of_txn(conn: &Connection, txn_id: &str) -> crate::Result<Vec<BillView>> {
+    let mut st = conn.prepare_cached(&format!(
+        "{BILL_SQL} AND b.txn_id = ?1 AND b.link_state IN ('linked', 'suggested') ORDER BY b.created_at"
+    ))?;
+    Ok(st
+        .query_map([txn_id], bill_row)?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+/// The spending categories, as the reader's prompt lists them
+/// (`[{name, type, subcategories}]`).
+pub fn reader_categories(conn: &Connection) -> crate::Result<Value> {
+    let mut st = conn.prepare(
+        "SELECT p.name, (SELECT json_group_array(c.name) FROM category c WHERE c.parent_id = p.id \
+         AND c.archived_at IS NULL AND c.deleted_at IS NULL) FROM category p \
+         WHERE p.parent_id IS NULL AND p.archived_at IS NULL AND p.deleted_at IS NULL \
+         AND p.flow_default = 'expense' ORDER BY p.sort, p.name",
+    )?;
+    let rows = st
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Value::Array(
+        rows.into_iter()
+            .map(|(name, subs)| {
+                let subs: Value = serde_json::from_str(&subs).unwrap_or(json!([]));
+                json!({ "name": name, "type": "expense", "subcategories": subs })
+            })
+            .collect(),
+    ))
+}
+
+/// Bills the reader never finished (the server stopped, or the vault locked).
+pub fn unread(conn: &Connection) -> crate::Result<Vec<String>> {
+    let mut st =
+        conn.prepare("SELECT id FROM bill WHERE state = 'reading' AND deleted_at IS NULL")?;
+    Ok(st
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+/// `bill.edit` (the owner, by hand): change what the bill says without
+/// reading it again and without touching its link. Only the fields sent change.
+pub fn edit(tx: &Transaction, a: &Read) -> R<Value> {
+    let state: Option<String> = tx
+        .query_row(
+            "SELECT state FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+            [&a.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(state) = state else {
+        return Err(rejected("that bill no longer exists"));
+    };
+    // A bill typed by hand (no photo to read) becomes read when it is saved.
+    let manual = a
+        .details
+        .as_ref()
+        .and_then(|d| d.get("manual"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if state != "read" {
+        if !manual {
+            return Err(rejected("only a bill that was read can be changed"));
+        }
+        tx.execute(
+            "UPDATE bill SET state = 'read', error = NULL WHERE id = ?1",
+            [&a.id],
+        )?;
+    }
+    if let Some(m) = &a.merchant {
+        let m: String = m.trim().chars().take(120).collect();
+        tx.execute(
+            "UPDATE bill SET merchant = ?2 WHERE id = ?1",
+            params![a.id, (!m.is_empty()).then_some(m)],
+        )?;
+    }
+    if let Some(d) = &a.date {
+        let day = Date::parse(d.get(..10).unwrap_or(d))
+            .ok_or_else(|| rejected("date: use YYYY-MM-DD"))?;
+        tx.execute(
+            "UPDATE bill SET bill_on = ?2 WHERE id = ?1",
+            params![a.id, day.to_string()],
+        )?;
+    }
+    if let Some(t) = minor(a.total) {
+        if t < 0 {
+            return Err(rejected("the total cannot be negative"));
+        }
+        tx.execute(
+            "UPDATE bill SET total_minor = ?2 WHERE id = ?1",
+            params![a.id, t],
+        )?;
+    }
+    if let Some(t) = minor(a.tax_total) {
+        tx.execute(
+            "UPDATE bill SET tax_minor = ?2 WHERE id = ?1",
+            params![a.id, t.max(0)],
+        )?;
+    }
+    if let Some(d) = &a.details {
+        // The import key (and anything else the screen did not send) stays.
+        let old: Option<String> =
+            tx.query_row("SELECT details FROM bill WHERE id = ?1", [&a.id], |r| {
+                r.get(0)
+            })?;
+        let mut merged = old
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        if let (Some(m), Some(n)) = (merged.as_object_mut(), d.as_object()) {
+            for (k, v) in n {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        let s = serde_json::to_string(&merged).unwrap_or_default();
+        if s.len() >= 8_000_000 {
+            return Err(rejected("the bill is too big"));
+        }
+        tx.execute(
+            "UPDATE bill SET details = ?2 WHERE id = ?1",
+            params![a.id, s],
+        )?;
+    }
+    tx.execute(
+        &format!("UPDATE bill SET updated_at = {NOW_SQL} WHERE id = ?1"),
+        [&a.id],
+    )?;
+    Ok(json!({ "id": a.id }))
+}

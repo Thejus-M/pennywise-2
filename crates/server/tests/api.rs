@@ -1,0 +1,1505 @@
+//! End-to-end API tests through the router (no network): tenancy, leaks, auth.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use pennywise_server::{Access, AppState, Config, ROUTES, router};
+use pennywise_store::system::{KdfPolicy, Role, System};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tower::ServiceExt;
+
+const ORIGIN: &str = "https://pw.test";
+const COOKIE: &str = "__Host-pw";
+
+struct T {
+    app: Router,
+    state: AppState,
+    dir: tempfile::TempDir,
+}
+
+#[derive(Clone, Default)]
+struct Who {
+    cookie: Option<String>,
+    csrf: Option<String>,
+}
+
+struct Res {
+    status: StatusCode,
+    body: Value,
+    raw: String,
+    set_cookie: Option<String>,
+}
+
+/// A stand-in for `pwfetch.run` (docs/PROTOCOL.md): asks for an OTP, checks
+/// the login it was handed on stdin, then reports one account and one line
+/// whose text is Anu's canary.
+///
+/// For HDFC (a QR bank) it shows a login QR, then a new one, and reads the
+/// lines only after the test has seen each code (the `qr-*-seen` files).
+fn fake_fetcher(dir: &std::path::Path) -> String {
+    let path = dir.join("fake-fetcher.sh");
+    let seen = dir.display().to_string();
+    std::fs::write(
+        &path,
+        r#"read -r hello
+case "$hello" in *'"connector":"hdfc"'*)
+  case "$hello" in *'"credentials":{}'*) ;; *) echo '{"t":"error","code":"fetch","msg":"a QR bank got a login"}'; exit 1;; esac
+  echo '{"t":"hello","protocol":1,"connector":"hdfc","version":"test"}'
+  echo '{"t":"progress","stage":"login","msg":"Opening the HDFC QR"}'
+  echo '{"t":"qr","png_b64":"UVItT05F","expires_at":"2026-12-10T10:00:30Z"}'
+  n=0; until [ -f "SEEN/qr-1-seen" ] || [ $n -gt 600 ]; do sleep 0.05; n=$((n+1)); done
+  echo '{"t":"qr","png_b64":"UVItVFdP","expires_at":"2026-12-10T10:01:00Z"}'
+  n=0; until [ -f "SEEN/qr-2-seen" ] || [ $n -gt 600 ]; do sleep 0.05; n=$((n+1)); done
+  echo '{"t":"progress","stage":"savings","msg":"Reading the HDFC savings account"}'
+  echo '{"t":"account","ext_ref":"hdfc:savings:4321","kind":"savings","last4":"4321","name":"HDFC savings","currency":"INR"}'
+  echo '{"t":"line","ext_ref":"hdfc:savings:4321","posted_on":"2026-04-03","text":"QR-LINE","amount_minor":-10000,"balance_minor":90000,"status_hint":"settled","ordinal":0,"raw":"100.00"}'
+  echo '{"t":"balance","ext_ref":"hdfc:savings:4321","as_of":"2026-04-03","amount_minor":90000}'
+  echo '{"t":"end","ok":true,"counts":{}}'
+  exit 0;;
+esac
+echo '{"t":"hello","protocol":1,"connector":"sbi","version":"test"}'
+echo '{"t":"progress","stage":"login","msg":"Logging in"}'
+echo '{"t":"need_otp","digits":6,"channel":"sms","hint":"otp"}'
+read -r otp
+case "$otp" in *123456*) ;; *) echo '{"t":"error","code":"fetch","msg":"wrong otp"}'; exit 1;; esac
+case "$hello" in *anu-bank-pass*) ;; *) echo '{"t":"error","code":"fetch","msg":"wrong login"}'; exit 1;; esac
+case "$hello" in *'"session_state":null'*|*'"session_state":"cHJvZmlsZQ=="'*) ;; *) echo '{"t":"error","code":"fetch","msg":"profile lost"}'; exit 1;; esac
+echo '{"t":"account","ext_ref":"sbi:savings:1234","kind":"savings","last4":"1234","name":"SBI savings","currency":"INR"}'
+echo '{"t":"line","ext_ref":"sbi:savings:1234","posted_on":"2026-04-02","text":"CANARY-anu-''7f3c2e91","amount_minor":-25000,"balance_minor":75000,"status_hint":"settled","ordinal":0,"raw":"250.00"}'
+echo '{"t":"balance","ext_ref":"sbi:savings:1234","as_of":"2026-04-02","amount_minor":75000}'
+echo '{"t":"session_state","b64":"cHJvZmlsZQ=="}'
+echo '{"t":"end","ok":true,"counts":{}}'
+"#
+        .replace("SEEN", &seen),
+    )
+    .unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// A bill reader that answers without a model: it checks the photo arrived
+/// and the category list came with it.
+fn fake_reader(dir: &std::path::Path) -> String {
+    let path = dir.join("fake-reader.sh");
+    std::fs::write(
+        &path,
+        r#"read -r req
+# A photo of zero bytes stands for a reader that dies without a word.
+case "$req" in *'"image_b64":"/9j/4AAAAAAAAAAA'*) echo run >> "$(dirname "$0")/crash.runs"; sleep 0.3; exit 1;; esac
+case "$req" in *'"image_b64":"/9j/'*) ;; *) echo '{"t":"error","msg":"no photo"}'; exit 1;; esac
+case "$req" in *'"categories":[{'*) ;; *) echo '{"t":"error","msg":"no categories"}'; exit 1;; esac
+echo '{"t":"progress","msg":"Reading the bill"}'
+echo '{"t":"chunk","text":"{\\"merchant\\": \\"Demo"}'
+echo '{"t":"bill","merchant":"Demo Cafe","date":"2026-04-02","total":99.5,"tax_total":4.74,"items":[{"description":"Tea","amount":99.5}]}'
+"#,
+    )
+    .unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+fn setup(auth_per_minute: u32) -> T {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let mut sys = System::init(&data, KdfPolicy::INSECURE_TESTS).unwrap();
+    sys.add_user("boss", Role::Admin, "boss-long-password")
+        .unwrap();
+    sys.close().unwrap();
+    let state = AppState::open(Config {
+        data,
+        origin: ORIGIN.into(),
+        secure_cookies: true,
+        trusted_proxy: None,
+        idle_lock: Duration::from_secs(1800),
+        kdf: KdfPolicy::INSECURE_TESTS,
+        auth_per_minute,
+        api_per_minute: 10_000,
+        fetcher: vec!["sh".into(), fake_fetcher(dir.path())],
+        reader: vec!["sh".into(), fake_reader(dir.path())],
+        demo: true,
+    })
+    .unwrap();
+    T {
+        app: router(state.clone()),
+        state,
+        dir,
+    }
+}
+
+impl T {
+    async fn call(&self, method: &str, path: &str, who: &Who, body: Option<Value>) -> Res {
+        self.call_with(method, path, who, body, true).await
+    }
+
+    async fn call_with(
+        &self,
+        method: &str,
+        path: &str,
+        who: &Who,
+        body: Option<Value>,
+        origin: bool,
+    ) -> Res {
+        let mut b = Request::builder().method(method).uri(path);
+        if origin {
+            b = b.header(header::ORIGIN, ORIGIN);
+        }
+        if let Some(c) = &who.cookie {
+            b = b.header(header::COOKIE, format!("{COOKIE}={c}"));
+        }
+        if let Some(c) = &who.csrf {
+            b = b.header("x-pw-csrf", c);
+        }
+        let req = match body {
+            Some(v) => b
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(v.to_string())),
+            None => b.body(Body::empty()),
+        }
+        .unwrap();
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let set_cookie = res
+            .headers()
+            .get(header::SET_COOKIE)
+            .map(|v| v.to_str().unwrap().to_string());
+        let raw = if path.ends_with("/changes") && status == StatusCode::OK {
+            // SSE never ends; read the first frame only.
+            let mut body = res.into_body();
+            let frame = body.frame().await.unwrap().unwrap();
+            String::from_utf8_lossy(&frame.into_data().unwrap()).to_string()
+        } else {
+            String::from_utf8_lossy(&res.into_body().collect().await.unwrap().to_bytes())
+                .to_string()
+        };
+        let body = serde_json::from_str(&raw).unwrap_or(Value::Null);
+        Res {
+            status,
+            body,
+            raw,
+            set_cookie,
+        }
+    }
+
+    /// Poll the user's fetch job until it reaches `status` (or fails).
+    async fn wait_job(&self, who: &Who, status: &str) -> Value {
+        for _ in 0..200 {
+            let r = self.call("GET", "/api/v1/jobs/current", who, None).await;
+            let job = r.body["job"].clone();
+            if job["status"] == json!(status) {
+                return job;
+            }
+            assert!(
+                !matches!(job["status"].as_str(), Some("failed" | "cancelled")),
+                "job ended: {job}"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("job never reached {status}");
+    }
+
+    async fn login(&self, user: &str, pw: &str) -> Who {
+        let r = self
+            .call(
+                "POST",
+                "/api/v1/auth/login",
+                &Who::default(),
+                Some(json!({"username": user, "password": pw})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        let sc = r.set_cookie.unwrap();
+        assert!(sc.starts_with("__Host-pw=") && sc.contains("HttpOnly"));
+        assert!(sc.contains("Secure") && sc.contains("SameSite=Strict"));
+        let token = sc["__Host-pw=".len()..]
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+        Who {
+            cookie: Some(token),
+            csrf: Some(r.body["csrf"].as_str().unwrap().to_string()),
+        }
+    }
+
+    async fn invite(&self, admin: &Who) -> String {
+        let r = self
+            .call("POST", "/api/v1/admin/invites", admin, Some(json!({})))
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        r.body["token"].as_str().unwrap().to_string()
+    }
+
+    async fn signup(&self, admin: &Who, user: &str, pw: &str) -> String {
+        let token = self.invite(admin).await;
+        let r = self
+            .call(
+                "POST",
+                "/api/v1/auth/signup",
+                &Who::default(),
+                Some(json!({"invite": token, "username": user, "password": pw})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        r.body["recovery"].as_str().unwrap().to_string()
+    }
+
+    async fn upload(&self, who: &Who, path: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header(header::ORIGIN, ORIGIN)
+            .header(
+                header::COOKIE,
+                format!("{COOKIE}={}", who.cookie.as_ref().unwrap()),
+            )
+            .header("x-pw-csrf", who.csrf.as_ref().unwrap())
+            .header(header::CONTENT_TYPE, "image/jpeg")
+            .body(Body::from(bytes))
+            .unwrap();
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let raw = res.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&raw).unwrap_or(Value::Null))
+    }
+
+    async fn set(&self, who: &Who, cmd_id: &str, key: &str, value: Value) -> Res {
+        self.call(
+            "POST",
+            "/api/v1/commands",
+            who,
+            Some(json!({"cmd_id": cmd_id, "name": "setting.set", "args": {"key": key, "value": value}})),
+        )
+        .await
+    }
+}
+
+/// Every file under `dir`, as bytes.
+fn all_bytes(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = vec![];
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.push((p.display().to_string(), std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+fn contains(hay: &[u8], needle: &str) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+#[derive(Clone)]
+struct Buf(Arc<Mutex<Vec<u8>>>);
+impl Write for Buf {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn tenancy_and_leak_scan() {
+    let logs = Buf(Arc::new(Mutex::new(vec![])));
+    let l2 = logs.clone();
+    let sub = tracing_subscriber::fmt()
+        .with_writer(move || l2.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+    // Global, so callsites hit first by parallel tests are not cached as off.
+    tracing::subscriber::set_global_default(sub).unwrap();
+
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    t.signup(&boss, "ravi", "ravi-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let ravi = t.login("ravi", "ravi-long-password-1").await;
+
+    let canary = "CANARY-anu-7f3c2e91";
+    let r = t.set(&anu, "anu-cmd-0001", "note", json!(canary)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert!(r.body["seq"].as_i64().unwrap() > 0);
+    // Replay returns the stored result.
+    let r = t.set(&anu, "anu-cmd-0001", "note", json!(canary)).await;
+    assert_eq!(r.body["replayed"], json!(true));
+
+    // Ravi sees only his own (empty) vault.
+    let r = t.call("GET", "/api/v1/views/settings", &ravi, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["settings"], json!({}));
+    assert!(!r.raw.contains(canary));
+    // Ravi cannot undo Anu's command: it does not exist in his vault.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/commands",
+            &ravi,
+            Some(json!({"cmd_id": "ravi-cmd-0001", "name": "undo", "args": {"target": "anu-cmd-0001"}})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.raw);
+    assert!(!r.raw.contains(canary));
+    let r = t.call("GET", "/api/v1/views/settings", &anu, None).await;
+    assert_eq!(r.body["settings"]["note"], json!(canary));
+
+    // Anu's ledger comes from her bank: a fake fetcher, a fake OTP.
+    let cmd = |id: &str, name: &str, args: Value| json!({"cmd_id": id, "name": name, "args": args});
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/banks",
+            &anu,
+            Some(json!({"username": "anu", "password": "anu-bank-pass"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let bank = r.body["id"].as_str().unwrap().to_string();
+    let r = t.call("GET", "/api/v1/views/banks", &anu, None).await;
+    assert!(
+        !r.raw.contains("anu-bank-pass"),
+        "the login never comes back"
+    );
+    assert_eq!(r.body["banks"][0]["has_login"], json!(true), "{}", r.raw);
+    for (round, added) in [(1, 1), (2, 0)] {
+        let r = t
+            .call(
+                "POST",
+                &format!("/api/v1/banks/{bank}/fetch"),
+                &anu,
+                Some(json!({})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "round {round}: {}", r.raw);
+        let job = t.wait_job(&anu, "need_otp").await;
+        assert_eq!(job["need"]["kind"], json!("otp"));
+        // Ravi has no job to answer.
+        let r = t
+            .call(
+                "POST",
+                "/api/v1/jobs/current/answer",
+                &ravi,
+                Some(json!({"value": "123456"})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND);
+        let r = t
+            .call(
+                "POST",
+                "/api/v1/jobs/current/answer",
+                &anu,
+                Some(json!({"value": "123456"})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        let job = t.wait_job(&anu, "done").await;
+        assert_eq!(job["result"]["added"], json!(added), "round {round}: {job}");
+    }
+    let r = t
+        .call("GET", "/api/v1/views/txns?month=2026-04", &anu, None)
+        .await;
+    assert!(r.raw.contains(canary), "{}", r.raw);
+    let anu_txn = r.body["txns"][0]["id"].as_str().unwrap().to_string();
+    let acct = r.body["txns"][0]["account_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = t
+        .call("GET", &format!("/api/v1/views/txns/{anu_txn}"), &anu, None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert!(r.raw.contains(canary));
+    let r = t
+        .call("GET", "/api/v1/views/overview?month=2026-04", &anu, None)
+        .await;
+    assert_eq!(r.body["month"]["expense_minor"], json!(25_000), "{}", r.raw);
+    // Anu's import placed every line, and her accounts carry their health.
+    // No transfers in Anu's read, so nothing waits and the filter is empty.
+    assert_eq!(r.body["transfers_suggested"], json!(0), "{}", r.raw);
+    assert_eq!(r.body["refunds_suggested"], json!(0), "{}", r.raw);
+    assert_eq!(r.body["duplicates"], json!(0), "{}", r.raw);
+    let r = t
+        .call("GET", "/api/v1/views/txns?transfer=suggested", &anu, None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["txns"], json!([]), "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/payees", &anu, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert!(r.body["payees"].is_array(), "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/held", &anu, None).await;
+    assert_eq!(r.body["held"], json!([]), "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/accounts", &anu, None).await;
+    assert_eq!(r.body["health"][0]["held"], json!(0), "{}", r.raw);
+    assert!(r.body["health"][0]["fetched_at"].is_string(), "{}", r.raw);
+    // Enrich (imports): update only. txn.create is refused; a note is allowed.
+    let r = t
+        .call("GET", "/api/v1/views/txns?month=2026-04", &anu, None)
+        .await;
+    let first = r.body["txns"][0]["id"]
+        .as_str()
+        .expect("a payment")
+        .to_string();
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/enrich/command",
+            &anu,
+            Some(cmd(
+                "anu-enr-0001",
+                "txn.create",
+                json!({"account_id": "x"}),
+            )),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/enrich/command",
+            &anu,
+            Some(cmd(
+                "anu-enr-0002",
+                "txn.note",
+                json!({"id": first, "note": "from the widget"}),
+            )),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/enrich/match",
+            &anu,
+            Some(json!({"bank": "nobank", "kind": "savings", "date": "2026-04-02", "amount_minor": -1})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["matches"], json!([]), "{}", r.raw);
+    // Ravi cannot change Anu's payment: it is not in his vault.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/enrich/command",
+            &ravi,
+            Some(cmd(
+                "rav-enr-0001",
+                "txn.note",
+                json!({"id": first, "note": "x"}),
+            )),
+        )
+        .await;
+    assert_ne!(r.status, StatusCode::OK, "{}", r.raw);
+    // Payments come from the bank only: nobody can add one by hand.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/commands",
+            &anu,
+            Some(cmd(
+                "anu-cmd-0003",
+                "txn.create",
+                json!({"account_id": acct, "booked_on": "2026-04-02", "direction": "out", "amount": "1", "text": "x"}),
+            )),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    // Ravi cannot use Anu's account, payment or bank ids: they do not exist for him.
+    for (name, args) in [
+        (
+            "txn.categorise",
+            json!({"id": anu_txn, "category_id": null}),
+        ),
+        ("txn.review", json!({"id": anu_txn, "reviewed": true})),
+        ("account.archive", json!({"id": acct, "archived": true})),
+        (
+            "import.resolve_new",
+            json!({"observation_id": "no-such-line"}),
+        ),
+        (
+            "transfer.link",
+            json!({"out_txn_id": anu_txn, "kind": "card_bill"}),
+        ),
+        ("transfer.confirm", json!({"id": "no-such-link"})),
+        ("refund.expect", json!({"purchase_txn_id": anu_txn})),
+        ("refund.confirm", json!({"id": "no-such-link"})),
+        (
+            "payee.teach",
+            json!({"txn_id": anu_txn, "category_id": null}),
+        ),
+        ("txn.hide_duplicate", json!({"id": anu_txn})),
+    ] {
+        let r = t
+            .call(
+                "POST",
+                "/api/v1/commands",
+                &ravi,
+                Some(cmd(&format!("ravi-{}", name.replace('.', "-")), name, args)),
+            )
+            .await;
+        assert_eq!(
+            r.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{name}: {}",
+            r.raw
+        );
+    }
+    for path in ["fetch", "remove"] {
+        let r = t
+            .call(
+                "POST",
+                &format!("/api/v1/banks/{bank}/{path}"),
+                &ravi,
+                Some(json!({})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{path}: {}", r.raw);
+    }
+
+    // Walk every route as Ravi, and with no session.
+    for &(method, path, access) in ROUTES {
+        if path.ends_with("/logout") {
+            continue; // ends Ravi's session; checked after the walk
+        }
+        let path = path
+            .replace("{username}", "anu")
+            .replace("{id}", &anu_txn)
+            .replace("{month}", "2026-04");
+        let body = (method == "POST").then(|| json!({}));
+        let anon = t.call(method, &path, &Who::default(), body.clone()).await;
+        let as_ravi = t.call(method, &path, &ravi, body).await;
+        assert!(
+            !anon.raw.contains(canary) && !as_ravi.raw.contains(canary),
+            "{path}"
+        );
+        if path.contains(&anu_txn) {
+            assert_eq!(as_ravi.status, StatusCode::NOT_FOUND, "{method} {path}");
+        }
+        match access {
+            Access::Public => {}
+            Access::Session | Access::Vault => {
+                assert_eq!(anon.status, StatusCode::UNAUTHORIZED, "{method} {path}")
+            }
+            Access::Admin => {
+                assert_eq!(anon.status, StatusCode::UNAUTHORIZED, "{method} {path}");
+                assert_eq!(as_ravi.status, StatusCode::NOT_FOUND, "{method} {path}");
+            }
+        }
+    }
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/logout",
+            &Who::default(),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = t
+        .call("POST", "/api/v1/auth/logout", &ravi, Some(json!({})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = t.call("GET", "/api/v1/views/settings", &ravi, None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    // An unknown route is 404.
+    let r = t.call("GET", "/api/v1/views/nope", &anu, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    // The admin sees users, never vault content, and has no vault route of anu.
+    let r = t.call("GET", "/api/v1/admin/users", &boss, None).await;
+    assert!(r.raw.contains("\"anu\"") && !r.raw.contains(canary));
+
+    // The change feed sends sequence numbers only.
+    let r = t.call("GET", "/api/v1/changes", &anu, None).await;
+    assert!(r.raw.starts_with("event: seq"), "{}", r.raw);
+    assert!(!r.raw.contains(canary));
+
+    // CSRF: a write without the header, or from another origin, is refused.
+    let no_csrf = Who {
+        csrf: None,
+        ..anu.clone()
+    };
+    let r = t.set(&no_csrf, "anu-cmd-0002", "x", json!(1)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = t
+        .call_with("POST", "/api/v1/commands", &anu, Some(json!({})), false)
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.body["error"], json!("bad_origin"));
+
+    // Restart: vaults lock, sessions stay; 423 until the user unlocks.
+    t.state.lock_all();
+    let r = t.call("GET", "/api/v1/views/settings", &anu, None).await;
+    assert_eq!(r.status, StatusCode::LOCKED);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/unlock",
+            &anu,
+            Some(json!({"password": "wrong-password-x"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/unlock",
+            &anu,
+            Some(json!({"password": "anu-long-password-1"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/settings", &anu, None).await;
+    assert_eq!(r.body["settings"]["note"], json!(canary));
+
+    // Security headers on every answer.
+    let r = t
+        .app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/auth/session")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let h = r.headers();
+    assert!(
+        h["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'none'")
+    );
+    assert_eq!(h["x-content-type-options"], "nosniff");
+    assert_eq!(h["cache-control"], "no-store");
+    assert!(h.contains_key("strict-transport-security"));
+
+    // Leak scan: no canary or password in any file (system.db, WAL, vaults) or log.
+    t.state.lock_all();
+    for (name, bytes) in all_bytes(t.dir.path()) {
+        for secret in [canary, "anu-long-password-1", "ravi-long-password-1"] {
+            assert!(!contains(&bytes, secret), "{secret} found in {name}");
+        }
+    }
+    let log = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        log.contains("route=/api/v1/commands"),
+        "logs name the route: {}",
+        log.lines()
+            .filter(|l| l.contains("request"))
+            .take(5)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    for secret in [
+        canary,
+        "anu-long-password-1",
+        anu.cookie.as_deref().unwrap(),
+    ] {
+        assert!(!log.contains(secret), "{secret} found in logs");
+    }
+}
+
+/// A QR bank needs no login, shows each new login code to its owner only,
+/// takes no answer while the code is up, and then saves what it read.
+#[tokio::test]
+async fn qr_bank_shows_each_code_then_saves() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    t.signup(&boss, "ravi", "ravi-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let ravi = t.login("ravi", "ravi-long-password-1").await;
+
+    // HDFC keeps no user id or password.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/banks",
+            &anu,
+            Some(json!({"bank": "hdfc", "username": "u", "password": "p"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    let r = t
+        .call("POST", "/api/v1/banks", &anu, Some(json!({"bank": "nope"})))
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    let r = t
+        .call("POST", "/api/v1/banks", &anu, Some(json!({"bank": "hdfc"})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let bank = r.body["id"].as_str().unwrap().to_string();
+    let r = t.call("GET", "/api/v1/views/banks", &anu, None).await;
+    assert_eq!(r.body["banks"][0]["bank"], json!("hdfc"), "{}", r.raw);
+    assert_eq!(r.body["banks"][0]["label"], json!("HDFC"), "{}", r.raw);
+    assert_eq!(r.body["banks"][0]["has_login"], json!(true), "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            &format!("/api/v1/banks/{bank}/login"),
+            &anu,
+            Some(json!({"username": "u", "password": "p"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+
+    let r = t
+        .call(
+            "POST",
+            &format!("/api/v1/banks/{bank}/fetch"),
+            &anu,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let job = t.wait_job(&anu, "qr").await;
+    assert_eq!(job["need"]["kind"], json!("qr"), "{job}");
+    assert_eq!(job["need"]["png_b64"], json!("UVItT05F"), "{job}");
+    assert_eq!(job["need"]["expires_at"], json!("2026-12-10T10:00:30Z"));
+    // Nothing is typed for a QR, and Ravi sees no job at all.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/jobs/current/answer",
+            &anu,
+            Some(json!({"value": "123456"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    let r = t.call("GET", "/api/v1/jobs/current", &ravi, None).await;
+    assert_eq!(r.body["job"], Value::Null, "{}", r.raw);
+    std::fs::write(t.dir.path().join("qr-1-seen"), "").unwrap();
+
+    // The new code replaces the old one in the same job.
+    let mut second = Value::Null;
+    for _ in 0..400 {
+        let r = t.call("GET", "/api/v1/jobs/current", &anu, None).await;
+        if r.body["job"]["need"]["png_b64"] == json!("UVItVFdP") {
+            second = r.body["job"].clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(second["status"], json!("qr"), "{second}");
+    assert_eq!(second["need"]["expires_at"], json!("2026-12-10T10:01:00Z"));
+    std::fs::write(t.dir.path().join("qr-2-seen"), "").unwrap();
+
+    let job = t.wait_job(&anu, "done").await;
+    assert_eq!(job["need"], Value::Null, "the code is gone after the scan");
+    assert_eq!(job["result"]["added"], json!(1), "{job}");
+    let r = t
+        .call("GET", "/api/v1/views/txns?month=2026-04", &anu, None)
+        .await;
+    assert!(r.raw.contains("QR-LINE"), "{}", r.raw);
+}
+
+#[tokio::test]
+async fn idle_vaults_lock() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let r = t.call("GET", "/api/v1/views/settings", &boss, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(t.state.sweep_idle(), 0, "not idle yet");
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert_eq!(t.state.sweep_idle_after(Duration::from_millis(1)), 1);
+    let r = t.call("GET", "/api/v1/views/settings", &boss, None).await;
+    assert_eq!(r.status, StatusCode::LOCKED);
+    // Two unlocks at once (a double tap, two tabs) both work: opens are one at a time.
+    let body = || Some(json!({"password": "boss-long-password"}));
+    let (a, b) = tokio::join!(
+        t.call("POST", "/api/v1/auth/unlock", &boss, body()),
+        t.call("POST", "/api/v1/auth/unlock", &boss, body())
+    );
+    assert_eq!(
+        (a.status, b.status),
+        (StatusCode::OK, StatusCode::OK),
+        "{} {}",
+        a.raw,
+        b.raw
+    );
+    let r = t.call("GET", "/api/v1/views/settings", &boss, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn totp_recovery_password_and_disable() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let code1 = t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+
+    // Turn on TOTP.
+    let r = t
+        .call("POST", "/api/v1/auth/totp/begin", &anu, Some(json!({})))
+        .await;
+    let secret = r.body["secret"].as_str().unwrap().to_string();
+    assert!(
+        r.body["uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("otpauth://totp/Pennywise:anu?")
+    );
+    let seed = data_encoding::BASE32_NOPAD
+        .decode(secret.as_bytes())
+        .unwrap();
+    let totp = totp_rs::Builder::new().with_secret(seed).build().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/totp/confirm",
+            &anu,
+            Some(json!({"code": totp.generate(now).to_string()})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let backups: Vec<String> = serde_json::from_value(r.body["backup_codes"].clone()).unwrap();
+    assert_eq!(backups.len(), 10);
+
+    // Password alone is no longer enough.
+    let login = |totp: Option<String>| json!({"username": "anu", "password": "anu-long-password-1", "totp": totp});
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            &Who::default(),
+            Some(login(None)),
+        )
+        .await;
+    assert_eq!(r.body["error"], json!("totp_required"));
+    // The code just used cannot be used again.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            &Who::default(),
+            Some(login(Some(totp.generate(now).to_string()))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    // The next step's code works once.
+    let next = totp.generate(now + 30).to_string();
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            &Who::default(),
+            Some(login(Some(next))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    // A backup code works once.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            &Who::default(),
+            Some(login(Some(backups[0].clone()))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            &Who::default(),
+            Some(login(Some(backups[0].clone()))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+
+    // Recovery: needs the second factor too, sets a new password and a NEW code.
+    let rec = |c: &str, totp: Option<&str>| json!({"username": "anu", "code": c, "new_password": "anu-new-password-22", "totp": totp});
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/recover",
+            &Who::default(),
+            Some(rec(&code1, None)),
+        )
+        .await;
+    assert_eq!(r.body["error"], json!("totp_required"));
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/recover",
+            &Who::default(),
+            Some(rec(&code1, Some(&backups[1]))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let code2 = r.body["recovery"].as_str().unwrap().to_string();
+    assert_ne!(code1, code2);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/recover",
+            &Who::default(),
+            Some(rec(&code1, Some(&backups[2]))),
+        )
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::UNAUTHORIZED,
+        "old recovery code is dead"
+    );
+
+    // Password change revokes the other sessions.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            &Who::default(),
+            Some(json!({"username": "anu", "password": "anu-new-password-22", "totp": backups[3]})),
+        )
+        .await;
+    let sc = r.set_cookie.unwrap();
+    let a1 = Who {
+        cookie: Some(sc["__Host-pw=".len()..].split(';').next().unwrap().into()),
+        csrf: Some(r.body["csrf"].as_str().unwrap().into()),
+    };
+    let a2 = {
+        let r = t
+            .call(
+                "POST",
+                "/api/v1/auth/login",
+                &Who::default(),
+                Some(json!({"username": "anu", "password": "anu-new-password-22", "totp": backups[4]})),
+            )
+            .await;
+        let sc = r.set_cookie.unwrap();
+        Who {
+            cookie: Some(sc["__Host-pw=".len()..].split(';').next().unwrap().into()),
+            csrf: Some(r.body["csrf"].as_str().unwrap().into()),
+        }
+    };
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/password",
+            &a1,
+            Some(json!({"old": "anu-new-password-22", "new": "anu-third-password-3"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t.call("GET", "/api/v1/auth/session", &a2, None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "other sessions end");
+    let r = t.call("GET", "/api/v1/auth/session", &a1, None).await;
+    assert_eq!(
+        r.status,
+        StatusCode::UNAUTHORIZED,
+        "old cookie of this browser ends too"
+    );
+
+    // Admin disable ends sessions and locks the vault; enable lets the user back in.
+    let fresh = |b: &str| json!({"username": "anu", "password": "anu-third-password-3", "totp": b});
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            &Who::default(),
+            Some(fresh(&backups[5])),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/admin/users/anu/disable",
+            &boss,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            &Who::default(),
+            Some(fresh(&backups[6])),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/admin/users/boss/disable",
+            &boss,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::BAD_REQUEST,
+        "an admin cannot disable themself"
+    );
+}
+
+#[tokio::test]
+async fn auth_routes_are_rate_limited() {
+    let t = setup(3);
+    let bad = json!({"username": "boss", "password": "wrong-password-xx"});
+    for _ in 0..3 {
+        let r = t
+            .call(
+                "POST",
+                "/api/v1/auth/login",
+                &Who::default(),
+                Some(bad.clone()),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    }
+    let r = t
+        .call("POST", "/api/v1/auth/login", &Who::default(), Some(bad))
+        .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn web_app_is_served_with_a_hashed_csp() {
+    let t = setup(1000);
+    for path in ["/", "/login", "/admin"] {
+        let r = t
+            .app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{path}");
+        let csp = r.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(csp.contains("'sha256-"), "{csp}");
+        assert!(!csp.contains("script-src 'self' 'unsafe-inline'"));
+        let body = r.into_body().collect().await.unwrap().to_bytes();
+        assert!(String::from_utf8_lossy(&body).contains("<html"), "{path}");
+    }
+    let r = t.call("GET", "/api/v1/nope", &Who::default(), None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.body["error"], json!("not_found"));
+}
+
+#[tokio::test]
+async fn demo_login_is_made_up_and_fenced() {
+    let t = setup(1000);
+    t.state.reset_demo().unwrap();
+    // A second start rebuilds it (the old one is removed, not added to).
+    t.state.reset_demo().unwrap();
+    let r = t
+        .call("GET", "/api/v1/auth/demo", &Who::default(), None)
+        .await;
+    assert_eq!(r.body["enabled"], json!(true));
+    let (u, p) = (
+        r.body["username"].as_str().unwrap().to_string(),
+        r.body["password"].as_str().unwrap().to_string(),
+    );
+    let demo = t.login(&u, &p).await;
+    // The demo shows ready-made category guesses; it cannot run the model, but
+    // can say no to a guess.
+    let r = t.call("GET", "/api/v1/views/guesses", &demo, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let n = r.body["guesses"].as_array().unwrap().len();
+    assert!(n > 0, "{}", r.raw);
+    let first = r.body["guesses"][0]["txn_id"].as_str().unwrap().to_string();
+    let r = t
+        .call("POST", "/api/v1/guess/run", &demo, Some(json!({})))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/guess/dismiss",
+            &demo,
+            Some(json!({"txn_id": first})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t
+        .call("GET", &format!("/api/v1/views/txns/{first}"), &demo, None)
+        .await;
+    assert_eq!(r.body["guess"], json!(null), "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/guesses", &demo, None).await;
+    assert_eq!(r.body["guesses"].as_array().unwrap().len(), n - 1);
+    let r = t.call("GET", "/api/v1/views/accounts", &demo, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["accounts"].as_array().unwrap().len(), 3, "{}", r.raw);
+    // Not admin, and no bank logins, bill reads or login changes.
+    let r = t.call("GET", "/api/v1/admin/users", &demo, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    for path in [
+        "/api/v1/banks",
+        "/api/v1/bills",
+        "/api/v1/auth/password",
+        "/api/v1/auth/totp/begin",
+    ] {
+        let r = t.call("POST", path, &demo, Some(json!({}))).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(r.body["error"], json!("demo"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_silent_reader_crash_fails_once() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    jpeg.resize(4096, 0);
+    let (st, r) = t.upload(&boss, "/api/v1/bills", jpeg).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let id = r["id"].as_str().unwrap().to_string();
+    let live = format!("/api/v1/bills/{id}/live");
+    // The page polls while the read runs: polls never start a second read.
+    let mut bill = Value::Null;
+    for _ in 0..200 {
+        let (_a, _b) = tokio::join!(
+            t.call("GET", &live, &boss, None),
+            t.call("GET", &live, &boss, None)
+        );
+        let r = t.call("GET", "/api/v1/views/bills", &boss, None).await;
+        bill = r.body["bills"][0].clone();
+        if bill["state"] != json!("reading") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(bill["state"], json!("failed"), "{bill}");
+    for _ in 0..5 {
+        let r = t.call("GET", &live, &boss, None).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND);
+    }
+    let runs = std::fs::read_to_string(t.dir.path().join("crash.runs")).unwrap();
+    assert_eq!(runs.lines().count(), 1, "the reader ran more than once");
+}
+
+#[tokio::test]
+async fn bills_upload_read_and_stay_private() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    t.signup(&boss, "ravi", "ravi-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let ravi = t.login("ravi", "ravi-long-password-1").await;
+
+    // Not an image: refused before anything is stored.
+    let (st, _) = t
+        .upload(&anu, "/api/v1/bills", b"%PDF-1.7 not a photo".to_vec())
+        .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    // Larger than the 64 KiB JSON limit is fine on this route.
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    jpeg.resize(300 * 1024, 7);
+    let (st, r) = t.upload(&anu, "/api/v1/bills", jpeg.clone()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let id = r["id"].as_str().unwrap().to_string();
+
+    let mut bill = Value::Null;
+    for _ in 0..200 {
+        let r = t.call("GET", "/api/v1/views/bills", &anu, None).await;
+        bill = r.body["bills"][0].clone();
+        if bill["state"] != json!("reading") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(bill["state"], json!("read"), "{bill}");
+    assert_eq!(bill["merchant"], json!("Demo Cafe"));
+    assert_eq!(bill["total_minor"], json!(9950));
+    assert_eq!(bill["details"]["items"][0]["description"], json!("Tea"));
+
+    // Read again: the bill shows "reading" at once, then read again.
+    let again = format!("/api/v1/bills/{id}/read");
+    let r = t.call("POST", &again, &anu, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["state"], json!("reading"));
+    for _ in 0..200 {
+        let r = t.call("GET", "/api/v1/views/bills", &anu, None).await;
+        bill = r.body["bills"][0].clone();
+        if bill["state"] != json!("reading") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(bill["state"], json!("read"), "{bill}");
+
+    let path = format!("/api/v1/bills/{id}/photo");
+    let r = t.call("GET", &path, &anu, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    // After the read the live text is gone; another user never sees it.
+    let live = format!("/api/v1/bills/{id}/live");
+    let r = t.call("GET", &live, &anu, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = t.call("GET", &live, &ravi, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // Another user cannot see the bill or its photo.
+    let r = t.call("GET", &path, &ravi, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = t.call("GET", "/api/v1/views/bills", &ravi, None).await;
+    assert_eq!(r.body["bills"], json!([]));
+    // The reader's commands are the server's only.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/commands",
+            &anu,
+            Some(json!({"cmd_id": "anu-bill-0001", "name": "bill.read", "args": {"id": id}})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/commands",
+            &ravi,
+            Some(json!({"cmd_id": "ravi-bill-0001", "name": "bill.remove", "args": {"id": id}})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/commands",
+            &anu,
+            Some(json!({"cmd_id": "anu-bill-0002", "name": "bill.remove", "args": {"id": id}})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+}
+
+/// SBI's security answers are saved with the login, merge on a change of
+/// login ("" forgets one), show only as question ids, and are refused for
+/// an unknown question or another bank.
+#[tokio::test]
+async fn sbi_security_answers_are_saved_and_never_shown() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/banks",
+            &anu,
+            Some(json!({"bank": "sbi", "username": "u", "password": "p",
+                        "answers": {"pet": "Tommy-canary", "school": " KV "}})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let bank = r.body["id"].as_str().unwrap().to_string();
+    let r = t.call("GET", "/api/v1/views/banks", &anu, None).await;
+    let mut ids: Vec<String> =
+        serde_json::from_value(r.body["banks"][0]["answers_saved"].clone()).unwrap();
+    ids.sort();
+    assert_eq!(ids, ["pet", "school"]);
+    assert!(!r.raw.contains("Tommy-canary"));
+
+    let login =
+        |answers: serde_json::Value| json!({"username": "u", "password": "p2", "answers": answers});
+    let path = format!("/api/v1/banks/{bank}/login");
+    let r = t
+        .call(
+            "POST",
+            &path,
+            &anu,
+            Some(login(json!({"pet": "", "car": "Maruti 800"}))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            &path,
+            &anu,
+            Some(json!({"username": "u", "password": "p3"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/banks", &anu, None).await;
+    let mut ids: Vec<String> =
+        serde_json::from_value(r.body["banks"][0]["answers_saved"].clone()).unwrap();
+    ids.sort();
+    assert_eq!(ids, ["car", "school"]);
+
+    let r = t
+        .call("POST", &path, &anu, Some(login(json!({"colour": "red"}))))
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/banks",
+            &anu,
+            Some(
+                json!({"bank": "axis", "username": "u", "password": "p", "answers": {"pet": "x"}}),
+            ),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+}
+
+/// An admin can erase a user's data. The login stays, the next login starts
+/// with an empty vault, and the confirm must name the user.
+#[tokio::test]
+async fn admin_clears_a_users_data_and_keeps_the_login() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/banks",
+            &anu,
+            Some(json!({"bank": "sbi", "username": "u", "password": "p"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/admin/users/anu/clear",
+            &boss,
+            Some(json!({"confirm": "ravi"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/admin/users/anu/clear",
+            &anu,
+            Some(json!({"confirm": "anu"})),
+        )
+        .await;
+    assert_ne!(r.status, StatusCode::OK, "not for a plain user: {}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/admin/users/anu/clear",
+            &boss,
+            Some(json!({"confirm": "anu"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+
+    // The old session is gone; the password still works and the vault is empty.
+    let r = t.call("GET", "/api/v1/views/banks", &anu, None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let r = t.call("GET", "/api/v1/views/banks", &anu, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["banks"], json!([]), "{}", r.raw);
+    // And it works again on the next login (the marker is gone).
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let r = t.call("GET", "/api/v1/views/banks", &anu, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+}
+
+#[tokio::test]
+async fn a_device_passcode_unlocks_and_five_wrong_ones_remove_it() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let set = |pw: &'static str, code: &'static str| json!({"password": pw, "passcode": code});
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/passcode",
+            &anu,
+            Some(set("anu-long-password-1", "12ab56")),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/passcode",
+            &anu,
+            Some(set("wrong-password-x", "123456")),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/passcode",
+            &anu,
+            Some(set("anu-long-password-1", "123456")),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let (dev, secret) = (r.body["device_id"].clone(), r.body["secret"].clone());
+
+    t.state.lock_all();
+    let try_code =
+        |code: &'static str| json!({"device_id": dev, "secret": secret, "passcode": code});
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/passcode/unlock",
+            &anu,
+            Some(try_code("123456")),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["unlocked"], json!(true));
+    let r = t.call("GET", "/api/v1/views/settings", &anu, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+
+    // The right code with another device's secret fails.
+    t.state.lock_all();
+    let other = json!({"device_id": dev, "secret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "passcode": "123456"});
+    let r = t
+        .call("POST", "/api/v1/auth/passcode/unlock", &anu, Some(other))
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+    for _ in 0..3 {
+        let r = t
+            .call(
+                "POST",
+                "/api/v1/auth/passcode/unlock",
+                &anu,
+                Some(try_code("000000")),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+    }
+    // The 5th wrong try removes the passcode; then even the right one is refused.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/passcode/unlock",
+            &anu,
+            Some(try_code("000000")),
+        )
+        .await;
+    assert_eq!(r.body["passcode_gone"], json!(true), "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/passcode/unlock",
+            &anu,
+            Some(try_code("123456")),
+        )
+        .await;
+    assert_eq!(r.body["unlocked"], json!(false), "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/settings", &anu, None).await;
+    assert_eq!(r.status, StatusCode::LOCKED);
+}

@@ -1,0 +1,440 @@
+//! Bills (build step 15): the photo upload, the local reader, the photo itself.
+//!
+//! The reader (`readers/`, pwread) runs one bill at a time: it uses a local
+//! vision model that takes minutes and most of the machine's memory. The
+//! photo travels to it on stdin; the reader's own temporary copy lives in
+//! `XDG_RUNTIME_DIR` (memory) and is removed when it exits.
+
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
+use crate::tenancy::UserDb;
+use axum::Json;
+use axum::body::Body;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, header};
+use axum::response::{IntoResponse, Response};
+use pennywise_store::bill;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::Command;
+
+/// The largest photo accepted (a phone camera JPEG is 2-6 MB).
+pub const MAX_PHOTO: usize = 12 * 1024 * 1024;
+/// The longest one read may take (the vision model on a CPU).
+const READ_LIMIT: Duration = Duration::from_secs(15 * 60);
+
+/// Bills waiting or being read, by bill id. The model's text is kept in
+/// memory only while the bill is read, for the bill's own vault, and dropped
+/// when the read ends; it is never logged.
+pub type LiveMap = std::sync::Mutex<std::collections::HashMap<String, Live>>;
+
+#[derive(Clone)]
+pub struct Live {
+    vault: String,
+    /// waiting, reading
+    stage: &'static str,
+    text: String,
+    /// When this bill was queued (its place in the line).
+    order: u64,
+}
+
+const LIVE_TEXT_MAX: usize = 256 * 1024;
+
+fn live_set(st: &AppState, id: &str, f: impl FnOnce(&mut Live)) {
+    let mut m = st
+        .inner
+        .bill_live
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(l) = m.get_mut(id) {
+        f(l);
+    }
+}
+
+/// `GET /api/v1/bills/{id}/live`: the read so far, and the bill's place in the line.
+pub async fn live(
+    State(st): State<AppState>,
+    db: UserDb,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let found = {
+        let m = st
+            .inner
+            .bill_live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        m.get(&id).is_some_and(|l| l.vault == db.vault_id())
+    };
+    if !found {
+        // A read the server never finished starts again when someone watches it.
+        let id2 = id.clone();
+        let reading = db
+            .with(move |v| {
+                Ok(v.main
+                    .query_row(
+                        "SELECT state = 'reading' FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+                        [&id2],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .unwrap_or(false))
+            })
+            .await?;
+        if !reading {
+            return Err(ApiError::not_found());
+        }
+        spawn_read(st.clone(), db.clone(), id.clone());
+    }
+    let m = st
+        .inner
+        .bill_live
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(l) = m.get(&id).filter(|l| l.vault == db.vault_id()) else {
+        return Err(ApiError::not_found());
+    };
+    let mine: Vec<u64> = m
+        .values()
+        .filter(|o| o.vault == l.vault)
+        .map(|o| o.order)
+        .collect();
+    let place = mine.iter().filter(|o| **o <= l.order).count();
+    Ok(Json(
+        json!({ "stage": l.stage, "text": l.text, "place": place, "of": mine.len() }),
+    ))
+}
+
+/// The kind of image, from its first bytes (the header is not trusted).
+fn sniff(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UploadQuery {
+    /// The payment the bill is for, when the user adds it from that payment.
+    txn: Option<String>,
+    /// `read=0`: do not run the local reader (an import sends the content
+    /// it already has with `bill.read`).
+    read: Option<u8>,
+}
+
+/// `POST /api/v1/bills`: the body is the photo itself.
+pub async fn upload(
+    State(st): State<AppState>,
+    db: UserDb,
+    Query(q): Query<UploadQuery>,
+    body: Body,
+) -> ApiResult<Json<Value>> {
+    let bytes = axum::body::to_bytes(body, MAX_PHOTO)
+        .await
+        .map_err(|_| ApiError::invalid("the photo is larger than 12 MB"))?;
+    let mime =
+        sniff(&bytes).ok_or_else(|| ApiError::invalid("a bill is a JPEG, PNG or WebP photo"))?;
+    let id = db
+        .with(move |v| {
+            let blob = bill::put_photo(&v.blobs, &bytes, mime)?;
+            let r = UserDb::server_cmd(
+                v,
+                "bill.add",
+                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn }),
+            )?;
+            Ok(r["id"].as_str().unwrap_or_default().to_string())
+        })
+        .await?;
+    db.changed().await;
+    if q.read != Some(0) {
+        spawn_read(st, db, id.clone());
+    }
+    Ok(Json(json!({ "id": id })))
+}
+
+/// `POST /api/v1/bills/{id}/read`: read a bill again (after a failure, or a
+/// read the server never finished).
+pub async fn reread(
+    State(st): State<AppState>,
+    db: UserDb,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let busy = st
+        .inner
+        .bill_live
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains_key(&id);
+    if busy {
+        return Ok(Json(json!({ "id": id, "state": "reading" })));
+    }
+    let id2 = id.clone();
+    db.with(move |v| {
+        let manual: Option<bool> = v
+            .main
+            .query_row(
+                "SELECT coalesce(json_extract(details, '$.manual'), 0) = 1 FROM bill \
+                 WHERE id = ?1 AND deleted_at IS NULL",
+                [&id2],
+                |r| r.get(0),
+            )
+            .ok();
+        match manual {
+            None => return Err(ApiError::not_found()),
+            Some(true) => {
+                return Err(ApiError::invalid(
+                    "this bill was typed by hand: there is no photo to read",
+                ));
+            }
+            Some(false) => {}
+        }
+        // Show "Reading..." at once; the read sets read or failed when done.
+        v.main
+            .execute(
+                "UPDATE bill SET state = 'reading', error = NULL, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
+                [&id2],
+            )
+            .map_err(|_| ApiError::invalid("could not start the read"))?;
+        Ok(())
+    })
+    .await?;
+    db.changed().await;
+    spawn_read(st, db, id.clone());
+    Ok(Json(json!({ "id": id, "state": "reading" })))
+}
+
+/// `GET /api/v1/bills/{id}/photo`.
+pub async fn photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
+    let (mime, bytes) = db
+        .with(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
+        .await?;
+    let mut h = HeaderMap::new();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("image/jpeg")),
+    );
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    Ok((h, bytes).into_response())
+}
+
+/// `GET /api/v1/views/bills`.
+pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
+    let bills = db.with(|v| Ok(bill::list(&v.main)?)).await?;
+    // A read the server never finished (it stopped, or the vault locked)
+    // starts again.
+    let stuck: Vec<String> = {
+        let m = st
+            .inner
+            .bill_live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        bills
+            .iter()
+            .filter(|b| b.state == "reading" && !m.contains_key(&b.id))
+            .map(|b| b.id.clone())
+            .collect()
+    };
+    for id in stuck {
+        spawn_read(st.clone(), db.clone(), id);
+    }
+    Ok(Json(json!({ "bills": bills })))
+}
+
+fn spawn_read(st: AppState, db: UserDb, id: String) {
+    static ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    {
+        let mut m = st
+            .inner
+            .bill_live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Polls race: only the first one starts a read of this bill.
+        if m.contains_key(&id) {
+            return;
+        }
+        m.insert(
+            id.clone(),
+            Live {
+                vault: db.vault_id().to_string(),
+                stage: "waiting",
+                text: String::new(),
+                order: ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            },
+        );
+    }
+    tokio::spawn(async move {
+        let outcome = read_one(&st, &db, &id).await;
+        let (name, args) = match outcome {
+            Ok(bill) => ("bill.read", bill_args(&id, bill)),
+            Err(msg) => ("bill.failed", json!({ "id": id, "error": msg })),
+        };
+        // The vault may have locked meanwhile: the bill then stays "reading"
+        // and the bills page offers to read it again.
+        let r = db.with(move |v| UserDb::server_cmd(v, name, &args)).await;
+        if r.is_err() {
+            tracing::warn!("a bill read could not be saved");
+        }
+        // Only now: while the result is unsaved the bill still says
+        // "reading", and a poll without this entry would start a second read.
+        st.inner
+            .bill_live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&id);
+        db.changed().await;
+    });
+}
+
+/// The reader's bill line, as `bill.read` takes it.
+fn bill_args(id: &str, b: Value) -> Value {
+    let mut details = serde_json::Map::new();
+    for k in [
+        "items",
+        "taxes",
+        "fees",
+        "category",
+        "time",
+        "gstin",
+        "invoice_no",
+        "subtotal",
+        "discount",
+        "round_off",
+        "platform",
+        "order_id",
+        "payment_method",
+        "saved",
+        "warnings",
+        "confidence",
+    ] {
+        if let Some(v) = b.get(k).filter(|v| !v.is_null()) {
+            details.insert(k.into(), v.clone());
+        }
+    }
+    json!({
+        "id": id,
+        "merchant": b.get("merchant").and_then(Value::as_str),
+        "date": b.get("date").and_then(Value::as_str),
+        "total": b.get("total").and_then(Value::as_f64),
+        "tax_total": b.get("tax_total").and_then(Value::as_f64),
+        "details": Value::Object(details),
+    })
+}
+
+async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String> {
+    let _turn = st
+        .inner
+        .readers
+        .acquire()
+        .await
+        .map_err(|_| "the server is stopping".to_string())?;
+    live_set(st, id, |l| l.stage = "reading");
+    let id2 = id.to_string();
+    let (photo, cats) = db
+        .with(move |v| {
+            let p = bill::photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found)?;
+            Ok((p, bill::reader_categories(&v.main)?))
+        })
+        .await
+        .map_err(|_| "the bill is no longer there".to_string())?;
+    let argv = &st.cfg().reader;
+    let Some((prog, args)) = argv.split_first() else {
+        return Err("bill reading is not set up on this server".into());
+    };
+    let mut cmd = Command::new(prog);
+    cmd.args(args)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for k in [
+        "PATH",
+        "HOME",
+        "LANG",
+        "TMPDIR",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+    ] {
+        if let Ok(v) = std::env::var(k) {
+            cmd.env(k, v);
+        }
+    }
+    let mut child = cmd.spawn().map_err(|_| {
+        tracing::error!("could not start the bill reader");
+        "the bill reader could not start".to_string()
+    })?;
+    let ext = match photo.0.as_str() {
+        "image/png" => "bill.png",
+        "image/webp" => "bill.webp",
+        _ => "bill.jpg",
+    };
+    let mut req = json!({
+        "t": "read", "name": ext, "categories": cats,
+        "image_b64": data_encoding::BASE64.encode(&photo.1),
+    })
+    .to_string();
+    req.push('\n');
+    drop(photo);
+    let mut stdin = child.stdin.take().expect("piped");
+    let stdout = child.stdout.take().expect("piped");
+    let mut stderr = child.stderr.take().expect("piped");
+    tokio::spawn(async move {
+        let _ = stdin.write_all(req.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    });
+    tokio::spawn(async move {
+        let mut sink = [0u8; 8192];
+        while matches!(stderr.read(&mut sink).await, Ok(n) if n > 0) {}
+    });
+    let lines = async {
+        let mut r = BufReader::new(stdout).lines();
+        while let Ok(Some(l)) = r.next_line().await {
+            if l.len() > 1_000_000 {
+                return Err("the bill reader sent too much".to_string());
+            }
+            let Ok(m) = serde_json::from_str::<Value>(&l) else {
+                continue;
+            };
+            match m.get("t").and_then(Value::as_str) {
+                Some("bill") => return Ok(m),
+                Some("chunk") => {
+                    if let Some(t) = m.get("text").and_then(Value::as_str) {
+                        live_set(st, id, |l| {
+                            if l.text.len() + t.len() <= LIVE_TEXT_MAX {
+                                l.text.push_str(t);
+                            }
+                        });
+                    }
+                }
+                Some("error") => {
+                    let msg = m
+                        .get("msg")
+                        .and_then(Value::as_str)
+                        .unwrap_or("the bill could not be read");
+                    return Err(msg.chars().take(200).collect());
+                }
+                _ => {}
+            }
+        }
+        Err("the bill reader stopped without an answer".to_string())
+    };
+    let out = tokio::time::timeout(READ_LIMIT, lines).await;
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    out.unwrap_or_else(|_| Err("reading the bill took too long".into()))
+}
