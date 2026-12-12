@@ -801,6 +801,10 @@ class Store {
 	linkReceipt(id: string, txnId: string) {
 		this.write(['receipt-link', id, txnId], this.patchReceipt(id, { state: 'linked', transactionId: txnId }));
 	}
+	/** Yes, the payment Pennywise found for this bill is the one. */
+	confirmReceipt(id: string, txnId: string) {
+		this.write(['receipt-confirm', id], this.patchReceipt(id, { state: 'linked', transactionId: txnId, suggestedTxn: null, needsReview: false }));
+	}
 	unlinkReceipt(id: string) {
 		this.write(['receipt-unlink', id], this.patchReceipt(id, { state: 'unmatched', transactionId: null }));
 	}
