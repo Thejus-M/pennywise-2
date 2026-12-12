@@ -1,0 +1,521 @@
+//! Vault routes: views, commands and the change feed. Every handler takes a
+//! [`UserDb`], so it can only ever see the caller's own vault.
+
+use crate::error::ApiResult;
+use crate::state::AppState;
+use crate::tenancy::{CommandReq, UserDb};
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use pennywise_core::calendar::Month;
+use pennywise_store::views::{self, TxnFilter};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::convert::Infallible;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::{Stream, StreamExt};
+
+pub async fn settings(db: UserDb) -> ApiResult<Json<Value>> {
+    let map: Map<String, Value> = db.settings().await?.into_iter().collect();
+    Ok(Json(json!({ "settings": map })))
+}
+
+fn month_arg(s: Option<&str>) -> ApiResult<Month> {
+    s.and_then(views::parse_month)
+        .ok_or_else(|| crate::error::ApiError::invalid("month: use YYYY-MM"))
+}
+
+#[derive(Deserialize)]
+pub struct MonthQ {
+    month: Option<String>,
+}
+
+/// Home: this month's totals, accounts, recent payments and the review count. The
+/// client names the month (dates are the user's local dates).
+pub async fn overview(db: UserDb, Query(q): Query<MonthQ>) -> ApiResult<Json<views::Overview>> {
+    Ok(Json(db.overview(month_arg(q.month.as_deref())?).await?))
+}
+
+#[derive(Deserialize)]
+pub struct InsightsQ {
+    month: Option<String>,
+    /// The user's local date (YYYY-MM-DD).
+    today: Option<String>,
+}
+
+/// Insights for a month: spend and its usual pace, month and FY totals,
+/// categories against usual, top payees and sources, 90-day balance lines.
+pub async fn insights(db: UserDb, Query(q): Query<InsightsQ>) -> ApiResult<Json<Value>> {
+    let m = month_arg(q.month.as_deref())?;
+    let today = q
+        .today
+        .as_deref()
+        .and_then(pennywise_core::calendar::Date::parse)
+        .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?;
+    let (i, lines) = db
+        .with(move |v| {
+            Ok((
+                pennywise_store::insights::insights(&v.main, m, today)?,
+                pennywise_store::insights::balance_lines(&v.main, today)?,
+            ))
+        })
+        .await?;
+    Ok(Json(json!({ "insights": i, "balances": lines })))
+}
+
+/// Accounts, with the health of each one a bank feeds (freshness dot, held
+/// lines, the first day the bank's running balance breaks).
+pub async fn accounts(db: UserDb) -> ApiResult<Json<Value>> {
+    let accounts = db.accounts().await?;
+    let health = db.health().await?;
+    Ok(Json(json!({ "accounts": accounts, "health": health })))
+}
+
+/// Bank lines waiting for the user, each with the payments it could be.
+pub async fn held(db: UserDb) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "held": db.held().await? })))
+}
+
+pub async fn payees(db: UserDb) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "payees": db.payees().await? })))
+}
+
+pub async fn categories(db: UserDb) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "categories": db.categories().await? })))
+}
+
+#[derive(Deserialize)]
+pub struct TxnQ {
+    month: Option<String>,
+    account: Option<String>,
+    category: Option<String>,
+    q: Option<String>,
+    review: Option<String>,
+    /// `suggested`: only payments with a transfer suggestion.
+    transfer: Option<String>,
+    /// `open`: suggested refunds and purchases waiting for one.
+    refund: Option<String>,
+    /// `1`: only likely copies of another payment.
+    dup: Option<String>,
+    /// `<booked_on>,<id>` of the last row already shown.
+    before: Option<String>,
+    limit: Option<u32>,
+    /// Days from and to, `YYYY-MM-DD`.
+    from: Option<String>,
+    to: Option<String>,
+    /// Sizes as typed: `500`, `3,200`, `2k`, `1.5l`.
+    min: Option<String>,
+    max: Option<String>,
+    /// `in` or `out`.
+    dir: Option<String>,
+}
+
+pub async fn txns(db: UserDb, Query(q): Query<TxnQ>) -> ApiResult<Json<Value>> {
+    let bad = |m: &str| crate::error::ApiError::invalid(m.to_string());
+    if q.q.as_deref().is_some_and(|s| s.len() > 200) {
+        return Err(bad("search: at most 200 characters"));
+    }
+    let f = TxnFilter {
+        month: match q.month.as_deref().filter(|m| !m.is_empty()) {
+            Some(m) => Some(views::parse_month(m).ok_or_else(|| bad("month: use YYYY-MM"))?),
+            None => None,
+        },
+        account_id: q.account.filter(|s| !s.is_empty()),
+        category_id: q.category.filter(|s| !s.is_empty()),
+        q: q.q,
+        to_review: matches!(q.review.as_deref(), Some("1" | "true")),
+        transfer_suggested: q.transfer.as_deref() == Some("suggested"),
+        refund_open: q.refund.as_deref() == Some("open"),
+        duplicates: matches!(q.dup.as_deref(), Some("1" | "true")),
+        before: match q.before.as_deref().filter(|s| !s.is_empty()) {
+            Some(b) => {
+                let (d, id) = b
+                    .split_once(',')
+                    .ok_or_else(|| bad("before: <date>,<id>"))?;
+                Some((d.to_string(), id.to_string()))
+            }
+            None => None,
+        },
+        limit: q.limit,
+        from: match q.from.as_deref().filter(|s| !s.is_empty()) {
+            Some(d) => Some(
+                pennywise_core::calendar::Date::parse(d)
+                    .ok_or_else(|| bad("from: use YYYY-MM-DD"))?
+                    .to_string(),
+            ),
+            None => None,
+        },
+        to: match q.to.as_deref().filter(|s| !s.is_empty()) {
+            Some(d) => Some(
+                pennywise_core::calendar::Date::parse(d)
+                    .ok_or_else(|| bad("to: use YYYY-MM-DD"))?
+                    .to_string(),
+            ),
+            None => None,
+        },
+        min_minor: match q.min.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(s) => Some(
+                pennywise_core::money::parse_typed(s)
+                    .map_err(|_| bad("smallest amount: write it like 500, 3,200 or 2k"))?
+                    .abs(),
+            ),
+            None => None,
+        },
+        max_minor: match q.max.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(s) => Some(
+                pennywise_core::money::parse_typed(s)
+                    .map_err(|_| bad("largest amount: write it like 500, 3,200 or 2k"))?
+                    .abs(),
+            ),
+            None => None,
+        },
+        dir: q.dir.filter(|d| d == "in" || d == "out"),
+    };
+    Ok(Json(json!({ "txns": db.txns(f).await? })))
+}
+
+pub async fn txn(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<views::TxnDetail>> {
+    if id.len() > 64 {
+        return Err(crate::error::ApiError::not_found());
+    }
+    db.txn(id)
+        .await?
+        .map(Json)
+        .ok_or_else(crate::error::ApiError::not_found)
+}
+
+pub async fn month(db: UserDb, Path(m): Path<String>) -> ApiResult<Json<views::MonthView>> {
+    Ok(Json(db.month(month_arg(Some(&m))?).await?))
+}
+
+pub async fn command(db: UserDb, Json(req): Json<CommandReq>) -> ApiResult<Json<Value>> {
+    Ok(Json(db.command(req).await?))
+}
+
+/// Server-sent events: only sequence numbers, never row content. The client
+/// refetches the views it shows.
+pub async fn changes(
+    State(state): State<AppState>,
+    db: UserDb,
+) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    let rx = state.subscribe(db.vault_id());
+    let first = db.last_seq().await?;
+    let stream = tokio_stream::once(first)
+        .chain(BroadcastStream::new(rx).filter_map(|r| r.ok()))
+        .map(|seq| Ok(Event::default().event("seq").data(seq.to_string())));
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+// ------------------------------------------------------------------ banks
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BankLogin {
+    bank: Option<String>,
+    label: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
+    /// SBI's security answers by question id; "" forgets one.
+    answers: Option<serde_json::Map<String, Value>>,
+}
+
+/// SBI's ten security questions (fetchers/src/pwfetch/banks/sbi/secq.py).
+pub const SBI_QUESTIONS: [&str; 10] = [
+    "pet",
+    "car",
+    "teacher",
+    "friend",
+    "hospital",
+    "book",
+    "school",
+    "vacation",
+    "restaurant",
+    "maiden",
+];
+
+fn check_answers(b: &BankLogin, bank: &str) -> ApiResult<Option<Value>> {
+    let Some(a) = &b.answers else { return Ok(None) };
+    if bank != "sbi" && !a.is_empty() {
+        return Err(crate::error::ApiError::invalid(
+            "only SBI has security answers",
+        ));
+    }
+    for (k, v) in a {
+        let ok = SBI_QUESTIONS.contains(&k.as_str())
+            && v.as_str().is_some_and(|t| t.trim().len() <= 100);
+        if !ok {
+            return Err(crate::error::ApiError::invalid(
+                "security answers: a known question, at most 100 characters",
+            ));
+        }
+    }
+    let trimmed: serde_json::Map<String, Value> = a
+        .iter()
+        .map(|(k, v)| (k.clone(), json!(v.as_str().unwrap_or("").trim())))
+        .collect();
+    Ok(Some(Value::Object(trimmed)))
+}
+
+fn check_login(b: &BankLogin) -> ApiResult<Value> {
+    let (u, p) = (
+        b.username.as_deref().unwrap_or("").trim(),
+        b.password.as_deref().unwrap_or(""),
+    );
+    if u.is_empty() || u.len() > 100 || p.is_empty() || p.len() > 100 {
+        return Err(crate::error::ApiError::invalid(
+            "user id and password: 1-100 characters each",
+        ));
+    }
+    Ok(json!({ "username": u, "password": p }))
+}
+
+/// A bank that logs in by QR code (or, for INDmoney, by its own sign-in
+/// page) keeps no user id or password.
+fn no_login(b: &BankLogin, bank: &str) -> ApiResult<Value> {
+    if b.username.is_some() || b.password.is_some() {
+        return Err(crate::error::ApiError::invalid(format!(
+            "{} keeps no user id or password",
+            pennywise_store::bank::bank_name(bank)
+        )));
+    }
+    Ok(json!({}))
+}
+
+/// Add a bank. A bank that needs a login gets it saved in the vault's blobs.db.
+pub async fn bank_add(db: UserDb, Json(b): Json<BankLogin>) -> ApiResult<Json<Value>> {
+    let bank = b.bank.clone().unwrap_or_else(|| "sbi".into());
+    if !pennywise_store::bank::BANKS.contains(&bank.as_str()) {
+        return Err(crate::error::ApiError::invalid(
+            "bank: one of sbi, hdfc, icici, axis or indmoney",
+        ));
+    }
+    let secret = if pennywise_store::bank::needs_login(&bank) {
+        let mut s = check_login(&b)?;
+        if let Some(a) = check_answers(&b, &bank)? {
+            let kept: serde_json::Map<String, Value> = a
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(_, v)| v.as_str() != Some(""))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            s["answers"] = Value::Object(kept);
+        }
+        s
+    } else {
+        no_login(&b, &bank)?
+    };
+    let args = json!({ "bank": bank, "label": b.label });
+    let id = db.bank_add(args, secret).await?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Replace a bank's saved login.
+pub async fn bank_login(
+    db: UserDb,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    // Another user's bank id is 404 whatever the body holds.
+    let bank = db.bank_of(id.clone()).await?;
+    if !pennywise_store::bank::needs_login(&bank) {
+        return Err(crate::error::ApiError::invalid(format!(
+            "{} keeps no user id or password",
+            pennywise_store::bank::bank_name(&bank)
+        )));
+    }
+    let b: BankLogin = serde_json::from_value(body)
+        .map_err(|_| crate::error::ApiError::invalid("send the user id and password"))?;
+    let mut secret = check_login(&b)?;
+    if let Some(a) = check_answers(&b, &bank)? {
+        secret["answers"] = a;
+    }
+    db.bank_login(id, secret).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Remove a bank and forget its login. Its accounts and payments stay.
+pub async fn bank_remove(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    db.bank_remove(id).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn banks(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
+    let job = crate::jobs::current(&st, &db);
+    let mut banks =
+        serde_json::to_value(db.banks().await?).map_err(|_| crate::error::ApiError::internal())?;
+    for b in banks.as_array_mut().into_iter().flatten() {
+        if b["bank"] == "sbi"
+            && let Some(id) = b["id"].as_str()
+        {
+            b["answers_saved"] = json!(db.bank_answer_ids(id.to_string()).await?);
+        }
+    }
+    Ok(Json(json!({ "banks": banks, "job": job })))
+}
+
+#[derive(Deserialize)]
+pub struct FetchQuery {
+    full: Option<bool>,
+}
+
+pub async fn bank_fetch(
+    State(st): State<AppState>,
+    db: UserDb,
+    Path(id): Path<String>,
+    Query(q): Query<FetchQuery>,
+) -> ApiResult<Json<Value>> {
+    let job = crate::jobs::start(&st, db, id, q.full.unwrap_or(false)).await?;
+    Ok(Json(json!({ "job": job })))
+}
+
+/// The latest picture of the bank's page during a fetch (JPEG, never cached).
+pub async fn job_screen(
+    State(st): State<AppState>,
+    db: UserDb,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let jpeg = crate::jobs::screen(&st, &db).ok_or_else(crate::error::ApiError::not_found)?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "image/jpeg"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        jpeg,
+    )
+        .into_response())
+}
+
+pub async fn job(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "job": crate::jobs::current(&st, &db) })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    value: String,
+}
+
+pub async fn job_answer(
+    State(st): State<AppState>,
+    db: UserDb,
+    Json(a): Json<Answer>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        json!({ "job": crate::jobs::answer(&st, &db, a.value).await? }),
+    ))
+}
+
+pub async fn job_cancel(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "job": crate::jobs::cancel(&st, &db).await? })))
+}
+
+/// People I split with, what each owes, and their parts.
+pub async fn people(db: UserDb) -> ApiResult<Json<Value>> {
+    let (p, names) = db
+        .with(|v| {
+            Ok((
+                pennywise_store::split::people(&v.main)?,
+                pennywise_store::views::split_names(&v.main)?,
+            ))
+        })
+        .await?;
+    Ok(Json(json!({ "people": p, "names": names })))
+}
+
+#[derive(Deserialize)]
+pub struct TodayQ {
+    today: Option<String>,
+}
+
+/// Recurring payments with their state, and series found in the bank lines.
+pub async fn recurring(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value>> {
+    let today = q
+        .today
+        .as_deref()
+        .and_then(pennywise_core::calendar::Date::parse)
+        .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?;
+    let (s, g) = db
+        .with(move |v| {
+            Ok((
+                pennywise_store::recurring::series(&v.main, today)?,
+                pennywise_store::recurring::suggestions(&v.main, today)?,
+            ))
+        })
+        .await?;
+    Ok(Json(json!({ "series": s, "suggestions": g })))
+}
+
+/// Credit cards with their bills, payments found and state.
+pub async fn cards(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value>> {
+    let today = q
+        .today
+        .as_deref()
+        .and_then(pennywise_core::calendar::Date::parse)
+        .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?;
+    let c = db
+        .with(move |v| Ok(pennywise_store::card::cards(&v.main, today)?))
+        .await?;
+    Ok(Json(json!({ "cards": c })))
+}
+
+/// Step 18: safe to spend, forecast, savings rate, emergency fund, leaks, FY.
+pub async fn plan(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value>> {
+    let today = q
+        .today
+        .as_deref()
+        .and_then(pennywise_core::calendar::Date::parse)
+        .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?;
+    let p = db
+        .with(move |v| Ok(pennywise_store::plan::plan(&v.main, today)?))
+        .await?;
+    Ok(Json(json!({ "plan": p })))
+}
+
+/// Step 19: net worth, the FY tax estimate (old and new regime) and tips.
+pub async fn wealth(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value>> {
+    let today = q
+        .today
+        .as_deref()
+        .and_then(pennywise_core::calendar::Date::parse)
+        .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?;
+    let w = db
+        .with(move |v| Ok(pennywise_store::wealth::wealth(&v.main, today)?))
+        .await?;
+    Ok(Json(json!({ "wealth": w })))
+}
+
+/// `GET /api/v1/views/goods`: items from the bills with their price history.
+pub async fn goods(db: UserDb) -> ApiResult<Json<Value>> {
+    let g = db
+        .with(|v| Ok(pennywise_store::goods::list(&v.main)?))
+        .await?;
+    Ok(Json(json!({ "goods": g })))
+}
+
+/// `GET /api/v1/views/trips`: trips with their payments.
+pub async fn trips(db: UserDb) -> ApiResult<Json<Value>> {
+    let (t, never) = db
+        .with(|v| Ok(pennywise_store::trip::list(&v.main)?))
+        .await?;
+    Ok(Json(json!({ "trips": t, "never": never })))
+}
+
+#[derive(Deserialize)]
+pub struct EnvMonthQ {
+    pub month: Option<String>,
+}
+
+/// `GET /api/v1/views/envelopes?month=YYYY-MM`: the money plan of a month.
+pub async fn envelopes(db: UserDb, Query(q): Query<EnvMonthQ>) -> ApiResult<Json<Value>> {
+    let month = q
+        .month
+        .filter(|m| {
+            m.len() == 7 && pennywise_core::calendar::Date::parse(&format!("{m}-01")).is_some()
+        })
+        .ok_or_else(|| crate::error::ApiError::invalid("month: use YYYY-MM"))?;
+    let p = db
+        .with(move |v| Ok(pennywise_store::envelope::view(&v.main, &month)?))
+        .await?;
+    Ok(Json(json!(p)))
+}

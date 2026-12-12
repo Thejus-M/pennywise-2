@@ -1,0 +1,105 @@
+# Fetcher and parser protocol v1 (JSONL)
+
+Fetchers (`fetchers/`) and statement parsers (`parsers/`) are sandboxed
+subprocesses. They never open a database and never compute transaction ids. They
+read JSON lines on stdin and write JSON lines on stdout. The Rust definitions in
+`crates/server` are the source of truth; JSON Schema files are exported to
+`docs/protocol/`.
+
+Every line is one JSON object with a `t` field (the message type). Amounts are
+integers in minor units (`*_minor`). Dates are `YYYY-MM-DD`.
+
+## stdin (daemon → process)
+
+| `t` | Fields | When |
+|---|---|---|
+| `hello` | `protocol`, `connector`, `credentials{...}`, `session_state` (base64, optional), `window{from,to}` | First line, always. The only place secrets travel. |
+| `otp` | `value` | Answer to `need_otp`. |
+| `input` | `value` | Answer to `need_input` (for example a captcha). At most 40 characters; 4,000 for `kind` `oauth`. |
+| `cancel` | — | The user pressed cancel. The process ends with `error{code:"cancelled"}`. |
+
+`window.from` is the last day already saved (none on the first run: read
+everything the bank shows). The fetcher reads back until a page reaches a day
+older than it, so that whole day is read again; the server's matcher drops the
+lines it already has.
+
+## stdout (process → daemon)
+
+| `t` | Fields | Meaning |
+|---|---|---|
+| `hello` | `protocol`, `connector`, `version` | First line. |
+| `progress` | `stage`, `msg` | Shown in the user's job sheet. |
+| `need_otp` | `digits`, `channel`, `hint` | Ask the user for an OTP. |
+| `qr` | `png_b64`, `expires_at` | Show a login QR code to scan with the bank's app. Sent again each time the code changes. Nothing is answered. |
+| `screen` | `jpeg_b64` | A live picture of the bank's page (at most one a second, JPEG). The daemon keeps only the latest, in memory, for the owner's fetch panel; never on disk or in a log. |
+| `need_input` | `kind` (`captcha`, `text`, `oauth`), `png_b64`, `prompt?`, `url?` | Ask the user to type something. |
+| `account` | `ext_ref`, `kind`, `last4`, `name`, `currency` | An account the bank shows. The user maps `ext_ref` to their own account once. |
+| `line` | `ext_ref`, `posted_on`, `value_on?`, `text`, `amount_minor`, `balance_minor?`, `ref?`, `status_hint` (`pending`/`settled`), `ordinal`, `raw` | One bank line, exactly as shown. |
+| `card_cycle` | `ext_ref`, `period_from`, `period_to`, `statement_minor`, `min_due_minor`, `due_on` | One card statement. |
+| `card_state` | `ext_ref`, `as_of`, `outstanding`, `unbilled`, `unsettled`, `credits`, `available`, `limit`, `status_text` | Card page figures (minor units). |
+| `balance` | `ext_ref`, `as_of`, `amount_minor` | An account balance. |
+| `window` | `ext_ref`, `from`, `to`, `complete` | The period this read covers; `complete` means every line in it was read. |
+| `session_state` | `b64` | Browser state to keep for the next run (stored in the user's `blobs.db`). |
+| `end` | `ok`, `counts` | Last line on success. |
+| `error` | `code`, `msg` | Last line on failure. |
+
+## Login QR codes (`qr`)
+
+HDFC and ICICI log in only by QR code: the connector keeps no user id or
+password, and `hello.credentials` is `{}`.
+
+- `png_b64` is the bank's own QR image, as a base64 PNG (at most 512 KiB of
+  base64). The fetcher does not redraw it; the web app shows it on a white tile.
+- `expires_at` is RFC 3339 UTC (`2026-12-10T10:00:30Z`). The banks do not
+  publish it, so it is the fetcher's estimate. The web app counts down to it
+  and then says it is waiting for a new code.
+- The fetcher sends a new `qr` when the image changes (compared by a hash of
+  the bytes). The job status is `qr` while a code is up, and goes back to
+  `running` with the fetcher's next message of any other type.
+- While it waits for the scan the fetcher still reads stdin, so `cancel` stops
+  it at once.
+
+## Banks and their accounts
+
+| `connector` | Login | Accounts (`ext_ref`) |
+|---|---|---|
+| `sbi` | user id, password, CAPTCHA, OTP | `sbi:savings:<last4>`, `sbi:card:<last4>` |
+| `hdfc` | QR code (HDFC app) | `hdfc:savings:<last4>`, `hdfc:card:<last4>` (one per card) |
+| `icici` | QR code (ICICI app) | `icici:card:<last4>` (one per card; no savings account is read) |
+| `axis` | Customer ID + password, then the login OTP (`need_otp`); a security question Axis asks for a new browser comes as `need_input` kind `text` | `axis:savings:<last4>` (no card is read) |
+
+HDFC card lines are the Unbilled > Settled table only; Unsettled lines are not
+sent (they change before they settle). The card's balance is minus its Total
+Outstanding, as of the day of the fetch.
+
+ICICI card lines are the card page's list without its "Pending" rows. The
+card's balance is minus (Total amount due + Total spent this cycle), as of the
+day of the fetch: an estimate, since ICICI prints no single outstanding figure.
+
+Axis lines come from the Detailed statement, read in windows of at most 364
+days and accepted only when the row count and every running balance check
+out. The balance is the Accounts page's figure, as of the day of the fetch.
+Axis keeps its browser profile in `session_state`, as SBI does.
+
+## `need_input` kinds
+
+| `kind` | Fields | Answer |
+|---|---|---|
+| `captcha` | `png_b64` (the picture) | The text in the picture. |
+| `text` | `prompt` (the bank's question, for example an Axis security question) | The answer. |
+| `oauth` | `url` (`https://` only), `prompt` | The full address the browser ends on after sign-in (INDmoney). |
+
+`prompt` and `url` are never secret. The answer is a secret and goes only to
+the fetcher's stdin.
+
+## Daemon rules
+
+- Validate each line against the schema. Limits: 1 MB per line, 200,000 lines.
+- `progress`, `need_*` and `qr` go only to the owning user's SSE stream.
+- Everything else is staged into `import_run` + `observation`. Then the matcher and
+  the guards run, and the run is committed, held or rejected in one transaction:
+  - an empty read where the account has rows is rejected;
+  - more than 20% of the window unmatched is held for review;
+  - opening + lines ≠ closing is flagged;
+  - two or more candidate matches go to `match_review`, never auto-merged.
+- stderr is redacted and stored in the user's own `job.log`, never in the system log.

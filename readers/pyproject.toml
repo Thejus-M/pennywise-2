@@ -1,0 +1,19 @@
+[project]
+name = "pwread"
+version = "0.1.0"
+description = "Bill reader for Pennywise 2.0: a photo in, the bill's fields out (JSONL). Local OCR and a local vision model only."
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.0",
+    "opencv-python-headless>=4.10",
+    "pillow>=10.4",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.13,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

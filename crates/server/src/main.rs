@@ -1,0 +1,227 @@
+//! pennywised: the multi-user daemon.
+//!
+//! Environment:
+//! - `PW_DATA` data folder (default `data`)
+//! - `PW_BIND` listen address (default `127.0.0.1:8640`)
+//! - `PW_ORIGIN` the exact browser origin, e.g. `https://pw.example.in` (required)
+//! - `PW_INSECURE_COOKIES=1` plain-HTTP development only (no `Secure` cookie)
+//! - `PW_TRUSTED_PROXY` the proxy address whose `X-Forwarded-For` is trusted
+//! - `PW_IDLE_LOCK_MINUTES` (default 30)
+//! - `PW_DEMO=1` a shared demo login with made-up data, rebuilt at each start
+//! - `PW_PROBE_DIR` a folder for the fetcher's control-label probe (off when unset)
+//! - `PW_OTP_CLIPBOARD=1` send a new OTP found on the host's Wayland clipboard (owner's own desktop)
+//! - `PW_SANDBOX=0` run the bank fetcher and the bill reader without bubblewrap
+//!   (default: inside it whenever `/usr/bin/bwrap` exists)
+
+use pennywise_server::{AppState, Config, router};
+use pennywise_store::system::KdfPolicy;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+fn env(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.is_empty())
+}
+
+const BWRAP: &str = "/usr/bin/bwrap";
+
+/// The command line of a helper (the fetchers/ or readers/ uv project, `dir`)
+/// that runs `python -m module`.
+///
+/// With `sandbox`, it runs in bubblewrap (build step 17): its own empty /tmp
+/// and home, no view of the real home or the data folder, system files and
+/// the project read-only, and the network shared (the bank's site; Ollama on
+/// 127.0.0.1). It starts the project's own .venv python, so nothing in the
+/// sandbox needs to write the uv cache: run `uv sync` in the project first.
+fn helper(dir: &str, module: &str, sandbox: bool) -> Vec<String> {
+    let abs = std::fs::canonicalize(dir).unwrap_or_else(|_| PathBuf::from(dir));
+    let python = abs.join(".venv/bin/python");
+    if !sandbox || !python.exists() {
+        if sandbox {
+            tracing::warn!(
+                "{module}: no .venv in its project (run uv sync); it runs without a sandbox"
+            );
+        }
+        return [
+            "uv",
+            "run",
+            "--quiet",
+            "--project",
+            dir,
+            "python",
+            "-m",
+            module,
+        ]
+        .map(String::from)
+        .to_vec();
+    }
+    let home = PathBuf::from(env("HOME").unwrap_or_else(|| "/root".into()));
+    let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    let uv_python = s(&home.join(".local/share/uv/python"));
+    let browsers = s(&home.join(".cache/ms-playwright"));
+    let easyocr = s(&home.join(".EasyOCR"));
+    let project = s(&abs);
+    let mut a: Vec<String> = [
+        BWRAP,
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-all",
+        "--share-net",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--symlink",
+        "usr/bin",
+        "/bin",
+        "--symlink",
+        "usr/bin",
+        "/sbin",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib",
+        "/lib64",
+        "--ro-bind",
+        "/etc",
+        "/etc",
+        "--ro-bind-try",
+        "/run/systemd/resolve",
+        "/run/systemd/resolve",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--dir",
+        "/tmp/home",
+        "--setenv",
+        "HOME",
+        "/tmp/home",
+        "--setenv",
+        "TMPDIR",
+        "/tmp",
+        "--unsetenv",
+        "XDG_RUNTIME_DIR",
+        "--unsetenv",
+        "XDG_CACHE_HOME",
+        "--chdir",
+        "/tmp",
+    ]
+    .map(String::from)
+    .to_vec();
+    for (flag, p) in [
+        ("--ro-bind", &project),
+        ("--ro-bind-try", &uv_python),
+        ("--ro-bind-try", &browsers),
+        ("--ro-bind-try", &easyocr),
+    ] {
+        a.extend([flag.to_string(), p.clone(), p.clone()]);
+    }
+    a.extend([
+        "--setenv".into(),
+        "PLAYWRIGHT_BROWSERS_PATH".into(),
+        browsers,
+    ]);
+    // PW_PROBE_DIR (off by default): where the fetcher writes the labels of a
+    // bank page's date controls (fetchers/src/pwfetch/probe.py).
+    if let Some(dir) = env("PW_PROBE_DIR") {
+        a.extend(["--bind-try".into(), dir.clone(), dir]);
+    }
+    a.extend(["--".into(), s(&python), "-m".into(), module.into()]);
+    a
+}
+
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env() // axum::rejection logs parser messages, which may quote request values.
+                .unwrap_or_else(|_| "info,axum::rejection=off".into()),
+        )
+        .init();
+    let Some(origin) = env("PW_ORIGIN") else {
+        eprintln!("pennywised: set PW_ORIGIN to the exact browser origin");
+        return std::process::ExitCode::FAILURE;
+    };
+    let sandbox = env("PW_SANDBOX").as_deref() != Some("0") && std::path::Path::new(BWRAP).exists();
+    if !sandbox {
+        tracing::warn!("the bank fetcher and the bill reader run without a sandbox");
+    }
+    let cfg = Config {
+        data: PathBuf::from(env("PW_DATA").unwrap_or_else(|| "data".into())),
+        origin,
+        secure_cookies: env("PW_INSECURE_COOKIES").as_deref() != Some("1"),
+        trusted_proxy: env("PW_TRUSTED_PROXY").and_then(|v| v.parse().ok()),
+        idle_lock: Duration::from_secs(
+            60 * env("PW_IDLE_LOCK_MINUTES")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30u64),
+        ),
+        kdf: KdfPolicy::PRODUCTION,
+        auth_per_minute: 10,
+        api_per_minute: 600,
+        // PW_FETCHER_DIR: the fetchers/ uv project (default: ./fetchers). The
+        // path may hold spaces, so it is one argv item, never a split string.
+        fetcher: helper(
+            &env("PW_FETCHER_DIR").unwrap_or_else(|| "fetchers".into()),
+            "pwfetch.run",
+            sandbox,
+        ),
+        // PW_READER_DIR: the readers/ uv project (default: ./readers).
+        demo: env("PW_DEMO").as_deref() == Some("1"),
+        reader: helper(
+            &env("PW_READER_DIR").unwrap_or_else(|| "readers".into()),
+            "pwread.run",
+            sandbox,
+        ),
+    };
+    let bind: SocketAddr = env("PW_BIND")
+        .unwrap_or_else(|| "127.0.0.1:8640".into())
+        .parse()
+        .expect("PW_BIND must be an address like 127.0.0.1:8640");
+    let state = match AppState::open(cfg) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("pennywised: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    if bind.ip().is_loopback() && state.cfg().secure_cookies && state.cfg().trusted_proxy.is_none()
+    {
+        tracing::warn!(
+            "bound to loopback with secure cookies but no PW_TRUSTED_PROXY: behind a proxy every \
+             client shares one rate-limit bucket; set PW_TRUSTED_PROXY=127.0.0.1"
+        );
+    }
+    if state.cfg().demo {
+        match state.reset_demo() {
+            Ok(()) => tracing::info!("demo login ready"),
+            Err(e) => tracing::error!(error = %e, "demo login is off"),
+        }
+    }
+    state.spawn_idle_sweeper();
+    let listener = tokio::net::TcpListener::bind(bind)
+        .await
+        .expect("cannot bind PW_BIND");
+    tracing::info!(%bind, "listening");
+    let app = router(state.clone());
+    let shutdown = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    let r = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await;
+    state.lock_all();
+    match r {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("pennywised: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

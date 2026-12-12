@@ -1,0 +1,647 @@
+//! The derive engine: keeps the `d_*` tables equal to a recompute from the facts
+//! (`docs/DATA-MODEL.md` Part 4). It runs inside every command transaction (see
+//! `command::execute`), so a reader never sees facts and totals that disagree.
+//!
+//! What each flow adds to income or expense comes from `pennywise_core::flow`; SQL
+//! here only sums the per-line numbers that Rust computed.
+
+use crate::Result;
+use crate::command::CmdError;
+use pennywise_core::calendar::Date;
+use pennywise_core::flow::Flow;
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use std::collections::{BTreeSet, HashMap};
+
+/// Changes to these tables can alter every line, so they rebuild everything.
+const REBUILD_ALL: &[&str] = &["category", "payee", "payee_key", "income_source", "setting"];
+
+struct Cat {
+    name: String,
+    flow: Option<Flow>,
+    nature: Option<String>,
+    fixity: Option<String>,
+    group: String,
+}
+
+struct Ctx {
+    cats: HashMap<String, Cat>,
+    /// Category id by key, for the categories a transfer gets by default.
+    keys: HashMap<String, String>,
+    /// Payee key -> (live payee id, the user's category rule for it, its name).
+    payees: HashMap<String, (String, Option<String>, String)>,
+    fy_start: u8,
+    /// Use the local model's guess when nothing else gives a category
+    /// (setting `guess.auto`, on unless set to false).
+    guess_auto: bool,
+}
+
+/// The category a linked transfer shows when the user set none.
+fn transfer_category(kind: &str) -> &'static str {
+    match kind {
+        "card_bill" => "transfer.card_bill",
+        "upi_lite" => "transfer.wallet",
+        _ => "transfer.own",
+    }
+}
+
+fn load_ctx(conn: &Connection) -> Result<Ctx> {
+    let mut st = conn.prepare(
+        "SELECT id, name, flow_default, nature, fixity, report_group FROM category \
+         WHERE deleted_at IS NULL",
+    )?;
+    let cats = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                Cat {
+                    name: r.get(1)?,
+                    flow: r.get::<_, String>(2)?.parse().ok(),
+                    nature: r.get(3)?,
+                    fixity: r.get(4)?,
+                    group: r.get(5)?,
+                },
+            ))
+        })?
+        .collect::<std::result::Result<HashMap<_, _>, _>>()?;
+    let mut st =
+        conn.prepare("SELECT key, id FROM category WHERE deleted_at IS NULL AND key IS NOT NULL")?;
+    let keys = st
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<std::result::Result<HashMap<_, _>, _>>()?;
+    let mut st = conn.prepare(
+        "SELECT k.key, coalesce(m.id, p.id), CASE WHEN m.id IS NULL THEN p.category_id ELSE m.category_id END, \
+         coalesce(m.name, p.name) \
+         FROM payee_key k JOIN payee p ON p.id = k.payee_id \
+         LEFT JOIN payee m ON m.id = p.merged_into AND m.deleted_at IS NULL \
+         WHERE k.deleted_at IS NULL AND p.deleted_at IS NULL",
+    )?;
+    let payees = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                (
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                ),
+            ))
+        })?
+        .collect::<std::result::Result<HashMap<_, _>, _>>()?;
+    Ok(Ctx {
+        cats,
+        keys,
+        payees,
+        fy_start: fy_start_month(conn)?,
+        guess_auto: conn
+            .query_row(
+                "SELECT value FROM setting WHERE key = 'guess.auto' AND deleted_at IS NULL",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .is_none_or(|v| v.trim() != "false"),
+    })
+}
+
+/// The `fy_start_month` setting (1-12), April by default (R4).
+pub fn fy_start_month(conn: &Connection) -> Result<u8> {
+    let v: Option<String> = conn
+        .query_row(
+            "SELECT value FROM setting WHERE key = 'fy_start_month' AND deleted_at IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(v.and_then(|s| s.parse::<u8>().ok())
+        .filter(|m| (1..=12).contains(m))
+        .unwrap_or(4))
+}
+
+/// Update derived rows for what the current command changed (history after `before`).
+pub fn apply(tx: &Transaction, before: i64) -> std::result::Result<(), CmdError> {
+    let mut st = tx.prepare("SELECT DISTINCT tbl, row_key FROM history WHERE seq > ?1")?;
+    let touched = st
+        .query_map([before], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(st);
+    let ledger: bool = tx.query_row(
+        "SELECT count(*) > 0 FROM sqlite_schema WHERE type = 'table' AND name = 'd_txn'",
+        [],
+        |r| r.get(0),
+    )?;
+    if touched.is_empty() || !ledger {
+        return Ok(()); // nothing changed, or a vault not yet migrated to the ledger
+    }
+    if touched
+        .iter()
+        .any(|(t, _)| REBUILD_ALL.contains(&t.as_str()))
+    {
+        return Ok(rebuild_all(tx)?);
+    }
+    let mut txns = BTreeSet::new();
+    let mut accounts = BTreeSet::new();
+    for (tbl, key) in touched {
+        let key: serde_json::Value = serde_json::from_str(&key)?;
+        let Some(first) = key.get(0).and_then(|v| v.as_str()).map(str::to_string) else {
+            continue;
+        };
+        match tbl.as_str() {
+            "txn" | "txn_user" => {
+                // A purchase's category is its linked refunds' category too.
+                let mut st = tx.prepare_cached(
+                    "SELECT refund_txn_id FROM refund_link WHERE purchase_txn_id = ?1 \
+                     AND state = 'linked' AND deleted_at IS NULL",
+                )?;
+                let refunds = st
+                    .query_map([&first], |r| r.get::<_, String>(0))?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                txns.extend(refunds);
+                txns.insert(first);
+            }
+            "refund_link" => {
+                let mut st = tx.prepare_cached(
+                    "SELECT purchase_txn_id, refund_txn_id FROM refund_link WHERE id = ?1",
+                )?;
+                let pair: Option<(String, Option<String>)> = st
+                    .query_row([&first], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?;
+                if let Some((p, r)) = pair {
+                    txns.insert(p);
+                    txns.extend(r);
+                }
+            }
+            "txn_alloc" => {
+                let t: Option<String> = tx
+                    .query_row(
+                        "SELECT txn_id FROM txn_alloc WHERE id = ?1",
+                        [&first],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                txns.extend(t);
+            }
+            "transfer_link" => {
+                let mut st = tx.prepare_cached(
+                    "SELECT out_txn_id, in_txn_id FROM transfer_link WHERE id = ?1",
+                )?;
+                let pair: Option<(String, Option<String>)> = st
+                    .query_row([&first], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?;
+                if let Some((o, i)) = pair {
+                    txns.insert(o);
+                    txns.extend(i);
+                }
+            }
+            "account" | "card_terms" => {
+                accounts.insert(first);
+            }
+            "balance_reading" => {
+                let a: Option<String> = tx
+                    .query_row(
+                        "SELECT account_id FROM balance_reading WHERE id = ?1",
+                        [&first],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                accounts.extend(a);
+            }
+            _ => {}
+        }
+    }
+    let ctx = load_ctx(tx)?;
+    let mut months = BTreeSet::new();
+    for id in &txns {
+        rebuild_txn(tx, &ctx, id, &mut months, &mut accounts)?;
+    }
+    for m in &months {
+        refresh_month(tx, m)?;
+    }
+    for a in &accounts {
+        refresh_balance(tx, a)?;
+    }
+    Ok(())
+}
+
+/// Recompute the derived rows of these payments (for changes made outside a
+/// command, such as the local model's guesses).
+pub fn refresh_txns(conn: &Connection, ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    let ctx = load_ctx(&tx)?;
+    let mut months = BTreeSet::new();
+    let mut accounts = BTreeSet::new();
+    for id in ids {
+        rebuild_txn(&tx, &ctx, id, &mut months, &mut accounts)?;
+    }
+    for m in &months {
+        refresh_month(&tx, m)?;
+    }
+    for a in &accounts {
+        refresh_balance(&tx, a)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Delete and recompute every derived row.
+pub fn rebuild_all(tx: &Transaction) -> Result<()> {
+    tx.execute_batch(
+        "DELETE FROM d_txn; DELETE FROM d_month; DELETE FROM d_month_category; DELETE FROM d_balance;",
+    )?;
+    let ctx = load_ctx(tx)?;
+    let ids: Vec<String> = {
+        let mut st = tx.prepare("SELECT id FROM txn ORDER BY id")?;
+        st.query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?
+    };
+    let mut months = BTreeSet::new();
+    let mut accounts = BTreeSet::new();
+    for id in &ids {
+        rebuild_txn(tx, &ctx, id, &mut months, &mut accounts)?;
+    }
+    let all: Vec<String> = {
+        let mut st = tx.prepare("SELECT id FROM account")?;
+        st.query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?
+    };
+    accounts.extend(all);
+    for m in &months {
+        refresh_month(tx, m)?;
+    }
+    for a in &accounts {
+        refresh_balance(tx, a)?;
+    }
+    Ok(())
+}
+
+struct Line {
+    line_no: i64,
+    amount: i64,
+    category: Option<String>,
+    flow: Option<Flow>,
+    income_source: Option<String>,
+    note: Option<String>,
+}
+
+/// Recompute `d_txn` for one txn. Months and accounts it touched (before and
+/// after) are added to the sets.
+fn rebuild_txn(
+    tx: &Transaction,
+    ctx: &Ctx,
+    id: &str,
+    months: &mut BTreeSet<String>,
+    accounts: &mut BTreeSet<String>,
+) -> Result<()> {
+    {
+        let mut st =
+            tx.prepare_cached("SELECT DISTINCT month, account_id FROM d_txn WHERE txn_id = ?1")?;
+        let old = st
+            .query_map([id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (m, a) in old {
+            months.insert(m);
+            accounts.insert(a);
+        }
+    }
+    tx.execute("DELETE FROM d_txn WHERE txn_id = ?1", [id])?;
+
+    type Facts = (
+        String,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        bool,
+    );
+    let row: Option<Facts> = tx
+        .prepare_cached(
+            "SELECT t.account_id, t.booked_on, t.amount_minor, t.rail, t.text, t.origin, \
+             u.category_id, u.flow, u.payee_id, u.income_source_id, u.note, \
+             u.reviewed_at IS NOT NULL \
+             FROM txn t LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
+             WHERE t.id = ?1 AND t.deleted_at IS NULL AND t.merged_into IS NULL \
+             AND t.status IN ('settled', 'pending')",
+        )?
+        .query_row([id], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+                r.get(9)?,
+                r.get(10)?,
+                r.get::<_, Option<bool>>(11)?.unwrap_or(false),
+            ))
+        })
+        .optional()?;
+    let Some((
+        account,
+        booked,
+        amount,
+        rail,
+        text,
+        origin,
+        ucat,
+        uflow,
+        payee,
+        usource,
+        note,
+        reviewed,
+    )) = row
+    else {
+        return Ok(()); // not counted (removed, merged, void, ...)
+    };
+    let Some(date) = Date::parse(&booked) else {
+        return Ok(());
+    };
+    let month = date.month_of().to_string();
+
+    let mut lines: Vec<Line> = tx
+        .prepare_cached(
+            "SELECT line_no, amount_minor, category_id, flow, income_source_id, note FROM txn_alloc \
+             WHERE txn_id = ?1 AND deleted_at IS NULL ORDER BY line_no",
+        )?
+        .query_map([id], |r| {
+            Ok(Line {
+                line_no: r.get(0)?,
+                amount: r.get(1)?,
+                category: r.get(2)?,
+                flow: r.get::<_, Option<String>>(3)?.and_then(|s| s.parse().ok()),
+                income_source: r.get(4)?,
+                note: r.get(5)?,
+            })
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    let split = !lines.is_empty();
+    if !split {
+        lines.push(Line {
+            line_no: 0,
+            amount,
+            category: ucat.clone(),
+            flow: uflow.as_deref().and_then(|s| s.parse().ok()),
+            income_source: usource.clone(),
+            note: None,
+        });
+    }
+
+    // A linked transfer: every line only moves money. On the money out of a
+    // transfer with a fee, the fee is the one part that is spending.
+    let link: Option<(String, Option<i64>, bool)> = tx
+        .prepare_cached(
+            "SELECT kind, fee_minor, out_txn_id = ?1 FROM transfer_link \
+             WHERE deleted_at IS NULL AND state = 'linked' AND (out_txn_id = ?1 OR in_txn_id = ?1)",
+        )?
+        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+
+    // A linked refund counts against its purchase's category (the user's
+    // category on the purchase: facts only, so a full rebuild gives the same).
+    let refund_of: Option<Option<String>> = if link.is_some() {
+        None
+    } else {
+        let row: Option<(Option<String>, String, i64)> = tx
+            .prepare_cached(
+                "SELECT u.category_id, p.text, p.amount_minor FROM refund_link f \
+                 JOIN txn p ON p.id = f.purchase_txn_id \
+                 LEFT JOIN txn_user u ON u.txn_id = f.purchase_txn_id AND u.deleted_at IS NULL \
+                 WHERE f.refund_txn_id = ?1 AND f.state = 'linked' AND f.deleted_at IS NULL",
+            )?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        // The purchase's category as derive gives it: the user's, its payee
+        // rule, or Pennywise's list.
+        row.map(|(user, ptext, pamount)| {
+            user.or_else(|| {
+                pennywise_core::payee::parse(&ptext)
+                    .and_then(|p| ctx.payees.get(&p.key))
+                    .and_then(|(_, c, _)| c.clone())
+            })
+            .or_else(|| {
+                pennywise_core::payee::builtin(&ptext, pamount)
+                    .and_then(|k| ctx.keys.get(k).cloned())
+            })
+        })
+    };
+
+    // The payee: the user's pick, else the one the narration names.
+    let named = pennywise_core::payee::parse(&text).and_then(|p| ctx.payees.get(&p.key));
+    let payee = payee.or_else(|| named.map(|(id, _, _)| id.clone()));
+    let payee_name = named.map(|(_, _, n)| n.as_str());
+    let payee_rule = named.and_then(|(_, c, _)| c.clone());
+
+    let basis = if origin == "import" {
+        "verified"
+    } else {
+        "user"
+    };
+    let mut ins = tx.prepare_cached(
+        "INSERT INTO d_txn (txn_id, line_no, account_id, booked_on, month, fy, weekday, amount_minor, \
+         flow, category_id, cat_source, payee_id, income_source_id, rail, nature, fixity, report_group, \
+         income_minor, expense_minor, moved_minor, basis, reviewed, search) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
+         ?20, ?21, ?22, ?23)",
+    )?;
+    for l in &lines {
+        let mut cat_id = l.category.clone();
+        let mut source = if split {
+            "alloc"
+        } else if cat_id.is_some() || l.flow.is_some() {
+            "txn"
+        } else {
+            "none"
+        };
+        if let Some((kind, _, _)) = &link
+            && cat_id.is_none()
+        {
+            cat_id = ctx.keys.get(transfer_category(kind)).cloned();
+            source = "transfer";
+        }
+        if let Some(Some(pc)) = &refund_of
+            && cat_id.is_none()
+        {
+            cat_id = Some(pc.clone());
+            source = "refund";
+        }
+        // Then the user's rule for the payee, then Pennywise's own list.
+        if cat_id.is_none() && !split && link.is_none() && refund_of.is_none() {
+            if let Some(c) = &payee_rule {
+                cat_id = Some(c.clone());
+                source = "payee";
+            } else if let Some(c) =
+                pennywise_core::payee::builtin(&text, l.amount).and_then(|k| ctx.keys.get(k))
+            {
+                cat_id = Some(c.clone());
+                source = "rule";
+            } else if ctx.guess_auto {
+                // Last: the local model's guess (category_guess is its cache).
+                let g: Option<String> = tx
+                    .prepare_cached(
+                        "SELECT category_id FROM category_guess WHERE txn_id = ?1 AND category_id IS NOT NULL",
+                    )?
+                    .query_row([id], |r| r.get(0))
+                    .optional()?;
+                if let Some(c) = g.filter(|c| ctx.cats.contains_key(c)) {
+                    cat_id = Some(c);
+                    source = "guess";
+                }
+            }
+        }
+        let cat = cat_id.as_ref().and_then(|c| ctx.cats.get(c));
+        let category = cat.and(cat_id.clone());
+        let flow = match (&link, &refund_of) {
+            (Some(_), _) => Some(Flow::Transfer),
+            (None, Some(_)) => Some(Flow::Refund),
+            (None, None) => Flow::resolve(l.flow, cat.and_then(|c| c.flow), l.amount),
+        };
+        let mut totals = flow.map(|f| f.totals(l.amount)).unwrap_or_default();
+        if let Some((_, Some(fee), true)) = &link
+            && !split
+        {
+            totals.moved = l.amount + fee;
+            totals.expense = *fee;
+        }
+        let mut search = text.clone();
+        for extra in [
+            cat.map(|c| c.name.as_str()),
+            payee_name,
+            note.as_deref(),
+            l.note.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            search.push(' ');
+            search.push_str(extra);
+        }
+        search.push(' ');
+        search.push_str(&pennywise_core::money::format_plain(l.amount.abs()));
+        ins.execute(params![
+            id,
+            l.line_no,
+            account,
+            booked,
+            month,
+            date.fy(ctx.fy_start),
+            date.weekday(),
+            l.amount,
+            flow.map(|f| f.as_str()),
+            category,
+            source,
+            payee,
+            l.income_source,
+            rail,
+            cat.and_then(|c| c.nature.clone()),
+            cat.and_then(|c| c.fixity.clone()),
+            cat.map(|c| c.group.clone()),
+            totals.income,
+            totals.expense,
+            totals.moved,
+            basis,
+            reviewed,
+            search.to_lowercase(),
+        ])?;
+    }
+    months.insert(month);
+    accounts.insert(account);
+    Ok(())
+}
+
+fn refresh_month(tx: &Transaction, month: &str) -> Result<()> {
+    tx.execute("DELETE FROM d_month WHERE month = ?1", [month])?;
+    tx.execute("DELETE FROM d_month_category WHERE month = ?1", [month])?;
+    tx.execute(
+        "INSERT INTO d_month SELECT month, \
+           sum(income_minor), sum(expense_minor), \
+           sum(CASE WHEN flow IN ('refund', 'reimbursement') THEN -expense_minor ELSE 0 END), \
+           sum(CASE WHEN nature = 'essential' THEN expense_minor ELSE 0 END), \
+           sum(CASE WHEN nature = 'discretionary' THEN expense_minor ELSE 0 END), \
+           sum(CASE WHEN fixity = 'fixed' THEN expense_minor ELSE 0 END), \
+           sum(CASE WHEN fixity = 'variable' THEN expense_minor ELSE 0 END), \
+           sum(moved_minor), \
+           sum(CASE WHEN flow IS NULL THEN amount_minor ELSE 0 END), \
+           count(DISTINCT txn_id), \
+           sum(CASE WHEN flow = 'expense' AND category_id IS NULL THEN 1 ELSE 0 END), \
+           sum(CASE WHEN flow IS NULL THEN 1 ELSE 0 END), \
+           count(DISTINCT CASE WHEN category_id IS NULL AND reviewed = 0 THEN txn_id END) \
+         FROM d_txn WHERE month = ?1 GROUP BY month",
+        [month],
+    )?;
+    tx.execute(
+        "INSERT INTO d_month_category SELECT month, coalesce(category_id, ''), \
+           sum(income_minor), sum(expense_minor), sum(moved_minor), count(*) \
+         FROM d_txn WHERE month = ?1 AND flow IS NOT NULL GROUP BY month, coalesce(category_id, '')",
+        [month],
+    )?;
+    Ok(())
+}
+
+fn refresh_balance(tx: &Transaction, account: &str) -> Result<()> {
+    tx.execute("DELETE FROM d_balance WHERE account_id = ?1", [account])?;
+    let acc: Option<(i64, String)> = tx
+        .query_row(
+            "SELECT opening_minor, opening_date FROM account WHERE id = ?1 AND deleted_at IS NULL",
+            [account],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((opening, opening_date)) = acc else {
+        return Ok(());
+    };
+    // The opening balance is true at the end of opening_date: only later payments add.
+    let (moved, last): (i64, Option<String>) = tx.query_row(
+        "SELECT coalesce(sum(CASE WHEN booked_on > ?2 THEN amount_minor ELSE 0 END), 0), max(booked_on) \
+         FROM d_txn WHERE account_id = ?1",
+        params![account, opening_date],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let reading: Option<(i64, String)> = tx
+        .query_row(
+            "SELECT amount_minor, as_of FROM balance_reading \
+             WHERE account_id = ?1 AND deleted_at IS NULL ORDER BY as_of DESC, created_at DESC LIMIT 1",
+            [account],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let gap = match &reading {
+        Some((value, on)) if on.as_str() >= opening_date.as_str() => {
+            let upto: i64 = tx.query_row(
+                "SELECT coalesce(sum(amount_minor), 0) FROM d_txn \
+                 WHERE account_id = ?1 AND booked_on > ?2 AND booked_on <= ?3",
+                params![account, opening_date, on],
+                |r| r.get(0),
+            )?;
+            Some(opening + upto - value)
+        }
+        _ => None,
+    };
+    tx.execute(
+        "INSERT INTO d_balance (account_id, ledger_minor, last_txn_on, reading_minor, reading_on, gap_minor) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            account,
+            opening + moved,
+            last,
+            reading.as_ref().map(|r| r.0),
+            reading.as_ref().map(|r| r.1.clone()),
+            gap
+        ],
+    )?;
+    Ok(())
+}

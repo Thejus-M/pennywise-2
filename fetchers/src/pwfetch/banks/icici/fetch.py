@@ -1,0 +1,208 @@
+"""ICICI: QR login, then every credit card on the card page, written as
+protocol lines (docs/PROTOCOL.md). Ported from the old
+icici-statement-fetcher; its user id and password path is gone.
+
+The old fetcher read credit cards only (the profile it was written for has
+no savings account at ICICI), so this one does too.
+"""
+from __future__ import annotations
+from ... import screen
+
+import os
+import re
+from contextlib import suppress
+from datetime import date
+from pathlib import Path
+
+from playwright.sync_api import Error as PlaywrightError
+
+from ...protocol import Channel, minor
+from ...qr import QrSender
+from ..guard import FetchError, install_page_guards, launch_with_install
+from . import config, login, popups, reader
+
+_DESKTOP_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
+HEADED = os.environ.get("ICICI_HEADED") == "1"
+CARD_MENU = "CARDS"
+CARD_ITEM = re.compile(r"credit card", re.I)
+PILLS = "#cardPillContainer .pill"
+EYE = re.compile(r"eye", re.I)
+
+
+def money(text: str | None) -> float | None:
+    """"₹1,234.50" or "-₹40" -> rupees; None when there is no figure."""
+    m = re.search(r"(-)?\s*₹?\s*([\d,]+(?:\.\d+)?)", text or "")
+    if not m:
+        return None
+    value = float(m.group(2).replace(",", ""))
+    return -value if m.group(1) else value
+
+
+def card_lines(txns: list[dict], window_from: str | None) -> tuple[list[dict], list[str]]:
+    """The rows to send, oldest first, as {date, text, amount (signed)}, and
+    warnings. "Pending" rows are left out: they change before they settle.
+    Rows from before `window_from` are already saved and are left out too."""
+    warnings = []
+    out = []
+    for t in reversed(txns):
+        if t.get("status") == "Pending":
+            continue
+        if window_from and t["date"] < window_from:
+            continue
+        signed = -t["amount"] if t["direction"] == "debit" else t["amount"]
+        if signed == 0:
+            continue
+        out.append({"date": t["date"], "text": t["merchant"] or "Card line", "amount": signed,
+                    "raw": f"{t.get('sign', '')}₹{t['amount']}"})
+    if any(not t.get("sign_certain", True) for t in txns):
+        warnings.append("Some ICICI card lines had no clear debit or credit mark; check their signs.")
+    return out, warnings
+
+
+def card_balance(card: dict) -> int | None:
+    """What the card owes now, in paise: the amount due plus this cycle's
+    spend. None when the page showed neither."""
+    due, spent = money(card.get("totalDue")), money(card.get("spentThisCycle"))
+    if due is None and spent is None:
+        return None
+    return minor((due or 0.0) + (spent or 0.0))
+
+
+def _open_card_page(ch: Channel, page) -> None:
+    ch.send("progress", stage="card", msg="Opening your ICICI credit cards…")
+    popups.dismiss(page)
+    items = reader.open_menu(page, CARD_MENU)
+    target = next((i for i in items if CARD_ITEM.search(i)), None)
+    if not target:
+        raise FetchError("No credit card entry in ICICI's CARDS menu.")
+    if not reader._click(page.get_by_text(re.compile(rf"^\s*{re.escape(target)}\s*$", re.I)), target):
+        raise FetchError("Could not open ICICI's credit card page.")
+    if reader.wait_for_card_page(page):
+        reader.wait_for_transactions(page)
+    popups.dismiss(page)
+
+
+def _show_card(page, index: int) -> None:
+    """Clicks the card's pill (never the eye toggle, which asks for an OTP)."""
+    pill = page.locator(PILLS).nth(index)
+    if EYE.search(pill.get_attribute("class") or ""):
+        raise FetchError("A card pill looks like the eye toggle; not clicked.")
+    if not reader._click(pill, f"card pill {index + 1}"):
+        raise FetchError(f"Could not open card {index + 1} of ICICI's card list.")
+    if reader.wait_for_card_page(page, timeout=30):
+        reader.wait_for_transactions(page)
+    page.wait_for_timeout(2000)
+    popups.dismiss(page)
+
+
+def _pills(page) -> int:
+    try:
+        return page.locator(PILLS).count()
+    except PlaywrightError:
+        return 0
+
+
+def _read_one(ch: Channel, page, window_from: str | None, seen: set[str]) -> tuple[int, list[str]]:
+    card = reader.card_details(reader._text(page))
+    last4 = card.get("last4")
+    if not last4:
+        raise FetchError("ICICI's card page did not show a card number.")
+    if last4 in seen:
+        return 0, []
+    seen.add(last4)
+    ch.send("progress", stage="card", msg=f"Reading ICICI card ••{last4}…")
+    if window_from:
+        age = (date.today() - date.fromisoformat(window_from)).days + 1
+        txns, _complete = reader.load_all_transactions(page, max_age_days=max(age, 1))
+    else:
+        # The first fetch: every row the page still lists.
+        txns, _complete = reader.load_all_transactions(page, max_clicks=1000, max_age_days=10**6)
+    lines, warnings = card_lines(txns, window_from)
+
+    ref = f"icici:card:{last4}"
+    ch.send("account", ext_ref=ref, kind="credit_card", last4=last4, name=f"ICICI card ••{last4}", currency="INR")
+
+    def fig(key: str) -> int | None:
+        v = money(card.get(key))
+        return minor(v) if v is not None else None
+
+    owed = card_balance(card)
+    ch.send("card_state", ext_ref=ref, as_of=date.today().isoformat(), outstanding=owed,
+            unbilled=fig("spentThisCycle"), unsettled=None, credits=None,
+            available=fig("availableLimit"), limit=fig("totalLimit"), status_text=card.get("dueText", ""))
+    for i, ln in enumerate(lines):
+        ch.send("line", ext_ref=ref, posted_on=ln["date"], text=ln["text"], amount_minor=minor(ln["amount"]),
+                status_hint="settled", ordinal=i, raw=ln["raw"])
+    if owed is not None:
+        # What you owe is a negative balance on a card account.
+        ch.send("balance", ext_ref=ref, as_of=date.today().isoformat(), amount_minor=-owed)
+    if lines:
+        ch.send("window", ext_ref=ref, **{"from": lines[0]["date"], "to": lines[-1]["date"]}, complete=_complete)
+    return len(lines), warnings
+
+
+def _log_out(page) -> None:
+    """Best effort, so the next login is not refused as a second session."""
+    with suppress(PlaywrightError):
+        link = page.get_by_text(re.compile(r"^\s*log ?out\s*$", re.I)).first
+        if link.count():
+            link.click(timeout=5000)
+            page.wait_for_timeout(3000)
+
+
+def run(ch: Channel, hello: dict, workdir: Path) -> dict:
+    from playwright.sync_api import sync_playwright
+
+    config.configure(workdir)
+    window_from = (hello.get("window") or {}).get("from")
+    qr = QrSender(ch.send, config.QR_TTL_S, bank="icici")
+    counts = {"cards": 0}
+    warnings: list[str] = []
+
+    def status(stage: str, msg: str) -> None:
+        ch.send("progress", stage=stage, msg=msg)
+
+    with sync_playwright() as p:
+        status("starting", "Opening ICICI net banking…")
+        b = launch_with_install(lambda: p.chromium.launch(
+            headless=not HEADED, channel="chromium",
+            args=["--disable-blink-features=AutomationControlled"]), lambda s, m, **_: status(s, m))
+        context = b.new_context(user_agent=_DESKTOP_USER_AGENT, viewport={"width": 1366, "height": 900},
+                                device_scale_factor=2)
+        page = context.new_page()
+        screen.attach(page, ch.send)  # live view for the owner
+        install_page_guards(context, page)
+        page.set_default_timeout(30_000)
+        logged_in = False
+        try:
+            # Set first: a cancel just after the scan still tries the logout.
+            logged_in = True
+            login.qr_login(page, qr, ch.poll, status)
+            _open_card_page(ch, page)
+            seen: set[str] = set()
+            n = _pills(page)
+            for i in range(max(n, 1)):
+                try:
+                    if n > 1:
+                        _show_card(page, i)
+                    got, notes = _read_one(ch, page, window_from, seen)
+                    counts["cards"] += got
+                    warnings.extend(notes)
+                except FetchError as exc:
+                    if n <= 1:
+                        raise
+                    warnings.append(f"ICICI card {i + 1}: {exc.message}")
+            if not seen:
+                raise FetchError("No ICICI card could be read.")
+        finally:
+            if logged_in:
+                ch.send("progress", stage="logout", msg="Logging out of ICICI…")
+                _log_out(page)
+            with suppress(Exception):
+                context.close()
+            with suppress(Exception):
+                b.close()
+    return {"counts": counts, "warnings": list(dict.fromkeys(warnings))}

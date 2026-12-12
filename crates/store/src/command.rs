@@ -1,0 +1,371 @@
+//! The command bus (`docs/PRINCIPLES.md` 2, Auditability).
+//!
+//! Every write to a vault is a command with a client-chosen `cmd_id`:
+//!
+//! 1. If `command_log` already has the `cmd_id`, return the stored outcome
+//!    (a replay never runs the handler twice).
+//! 2. Otherwise, in one IMMEDIATE transaction: tag `_ctx.cmd_id`, run the handler,
+//!    and write `command_log` with the history range the command produced.
+//! 3. A rejected or conflicting command is rolled back, then recorded, so a replay
+//!    gets the same answer. Storage errors are not recorded (they may be transient).
+//!
+//! [`undo`] builds the inverse of a command from `history` and runs it as a new
+//! command. If a row changed after the target command, it returns a conflict.
+
+use crate::db::Db;
+use crate::history::{columns, row_json_expr, row_key_match};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use serde_json::{Value, json};
+
+/// A stored `command_log` row: name, outcome, result, error, seq_from, seq_to.
+type PriorRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+);
+
+pub struct CmdMeta<'a> {
+    pub cmd_id: &'a str,
+    pub name: &'a str,
+    pub args: &'a Value,
+    pub client: &'a str,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CmdError {
+    /// The command is not valid in the current state. Recorded.
+    #[error("rejected: {0}")]
+    Rejected(String),
+    /// A row changed since the client last saw it. Recorded.
+    #[error("conflict")]
+    Conflict(Value),
+    /// A storage failure. Not recorded; the client may retry with the same cmd_id.
+    #[error(transparent)]
+    Store(crate::Error),
+}
+
+/// A constraint failure (CHECK, UNIQUE, FOREIGN KEY, NOT NULL, or a guard trigger's
+/// `RAISE(ABORT)`) is the command's fault, not storage's: it is rejected and
+/// recorded, so a replay gets the same answer. SQLite's message names the table and
+/// column, never a row value.
+fn constraint(e: &rusqlite::Error) -> Option<CmdError> {
+    match e {
+        rusqlite::Error::SqliteFailure(f, msg)
+            if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            Some(CmdError::Rejected(
+                msg.clone().unwrap_or_else(|| "a constraint failed".into()),
+            ))
+        }
+        _ => None,
+    }
+}
+
+impl From<rusqlite::Error> for CmdError {
+    fn from(e: rusqlite::Error) -> Self {
+        constraint(&e).unwrap_or_else(|| CmdError::Store(e.into()))
+    }
+}
+
+impl From<crate::Error> for CmdError {
+    fn from(e: crate::Error) -> Self {
+        if let crate::Error::Db(d) = &e
+            && let Some(c) = constraint(d)
+        {
+            return c;
+        }
+        CmdError::Store(e)
+    }
+}
+
+impl From<serde_json::Error> for CmdError {
+    fn from(e: serde_json::Error) -> Self {
+        CmdError::Store(e.into())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    pub result: Value,
+    pub replayed: bool,
+    /// The `history.seq` range this command wrote, if it changed anything.
+    pub seq: Option<(i64, i64)>,
+}
+
+fn max_seq(tx: &Transaction) -> rusqlite::Result<i64> {
+    tx.query_row("SELECT coalesce(max(seq), 0) FROM history", [], |r| {
+        r.get(0)
+    })
+}
+
+fn check_meta(meta: &CmdMeta) -> Result<(), CmdError> {
+    let ok = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_graphic());
+    if !ok(meta.cmd_id) || !ok(meta.name) {
+        return Err(CmdError::Rejected("bad cmd_id or command name".into()));
+    }
+    Ok(())
+}
+
+/// Run one command. See the module docs.
+pub fn execute<F>(db: &mut Db, meta: &CmdMeta, handler: F) -> Result<Outcome, CmdError>
+where
+    F: FnOnce(&Transaction) -> Result<Value, CmdError>,
+{
+    check_meta(meta)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let prior: Option<PriorRow> = tx
+        .query_row(
+            "SELECT name, outcome, result, error, seq_from, seq_to FROM command_log WHERE cmd_id = ?1",
+            [meta.cmd_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .optional()?;
+    if let Some((name, outcome, result, error, from, to)) = prior {
+        drop(tx);
+        if name != meta.name {
+            return Err(CmdError::Rejected(format!(
+                "cmd_id already used for command {name}"
+            )));
+        }
+        let result: Value = match result {
+            Some(s) => serde_json::from_str(&s)?,
+            None => Value::Null,
+        };
+        return match outcome.as_str() {
+            "ok" => Ok(Outcome {
+                result,
+                replayed: true,
+                seq: from.zip(to),
+            }),
+            "conflict" => Err(CmdError::Conflict(result)),
+            _ => Err(CmdError::Rejected(error.unwrap_or_default())),
+        };
+    }
+
+    let before = max_seq(&tx)?;
+    tx.execute("UPDATE _ctx SET cmd_id = ?1 WHERE id = 1", [meta.cmd_id])?;
+    // Derived tables and reference checks run inside the same transaction, so a
+    // rejection from either is rolled back and recorded like the handler's own.
+    let r = handler(&tx).and_then(|v| {
+        crate::derive::apply(&tx, before)?;
+        crate::check::refs(&tx, before)?;
+        Ok(v)
+    });
+    match r {
+        Ok(result) => {
+            let after = max_seq(&tx)?;
+            let seq = (after > before).then_some((before + 1, after));
+            tx.execute("UPDATE _ctx SET cmd_id = NULL WHERE id = 1", [])?;
+            tx.execute(
+                &format!(
+                    "INSERT INTO command_log (cmd_id, name, args, client, outcome, result, seq_from, seq_to, at) \
+                     VALUES (?1, ?2, ?3, ?4, 'ok', ?5, ?6, ?7, {})",
+                    crate::NOW_SQL
+                ),
+                params![
+                    meta.cmd_id,
+                    meta.name,
+                    meta.args.to_string(),
+                    meta.client,
+                    result.to_string(),
+                    seq.map(|s| s.0),
+                    seq.map(|s| s.1)
+                ],
+            )?;
+            tx.commit()?;
+            Ok(Outcome {
+                result,
+                replayed: false,
+                seq,
+            })
+        }
+        Err(e) => {
+            drop(tx); // rollback
+            let (outcome, result, error) = match &e {
+                CmdError::Rejected(msg) => ("rejected", None, Some(msg.clone())),
+                CmdError::Conflict(v) => ("conflict", Some(v.to_string()), None),
+                CmdError::Store(_) => return Err(e),
+            };
+            db.execute(
+                &format!(
+                    "INSERT INTO command_log (cmd_id, name, args, client, outcome, result, error, at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, {})",
+                    crate::NOW_SQL
+                ),
+                params![
+                    meta.cmd_id,
+                    meta.name,
+                    meta.args.to_string(),
+                    meta.client,
+                    outcome,
+                    result,
+                    error
+                ],
+            )?;
+            Err(e)
+        }
+    }
+}
+
+/// Run a command that may hard-delete rows (only `pw purge` and vault reset).
+/// Deletes are allowed only while it runs, and it is recorded like any command.
+pub fn purge<F>(db: &mut Db, meta: &CmdMeta, handler: F) -> Result<Outcome, CmdError>
+where
+    F: FnOnce(&Transaction) -> Result<Value, CmdError>,
+{
+    let _allowed = db.allow_deletes();
+    execute(db, meta, handler)
+}
+
+struct RowChange {
+    tbl: String,
+    row_key: String,
+    first_op: String,
+    first_old: Option<String>,
+    last_op: String,
+    last_new: Option<String>,
+}
+
+/// Undo command `target` as the new command `meta`.
+pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdError> {
+    execute(db, meta, |tx| {
+        let status: Option<(String, String)> = tx
+            .query_row(
+                "SELECT outcome, name FROM command_log WHERE cmd_id = ?1",
+                [target],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((_, name)) = &status
+            && name.starts_with("seed.")
+        {
+            return Err(CmdError::Rejected("built-in data cannot be undone".into()));
+        }
+        match status.as_ref().map(|s| s.0.as_str()) {
+            Some("ok") => {}
+            Some(_) => {
+                return Err(CmdError::Rejected(
+                    "that command did not change anything".into(),
+                ));
+            }
+            None => return Err(CmdError::Rejected("unknown command".into())),
+        }
+
+        let mut st = tx.prepare(
+            "SELECT tbl, row_key, op, old, new FROM history WHERE cmd_id = ?1 ORDER BY seq",
+        )?;
+        let rows = st
+            .query_map([target], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(st);
+        if rows.is_empty() {
+            return Err(CmdError::Rejected(
+                "that command did not change anything".into(),
+            ));
+        }
+
+        // Collapse to one change per row: the state before the command and after it.
+        let mut changes: Vec<RowChange> = Vec::new();
+        for (tbl, row_key, op, old, new) in rows {
+            match changes
+                .iter_mut()
+                .find(|c| c.tbl == tbl && c.row_key == row_key)
+            {
+                Some(c) => {
+                    c.last_op = op;
+                    c.last_new = new;
+                }
+                None => changes.push(RowChange {
+                    tbl,
+                    row_key,
+                    first_op: op.clone(),
+                    first_old: old,
+                    last_op: op,
+                    last_new: new,
+                }),
+            }
+        }
+
+        let mut undone = 0;
+        for c in changes.iter().rev() {
+            if c.last_op == "delete" {
+                return Err(CmdError::Rejected("a purge cannot be undone".into()));
+            }
+            let cols = columns(tx, &c.tbl)?;
+            let q = format!("\"{}\"", c.tbl.replace('"', "\"\""));
+            let current: Option<String> = tx
+                .query_row(
+                    &format!(
+                        "SELECT {} FROM {q} WHERE {}",
+                        row_json_expr(&cols, ""),
+                        row_key_match(&cols, 1)
+                    ),
+                    [&c.row_key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let expected: Option<Value> = c
+                .last_new
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?;
+            let now: Option<Value> = current.as_deref().map(serde_json::from_str).transpose()?;
+            if now != expected {
+                return Err(CmdError::Conflict(json!({
+                    "table": c.tbl,
+                    "row": serde_json::from_str::<Value>(&c.row_key)?,
+                    "expected": expected,
+                    "current": now,
+                })));
+            }
+            if c.first_op == "insert" {
+                if !cols.iter().any(|col| col.name == "deleted_at") {
+                    return Err(CmdError::Rejected(format!(
+                        "rows in {} cannot be removed",
+                        c.tbl
+                    )));
+                }
+                tx.execute(
+                    &format!(
+                        "UPDATE {q} SET deleted_at = {} WHERE {}",
+                        crate::NOW_SQL,
+                        row_key_match(&cols, 1)
+                    ),
+                    [&c.row_key],
+                )?;
+            } else {
+                let pk = crate::history::pk_columns(&cols);
+                let sets: Vec<String> = cols
+                    .iter()
+                    .filter(|col| !pk.contains(&col.name.as_str()))
+                    .map(|col| {
+                        let n = col.name.replace('"', "\"\"");
+                        format!("\"{n}\" = json_extract(?1, '$.\"{n}\"')")
+                    })
+                    .collect();
+                let old = c.first_old.as_deref().unwrap_or("{}");
+                tx.execute(
+                    &format!(
+                        "UPDATE {q} SET {} WHERE {}",
+                        sets.join(", "),
+                        row_key_match(&cols, 2)
+                    ),
+                    params![old, c.row_key],
+                )?;
+            }
+            undone += 1;
+        }
+        Ok(json!({ "undone": target, "rows": undone }))
+    })
+}

@@ -1,0 +1,130 @@
+# Built-in payee rules for India (build step 8): Pennywise's own list.
+#
+# A rule gives a category to every payment whose narration contains `match`
+# (whole words, upper case) and whose direction fits (`dir`: out, in or any).
+# The user's own choices always win: a category on the payment, then the
+# user's rule for the payee, then this list. First match wins, so put the
+# longer, surer patterns first.
+#
+# `category` is a key from rules/categories/IN.toml. Bump `version` when this
+# file changes.
+
+version = 1
+
+rule = [
+  # money in
+  { match = "SALARY", dir = "in", category = "salary.monthly" },
+  { match = "SAL CREDIT", dir = "in", category = "salary.monthly" },
+  { match = "CREDIT INTEREST", dir = "in", category = "returns.interest" },
+  { match = "INT PD", dir = "in", category = "returns.interest" },
+  { match = "INTEREST", dir = "in", category = "returns.interest" },
+  { match = "DIVIDEND", dir = "in", category = "returns.dividends" },
+  { match = "CASHBACK", dir = "in", category = "rewards" },
+  # cash
+  { match = "ATM WDL", dir = "out", category = "transfer.cash" },
+  { match = "ATM CASH", dir = "out", category = "transfer.cash" },
+  { match = "CASH WITHDRAWAL", dir = "out", category = "transfer.cash" },
+  # eating out
+  { match = "SWIGGY INSTAMART", dir = "out", category = "groceries" },
+  { match = "SWIGGY", dir = "out", category = "food_out.delivery" },
+  { match = "ZOMATO", dir = "out", category = "food_out.delivery" },
+  { match = "EATSURE", dir = "out", category = "food_out.delivery" },
+  { match = "DOMINOS", dir = "out", category = "food_out.restaurants" },
+  { match = "MCDONALDS", dir = "out", category = "food_out.restaurants" },
+  { match = "STARBUCKS", dir = "out", category = "food_out.cafes" },
+  { match = "CHAAYOS", dir = "out", category = "food_out.cafes" },
+  { match = "CAFE", dir = "out", category = "food_out.cafes" },
+  { match = "RESTAURANT", dir = "out", category = "food_out.restaurants" },
+  # groceries
+  { match = "BLINKIT", dir = "out", category = "groceries" },
+  { match = "ZEPTO", dir = "out", category = "groceries" },
+  { match = "BIGBASKET", dir = "out", category = "groceries" },
+  { match = "BIG BASKET", dir = "out", category = "groceries" },
+  { match = "DMART", dir = "out", category = "groceries" },
+  { match = "AVENUE SUPERMARTS", dir = "out", category = "groceries" },
+  { match = "KIRANA", dir = "out", category = "groceries.provisions" },
+  { match = "SUPERMARKET", dir = "out", category = "groceries" },
+  { match = "MILK", dir = "out", category = "groceries.dairy" },
+  # transport
+  { match = "UBER", dir = "out", category = "transport.cab" },
+  { match = "OLA", dir = "out", category = "transport.cab" },
+  { match = "RAPIDO", dir = "out", category = "transport.cab" },
+  { match = "METRO", dir = "out", category = "transport.public" },
+  { match = "IRCTC", dir = "out", category = "travel.tickets" },
+  { match = "REDBUS", dir = "out", category = "travel.tickets" },
+  { match = "FASTAG", dir = "out", category = "transport.tolls" },
+  { match = "PETROL", dir = "out", category = "transport.fuel" },
+  { match = "HPCL", dir = "out", category = "transport.fuel" },
+  { match = "IOCL", dir = "out", category = "transport.fuel" },
+  { match = "BPCL", dir = "out", category = "transport.fuel" },
+  { match = "FUEL", dir = "out", category = "transport.fuel" },
+  # travel
+  { match = "MAKEMYTRIP", dir = "out", category = "travel" },
+  { match = "GOIBIBO", dir = "out", category = "travel" },
+  { match = "INDIGO", dir = "out", category = "travel.tickets" },
+  { match = "OYO", dir = "out", category = "travel.stay" },
+  # bills
+  { match = "BESCOM", dir = "out", category = "bills.electricity" },
+  { match = "ELECTRICITY", dir = "out", category = "bills.electricity" },
+  { match = "TATA POWER", dir = "out", category = "bills.electricity" },
+  { match = "ADANI ELECTRICITY", dir = "out", category = "bills.electricity" },
+  { match = "AIRTEL", dir = "out", category = "bills.mobile" },
+  { match = "JIO", dir = "out", category = "bills.mobile" },
+  { match = "VODAFONE", dir = "out", category = "bills.mobile" },
+  { match = "BSNL", dir = "out", category = "bills.mobile" },
+  { match = "ACT FIBERNET", dir = "out", category = "bills.internet" },
+  { match = "BROADBAND", dir = "out", category = "bills.internet" },
+  { match = "INDANE", dir = "out", category = "bills.gas" },
+  { match = "BHARATGAS", dir = "out", category = "bills.gas" },
+  { match = "TATA PLAY", dir = "out", category = "bills.dth" },
+  { match = "TATASKY", dir = "out", category = "bills.dth" },
+  # subscriptions
+  { match = "NETFLIX", dir = "out", category = "subscriptions.streaming" },
+  { match = "SPOTIFY", dir = "out", category = "subscriptions.streaming" },
+  { match = "HOTSTAR", dir = "out", category = "subscriptions.streaming" },
+  { match = "PRIME VIDEO", dir = "out", category = "subscriptions.streaming" },
+  { match = "YOUTUBE", dir = "out", category = "subscriptions.streaming" },
+  { match = "GOOGLE PLAY", dir = "out", category = "subscriptions.apps" },
+  { match = "APPLE", dir = "out", category = "subscriptions.apps" },
+  # shopping
+  { match = "MYNTRA", dir = "out", category = "shopping.clothing" },
+  { match = "AJIO", dir = "out", category = "shopping.clothing" },
+  { match = "NYKAA", dir = "out", category = "personal" },
+  { match = "FLIPKART", dir = "out", category = "shopping" },
+  { match = "AMAZON", dir = "out", category = "shopping" },
+  { match = "MEESHO", dir = "out", category = "shopping" },
+  { match = "CROMA", dir = "out", category = "shopping.electronics" },
+  { match = "RELIANCE DIGITAL", dir = "out", category = "shopping.electronics" },
+  { match = "IKEA", dir = "out", category = "shopping.home" },
+  # health
+  { match = "PHARMACY", dir = "out", category = "health.medicine" },
+  { match = "APOLLO", dir = "out", category = "health.medicine" },
+  { match = "MEDPLUS", dir = "out", category = "health.medicine" },
+  { match = "PHARMEASY", dir = "out", category = "health.medicine" },
+  { match = "TATA 1MG", dir = "out", category = "health.medicine" },
+  { match = "HOSPITAL", dir = "out", category = "health.hospital" },
+  { match = "CLINIC", dir = "out", category = "health.doctor" },
+  { match = "DIAGNOSTIC", dir = "out", category = "health.tests" },
+  # entertainment
+  { match = "BOOKMYSHOW", dir = "out", category = "entertainment.movies" },
+  { match = "PVR", dir = "out", category = "entertainment.movies" },
+  { match = "INOX", dir = "out", category = "entertainment.movies" },
+  # fees and taxes
+  { match = "SMS CHARGES", dir = "out", category = "fees" },
+  { match = "ANNUAL FEE", dir = "out", category = "fees.annual" },
+  { match = "DEBIT CARD FEE", dir = "out", category = "fees.annual" },
+  { match = "GST", dir = "out", category = "fees.gst" },
+  { match = "INCOME TAX", dir = "out", category = "tax.income" },
+  { match = "TDS", dir = "out", category = "tax.income" },
+  # investing
+  { match = "ZERODHA", dir = "out", category = "invest.stocks" },
+  { match = "GROWW", dir = "out", category = "invest.mutual_funds" },
+  { match = "KUVERA", dir = "out", category = "invest.mutual_funds" },
+  { match = "MUTUAL FUND", dir = "out", category = "invest.mutual_funds" },
+  { match = "SIP", dir = "out", category = "invest.mutual_funds" },
+  { match = "PPF", dir = "out", category = "invest.retirement" },
+  { match = "NPS", dir = "out", category = "invest.retirement" },
+  { match = "LIC", dir = "out", category = "insurance.life" },
+  { match = "INSURANCE", dir = "out", category = "insurance" },
+  { match = "RENT", dir = "out", category = "housing.rent" },
+]

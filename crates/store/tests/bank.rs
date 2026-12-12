@@ -1,0 +1,391 @@
+//! Bank import: the first read makes the accounts with the right opening, a
+//! later overlapping read adds only the new lines, and the whole import can be
+//! undone.
+
+#![allow(clippy::inconsistent_digit_grouping)] // amounts are written as rupees_paise
+
+use pennywise_crypto::Dek;
+use pennywise_store::bank::{self, Read, ReadAccount, ReadBalance, ReadLine};
+use pennywise_store::check;
+use pennywise_store::cmd::{self, Command};
+use pennywise_store::command::{CmdError, CmdMeta};
+use pennywise_store::ledger;
+use pennywise_store::vault::Vault;
+use pennywise_store::views;
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static N: AtomicU64 = AtomicU64::new(0);
+
+struct V {
+    _dir: tempfile::TempDir,
+    v: Vault,
+}
+
+fn vault() -> V {
+    let dir = tempfile::tempdir().unwrap();
+    let id = uuid::Uuid::now_v7().to_string();
+    let mut v = Vault::create(dir.path(), &id, &Dek::generate().unwrap()).unwrap();
+    ledger::seed(&mut v.main).unwrap();
+    V { _dir: dir, v }
+}
+
+const SAV: &str = "sbi:savings:1234";
+
+fn line(day: &str, amt: i64, text: &str, bal: i64, ord: i64) -> ReadLine {
+    ReadLine {
+        ext_ref: SAV.into(),
+        posted_on: day.into(),
+        text: text.into(),
+        amount_minor: amt,
+        balance_minor: Some(bal),
+        ordinal: ord,
+    }
+}
+
+fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
+    Read {
+        accounts: vec![ReadAccount {
+            ext_ref: SAV.into(),
+            kind: "savings".into(),
+            last4: Some("1234".into()),
+            name: "SBI savings ••1234".into(),
+        }],
+        lines,
+        balances: vec![ReadBalance {
+            ext_ref: SAV.into(),
+            as_of: as_of.into(),
+            amount_minor: balance,
+        }],
+    }
+}
+
+impl V {
+    fn run(&mut self, name: &str, args: Value) -> Result<(String, Value), CmdError> {
+        let id = format!("b{}", N.fetch_add(1, Ordering::SeqCst));
+        let c = Command::parse(name, &args).map_err(CmdError::Rejected)?;
+        let meta = CmdMeta {
+            cmd_id: &id,
+            name,
+            args: &args,
+            client: "test",
+        };
+        cmd::run(&mut self.v.main, &meta, c).map(|o| (id, o.result))
+    }
+
+    fn import(&mut self, conn: &str, r: &Read) -> Result<(String, Value), CmdError> {
+        let id = format!("b{}", N.fetch_add(1, Ordering::SeqCst));
+        let args = json!({ "connector_id": conn });
+        let meta = CmdMeta {
+            cmd_id: &id,
+            name: "import.commit",
+            args: &args,
+            client: "fetcher",
+        };
+        bank::commit(&mut self.v.main, &meta, conn, "2026-12-10T10:00:00Z", r)
+            .map(|o| (id, o.result))
+    }
+
+    fn balance(&self) -> i64 {
+        views::accounts(&self.v.main)
+            .unwrap()
+            .iter()
+            .map(|a| a.balance_minor)
+            .sum()
+    }
+
+    fn txns(&self) -> i64 {
+        self.v
+            .main
+            .query_row(
+                "SELECT count(*) FROM txn WHERE deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn healthy(&mut self) {
+        assert_eq!(check::ledger(&self.v.main).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            check::derived(&mut self.v.main).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+}
+
+#[test]
+fn first_read_then_overlap_then_undo() {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "sbi" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    assert_eq!(bank::window_from(&t.v.main, &conn).unwrap(), None);
+
+    // First read: everything the bank shows. Balance after each line.
+    let first = read(
+        vec![
+            line("2026-12-01", 5_000_00, "SALARY", 15_000_00, 0),
+            line("2026-12-05", -250_00, "UPI/DR/TEA", 14_750_00, 1),
+            line("2026-12-05", -250_00, "UPI/DR/TEA", 14_500_00, 2),
+        ],
+        14_500_00,
+        "2026-12-05",
+    );
+    let (_, r) = t.import(&conn, &first).unwrap();
+    assert_eq!(r["added"], json!(3), "{r}");
+    assert_eq!(
+        t.balance(),
+        14_500_00,
+        "opening + lines = the bank's balance"
+    );
+    assert_eq!(
+        bank::window_from(&t.v.main, &conn).unwrap().as_deref(),
+        Some("2026-12-05")
+    );
+    t.healthy();
+
+    // Second read starts on the last saved day, in full, plus one new line.
+    let second = read(
+        vec![
+            line("2026-12-05", -250_00, "UPI/DR/TEA", 14_750_00, 1),
+            line("2026-12-05", -250_00, "UPI/DR/TEA", 14_500_00, 2),
+            line("2026-12-07", -90_00, "UPI/DR/BUS", 14_410_00, 3),
+        ],
+        14_410_00,
+        "2026-12-07",
+    );
+    let (undo_me, r) = t.import(&conn, &second).unwrap();
+    assert_eq!(
+        (r["added"].clone(), r["matched"].clone()),
+        (json!(1), json!(2)),
+        "{r}"
+    );
+    assert_eq!(t.txns(), 4);
+    assert_eq!(t.balance(), 14_410_00);
+    // The same read again changes nothing.
+    let (again, r) = t.import(&conn, &second).unwrap();
+    assert_eq!(r["added"], json!(0));
+    t.healthy();
+
+    // An empty read where the account has payments is refused.
+    assert!(matches!(
+        t.import(&conn, &read(vec![], 14_410_00, "2026-12-07")),
+        Err(CmdError::Rejected(_))
+    ));
+
+    // The web app cannot add payments by hand any more.
+    assert!(Command::parse_client("txn.create", &json!({})).is_err());
+    assert!(
+        Command::parse_client("txn.categorise", &json!({"id": "x", "category_id": null})).is_ok()
+    );
+
+    // The second import's payment is still seen by the third: undo refuses
+    // to pull it from under it. Undo the newest first, then the second.
+    assert!(t.run("undo", json!({ "target": undo_me })).is_err());
+    t.run("undo", json!({ "target": again })).unwrap();
+    t.run("undo", json!({ "target": undo_me })).unwrap();
+    assert_eq!(t.txns(), 3);
+    assert_eq!(t.balance(), 14_500_00);
+    t.healthy();
+}
+
+#[test]
+fn secrets_live_in_blobs_without_history() {
+    let mut t = vault();
+    let (_, r) = t
+        .run("bank.add", json!({ "bank": "sbi", "label": "My SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    bank::set_secret(
+        &t.v.blobs,
+        &conn,
+        &json!({ "username": "u", "password": "CANARY-pw" }),
+    )
+    .unwrap();
+    bank::set_secret(
+        &t.v.blobs,
+        &conn,
+        &json!({ "username": "u", "password": "new" }),
+    )
+    .unwrap();
+    assert_eq!(
+        bank::secret(&t.v.blobs, &conn).unwrap().unwrap()["password"],
+        json!("new")
+    );
+    let in_history: i64 = t
+        .v
+        .main
+        .query_row("SELECT count(*) FROM history WHERE coalesce(old, '') || coalesce(new, '') LIKE '%CANARY%'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(in_history, 0);
+    assert_eq!(bank::profile(&t.v.blobs, &conn).unwrap(), None);
+    bank::set_profile(&t.v.blobs, &conn, b"one").unwrap();
+    bank::set_profile(&t.v.blobs, &conn, b"two").unwrap();
+    assert_eq!(
+        bank::profile(&t.v.blobs, &conn).unwrap().as_deref(),
+        Some(&b"two"[..])
+    );
+    let views = bank::connectors(&t.v.main, &t.v.blobs).unwrap();
+    assert!(views[0].has_login);
+    assert!(Command::parse("bank.add", &json!({ "bank": "foo" })).is_ok());
+    assert!(matches!(
+        t.run("bank.add", json!({ "bank": "foo" })),
+        Err(CmdError::Rejected(_))
+    ));
+}
+
+#[test]
+fn every_bank_can_be_added_and_qr_banks_need_no_login() {
+    let mut t = vault();
+    for (bank, label, login) in [
+        ("sbi", "SBI", true),
+        ("hdfc", "HDFC", false),
+        ("icici", "ICICI", false),
+        ("axis", "Axis", true),
+        ("indmoney", "INDmoney", false),
+    ] {
+        let (_, r) = t.run("bank.add", json!({ "bank": bank })).unwrap();
+        let id = r["id"].as_str().unwrap().to_string();
+        let views = bank::connectors(&t.v.main, &t.v.blobs).unwrap();
+        let v = views.iter().find(|v| v.id == id).unwrap();
+        assert_eq!((v.bank.as_str(), v.label.as_str()), (bank, label));
+        assert_eq!(bank::needs_login(bank), login, "{bank}");
+        // Fetch is enabled at once for a bank that keeps no login.
+        assert_eq!(v.has_login, !login, "{bank}");
+    }
+    assert!(bank::QR_BANKS.contains(&"hdfc") && bank::QR_BANKS.contains(&"icici"));
+}
+
+#[test]
+fn an_hdfc_read_makes_an_hdfc_account() {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "hdfc" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let first = read(
+        vec![line("2026-12-01", 5_000_00, "SALARY", 15_000_00, 0)],
+        15_000_00,
+        "2026-12-01",
+    );
+    t.import(&conn, &first).unwrap();
+    let institution: String = t
+        .v
+        .main
+        .query_row(
+            "SELECT institution FROM account WHERE deleted_at IS NULL AND institution IS NOT NULL \
+             ORDER BY created_at DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(institution, "HDFC");
+}
+
+/// A vault made before migration 17 (only SBI) keeps its bank, its accounts
+/// and its imports, gets a backup first, and then takes the new banks.
+#[test]
+fn migration_17_widens_the_banks_and_keeps_every_row() {
+    use pennywise_store::{db::Db, migrate, vault};
+    let dir = tempfile::tempdir().unwrap();
+    let id = uuid::Uuid::now_v7().to_string();
+    let dek = Dek::generate().unwrap();
+    let v = Vault::create_at_version(dir.path(), &id, &dek, 16).unwrap();
+    let mut t = V {
+        _dir: tempfile::tempdir().unwrap(),
+        v,
+    };
+    ledger::seed(&mut t.v.main).unwrap();
+    let (_, r) = t.run("bank.add", json!({ "bank": "sbi" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let first = read(
+        vec![
+            line("2026-12-01", 5_000_00, "SALARY", 15_000_00, 0),
+            line("2026-12-05", -250_00, "UPI/DR/TEA", 14_750_00, 1),
+        ],
+        14_750_00,
+        "2026-12-05",
+    );
+    t.import(&conn, &first).unwrap();
+    // Migration 16 refuses the new banks.
+    assert!(
+        t.v.main
+            .execute(
+                "INSERT INTO connector (id, bank, label, created_at, updated_at) \
+                 VALUES ('x', 'hdfc', 'HDFC', 'now', 'now')",
+                [],
+            )
+            .is_err()
+    );
+    let count = |db: &Db, sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
+    let before = [
+        "SELECT count(*) FROM connector",
+        "SELECT count(*) FROM connector_account",
+        "SELECT count(*) FROM import_run",
+        "SELECT count(*) FROM observation",
+        "SELECT count(*) FROM txn",
+    ]
+    .map(|q| (q, count(&t.v.main, q)));
+    assert!(before.iter().all(|(_, n)| *n > 0), "{before:?}");
+    t.v.close().unwrap();
+
+    let v = Vault::open(dir.path(), &id, &dek).unwrap();
+    assert!(!v.versions().unwrap().pending());
+    assert_eq!(migrate::version(&v.main).unwrap(), 19);
+    for (q, n) in before {
+        assert_eq!(count(&v.main, q), n, "{q}");
+    }
+    let fk_on: i64 = count(&v.main, "PRAGMA foreign_keys");
+    assert_eq!(fk_on, 1, "foreign keys are on again");
+    assert_eq!(
+        count(&v.main, "SELECT count(*) FROM pragma_foreign_key_check"),
+        0
+    );
+    assert!(
+        pennywise_store::history::missing_triggers(&v.main, true)
+            .unwrap()
+            .is_empty()
+    );
+    // The children still point at `connector`, not at a leftover table.
+    let fk_target: String = v
+        .main
+        .query_row(
+            "SELECT \"table\" FROM pragma_foreign_key_list('connector_account') WHERE \"from\" = 'connector_id'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(fk_target, "connector");
+    assert!(v.integrity().unwrap().is_empty());
+    let mut t = V {
+        _dir: tempfile::tempdir().unwrap(),
+        v,
+    };
+    assert_eq!(
+        bank::connector_bank(&t.v.main, &conn).unwrap().as_deref(),
+        Some("sbi")
+    );
+    t.run("bank.add", json!({ "bank": "hdfc" })).unwrap();
+    assert!(
+        t.v.main
+            .execute(
+                "INSERT INTO connector (id, bank, label, created_at, updated_at) \
+                 VALUES ('y', 'foo', 'Foo', 'now', 'now')",
+                [],
+            )
+            .is_err()
+    );
+    // Deleting a connector that accounts point at is still refused.
+    assert!(t.v.main.execute("DELETE FROM connector", []).is_err());
+    t.healthy();
+    t.v.close().unwrap();
+
+    let backup = vault::dir_for(dir.path(), &id).unwrap().join(format!(
+        "backups/pre-m16-b{}",
+        migrate::latest(migrate::Kind::Blobs)
+    ));
+    let old = Db::open_keyed(
+        &backup.join(vault::MAIN_FILE),
+        &dek.sqlcipher_key(vault::MAIN_LABEL),
+    )
+    .unwrap();
+    assert_eq!(migrate::version(&old).unwrap(), 16);
+}

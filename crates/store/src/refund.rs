@@ -1,0 +1,462 @@
+//! Refunds and duplicate flags (build step 6, `docs/FEATURES.md`).
+//!
+//! **Refunds.** A linked refund counts as a refund of its purchase's category,
+//! so the purchase counts only what was not refunded; it is never income.
+//! [`scan`] records suggestions only (there are no payee keys yet); the user
+//! confirms or rejects them. The user can also mark a purchase as waiting for
+//! a refund (`pending`).
+//!
+//! **Duplicates.** A payment is a likely copy of another when both are in the
+//! same account with the same amount and text, at most 2 days apart, and the
+//! bank showed the same balance after both: a real second payment changes the
+//! balance. The user says "not a duplicate" or hides the copy (status void);
+//! a bank line is never deleted.
+
+use crate::command::CmdError;
+use crate::{NOW_SQL, new_id};
+use pennywise_core::calendar::Date;
+use pennywise_core::refund as core;
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+type R<T> = Result<T, CmdError>;
+
+fn rejected(msg: impl Into<String>) -> CmdError {
+    CmdError::Rejected(msg.into())
+}
+
+/// How far back a scan looks for purchases, in days before the newest payment.
+const SCAN_DAYS: i64 = 120;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    pub refund_txn_id: String,
+    pub purchase_txn_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkId {
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Purchase {
+    pub purchase_txn_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TxnId {
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Scan {}
+
+fn load(tx: &Transaction, sql: &str, since: &str) -> R<Vec<core::Tx>> {
+    let mut st = tx.prepare(sql)?;
+    let rows = st
+        .query_map([since], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, day, amount_minor, text, refunded_minor)| {
+            Date::parse(&day).map(|day| core::Tx {
+                id,
+                day,
+                amount_minor,
+                text,
+                refunded_minor,
+            })
+        })
+        .collect())
+}
+
+/// `refund.scan` (also run after every import): suggest refunds.
+pub fn scan(tx: &Transaction) -> R<Value> {
+    let newest: Option<String> = tx.query_row(
+        "SELECT max(booked_on) FROM txn WHERE deleted_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    let Some(since) = newest
+        .as_deref()
+        .and_then(Date::parse)
+        .and_then(|d| d.add_days(-SCAN_DAYS))
+    else {
+        return Ok(json!({ "suggested": 0 }));
+    };
+    let since = since.to_string();
+    // Money in nobody decided about: no category or flow from the user, not a
+    // transfer, not already a refund.
+    let refunds = load(
+        tx,
+        "SELECT t.id, t.booked_on, t.amount_minor, t.text, 0 FROM txn t \
+         LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
+         WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status IN ('settled', 'pending') \
+         AND LOCKFREE AND t.amount_minor > 0 AND t.booked_on >= ?1 AND u.category_id IS NULL AND u.flow IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE l.deleted_at IS NULL AND l.state <> 'rejected' \
+              AND (l.out_txn_id = t.id OR l.in_txn_id = t.id)) \
+         AND NOT EXISTS (SELECT 1 FROM refund_link f WHERE f.deleted_at IS NULL AND f.refund_txn_id = t.id) \
+         ORDER BY t.booked_on, t.id".replace("LOCKFREE", crate::lock::NOT_LOCKED).as_str(),
+        &since,
+    )?;
+    if refunds.is_empty() {
+        return Ok(json!({ "suggested": 0 }));
+    }
+    // Purchases: money out that is not a transfer, with what was refunded so far.
+    let purchases = load(
+        tx,
+        "SELECT t.id, t.booked_on, t.amount_minor, t.text, \
+         coalesce((SELECT sum(r.amount_minor) FROM refund_link f JOIN txn r ON r.id = f.refund_txn_id \
+                   WHERE f.purchase_txn_id = t.id AND f.deleted_at IS NULL AND f.state IN ('linked', 'suggested')), 0) \
+         FROM txn t \
+         WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status IN ('settled', 'pending') \
+         AND LOCKFREE AND t.amount_minor < 0 AND t.booked_on >= date(?1, '-60 days') \
+         AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE l.deleted_at IS NULL AND l.state = 'linked' \
+              AND l.out_txn_id = t.id) \
+         ORDER BY t.booked_on, t.id".replace("LOCKFREE", crate::lock::NOT_LOCKED).as_str(),
+        &since,
+    )?;
+    let mut suggested = 0;
+    for f in core::detect(&refunds, &purchases) {
+        suggested += 1;
+        tx.execute(
+            &format!(
+                "INSERT INTO refund_link (id, purchase_txn_id, refund_txn_id, certainty, state, source, \
+                 created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'suggested', 'auto', {NOW_SQL}, {NOW_SQL})"
+            ),
+            params![new_id(), f.purchase_id, f.refund_id, f.certainty],
+        )?;
+    }
+    Ok(json!({ "suggested": suggested }))
+}
+
+fn amount_of(tx: &Transaction, id: &str) -> R<i64> {
+    tx.query_row(
+        "SELECT amount_minor FROM txn WHERE id = ?1 AND deleted_at IS NULL \
+         AND merged_into IS NULL AND status <> 'void'",
+        [id],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| rejected("that payment no longer exists"))
+}
+
+/// What linked refunds already gave back for a purchase, leaving out `skip`.
+fn refunded(tx: &Transaction, purchase: &str, skip: Option<&str>) -> R<i64> {
+    Ok(tx.query_row(
+        "SELECT coalesce(sum(r.amount_minor), 0) FROM refund_link f JOIN txn r ON r.id = f.refund_txn_id \
+         WHERE f.purchase_txn_id = ?1 AND f.deleted_at IS NULL AND f.state = 'linked' AND f.id IS NOT ?2",
+        params![purchase, skip],
+        |r| r.get(0),
+    )?)
+}
+
+/// Linked refunds must not give back more than the purchase cost.
+fn check_fits(tx: &Transaction, purchase: &str, refund: &str, skip: Option<&str>) -> R<()> {
+    let p = amount_of(tx, purchase)?;
+    let r = amount_of(tx, refund)?;
+    if p >= 0 {
+        return Err(rejected("a refund is for a payment that went out"));
+    }
+    if r <= 0 {
+        return Err(rejected("a refund is money that came back in"));
+    }
+    if refunded(tx, purchase, skip)? + r > -p {
+        return Err(rejected("refunds cannot be more than the purchase"));
+    }
+    Ok(())
+}
+
+/// The refund is settled: a waiting mark on the purchase is done.
+fn close_pending(tx: &Transaction, purchase: &str) -> R<()> {
+    tx.execute(
+        &format!(
+            "UPDATE refund_link SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} \
+             WHERE purchase_txn_id = ?1 AND state = 'pending' AND deleted_at IS NULL"
+        ),
+        [purchase],
+    )?;
+    Ok(())
+}
+
+/// A refund is not a transfer: drop the money in's live transfer link.
+fn clear_transfer(tx: &Transaction, refund: &str) -> R<()> {
+    tx.execute(
+        &format!(
+            "UPDATE transfer_link SET state = 'rejected', source = 'user', updated_at = {NOW_SQL} \
+             WHERE deleted_at IS NULL AND state <> 'rejected' AND (out_txn_id = ?1 OR in_txn_id = ?1)"
+        ),
+        [refund],
+    )?;
+    Ok(())
+}
+
+/// `refund.link`: the user says this money in refunds that purchase.
+pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
+    crate::lock::check(tx, &a.purchase_txn_id)?;
+    crate::lock::check(tx, &a.refund_txn_id)?;
+    check_fits(tx, &a.purchase_txn_id, &a.refund_txn_id, None)?;
+    tx.execute(
+        &format!(
+            "UPDATE refund_link SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} \
+             WHERE refund_txn_id = ?1 AND deleted_at IS NULL"
+        ),
+        [&a.refund_txn_id],
+    )?;
+    clear_transfer(tx, &a.refund_txn_id)?;
+    close_pending(tx, &a.purchase_txn_id)?;
+    let id = new_id();
+    tx.execute(
+        &format!(
+            "INSERT INTO refund_link (id, purchase_txn_id, refund_txn_id, certainty, state, source, \
+             created_at, updated_at) VALUES (?1, ?2, ?3, 3, 'linked', 'user', {NOW_SQL}, {NOW_SQL})"
+        ),
+        params![id, a.purchase_txn_id, a.refund_txn_id],
+    )?;
+    Ok(json!({ "id": id }))
+}
+
+fn live(tx: &Transaction, id: &str) -> R<(String, Option<String>, String)> {
+    tx.query_row(
+        "SELECT purchase_txn_id, refund_txn_id, state FROM refund_link WHERE id = ?1 AND deleted_at IS NULL",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()?
+    .ok_or_else(|| rejected("that refund no longer exists"))
+}
+
+/// `refund.confirm`: a suggestion is right.
+pub fn confirm(tx: &Transaction, a: &LinkId) -> R<Value> {
+    let (purchase, refund, state) = live(tx, &a.id)?;
+    let Some(refund) = refund else {
+        return Err(rejected("no refund has come for this purchase yet"));
+    };
+    if state != "linked" {
+        check_fits(tx, &purchase, &refund, Some(&a.id))?;
+        clear_transfer(tx, &refund)?;
+        close_pending(tx, &purchase)?;
+        tx.execute(
+            &format!(
+                "UPDATE refund_link SET state = 'linked', source = 'user', certainty = 3, updated_at = {NOW_SQL} \
+                 WHERE id = ?1"
+            ),
+            [&a.id],
+        )?;
+    }
+    Ok(json!({ "id": a.id }))
+}
+
+/// `refund.reject`: not a refund of that purchase (or, for a waiting mark, no
+/// refund is expected any more). A rejected suggestion is not made again.
+pub fn reject(tx: &Transaction, a: &LinkId) -> R<Value> {
+    let (_, refund, _) = live(tx, &a.id)?;
+    let sql = if refund.is_some() {
+        format!(
+            "UPDATE refund_link SET state = 'rejected', source = 'user', updated_at = {NOW_SQL} WHERE id = ?1"
+        )
+    } else {
+        format!(
+            "UPDATE refund_link SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE id = ?1"
+        )
+    };
+    tx.execute(&sql, [&a.id])?;
+    Ok(json!({ "id": a.id }))
+}
+
+/// `refund.expect`: the user waits for money back for this purchase.
+pub fn expect(tx: &Transaction, a: &Purchase) -> R<Value> {
+    let p = amount_of(tx, &a.purchase_txn_id)?;
+    if p >= 0 {
+        return Err(rejected("a refund is for a payment that went out"));
+    }
+    if refunded(tx, &a.purchase_txn_id, None)? >= -p {
+        return Err(rejected("this purchase was already refunded in full"));
+    }
+    let open: bool = tx.query_row(
+        "SELECT count(*) > 0 FROM refund_link WHERE purchase_txn_id = ?1 AND state = 'pending' AND deleted_at IS NULL",
+        [&a.purchase_txn_id],
+        |r| r.get(0),
+    )?;
+    if open {
+        return Err(rejected("this purchase already waits for a refund"));
+    }
+    let id = new_id();
+    tx.execute(
+        &format!(
+            "INSERT INTO refund_link (id, purchase_txn_id, refund_txn_id, certainty, state, source, \
+             created_at, updated_at) VALUES (?1, ?2, NULL, 3, 'pending', 'user', {NOW_SQL}, {NOW_SQL})"
+        ),
+        params![id, a.purchase_txn_id],
+    )?;
+    Ok(json!({ "id": id }))
+}
+
+// ------------------------------------------------------------------ duplicates
+
+/// The live payments `id` is likely a copy of (or that are copies of it).
+const COPIES_SQL: &str = "SELECT t2.id FROM txn t1 \
+     JOIN txn t2 ON t2.account_id = t1.account_id AND t2.amount_minor = t1.amount_minor \
+          AND t2.text = t1.text AND t2.id <> t1.id \
+          AND abs(julianday(t2.booked_on) - julianday(t1.booked_on)) <= 2 \
+     WHERE t1.id = ?1 AND t2.deleted_at IS NULL AND t2.merged_into IS NULL AND t2.status <> 'void' \
+     AND EXISTS (SELECT 1 FROM observation o1 JOIN observation o2 ON o2.balance_minor = o1.balance_minor \
+          WHERE o1.txn_id = t1.id AND o2.txn_id = t2.id AND o1.balance_minor IS NOT NULL \
+          AND o1.deleted_at IS NULL AND o2.deleted_at IS NULL)";
+
+/// `COPIES_SQL` for the row `t` of an outer query.
+pub fn copies_of_t_sql() -> String {
+    COPIES_SQL.replace("t1.id = ?1", "t1.id = t.id")
+}
+
+pub fn copies(conn: &Connection, id: &str) -> crate::Result<Vec<String>> {
+    let mut st = conn.prepare_cached(COPIES_SQL)?;
+    Ok(st
+        .query_map([id], |r| r.get(0))?
+        .collect::<Result<Vec<String>, _>>()?)
+}
+
+/// `txn.not_duplicate`: the payment and its look-alikes are all real.
+pub fn not_duplicate(tx: &Transaction, a: &TxnId) -> R<Value> {
+    let others = copies(tx, &a.id)?;
+    if others.is_empty() {
+        return Err(rejected("this payment is not marked as a possible copy"));
+    }
+    for id in std::iter::once(&a.id).chain(others.iter()) {
+        crate::ledger::ensure_user(tx, id)?;
+        tx.execute(
+            &format!("UPDATE txn_user SET dup_ok = 1, updated_at = {NOW_SQL} WHERE txn_id = ?1"),
+            [id],
+        )?;
+    }
+    Ok(json!({ "id": a.id }))
+}
+
+/// `txn.hide_duplicate`: hide this copy (status void). Only a flagged copy.
+pub fn hide_duplicate(tx: &Transaction, a: &TxnId) -> R<Value> {
+    if copies(tx, &a.id)?.is_empty() {
+        return Err(rejected("only a possible copy can be hidden"));
+    }
+    tx.execute(
+        &format!("UPDATE txn SET status = 'void', updated_at = {NOW_SQL} WHERE id = ?1"),
+        [&a.id],
+    )?;
+    Ok(json!({ "id": a.id }))
+}
+
+// ------------------------------------------------------------------ views
+
+#[derive(Debug, Serialize)]
+pub struct RefundLine {
+    pub id: String,
+    pub state: String,
+    pub certainty: i64,
+    /// The other payment: the purchase (on a refund) or the refund (on a purchase).
+    pub txn_id: Option<String>,
+    pub booked_on: Option<String>,
+    pub amount_minor: Option<i64>,
+    pub text: Option<String>,
+}
+
+/// A payment's refund side, for the payment sheet.
+#[derive(Debug, Serialize)]
+pub struct RefundView {
+    /// On money in: the purchase it refunds (linked or suggested).
+    pub refund_of: Option<RefundLine>,
+    /// On a purchase: its refunds (linked and suggested) and a waiting mark.
+    pub refunds: Vec<RefundLine>,
+    pub refunded_minor: i64,
+    /// none, partial or full.
+    pub refunded: String,
+    /// Payments this one is likely a copy of.
+    pub copies: Vec<String>,
+}
+
+pub fn of_txn(conn: &Connection, id: &str, amount: i64, dup_ok: bool) -> crate::Result<RefundView> {
+    let line = |r: &rusqlite::Row| -> rusqlite::Result<RefundLine> {
+        Ok(RefundLine {
+            id: r.get(0)?,
+            state: r.get(1)?,
+            certainty: r.get(2)?,
+            txn_id: r.get(3)?,
+            booked_on: r.get(4)?,
+            amount_minor: r.get(5)?,
+            text: r.get(6)?,
+        })
+    };
+    let refund_of = conn
+        .query_row(
+            "SELECT f.id, f.state, f.certainty, p.id, p.booked_on, p.amount_minor, p.text \
+             FROM refund_link f JOIN txn p ON p.id = f.purchase_txn_id \
+             WHERE f.refund_txn_id = ?1 AND f.deleted_at IS NULL AND f.state IN ('linked', 'suggested')",
+            [id],
+            line,
+        )
+        .optional()?;
+    let mut st = conn.prepare_cached(
+        "SELECT f.id, f.state, f.certainty, r.id, r.booked_on, r.amount_minor, r.text \
+         FROM refund_link f LEFT JOIN txn r ON r.id = f.refund_txn_id \
+         WHERE f.purchase_txn_id = ?1 AND f.deleted_at IS NULL AND f.state IN ('linked', 'suggested', 'pending') \
+         ORDER BY f.state = 'pending', r.booked_on",
+    )?;
+    let refunds = st.query_map([id], line)?.collect::<Result<Vec<_>, _>>()?;
+    let refunded_minor: i64 = refunds
+        .iter()
+        .filter(|r| r.state == "linked")
+        .filter_map(|r| r.amount_minor)
+        .sum();
+    let refunded = if refunded_minor == 0 {
+        "none"
+    } else if amount < 0 && refunded_minor >= -amount {
+        "full"
+    } else {
+        "partial"
+    }
+    .to_string();
+    Ok(RefundView {
+        refund_of,
+        refunds,
+        refunded_minor,
+        refunded,
+        copies: if dup_ok {
+            Vec::new()
+        } else {
+            copies(conn, id)?
+        },
+    })
+}
+
+/// Refund suggestions and possible copies that wait for the user.
+pub fn open_counts(conn: &Connection) -> crate::Result<(i64, i64)> {
+    let refunds: i64 = conn.query_row(
+        "SELECT count(*) FROM refund_link WHERE deleted_at IS NULL AND state = 'suggested'",
+        [],
+        |r| r.get(0),
+    )?;
+    let dups: i64 = conn.query_row(
+        &format!(
+            "SELECT count(*) FROM txn t LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
+             WHERE t.deleted_at IS NULL AND t.status <> 'void' AND coalesce(u.dup_ok, 0) = 0 \
+             AND EXISTS ({})",
+            copies_of_t_sql()
+        ),
+        [],
+        |r| r.get(0),
+    )?;
+    Ok((refunds, dups))
+}

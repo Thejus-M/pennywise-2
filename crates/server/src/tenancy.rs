@@ -1,0 +1,524 @@
+//! The only way request code reaches a vault.
+//!
+//! - [`Authed`]: a valid session cookie (and, for writes, the CSRF header).
+//! - [`UserDb`]: an authenticated session whose vault is unlocked. Its constructor is
+//!   private to this module, and it exposes typed operations only, never a raw
+//!   connection. It always opens the session's own vault: no route takes a vault
+//!   id, user id or path.
+//! - [`AdminCtx`]: an admin session. It has no vault access at all.
+
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+use axum::http::{Method, header};
+use pennywise_core::calendar::Month;
+use pennywise_crypto as crypto;
+use pennywise_store::cmd::{self, Command};
+use pennywise_store::command::CmdMeta;
+use pennywise_store::settings;
+use pennywise_store::system::{Role, Session, Unlocked};
+use pennywise_store::vault::Vault;
+use pennywise_store::views::{self, TxnFilter};
+use pennywise_store::{bank, check, held, ledger};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+// ---------------------------------------------------------------- registry
+
+pub(crate) struct Entry {
+    vault: Mutex<Option<Vault>>,
+    last_used: Mutex<Instant>,
+    lease_until: Mutex<Option<Instant>>,
+}
+
+impl Entry {
+    fn touch(&self) {
+        *self
+            .last_used
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
+    fn idle_for(&self) -> Duration {
+        self.last_used
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .elapsed()
+    }
+
+    fn leased(&self) -> bool {
+        self.lease_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|t| t > Instant::now())
+    }
+
+    /// Close the vault (checkpoint and close; the SQLCipher key is wiped on close).
+    fn close(&self) {
+        let v = self
+            .vault
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(v) = v
+            && let Err(e) = v.close()
+        {
+            tracing::error!(error = %e, "vault close failed");
+        }
+    }
+}
+
+/// Open vaults by vault id. A vault is open only while its user has unlocked it.
+#[derive(Default)]
+pub struct Registry {
+    map: Mutex<HashMap<String, Arc<Entry>>>,
+}
+
+impl Registry {
+    fn lock_map(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Entry>>> {
+        self.map.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn insert(&self, vault: Vault) {
+        let entry = Arc::new(Entry {
+            vault: Mutex::new(None),
+            last_used: Mutex::new(Instant::now()),
+            lease_until: Mutex::new(None),
+        });
+        let id = vault.id.clone();
+        *entry.vault.lock().unwrap_or_else(PoisonError::into_inner) = Some(vault);
+        let old = self.lock_map().insert(id, entry);
+        if let Some(old) = old {
+            old.close();
+        }
+    }
+
+    pub(crate) fn get(&self, vault_id: &str) -> Option<Arc<Entry>> {
+        self.lock_map().get(vault_id).cloned()
+    }
+
+    pub fn is_open(&self, vault_id: &str) -> bool {
+        self.lock_map().contains_key(vault_id)
+    }
+
+    pub(crate) fn lock_vault(&self, vault_id: &str) {
+        let e = self.lock_map().remove(vault_id);
+        if let Some(e) = e {
+            e.close();
+        }
+    }
+
+    /// Hold a vault open for a running job, at most `for_` long (max 2 hours).
+    #[allow(dead_code)] // the job runner (Phase 3) is the first caller
+    pub(crate) fn lease(&self, vault_id: &str, for_: Duration) -> bool {
+        match self.get(vault_id) {
+            Some(e) => {
+                *e.lease_until.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(Instant::now() + for_.min(Duration::from_secs(2 * 3600)));
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(crate) fn sweep(&self, idle: Duration) -> usize {
+        let stale: Vec<Arc<Entry>> = {
+            let mut map = self.lock_map();
+            let ids: Vec<String> = map
+                .iter()
+                .filter(|(_, e)| e.idle_for() >= idle && !e.leased())
+                .map(|(k, _)| k.clone())
+                .collect();
+            ids.iter().filter_map(|k| map.remove(k)).collect()
+        };
+        for e in &stale {
+            e.close();
+        }
+        stale.len()
+    }
+
+    pub(crate) fn lock_all(&self) {
+        let all: Vec<Arc<Entry>> = self.lock_map().drain().map(|(_, e)| e).collect();
+        for e in all {
+            e.close();
+        }
+    }
+}
+
+/// Open a user's vault after an unlock: migrate (with a backup), add the built-in
+/// categories, and run the cheap ledger checks (logged as a count only).
+/// One open at a time for each vault: two unlocks at once (a double tap, two
+/// tabs) would both migrate, and the second failed with "database schema has
+/// changed". The second now waits, then opens the migrated vault quickly.
+fn opening_lock(vault_id: &str) -> Arc<Mutex<()>> {
+    static OPENING: std::sync::OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
+        std::sync::OnceLock::new();
+    let mut m = OPENING
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    m.retain(|_, l| Arc::strong_count(l) > 1);
+    m.entry(vault_id.to_string()).or_default().clone()
+}
+
+pub(crate) fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
+    let gate = opening_lock(&who.vault_id);
+    let _one = gate.lock().unwrap_or_else(PoisonError::into_inner);
+    // R12: how long each step takes (durations only), to find a slow unlock.
+    let t0 = Instant::now();
+    let mut vault = Vault::open(&st.cfg().data, &who.vault_id, &who.dek)?;
+    let t_open = t0.elapsed().as_millis() as u64;
+    ledger::seed(&mut vault.main)?;
+    let t_seed = t0.elapsed().as_millis() as u64 - t_open;
+    match check::ledger(&vault.main) {
+        Ok(p) if !p.is_empty() => tracing::warn!(problems = p.len(), "vault check found problems"),
+        Ok(_) => {}
+        Err(e) => tracing::error!(error = %e, "vault check failed"),
+    }
+    let t_check = t0.elapsed().as_millis() as u64 - t_open - t_seed;
+    // Transfers found by newer rules show at once, not only after the next fetch.
+    if let Err(e) = UserDb::server_cmd(&mut vault, "transfer.scan", &serde_json::json!({})) {
+        tracing::warn!(error = ?e, "transfer scan at unlock failed");
+    }
+    tracing::info!(
+        open_ms = t_open,
+        seed_ms = t_seed,
+        check_ms = t_check,
+        "vault opened"
+    );
+    Ok(vault)
+}
+
+// ---------------------------------------------------------------- extractors
+
+pub(crate) fn cookie(parts: &Parts, name: &str) -> Option<String> {
+    parts
+        .headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|kv| kv.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v.to_string())
+}
+
+fn is_safe(m: &Method) -> bool {
+    matches!(*m, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+pub const CSRF_HEADER: &str = "x-pw-csrf";
+
+/// A valid, logged-in session.
+/// R14: what the shared demo login may not do. Bank logins and the bill
+/// reader run real programs; a login change would lock out the next visitor.
+fn demo_blocked(path: &str) -> bool {
+    path == "/api/v1/auth/password"
+        || path.starts_with("/api/v1/auth/totp/")
+        || path.starts_with("/api/v1/banks")
+        || path.starts_with("/api/v1/bills")
+        || path.starts_with("/api/v1/jobs/")
+        || path == "/api/v1/guess/run"
+}
+
+pub struct Authed {
+    pub session: Session,
+    pub token: String,
+}
+
+impl FromRequestParts<AppState> for Authed {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        let token =
+            cookie(parts, state.cfg().cookie_name()).ok_or_else(ApiError::unauthenticated)?;
+        if token.len() != 64 {
+            return Err(ApiError::unauthenticated());
+        }
+        let t = token.clone();
+        let session = state
+            .blocking(move |st| Ok(st.system(|sys| sys.session(&t))?))
+            .await?
+            .ok_or_else(ApiError::unauthenticated)?;
+        if !is_safe(&parts.method) {
+            let sent = parts
+                .headers
+                .get(CSRF_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if !crypto::ct_eq(sent.as_bytes(), session.csrf.as_bytes()) {
+                return Err(ApiError::forbidden("csrf", "missing or wrong CSRF token"));
+            }
+        }
+        if session.username == pennywise_store::system::DEMO_USER
+            && parts.method != Method::GET
+            && demo_blocked(parts.uri.path())
+        {
+            return Err(ApiError::forbidden(
+                "demo",
+                "Not in the demo: it never signs in to a bank, reads bills or changes its login.",
+            ));
+        }
+        Ok(Authed { session, token })
+    }
+}
+
+/// An admin session. Gives user metadata only; it cannot reach any vault.
+pub struct AdminCtx {
+    pub session: Session,
+}
+
+impl FromRequestParts<AppState> for AdminCtx {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        let a = Authed::from_request_parts(parts, state).await?;
+        if a.session.role != Role::Admin {
+            // Same answer as an unknown route.
+            return Err(ApiError::not_found());
+        }
+        Ok(AdminCtx { session: a.session })
+    }
+}
+
+/// The session's own, unlocked vault.
+#[derive(Clone)]
+pub struct UserDb {
+    entry: Arc<Entry>,
+    vault_id: String,
+    state: AppState,
+}
+
+impl FromRequestParts<AppState> for UserDb {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        let a = Authed::from_request_parts(parts, state).await?;
+        let entry = state
+            .inner
+            .registry
+            .get(&a.session.vault_id)
+            .ok_or_else(ApiError::locked)?;
+        Ok(UserDb {
+            entry,
+            vault_id: a.session.vault_id,
+            state: state.clone(),
+        })
+    }
+}
+
+/// A command as the client sends it.
+#[derive(serde::Deserialize)]
+pub struct CommandReq {
+    pub cmd_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub args: Value,
+}
+
+fn check_cmd_id(id: &str) -> ApiResult<()> {
+    let ok = (8..=64).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError::invalid(
+            "cmd_id: 8-64 characters, A-Z a-z 0-9 - _",
+        ))
+    }
+}
+
+impl UserDb {
+    pub(crate) async fn with<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Vault) -> ApiResult<T> + Send + 'static,
+    ) -> ApiResult<T> {
+        let entry = self.entry.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut g = entry.vault.lock().unwrap_or_else(PoisonError::into_inner);
+            let v = g.as_mut().ok_or_else(ApiError::locked)?;
+            let r = f(v);
+            drop(g);
+            entry.touch();
+            r
+        })
+        .await?
+    }
+
+    pub(crate) fn vault_id(&self) -> &str {
+        &self.vault_id
+    }
+
+    pub async fn settings(&self) -> ApiResult<Vec<(String, Value)>> {
+        self.with(|v| Ok(settings::all(&v.main)?)).await
+    }
+
+    pub async fn overview(&self, m: Month) -> ApiResult<views::Overview> {
+        self.with(move |v| Ok(views::overview(&v.main, m)?)).await
+    }
+
+    pub async fn accounts(&self) -> ApiResult<Vec<views::AccountView>> {
+        self.with(|v| Ok(views::accounts(&v.main)?)).await
+    }
+
+    pub async fn health(&self) -> ApiResult<Vec<held::AccountHealth>> {
+        self.with(|v| Ok(held::health(&v.main)?)).await
+    }
+
+    pub async fn held(&self) -> ApiResult<Vec<held::HeldView>> {
+        self.with(|v| Ok(held::held(&v.main)?)).await
+    }
+
+    pub async fn payees(&self) -> ApiResult<Vec<pennywise_store::payee::PayeeView>> {
+        self.with(|v| Ok(pennywise_store::payee::list(&v.main)?))
+            .await
+    }
+
+    pub async fn categories(&self) -> ApiResult<Vec<views::CategoryView>> {
+        self.with(|v| Ok(views::categories(&v.main)?)).await
+    }
+
+    pub async fn txns(&self, f: TxnFilter) -> ApiResult<Vec<views::TxnRow>> {
+        self.with(move |v| Ok(views::txns(&v.main, &f)?)).await
+    }
+
+    pub async fn txn(&self, id: String) -> ApiResult<Option<views::TxnDetail>> {
+        self.with(move |v| Ok(views::txn(&v.main, &id)?)).await
+    }
+
+    pub async fn month(&self, m: Month) -> ApiResult<views::MonthView> {
+        self.with(move |v| Ok(views::month(&v.main, m)?)).await
+    }
+
+    pub async fn last_seq(&self) -> ApiResult<i64> {
+        self.with(|v| Ok(settings::last_seq(&v.main)?)).await
+    }
+
+    pub(crate) fn server_cmd(v: &mut Vault, name: &str, args: &Value) -> ApiResult<Value> {
+        let cmd = Command::parse(name, args).map_err(|_| ApiError::invalid("bad request"))?;
+        let id = format!("srv-{}", uuid::Uuid::now_v7());
+        let meta = CmdMeta {
+            cmd_id: &id,
+            name,
+            args,
+            client: "web",
+        };
+        Ok(cmd::run(&mut v.main, &meta, cmd)?.result)
+    }
+
+    pub async fn bank_add(&self, args: Value, secret: Value) -> ApiResult<String> {
+        let id = self
+            .with(move |v| {
+                let r = Self::server_cmd(v, "bank.add", &args)?;
+                let id = r["id"].as_str().unwrap_or_default().to_string();
+                bank::set_secret(&v.blobs, &id, &secret)?;
+                Ok(id)
+            })
+            .await?;
+        self.changed().await;
+        Ok(id)
+    }
+
+    /// The bank of one of this user's connectors; 404 for any other id.
+    pub async fn bank_of(&self, id: String) -> ApiResult<String> {
+        self.with(move |v| bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found))
+            .await
+    }
+
+    /// Save a bank's login. Security answers (SBI) merge into the saved
+    /// ones: an id with "" forgets that answer, an id not sent keeps it.
+    pub async fn bank_login(&self, id: String, mut secret: Value) -> ApiResult<()> {
+        self.with(move |v| {
+            bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
+            let mut answers = bank::secret(&v.blobs, &id)?
+                .and_then(|old| old.get("answers").and_then(Value::as_object).cloned())
+                .unwrap_or_default();
+            if let Some(new) = secret.get("answers").and_then(Value::as_object) {
+                for (k, a) in new {
+                    if a.as_str().is_some_and(str::is_empty) {
+                        answers.remove(k);
+                    } else {
+                        answers.insert(k.clone(), a.clone());
+                    }
+                }
+            }
+            secret["answers"] = Value::Object(answers);
+            Ok(bank::set_secret(&v.blobs, &id, &secret)?)
+        })
+        .await
+    }
+
+    /// The ids of the security answers saved for a bank (never the answers).
+    pub async fn bank_answer_ids(&self, id: String) -> ApiResult<Vec<String>> {
+        self.with(move |v| {
+            Ok(bank::secret(&v.blobs, &id)?
+                .and_then(|s| {
+                    s.get("answers")
+                        .and_then(Value::as_object)
+                        .map(|m| m.keys().cloned().collect())
+                })
+                .unwrap_or_default())
+        })
+        .await
+    }
+
+    pub async fn bank_remove(&self, id: String) -> ApiResult<()> {
+        self.with(move |v| {
+            bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
+            Self::server_cmd(v, "bank.remove", &json!({ "id": id }))?;
+            Ok(bank::clear_secret(&v.blobs, &id)?)
+        })
+        .await?;
+        self.changed().await;
+        Ok(())
+    }
+
+    pub async fn banks(&self) -> ApiResult<Vec<bank::ConnectorView>> {
+        self.with(|v| Ok(bank::connectors(&v.main, &v.blobs)?))
+            .await
+    }
+
+    pub(crate) async fn changed(&self) {
+        if let Ok(seq) = self.last_seq().await {
+            self.state.notify(&self.vault_id, seq);
+        }
+    }
+
+    /// Run one typed command from the client.
+    pub async fn command(&self, req: CommandReq) -> ApiResult<Value> {
+        self.command_as(req, Command::parse_client).await
+    }
+
+    /// Run one command parsed by `parse` (the web app's or an import's list).
+    pub async fn command_as(
+        &self,
+        req: CommandReq,
+        parse: fn(&str, &Value) -> Result<Command, String>,
+    ) -> ApiResult<Value> {
+        check_cmd_id(&req.cmd_id)?;
+        let cmd =
+            parse(&req.name, &req.args).map_err(|e| ApiError::invalid(format!("command: {e}")))?;
+        let (o, seq) = self
+            .with(move |v| {
+                let meta = CmdMeta {
+                    cmd_id: &req.cmd_id,
+                    name: &req.name,
+                    args: &req.args,
+                    client: "web",
+                };
+                let o = cmd::run(&mut v.main, &meta, cmd)?;
+                let seq = settings::last_seq(&v.main)?;
+                Ok((o, seq))
+            })
+            .await?;
+        if o.seq.is_some() {
+            self.state.notify(&self.vault_id, seq);
+        }
+        Ok(json!({ "result": o.result, "replayed": o.replayed, "seq": seq }))
+    }
+}

@@ -1,0 +1,272 @@
+"""Guess a category for payments that have none, with the local model.
+
+Ported from the Omarchy widget's txdb/cashew_guess.py (read-only source), which
+learned these the hard way: gemma4:e2b (qwen2.5:3b echoed the prompt's own
+section labels back), thinking ON, 8 rows a batch, a 3000-token budget, and a
+reply cut off while thinking is split in two rather than asked again.
+
+Changed for Pennywise 2.0:
+- the request comes on stdin from the server ({"t": "guess", ...}) and one line
+  goes out per finished batch, so the server saves each batch as it finishes;
+- the category list is the vault's own (money out / money in), and the examples
+  are the owner's own past choices;
+- only loopback: llm.OLLAMA_URL is a literal 127.0.0.1 address;
+- nothing is logged: no prompt, no reply, no row text.
+
+The server checks every answer again against the real category ids; this module
+only drops what can never be right (an unknown name, the wrong sign)."""
+from __future__ import annotations
+
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+from . import llm
+from .meta import meal_period
+
+MODEL = llm.DEFAULT_VISION_MODEL
+BATCH = 8
+TIMEOUT = 300
+NUM_PREDICT = 3000
+CAPPED_NUM_PREDICT = 6000
+FIELD_MAX = 200
+TAUGHT_MAX = 40
+MAX_ROWS = 200
+
+SYSTEM = (
+    "You label Indian bank payments (UPI, cards, net banking). For each numbered row choose ONE "
+    "category and, if it fits, one subcategory, from THESE lists only. A money-out row must use a "
+    "category from the \"Money out\" list; a money-in row one from the \"Money in\" list. "
+    "\"Money out\" and \"Money in\" are only section labels, never answers. "
+    "A UPI payment to or from a person (a personal name, no shop) is about what the UPI remark or "
+    "my note says; with no such clue, answer \"\". Use the bank text, the payee, the UPI remark, "
+    "my note (written by the owner: trust it) and the bill (the itemised receipt for this very "
+    "payment: the strongest clue). For a meal, use the time on the bill. "
+    "If you are not sure, answer \"\" for the category. Never invent a category."
+)
+
+_OBJ = re.compile(r"\{.*\}", re.S)
+
+
+class GuessError(Exception):
+    """A batch failed in a way a second try can fix."""
+
+
+class Capped(GuessError):
+    """The model used the whole budget thinking and gave no answer."""
+
+
+def out(**kw) -> None:
+    sys.stdout.write(json.dumps(kw, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def clip(v, n: int = FIELD_MAX) -> str:
+    return " ".join(str(v or "").split())[:n]
+
+
+def extract_json(text: str) -> dict:
+    if not text:
+        return {}
+    m = _OBJ.search(text)
+    for c in (text.strip(), m.group(0) if m else ""):
+        if not c:
+            continue
+        try:
+            v = json.loads(c)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(v, dict):
+            return v
+    return {}
+
+
+def fits(kind: str, money_out: bool) -> bool:
+    return (kind == "expense") == money_out
+
+
+def category_lines(categories: list[dict], money_out: bool) -> str:
+    lines = []
+    for c in categories:
+        if fits(c.get("type", "expense"), money_out):
+            subs = ", ".join(c.get("subcategories") or [])
+            lines.append(f"{c['name']}: {subs}" if subs else c["name"])
+    return "\n".join(lines)
+
+
+def bill_text(bill) -> str:
+    if not isinstance(bill, dict):
+        return ""
+    bits = []
+    if bill.get("merchant"):
+        bits.append(f'shop "{clip(bill["merchant"])}"')
+    if bill.get("time"):
+        meal = meal_period(str(bill["time"])) or ""
+        bits.append(f"at {clip(bill['time'], 8)}" + (f" ({meal} time)" if meal else ""))
+    items = [clip(i, 60) for i in (bill.get("items") or [])[:12] if clip(i)]
+    if items:
+        bits.append("items: " + "; ".join(items))
+    return ("bill: " + ", ".join(bits)) if bits else ""
+
+
+def row_line(n: int, row: dict) -> str:
+    amount = int(row.get("amount_minor") or 0)
+    parts = [f"{n}. {'MONEY OUT' if amount < 0 else 'MONEY IN'} Rs {abs(amount) / 100:.2f}"]
+    for key, label in (("text", "bank text"), ("payee", "payee"), ("remark", "UPI remark"), ("note", "my note")):
+        v = clip(row.get(key))
+        if v:
+            parts.append(f'{label}: "{v}"')
+    b = bill_text(row.get("bill"))
+    if b:
+        parts.append(b)
+    if row.get("rail"):
+        parts.append(f"paid by {clip(row['rail'], 20)}")
+    return " | ".join(parts)
+
+
+def taught_lines(taught) -> str:
+    out_ = []
+    for t in (taught or [])[:TAUGHT_MAX]:
+        if isinstance(t, dict) and t.get("text") and t.get("category"):
+            sub = t.get("subcategory") or ""
+            out_.append(f'"{clip(t["text"], 80)}" -> {t["category"]}' + (f" / {sub}" if sub else ""))
+    return "\n".join(out_)
+
+
+def build_prompt(rows: list[dict], categories: list[dict], taught=None) -> str:
+    parts = [SYSTEM, "", "Money out (category: subcategories):", category_lines(categories, True),
+             "", "Money in (category: subcategories):", category_lines(categories, False)]
+    shots = taught_lines(taught)
+    if shots:
+        parts += ["", "Payments the owner already labelled:", shots]
+    parts += ["", "Rows:"] + [row_line(i + 1, r) for i, r in enumerate(rows)]
+    parts += ["", 'Reply with JSON only: {"results":[{"i":<row number>,"category":"...","subcategory":"..."}]}',
+              "One result for each row."]
+    return "\n".join(parts)
+
+
+def validate(row: dict, category, subcategory, categories: list[dict]) -> tuple[str, str]:
+    cat = clip(category, 80)
+    sub = clip(subcategory, 80)
+    by_name = {c["name"].lower(): c for c in categories}
+    c = by_name.get(cat.lower())
+    if not c or not fits(c.get("type", "expense"), int(row.get("amount_minor") or 0) < 0):
+        return "", ""
+    subs = {s.lower(): s for s in c.get("subcategories") or []}
+    return c["name"], subs.get(sub.lower(), "")
+
+
+def parse_results(text: str, rows: list[dict], categories: list[dict]) -> list[dict]:
+    data = extract_json(text)
+    items = data.get("results")
+    if not isinstance(items, list):
+        raise GuessError("no results list")
+    by_i = {}
+    for it in items:
+        if isinstance(it, dict):
+            try:
+                by_i[int(it.get("i"))] = it
+            except (TypeError, ValueError):
+                continue
+    if not by_i:
+        raise GuessError("no usable rows")
+    res = []
+    for n, row in enumerate(rows, 1):
+        it = by_i.get(n) or {}
+        cat, sub = validate(row, it.get("category"), it.get("subcategory"), categories)
+        res.append({"id": row.get("id"), "category": cat, "subcategory": sub})
+    return res
+
+
+def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
+    payload = {"model": MODEL, "prompt": prompt, "format": "json", "stream": True,
+               "options": {"temperature": 0, "num_predict": num_predict}}
+    if llm.thinks(MODEL):
+        payload["think"] = True
+    req = urllib.request.Request(f"{llm.OLLAMA_URL}/api/generate", data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"})
+    answer, reason = [], ""
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            for raw in resp:
+                raw = raw.strip()
+                if not raw:
+                    continue
+                chunk = json.loads(raw.decode("utf-8"))
+                if chunk.get("response"):
+                    answer.append(chunk["response"])
+                if chunk.get("done"):
+                    reason = chunk.get("done_reason") or ""
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"the model {MODEL} is not installed" if e.code in (400, 404) else f"Ollama answered {e.code}")
+    except (TimeoutError, OSError, ValueError) as e:
+        raise GuessError(type(e).__name__)
+    text = "".join(answer)
+    if not text.strip() and reason == "length":
+        raise Capped("thinking used the whole budget")
+    return text
+
+
+def reachable() -> bool:
+    try:
+        with urllib.request.urlopen(f"{llm.OLLAMA_URL}/api/tags", timeout=5):
+            return True
+    except urllib.error.HTTPError:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def none_for(rows):
+    return [{"id": r.get("id"), "category": "", "subcategory": ""} for r in rows]
+
+
+def guess_batch(rows, categories, taught, gen=generate) -> list[dict]:
+    prompt = build_prompt(rows, categories, taught)
+    last = None
+    for _ in range(2):
+        try:
+            return parse_results(gen(prompt), rows, categories)
+        except Capped as e:
+            last = e
+            break
+        except GuessError as e:
+            last = e
+    if isinstance(last, Capped) and len(rows) > 1:
+        half = (len(rows) + 1) // 2
+        res = []
+        for part in (rows[:half], rows[half:]):
+            try:
+                res += parse_results(gen(build_prompt(part, categories, taught), CAPPED_NUM_PREDICT), part, categories)
+            except GuessError:
+                res += none_for(part)
+        return res
+    return none_for(rows)
+
+
+def run(req: dict, gen=generate, check=reachable) -> int:
+    rows = [r for r in (req.get("rows") or []) if isinstance(r, dict) and r.get("id")][:MAX_ROWS]
+    categories = [c for c in (req.get("categories") or []) if isinstance(c, dict) and c.get("name")]
+    taught = req.get("taught") or []
+    if not rows:
+        out(t="done", done=0, total=0, model=MODEL)
+        return 0
+    if not check():
+        out(t="error", msg="The local model (Ollama) is not running on this computer.")
+        return 1
+    started = time.monotonic()
+    done = 0
+    for i in range(0, len(rows), BATCH):
+        batch = rows[i:i + BATCH]
+        try:
+            res = guess_batch(batch, categories, taught, gen)
+        except RuntimeError as e:
+            out(t="error", msg=str(e))
+            return 1
+        done += len(batch)
+        out(t="guess", results=res, done=done, total=len(rows), model=MODEL)
+    out(t="done", done=done, total=len(rows), model=MODEL, seconds=round(time.monotonic() - started, 1))
+    return 0

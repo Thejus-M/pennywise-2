@@ -1,0 +1,466 @@
+# Built-in categories for India (docs/DATA-MODEL.md R2, R8).
+#
+# - A child's key is "<parent key>.<child key>".
+# - A child takes its parent's flow, nature and fixity unless it sets its own.
+# - nature (essential / discretionary) and fixity (fixed / variable) apply to
+#   expense categories only.
+# - group is the report group for summaries.
+# - Keys are stable: never rename a key; add a new one and archive the old one.
+#   Bump `version` when this file changes; vaults seed each version once.
+
+version = 2
+
+# ---------------------------------------------------------------- money in
+
+[[category]]
+key = "salary"
+name = "Salary"
+flow = "income"
+group = "income"
+color = "#8A7A1E"
+children = [
+  { key = "monthly", name = "Monthly pay" },
+  { key = "bonus", name = "Bonus" },
+  { key = "arrears", name = "Arrears" },
+]
+
+[[category]]
+key = "business"
+name = "Business & freelance"
+flow = "income"
+group = "income"
+color = "#6B7A1E"
+children = [
+  { key = "freelance", name = "Freelance" },
+  { key = "sales", name = "Sales" },
+]
+
+[[category]]
+key = "returns"
+name = "Interest & dividends"
+flow = "income"
+group = "income"
+color = "#1F5A33"
+children = [
+  { key = "interest", name = "Interest" },
+  { key = "dividends", name = "Dividends" },
+  { key = "gains", name = "Capital gains" },
+]
+
+[[category]]
+key = "rent_in"
+name = "Rent received"
+flow = "income"
+group = "income"
+color = "#2E5E2B"
+
+[[category]]
+key = "rewards"
+name = "Cashback & rewards"
+flow = "income"
+group = "income"
+color = "#5C6B1F"
+children = [
+  { key = "card", name = "Card rewards" },
+  { key = "upi", name = "UPI cashback" },
+  { key = "app", name = "App cashback" },
+]
+
+[[category]]
+key = "gifts_in"
+name = "Gifts received"
+flow = "income"
+group = "income"
+color = "#7A6A1E"
+
+[[category]]
+key = "other_in"
+name = "Other income"
+flow = "income"
+group = "income"
+color = "#5A5A2E"
+
+[[category]]
+key = "refund"
+name = "Refunds"
+flow = "refund"
+group = "refund"
+color = "#2E6B5A"
+
+[[category]]
+key = "reimbursement"
+name = "Reimbursements"
+flow = "reimbursement"
+group = "refund"
+color = "#2E5A6B"
+
+# ---------------------------------------------------------------- spending
+
+[[category]]
+key = "housing"
+name = "Housing"
+flow = "expense"
+nature = "essential"
+fixity = "fixed"
+group = "housing"
+color = "#3F6B2D"
+children = [
+  { key = "rent", name = "Rent" },
+  { key = "maintenance", name = "Society maintenance" },
+  { key = "repairs", name = "Repairs", fixity = "variable" },
+  { key = "furnishing", name = "Furnishing", nature = "discretionary", fixity = "variable" },
+  { key = "help", name = "House help" },
+]
+
+[[category]]
+key = "bills"
+name = "Bills & utilities"
+flow = "expense"
+nature = "essential"
+fixity = "variable"
+group = "utilities"
+color = "#3D5A80"
+children = [
+  { key = "electricity", name = "Electricity" },
+  { key = "mobile", name = "Mobile", fixity = "fixed" },
+  { key = "internet", name = "Internet", fixity = "fixed" },
+  { key = "gas", name = "Gas" },
+  { key = "water", name = "Water" },
+  { key = "dth", name = "DTH & cable", fixity = "fixed" },
+]
+
+[[category]]
+key = "groceries"
+name = "Groceries"
+flow = "expense"
+nature = "essential"
+fixity = "variable"
+group = "food"
+color = "#2E6B34"
+children = [
+  { key = "provisions", name = "Provisions" },
+  { key = "produce", name = "Vegetables & fruits" },
+  { key = "meat", name = "Meat & fish" },
+  { key = "dairy", name = "Dairy & bakery" },
+  { key = "snacks", name = "Snacks & drinks", nature = "discretionary" },
+  { key = "household", name = "Household supplies" },
+]
+
+[[category]]
+key = "food_out"
+name = "Eating out"
+flow = "expense"
+nature = "discretionary"
+fixity = "variable"
+group = "food"
+color = "#7A5A2E"
+children = [
+  { key = "restaurants", name = "Restaurants" },
+  { key = "delivery", name = "Food delivery" },
+  { key = "cafes", name = "Cafes & tea" },
+  { key = "sweets", name = "Sweets & desserts" },
+  { key = "breakfast", name = "Breakfast" },
+  { key = "brunch", name = "Brunch" },
+  { key = "lunch", name = "Lunch" },
+  { key = "dinner", name = "Dinner" },
+]
+
+[[category]]
+key = "transport"
+name = "Transport"
+flow = "expense"
+nature = "essential"
+fixity = "variable"
+group = "transport"
+color = "#2F6A38"
+children = [
+  { key = "fuel", name = "Fuel" },
+  { key = "cab", name = "Cab & auto" },
+  { key = "public", name = "Bus, metro & train" },
+  { key = "parking", name = "Parking" },
+  { key = "tolls", name = "Tolls & FASTag" },
+]
+
+[[category]]
+key = "vehicle"
+name = "Vehicle"
+flow = "expense"
+nature = "essential"
+fixity = "variable"
+group = "transport"
+color = "#3C6B2A"
+children = [
+  { key = "servicing", name = "Servicing" },
+  { key = "parts", name = "Parts & accessories" },
+  { key = "fines", name = "Fines", nature = "discretionary" },
+]
+
+[[category]]
+key = "health"
+name = "Health"
+flow = "expense"
+nature = "essential"
+fixity = "variable"
+group = "health"
+color = "#2A6B4A"
+children = [
+  { key = "doctor", name = "Doctor" },
+  { key = "medicine", name = "Medicine" },
+  { key = "tests", name = "Lab tests" },
+  { key = "dental", name = "Dental" },
+  { key = "hospital", name = "Hospital" },
+]
+
+[[category]]
+key = "insurance"
+name = "Insurance"
+flow = "expense"
+nature = "essential"
+fixity = "fixed"
+group = "insurance"
+color = "#2A5A6B"
+children = [
+  { key = "life", name = "Life & term" },
+  { key = "health", name = "Health insurance" },
+  { key = "vehicle", name = "Vehicle insurance" },
+  { key = "other", name = "Other insurance" },
+]
+
+[[category]]
+key = "personal"
+name = "Personal care"
+flow = "expense"
+nature = "discretionary"
+fixity = "variable"
+group = "personal"
+color = "#7A5A4E"
+children = [
+  { key = "grooming", name = "Grooming products" },
+  { key = "salon", name = "Haircut & salon" },
+  { key = "selfcare", name = "Self care" },
+]
+
+[[category]]
+key = "fitness"
+name = "Fitness"
+flow = "expense"
+nature = "discretionary"
+fixity = "fixed"
+group = "personal"
+color = "#3F6B4D"
+children = [
+  { key = "gym", name = "Gym" },
+  { key = "sports", name = "Sports", fixity = "variable" },
+]
+
+[[category]]
+key = "subscriptions"
+name = "Subscriptions"
+flow = "expense"
+nature = "discretionary"
+fixity = "fixed"
+group = "leisure"
+color = "#34527A"
+children = [
+  { key = "streaming", name = "Streaming" },
+  { key = "apps", name = "Apps & software" },
+  { key = "news", name = "News & magazines" },
+  { key = "ai", name = "AI tools" },
+  { key = "dating", name = "Dating apps" },
+]
+
+[[category]]
+key = "shopping"
+name = "Shopping"
+flow = "expense"
+nature = "discretionary"
+fixity = "variable"
+group = "shopping"
+color = "#A3154F"
+children = [
+  { key = "clothing", name = "Clothing" },
+  { key = "footwear", name = "Footwear" },
+  { key = "electronics", name = "Electronics" },
+  { key = "home", name = "Home & kitchen" },
+  { key = "luxury", name = "Luxury" },
+  { key = "other", name = "Other shopping" },
+]
+
+[[category]]
+key = "entertainment"
+name = "Entertainment"
+flow = "expense"
+nature = "discretionary"
+fixity = "variable"
+group = "leisure"
+color = "#3A3A3F"
+children = [
+  { key = "movies", name = "Movies & shows" },
+  { key = "activities", name = "Outings & activities" },
+  { key = "hobbies", name = "Games & hobbies" },
+]
+
+[[category]]
+key = "travel"
+name = "Travel"
+flow = "expense"
+nature = "discretionary"
+fixity = "variable"
+group = "travel"
+color = "#2F4B6E"
+children = [
+  { key = "tickets", name = "Tickets" },
+  { key = "stay", name = "Stay" },
+  { key = "food", name = "Food on trips" },
+  { key = "local", name = "Local travel" },
+  { key = "shopping", name = "Trip shopping" },
+]
+
+[[category]]
+key = "education"
+name = "Education"
+flow = "expense"
+nature = "essential"
+fixity = "variable"
+group = "education"
+color = "#2F5B6E"
+children = [
+  { key = "fees", name = "School & college fees", fixity = "fixed" },
+  { key = "courses", name = "Courses", nature = "discretionary" },
+  { key = "books", name = "Books" },
+]
+
+[[category]]
+key = "family"
+name = "Family & giving"
+flow = "expense"
+nature = "discretionary"
+fixity = "variable"
+group = "giving"
+color = "#6B1F2A"
+children = [
+  { key = "support", name = "Family support", nature = "essential" },
+  { key = "gifts", name = "Gifts" },
+  { key = "charity", name = "Charity & donations" },
+  { key = "festivals", name = "Festivals & functions" },
+]
+
+[[category]]
+key = "fees"
+name = "Bank & card fees"
+flow = "expense"
+nature = "essential"
+fixity = "variable"
+group = "fees"
+color = "#7A3E48"
+children = [
+  { key = "annual", name = "Annual fee" },
+  { key = "interest", name = "Card interest & late fee" },
+  { key = "gst", name = "GST on fees" },
+  { key = "fuel_surcharge", name = "Fuel surcharge" },
+  { key = "other", name = "Other charges" },
+]
+
+[[category]]
+key = "loan_cost"
+name = "Loan interest"
+flow = "expense"
+nature = "essential"
+fixity = "fixed"
+group = "fees"
+color = "#6A4C93"
+children = [
+  { key = "interest", name = "EMI interest" },
+  { key = "fees", name = "Loan fees & GST", fixity = "variable" },
+]
+
+[[category]]
+key = "tax"
+name = "Taxes"
+flow = "expense"
+nature = "essential"
+fixity = "variable"
+group = "tax"
+color = "#5A2A2E"
+children = [
+  { key = "income", name = "Income tax" },
+  { key = "property", name = "Property tax", fixity = "fixed" },
+  { key = "other", name = "Other taxes" },
+]
+
+[[category]]
+key = "misc"
+name = "Miscellaneous"
+flow = "expense"
+nature = "discretionary"
+fixity = "variable"
+group = "other"
+color = "#5A4A4E"
+
+# ---------------------------------------------------------------- money that moves
+# Not income and not spending (DATA-MODEL R1): it changes which account holds it.
+
+[[category]]
+key = "transfer"
+name = "Transfers"
+flow = "transfer"
+group = "transfer"
+color = "#4A4A6E"
+children = [
+  { key = "own", name = "Between my accounts" },
+  { key = "card_bill", name = "Credit card bill" },
+  { key = "cash", name = "ATM & cash" },
+  { key = "wallet", name = "Wallet top-up" },
+  { key = "loan_principal", name = "Loan principal" },
+  { key = "loan_received", name = "Loan received", flow = "loan_disbursal" },
+]
+
+[[category]]
+key = "invest"
+name = "Investments"
+flow = "transfer"
+group = "transfer"
+color = "#4A3A8A"
+children = [
+  { key = "mutual_funds", name = "Mutual funds & SIP" },
+  { key = "stocks", name = "Stocks" },
+  { key = "us_stocks", name = "US stocks" },
+  { key = "deposits", name = "FD & RD" },
+  { key = "retirement", name = "PPF, EPF & NPS" },
+  { key = "gold", name = "Gold" },
+  { key = "maturity", name = "Maturity & redemption" },
+]
+
+[[category]]
+key = "people"
+name = "People"
+flow = "lent"
+group = "people"
+color = "#6B5A1E"
+children = [
+  { key = "lent", name = "Money lent" },
+  { key = "borrowed", name = "Money borrowed", flow = "borrowed" },
+  { key = "repaid", name = "Paid back", flow = "repaid" },
+  { key = "settlement", name = "Friend settlement" },
+]
+
+[[category]]
+key = "flatmates"
+name = "Flatmates"
+flow = "expense"
+nature = "essential"
+fixity = "variable"
+group = "housing"
+color = "#4E6B2D"
+children = [
+  { key = "bills", name = "Bills share" },
+  { key = "groceries", name = "Groceries share" },
+  { key = "settle", name = "Settle up" },
+]
+
+[[category]]
+key = "adjust"
+name = "Balance correction"
+flow = "adjustment"
+group = "adjustment"
+color = "#37474F"

@@ -1,0 +1,123 @@
+"""Pennywise 2.0 entry point: one bill photo in (stdin JSON), its fields out (stdout JSONL).
+
+The bill's text and amounts go to stdout only; nothing is logged or kept.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import dataclasses
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+METHOD = "H-vision-llm-gemma"
+MAX_BYTES = 15 * 1024 * 1024
+FIELDS = (
+    "merchant", "date", "time", "gstin", "invoice_no", "total", "subtotal", "discount", "round_off",
+    "tax_total", "items", "fees", "taxes", "platform", "order_id", "payment_method", "printed_total",
+    "saved", "category", "confidence", "warnings", "method",
+)
+
+
+def out(**m) -> None:
+    print(json.dumps(m, ensure_ascii=False), flush=True)
+
+
+def chunk(text: str) -> None:
+    """A piece of the model's reply, as it comes (the live view)."""
+    if text:
+        out(t="chunk", text=text)
+
+
+def bill_json(parse) -> dict:
+    d = dataclasses.asdict(parse)
+    out = {k: d.get(k) for k in FIELDS}
+    # Each item carries its category: the model's own pick for it, else the
+    # bill's (marked "bill"), as the widget shows them.
+    picks = {p.get("line"): p for p in getattr(parse, "item_categories", None) or d.get("item_categories") or [] if isinstance(p, dict)}
+    bill = d.get("category") if isinstance(d.get("category"), dict) else None
+    items = []
+    for n, it in enumerate(out.get("items") or [], start=1):
+        if not isinstance(it, dict):
+            continue
+        it = dict(it)
+        p = picks.get(n)
+        if p and p.get("category"):
+            it["category"] = {"category": p["category"], "subcategory": p.get("subcategory") or "", "from": "item"}
+        elif bill and bill.get("category"):
+            it["category"] = {"category": bill["category"], "subcategory": bill.get("subcategory") or "", "from": "bill"}
+        items.append(it)
+    out["items"] = items
+    return out
+
+
+def use_printed(parse) -> None:
+    """No camera date: take the date (and time) printed on the bill."""
+    if not parse.date and parse.meta.get("printed_date"):
+        parse.date = parse.meta["printed_date"]
+        parse.time = parse.time or parse.meta.get("printed_time")
+        parse.warnings = [w for w in parse.warnings if not w.startswith("no date")]
+
+
+def set_categories(cats: list) -> None:
+    from . import llm
+
+    kinds: dict[str, tuple[str, list[str]]] = {}
+    for c in cats if isinstance(cats, list) else []:
+        if isinstance(c, dict) and c.get("name"):
+            kinds[str(c["name"])] = (str(c.get("type") or "expense"), [str(x) for x in c.get("subcategories") or []])
+    llm.CATEGORY_KINDS = kinds
+    llm.CATEGORIES = {n: s for n, (_k, s) in kinds.items()}
+
+
+def main() -> int:
+    line = sys.stdin.readline()
+    try:
+        req = json.loads(line)
+        if isinstance(req, dict) and req.get("t") == "guess":
+            from .guess import run as guess
+
+            return guess(req)
+        data = base64.b64decode(req["image_b64"], validate=True)
+    except (ValueError, KeyError, TypeError, binascii.Error):
+        out(t="error", msg="the request could not be read")
+        return 2
+    if not data or len(data) > MAX_BYTES:
+        out(t="error", msg="the photo is empty or too large")
+        return 2
+    suffix = Path(str(req.get("name") or "bill.jpg")).suffix.lower()
+    if suffix not in (".jpg", ".jpeg", ".png", ".webp"):
+        suffix = ".jpg"
+    set_categories(req.get("categories") or [])
+    base = os.environ.get("XDG_RUNTIME_DIR") or None
+    folder = tempfile.mkdtemp(prefix="pwread-", dir=base)
+    try:
+        os.chmod(folder, 0o700)
+        path = Path(folder) / f"bill{suffix}"
+        path.write_bytes(data)
+        out(t="progress", msg="Reading the bill")
+        from .meta import photo_metadata
+        from .parse import parse_file
+
+        # The temporary copy's file date is "now": only the camera's own date
+        # counts. Without one, the date printed on the bill is used.
+        meta = {k: v for k, v in photo_metadata(path).items() if k != "modified"}
+        try:
+            parse, seconds = parse_file(path, method=METHOD, meta=meta, on_chunk=chunk)
+        except Exception as e:  # noqa: BLE001 - one bill must never crash the server's job
+            out(t="error", msg=f"the bill could not be read ({type(e).__name__})")
+            return 1
+        use_printed(parse)
+        out(t="bill", seconds=round(seconds, 1), **bill_json(parse))
+        return 0
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
