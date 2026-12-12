@@ -35,6 +35,11 @@
 	let removeBtn = $state<HTMLButtonElement>();
 
 	const txn = $derived(receipt.transactionId ? store.transactions.find((t: any) => t.id === receipt.transactionId) : null);
+	// A payment Pennywise thinks this bill is for, waiting for a yes.
+	const guess = $derived(!txn && receipt.suggestedTxn ? store.transactions.find((t: any) => t.id === receipt.suggestedTxn) : null);
+	const billCat = $derived(receipt.category?.category ? receipt.category : null);
+	const catDiffers = $derived(!!(txn && billCat && (txn.category !== billCat.category || (txn.subcategory || '') !== (billCat.subcategory || ''))));
+	const people = $derived(txn?.split?.people?.length ?? 0);
 	const hasPhoto = $derived(!!receipt.storedPath || !!receipt.imageSaved);
 	const r2 = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.abs(Number(n))));
 	const stateText: Record<string, string> = { unmatched: 'To link', linked: 'Linked', cash: 'Paid in cash', ignored: 'Not a bill' };
@@ -89,7 +94,38 @@
 		</div>
 	{/if}
 
+	{#if guess}
+		<div class="guess">
+			<span>Is this the payment? <b>{M.transactionDisplayName(guess, store.merchantNames)}</b> on {M.formatDate(guess.date)}, <span class="num">{M.formatAmount(guess)}</span></span>
+			<span class="acts">
+				<button class="btn primary" onclick={() => store.confirmReceipt(receipt.id, guess.id)}>Yes</button>
+				<button class="btn" onclick={() => store.unlinkReceipt(receipt.id)}>No</button>
+			</span>
+		</div>
+	{/if}
+
 	{#if txn}
+		<div class="tools" role="toolbar" aria-label="What to do with the payment">
+			<a class="btn" href="/split/{txn.id}">{people ? `Split · ${people + 1} people` : 'Split by item'}</a>
+			{#if store.trips.length}
+				<label class="trip">
+					<span>Trip</span>
+					<select value={txn.tripId ?? ''} onchange={(e) => {
+						const v = e.currentTarget.value;
+						if (v) store.addToTrip(v, txn.id);
+						else if (txn.tripId != null) store.removeFromTrip(txn.tripId, txn.id);
+					}} aria-label="Trip for this payment">
+						<option value="">None</option>
+						{#each store.trips as tr (tr.id)}<option value={tr.id}>✈ {tr.name}</option>{/each}
+					</select>
+				</label>
+			{/if}
+			{#if catDiffers && billCat}
+				<button class="btn" onclick={() => store.setCategory(txn, billCat.category, billCat.subcategory ?? '', false)}>
+					Use {billCat.category}{billCat.subcategory ? ' › ' + billCat.subcategory : ''} on the payment
+				</button>
+			{/if}
+		</div>
 		<a class="linked" href="/transactions" onclick={() => { store.clearFilters(); store.openId = txn.id; }}>
 			<span>Paid by <b>{M.transactionDisplayName(txn, store.merchantNames)}</b> on {M.formatDate(txn.date)}, ••{txn.last4}</span>
 			<span class="num">{M.formatAmount(txn)}</span>
@@ -221,6 +257,42 @@
 	}
 	.btn.danger:hover {
 		background: var(--debit-container);
+	}
+	.tools {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		align-items: center;
+	}
+	.tools a.btn {
+		text-decoration: none;
+	}
+	.trip {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		color: var(--dim-2);
+	}
+	.trip select {
+		font: inherit;
+		color: var(--fg);
+		background: var(--chip);
+		border: 0;
+		border-radius: 8px;
+		padding: 6px 8px;
+	}
+	.guess {
+		display: grid;
+		gap: 8px;
+		padding: 10px 12px;
+		border-radius: 10px;
+		background: var(--accent-container);
+		font-size: 13px;
+	}
+	.guess .acts {
+		display: flex;
+		gap: 6px;
 	}
 	.linked {
 		display: flex;

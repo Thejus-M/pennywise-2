@@ -303,8 +303,8 @@ export function buildSnapshot(v: Views): Any {
 			error: b.error,
 			transactionId: state === 'linked' ? txnId : null,
 			suggestedTxn: b.link_state === 'suggested' ? txnId : null,
-			category: d.category?.category ?? '',
-			subcategory: d.category?.subcategory ?? '',
+			// Pennywise 1's shape: { category, subcategory } or null.
+			category: d.category?.category ? { category: d.category.category, subcategory: d.category.subcategory ?? '' } : null,
 			items: (d.items ?? []).map((x: Any, i: number) => ({
 				line: i + 1,
 				name: x.description ?? '',

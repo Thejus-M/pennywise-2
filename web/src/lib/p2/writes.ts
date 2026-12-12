@@ -124,6 +124,9 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 		case 'receipt-link':
 			await command('bill.link', { id: pos[0], txn_id: pos[1] });
 			return;
+		case 'receipt-confirm':
+			await command('bill.confirm', { id: pos[0] });
+			return;
 		case 'receipt-save': {
 			const { items, header } = JSON.parse(pos[1] ?? '{}');
 			await saveBill(ctx, pos[0], items ?? [], header ?? {});
