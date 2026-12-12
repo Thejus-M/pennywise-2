@@ -4,11 +4,35 @@
 export const reduced = () =>
 	typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Haptics: a short vibration on phones that support it (Android browsers; iPhones
+ *  ignore it). Off under reduced motion or when turned off in Settings. */
+export type Buzz = 'tap' | 'success' | 'warn';
+const BUZZ: Record<Buzz, number | number[]> = { tap: 8, success: [10, 40, 14], warn: [24, 60, 24] };
+export const hapticsOn = () => {
+	try {
+		return localStorage.getItem('pw.haptics') !== '0';
+	} catch {
+		return true;
+	}
+};
+export function buzz(kind: Buzz = 'tap') {
+	if (reduced() || !hapticsOn() || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+	try {
+		navigator.vibrate(BUZZ[kind]);
+	} catch {
+		/* not allowed before the first tap */
+	}
+}
+
 /** Squash and stretch: the element squeezes while pressed and springs back
- *  (CSS in tokens.css: .pressable / .pressed). */
+ *  (CSS in tokens.css: .pressable / .pressed), with a light tap of vibration. */
 export function press(node: HTMLElement) {
 	node.classList.add('pressable');
-	const down = () => !reduced() && node.classList.add('pressed');
+	const down = () => {
+		if (reduced()) return;
+		node.classList.add('pressed');
+		if (!(node as HTMLButtonElement).disabled) buzz('tap');
+	};
 	const up = () => node.classList.remove('pressed');
 	node.addEventListener('pointerdown', down);
 	for (const e of ['pointerup', 'pointerleave', 'pointercancel']) node.addEventListener(e, up);
@@ -63,6 +87,8 @@ export function countUp(node: HTMLElement, params: { value: number; format: (n: 
 /** Exaggerated feedback: re-run a one-shot CSS animation class (pop, shake, flash, pulse). */
 export function replay(node: Element | null | undefined, cls: 'pop' | 'shake' | 'flash' | 'pulse' | 'bump' | 'refilter') {
 	if (!node || reduced()) return;
+	if (cls === 'pop') buzz('success');
+	else if (cls === 'shake') buzz('warn');
 	node.classList.remove(cls);
 	void (node as HTMLElement).offsetWidth;
 	node.classList.add(cls);
