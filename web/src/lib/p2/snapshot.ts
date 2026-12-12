@@ -62,7 +62,7 @@ export async function loadViews(): Promise<Views> {
 		allTxns(),
 		soft(p2('/views/bills'), { bills: [] }),
 		soft(p2('/views/people'), { people: [], names: [] }),
-		soft(p2('/views/trips'), { trips: [], never: [] }),
+		soft(p2(`/views/trips?today=${today}`), { trips: [], never: [] }),
 		soft(p2(`/views/recurring?today=${today}`), { series: [], suggestions: [] }),
 		soft(p2('/views/settings'), { settings: {} }),
 		soft(p2('/views/goods'), { goods: [] })
@@ -283,9 +283,9 @@ export function buildSnapshot(v: Views): Any {
 				? 'unmatched'
 				: b.link_state === 'linked'
 					? 'linked'
-					: b.link_state === 'cash'
+					: b.filed_as === 'cash'
 						? 'cash'
-						: b.link_state === 'ignored'
+						: b.filed_as === 'ignored'
 							? 'ignored'
 							: 'unmatched';
 		return {
@@ -331,9 +331,25 @@ export function buildSnapshot(v: Views): Any {
 	const groups = Array.isArray(v.settings.settings?.['split.groups']) ? v.settings.settings['split.groups'] : [];
 
 	const today = todayIso();
+	// Budgets per trip category live in one setting: { tripId: { category: rupees } }.
+	const catBudgets: Record<string, Record<string, number>> = (v.settings.settings?.['trip.category_budgets'] ?? {}) as Any;
 	const trips = (v.trips.trips ?? []).map((t: Any) => {
-		const days = Math.round((Date.parse(t.end_on) - Date.parse(t.start_on)) / 86400000) + 1;
-		const status = today < t.start_on ? 'planned' : today > t.end_on ? 'done' : 'now';
+		const p = t.progress ?? {};
+		const costs = new Set<string>(t.cost_categories ?? []);
+		// One tile per top-level category; the server gives them by category id.
+		const cats = new Map<string, { category: string; amount: number; kind: string; budget: number | null }>();
+		for (const [cid, m] of (t.by_category ?? []) as [string, number][]) {
+			const name = catNames(L, cid).category || 'Uncategorized';
+			const c = cats.get(name) ?? { category: name, amount: 0, kind: 'also', budget: catBudgets[t.id]?.[name] ?? null };
+			c.amount += rupees(m);
+			if (costs.has(cid)) c.kind = 'trip';
+			cats.set(name, c);
+		}
+		// A budget set for a category with nothing spent yet still shows.
+		for (const [name, b] of Object.entries(catBudgets[t.id] ?? {}))
+			if (!cats.has(name)) cats.set(name, { category: name, amount: 0, kind: 'trip', budget: b });
+		const byCategory = [...cats.values()].sort((a, b) => b.amount - a.amount);
+		const kept = (t.txns ?? []).filter((x: Any) => x.how !== 'remove');
 		return {
 			id: t.id,
 			name: t.name,
@@ -341,14 +357,24 @@ export function buildSnapshot(v: Views): Any {
 			start: t.start_on,
 			end: t.end_on,
 			budget: t.budget_minor != null ? rupees(t.budget_minor) : null,
+			ownBudget: t.budget_minor != null ? rupees(t.budget_minor) : null,
 			note: t.note ?? '',
+			total: rupees(t.spent_minor),
 			spent: rupees(t.spent_minor),
-			days,
-			status,
-			dayOf: status === 'now' ? Math.round((Date.parse(today) - Date.parse(t.start_on)) / 86400000) + 1 : 0,
-			startsIn: status === 'planned' ? Math.round((Date.parse(t.start_on) - Date.parse(today)) / 86400000) : 0,
-			byCategory: (t.by_category ?? []).map(([id, m]: [string, number]) => ({ ...catNames(L, id), amount: rupees(m) })),
-			txnIds: (t.txns ?? []).filter((x: Any) => x.how !== 'remove').map((x: Any) => x.id)
+			count: kept.length,
+			status: p.status ?? 'planned',
+			days: p.days ?? 1,
+			dayOf: p.day_of ?? 0,
+			daysLeft: p.days_left ?? 0,
+			startsIn: p.starts_in ?? 0,
+			left: p.left_minor != null ? rupees(p.left_minor) : 0,
+			overBudget: !!p.over_budget,
+			perDayLeft: rupees(p.per_day_left_minor ?? 0),
+			perDaySpent: rupees(p.per_day_spent_minor ?? 0),
+			byCategory,
+			alsoTotal: byCategory.filter((c) => c.kind !== 'trip').reduce((a, c) => a + c.amount, 0),
+			leftOut: (t.txns ?? []).filter((x: Any) => x.how === 'remove').map((x: Any) => ({ id: x.id, reason: 'Taken out by you' })),
+			txnIds: kept.map((x: Any) => x.id)
 		};
 	});
 	const tripNever = (v.trips.never ?? []).map((id: string) => catNames(L, id).category).filter(Boolean);

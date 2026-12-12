@@ -15,7 +15,7 @@
 	import RowPanel from '#lib/sections/RowPanel.svelte';
 	import { addDays, budgetBar, paymentsIn, rangeLabel, whenLabel } from '#lib/trips/trips.ts';
 
-	const id = $derived(Number(page.params.id));
+	const id = $derived(String(page.params.id));
 	const t = $derived<any>(store.trips.find((x: any) => x.id === id) ?? null);
 	const year = new Date().getFullYear();
 	const r = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0)));

@@ -4,7 +4,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { command, p2, P2Error } from './client.ts';
+import { command, commandWithId, p2, P2Error } from './client.ts';
 import type { Views } from './snapshot.ts';
 import { lookups } from './snapshot.ts';
 
@@ -47,6 +47,14 @@ function categoryId(ctx: WriteCtx, category: string, sub: string): string | null
 async function payeeIdOf(txnId: string): Promise<string | null> {
 	const d = await p2(`/views/txns/${encodeURIComponent(txnId)}`);
 	return d?.payee?.id ?? null;
+}
+
+/** The payee id behind a Pennywise 1 group key ("payee:<name>"); null for a row with no payee. */
+async function payeeIdOfKey(groupKey: string): Promise<string | null> {
+	if (!groupKey.startsWith('payee:')) return null;
+	const name = groupKey.slice(6).toLowerCase();
+	const d = await p2('/views/payees');
+	return (d?.payees ?? []).find((p: Any) => String(p.name).toLowerCase() === name)?.id ?? null;
 }
 
 const txnOf = (ctx: WriteCtx, id: string) => (ctx.snap?.transactions ?? []).find((t: Any) => t.id === id);
@@ -116,9 +124,18 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 		case 'receipt-link':
 			await command('bill.link', { id: pos[0], txn_id: pos[1] });
 			return;
-		case 'receipt-unlink':
-			await command('bill.unlink', { id: pos[0] });
+		case 'receipt-save': {
+			const { items, header } = JSON.parse(pos[1] ?? '{}');
+			await saveBill(ctx, pos[0], items ?? [], header ?? {});
 			return;
+		}
+		case 'receipt-unlink': {
+			// A bill filed as cash or "not a bill" goes back to the ones to link.
+			const b = (ctx.views.bills.bills ?? []).find((x: Any) => x.id === pos[0]);
+			if (b?.filed_as) await command('bill.file', { id: pos[0], as: null });
+			else await command('bill.unlink', { id: pos[0] });
+			return;
+		}
 		case 'receipt-remove':
 			await command('bill.remove', { id: pos[0] });
 			return;
@@ -234,22 +251,63 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 			await command('account.reconcile', { account_id: id, up_to: a.last_txn_on, balance_minor: a.balance_minor });
 			return;
 		}
-		case 'merchant-merge':
-			throw new NotYet('Merging payees from this screen');
+		case 'merchant-merge': {
+			// Pennywise 2 merges payees; the merge is undone with its own command id.
+			const undos: Record<string, string> = { ...(ctx.views.settings.settings?.['payee.merge_undo'] ?? {}) };
+			if (rest[0] === '--undo') {
+				const target = undos[pos[0]];
+				if (!target) throw new P2Error(400, 'invalid', 'This merge was made somewhere else: undo it from the history.');
+				await command('undo', { target });
+				delete undos[pos[0]];
+				await command('setting.set', { key: 'payee.merge_undo', value: undos });
+				return;
+			}
+			const [from, into] = [await payeeIdOfKey(pos[0]), await payeeIdOfKey(pos[1])];
+			if (!from || !into) throw new P2Error(400, 'invalid', 'Only payees the bank names can be merged; this payment has none.');
+			const done = await commandWithId('payee.merge', { from_id: from, into_id: into });
+			undos[pos[0]] = done;
+			await command('setting.set', { key: 'payee.merge_undo', value: undos });
+			return;
+		}
 		case 'receipt-cash':
 		case 'receipt-ignore':
-			throw new NotYet('Filing a receipt as cash or ignored');
+			await command('bill.file', { id: pos[0], as: name === 'receipt-cash' ? 'cash' : 'ignored' });
+			return;
+		case 'receipt-unfile':
+			await command('bill.file', { id: pos[0], as: null });
+			return;
 		case 'note-bill':
 			throw new NotYet('Typing a bill as lines');
-		case 'trip-budget':
-			throw new NotYet('A budget per trip category');
+		case 'trip-budget': {
+			// Budgets per trip category: one setting, { tripId: { category: rupees } }.
+			const all: Record<string, Record<string, number>> = structuredClone(ctx.views.settings.settings?.['trip.category_budgets'] ?? {});
+			const [tid, cat, amount] = pos;
+			const mine = { ...(all[tid] ?? {}) };
+			if (amount && amount !== '-') mine[cat] = Number(amount);
+			else delete mine[cat];
+			if (Object.keys(mine).length) all[tid] = mine;
+			else delete all[tid];
+			// Trips that are gone drop out.
+			const live = new Set((ctx.views.trips.trips ?? []).map((t: Any) => t.id));
+			for (const k of Object.keys(all)) if (!live.has(k) && k !== tid) delete all[k];
+			await command('setting.set', { key: 'trip.category_budgets', value: all });
+			return;
+		}
 		case 'transfer-restore':
 		case 'refund-restore':
 		case 'refund-mode':
 			throw new NotYet('This refund or transfer option');
 		case 'goods-set-category':
-		case 'goods-merge':
-			throw new NotYet('Changing items');
+		case 'goods-merge': {
+			// Items group by name; the server reads these two settings when it groups them.
+			const key = name === 'goods-merge' ? 'goods.merge' : 'goods.category';
+			const map: Record<string, string> = { ...(ctx.views.settings.settings?.[key] ?? {}) };
+			const [item, value] = pos;
+			if (value) map[item] = value;
+			else delete map[item];
+			await command('setting.set', { key, value: map });
+			return;
+		}
 		case 'cashew-unsynced':
 		case 'cashew-verify':
 			throw new NotYet('Cashew sync');
@@ -259,20 +317,28 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 }
 
 /** A whole edited bill (Pennywise 1's bill editor), saved in one bill.edit. */
-export async function saveBill(id: string, items: Any[], header: Any): Promise<void> {
-	const total = items.reduce((s: number, x: Any) => s + Number(x.amount ?? 0), 0);
+/** Saves a bill edited by hand: header and items, each item keeping what the reader found
+ *  for it (its category, MRP) unless the edit changed it. */
+export async function saveBill(ctx: WriteCtx, id: string, items: Any[], header: Any): Promise<void> {
+	const bill = (ctx.views.bills.bills ?? []).find((b: Any) => b.id === id);
+	const old: Any[] = bill?.details?.items ?? [];
+	const total = Number(header?.total);
 	await command('bill.edit', {
 		id,
-		merchant: header?.merchant || undefined,
+		merchant: header?.merchant ?? undefined,
 		date: header?.date || undefined,
-		total: Math.round((header?.total ?? total) * 100),
+		total: Number.isFinite(total) && total > 0 ? total : undefined,
 		details: {
-			manual: true,
-			items: items.map((x: Any) => ({
-				description: x.name ?? x.description ?? '',
-				amount: Number(x.amount ?? 0),
-				...(x.category ? { category: { category: x.category, subcategory: x.subcategory ?? '' } } : {})
-			}))
+			...(bill?.state === 'read' ? {} : { manual: true }),
+			items: items.map((x: Any) => {
+				const was = x.line != null && x.line >= 1 && x.line <= old.length ? old[x.line - 1] : {};
+				const out: Any = { ...was, description: x.description ?? x.name ?? '' };
+				if (x.amount != null && Number.isFinite(Number(x.amount))) out.amount = Number(x.amount);
+				else delete out.amount;
+				if (x.qty != null && Number.isFinite(Number(x.qty))) out.qty = Number(x.qty);
+				else delete out.qty;
+				return out;
+			})
 		}
 	});
 }
