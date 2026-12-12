@@ -146,6 +146,8 @@ pub enum Command {
     BillUnlink(bill::BillId),
     #[serde(rename = "bill.remove")]
     BillRemove(bill::BillId),
+    #[serde(rename = "bill.file")]
+    BillFile(bill::File),
     #[serde(rename = "payee.scan")]
     PayeeScan(payee::Scan),
     #[serde(rename = "payee.teach")]
@@ -254,6 +256,7 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "bill.confirm",
     "bill.unlink",
     "bill.remove",
+    "bill.file",
     "payee.scan",
     "payee.teach",
     "payee.set_category",
@@ -404,6 +407,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::BillConfirm(a) => command::execute(db, meta, |tx| bill::confirm(tx, &a)),
         Command::BillUnlink(a) => command::execute(db, meta, |tx| bill::unlink(tx, &a)),
         Command::BillRemove(a) => command::execute(db, meta, |tx| bill::remove(tx, &a)),
+        Command::BillFile(a) => command::execute(db, meta, |tx| bill::file(tx, &a)),
         Command::PayeeScan(_) => command::execute(db, meta, payee::scan),
         Command::PayeeTeach(a) => command::execute(db, meta, |tx| payee::teach(tx, &a)),
         Command::PayeeSetCategory(a) => {

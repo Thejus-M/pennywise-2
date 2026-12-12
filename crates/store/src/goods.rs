@@ -1,4 +1,8 @@
 //! Goods price history from the bills' items (read only).
+//!
+//! Two settings change how items group: `goods.merge` ({key: other key}) files
+//! one item name under another, and `goods.category` ({key: category}) is the
+//! category the user picked for an item.
 
 use crate::Result;
 use pennywise_core::goods::{name_key, unit_price};
@@ -33,8 +37,41 @@ fn rupees(v: &Value) -> Option<i64> {
     v.as_f64().map(|r| (r * 100.0).round() as i64)
 }
 
+fn setting_map(conn: &Connection, key: &str) -> Result<BTreeMap<String, String>> {
+    let v: Option<String> = conn
+        .query_row(
+            "SELECT value FROM setting WHERE key = ?1 AND deleted_at IS NULL",
+            [key],
+            |r| r.get(0),
+        )
+        .ok();
+    let v: Value = v
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null);
+    Ok(v.as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+        .collect())
+}
+
+/// The key an item name groups under, after the user's merges (a chain of
+/// merges is followed; a loop stops where it started).
+fn merged(map: &BTreeMap<String, String>, key: String) -> String {
+    let mut k = key;
+    for _ in 0..8 {
+        match map.get(&k) {
+            Some(n) if *n != k => k = n.clone(),
+            _ => break,
+        }
+    }
+    k
+}
+
 /// Every good with a price, most bought first.
 pub fn list(conn: &Connection) -> Result<Vec<Good>> {
+    let merges = setting_map(conn, "goods.merge")?;
+    let picked = setting_map(conn, "goods.category")?;
     let mut st = conn.prepare(
         "SELECT id, bill_on, merchant, details FROM bill \
          WHERE deleted_at IS NULL AND details IS NOT NULL ORDER BY bill_on, created_at",
@@ -63,7 +100,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Good>> {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
-            let key = name_key(&printed);
+            let key = merged(&merges, name_key(&printed));
             if key.is_empty() {
                 continue;
             }
@@ -107,6 +144,11 @@ pub fn list(conn: &Connection) -> Result<Vec<Good>> {
                 amount_minor: amount,
                 printed,
             });
+        }
+    }
+    for g in goods.values_mut() {
+        if let Some(c) = picked.get(&g.key) {
+            g.category = (!c.is_empty()).then(|| c.clone());
         }
     }
     let mut out: Vec<Good> = goods.into_values().collect();

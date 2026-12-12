@@ -70,6 +70,7 @@ pub mod rail;
 pub mod recurring;
 pub mod refund;
 pub mod transfer;
+pub mod trip;
 
 /// A name that is not in a closed set.
 #[derive(Clone, Debug, PartialEq, Eq)]

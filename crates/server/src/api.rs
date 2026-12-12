@@ -493,10 +493,18 @@ pub async fn goods(db: UserDb) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "goods": g })))
 }
 
-/// `GET /api/v1/views/trips`: trips with their payments.
-pub async fn trips(db: UserDb) -> ApiResult<Json<Value>> {
+/// `GET /api/v1/views/trips[?today=YYYY-MM-DD]`: trips with their payments, and
+/// with `today` where each one stands (days left, budget left per day).
+pub async fn trips(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value>> {
+    let today = match q.today.as_deref() {
+        None => None,
+        Some(s) => Some(
+            pennywise_core::calendar::Date::parse(s)
+                .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?,
+        ),
+    };
     let (t, never) = db
-        .with(|v| Ok(pennywise_store::trip::list(&v.main)?))
+        .with(move |v| Ok(pennywise_store::trip::list_on(&v.main, today)?))
         .await?;
     Ok(Json(json!({ "trips": t, "never": never })))
 }

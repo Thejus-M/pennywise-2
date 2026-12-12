@@ -329,7 +329,7 @@ fn migration_17_widens_the_banks_and_keeps_every_row() {
 
     let v = Vault::open(dir.path(), &id, &dek).unwrap();
     assert!(!v.versions().unwrap().pending());
-    assert_eq!(migrate::version(&v.main).unwrap(), 19);
+    assert_eq!(migrate::version(&v.main).unwrap(), 20);
     for (q, n) in before {
         assert_eq!(count(&v.main, q), n, "{q}");
     }
