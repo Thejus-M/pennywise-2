@@ -34,6 +34,10 @@ pub struct SeedCategory {
     pub group: String,
     pub color: Option<String>,
     pub sort: i64,
+    /// The name an earlier seed version gave it (renamed only if the vault still has it).
+    pub was: Option<String>,
+    /// Not offered in pickers: seeded archived.
+    pub hidden: bool,
 }
 
 #[derive(Deserialize)]
@@ -54,6 +58,10 @@ struct Top {
     group: String,
     color: Option<String>,
     #[serde(default)]
+    was: Option<String>,
+    #[serde(default)]
+    hidden: bool,
+    #[serde(default)]
     children: Vec<Child>,
 }
 
@@ -65,6 +73,10 @@ struct Child {
     flow: Option<Flow>,
     nature: Option<Nature>,
     fixity: Option<Fixity>,
+    #[serde(default)]
+    was: Option<String>,
+    #[serde(default)]
+    hidden: bool,
 }
 
 const IN_TOML: &str = include_str!("../../../rules/categories/IN.toml");
@@ -90,6 +102,8 @@ fn load(text: &str) -> Result<Seed, String> {
             group: t.group.clone(),
             color: t.color.clone(),
             sort,
+            was: t.was.clone(),
+            hidden: t.hidden,
         });
         for (i, c) in t.children.into_iter().enumerate() {
             let flow = c.flow.unwrap_or(t.flow);
@@ -104,6 +118,8 @@ fn load(text: &str) -> Result<Seed, String> {
                 group: t.group.clone(),
                 color: t.color.clone(),
                 sort: i as i64 + 1,
+                was: c.was,
+                hidden: t.hidden || c.hidden,
             });
         }
     }
@@ -150,5 +166,75 @@ mod tests {
             assert!(!c.name.is_empty() && c.name.len() <= 40, "{}", c.key);
         }
         assert!(seed.categories.len() > 60);
+    }
+
+    /// The categories a picker offers are Pennywise 1's, in its order.
+    #[test]
+    fn offered_list_is_pennywise_1s() {
+        let seed = load(IN_TOML).unwrap();
+        let tops: Vec<&str> = seed
+            .categories
+            .iter()
+            .filter(|c| c.parent.is_none() && !c.hidden)
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(
+            tops,
+            [
+                "Salary",
+                "Rent Received",
+                "Returns & Interest",
+                "Cashback & Rewards",
+                "Housing",
+                "Bills & Utilities",
+                "Subscriptions",
+                "Groceries",
+                "Transport",
+                "Vehicle",
+                "Health",
+                "Food Out",
+                "Personal Care",
+                "Fitness",
+                "Shopping",
+                "Entertainment",
+                "Gifts & Giving",
+                "Travel",
+                "Education",
+                "Investments",
+                "Bank & Card Fees",
+                "Loans & EMI",
+                "Friend Settlement",
+                "Flatmates",
+                "Balance Correction",
+                "Uncategorized",
+            ]
+        );
+        let subs = |parent: &str| -> Vec<&str> {
+            seed.categories
+                .iter()
+                .filter(|c| c.parent.as_deref() == Some(parent) && !c.hidden)
+                .map(|c| c.name.as_str())
+                .collect()
+        };
+        assert_eq!(
+            subs("food_out"),
+            [
+                "Breakfast",
+                "Brunch",
+                "Delivery",
+                "Dinner",
+                "Lunch",
+                "Others",
+                "Sweets"
+            ]
+        );
+        assert_eq!(subs("rewards"), ["App", "ATM Card", "Refund", "UPI"]);
+        // A hidden top category hides its children too.
+        assert!(
+            seed.categories
+                .iter()
+                .filter(|c| c.parent.as_deref() == Some("transfer"))
+                .all(|c| c.hidden)
+        );
     }
 }

@@ -132,6 +132,41 @@ fn seed_is_idempotent_and_cannot_be_undone() {
 }
 
 #[test]
+fn a_new_seed_version_renames_and_hides_built_ins_but_keeps_user_names() {
+    let mut t = vault();
+    let name = |t: &V, key: &str| -> (String, bool) {
+        t.v.main
+            .query_row(
+                "SELECT name, archived_at IS NOT NULL FROM category WHERE key = ?1",
+                [key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    // As an older vault had them: the old built-in name, a name the user chose,
+    // and a built-in that is no longer offered still showing.
+    t.v.main
+        .execute_batch(
+            "UPDATE category SET name = 'Eating out' WHERE key = 'food_out';
+             UPDATE category SET name = 'Kirana' WHERE key = 'groceries';
+             UPDATE category SET archived_at = NULL WHERE key = 'tax';",
+        )
+        .unwrap();
+    let v = pennywise_core::category::seed_in().version;
+    t.v.main
+        .execute(
+            "DELETE FROM command_log WHERE cmd_id = ?1",
+            [format!("seed.categories.IN.v{v}")],
+        )
+        .unwrap();
+    ledger::seed(&mut t.v.main).unwrap();
+    assert_eq!(name(&t, "food_out"), ("Food Out".into(), false));
+    assert_eq!(name(&t, "groceries"), ("Kirana".into(), false));
+    assert_eq!(name(&t, "tax"), ("Taxes".into(), true));
+    assert_eq!(name(&t, "rewards.refund"), ("Refund".into(), false));
+}
+
+#[test]
 fn manual_payments_drive_month_totals_and_balance() {
     let mut t = vault();
     let (_, bank) = t.new_id(
@@ -144,7 +179,7 @@ fn manual_payments_drive_month_totals_and_balance() {
     t.ok("txn.create", spend(&bank, "2026-03-31", "100", "old tea"));
     assert_eq!(t.balance(&bank), 2_500_000);
 
-    let tea = t.cat("food_out.cafes");
+    let tea = t.cat("food_out.restaurants");
     let mut a = spend(&bank, "2026-04-02", "250", "Tea stall");
     a["category_id"] = json!(tea);
     let (_, tea_txn) = t.new_id("txn.create", a);
@@ -368,7 +403,7 @@ proptest::proptest! {
             "account.create",
             json!({"name": "B", "kind": "savings", "opening": "1000", "opening_date": "2026-04-03"}),
         );
-        let cats: Vec<String> = ["salary.monthly", "groceries.produce", "transfer.own", "refund", "adjust"]
+        let cats: Vec<String> = ["salary.monthly", "groceries.produce", "returns.maturity", "rewards.refund", "adjust"]
             .iter()
             .map(|k| t.cat(k))
             .collect();

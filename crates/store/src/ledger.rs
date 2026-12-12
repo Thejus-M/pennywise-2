@@ -191,7 +191,8 @@ fn check_version(
 // ---------------------------------------------------------------- seed
 
 /// Add the built-in categories once per seed version. A category whose key the
-/// vault already has is left alone, so the user's own edits are kept.
+/// vault already has keeps the user's edits: it takes a new built-in name only
+/// while it still has the old one, and a built-in no longer offered is archived.
 pub fn seed(db: &mut Db) -> R<()> {
     let seed = pennywise_core::category::seed_in();
     let cmd_id = format!("seed.categories.IN.v{}", seed.version);
@@ -214,15 +215,36 @@ pub fn seed(db: &mut Db) -> R<()> {
                 )
                 .optional()?;
             let id = match have {
-                Some(id) => id,
+                Some(id) => {
+                    // A later version: its new name (if the user kept the old one),
+                    // its place in the list, and archived if no longer offered.
+                    if let Some(was) = &c.was {
+                        tx.execute(
+                            &format!("UPDATE category SET name = ?2, updated_at = {NOW_SQL} WHERE id = ?1 AND name = ?3"),
+                            params![id, c.name, was],
+                        )?;
+                    }
+                    tx.execute("UPDATE category SET sort = ?2 WHERE id = ?1", params![id, c.sort])?;
+                    if c.hidden {
+                        tx.execute(
+                            &format!(
+                                "UPDATE category SET archived_at = {NOW_SQL}, updated_at = {NOW_SQL} \
+                                 WHERE id = ?1 AND archived_at IS NULL"
+                            ),
+                            [&id],
+                        )?;
+                    }
+                    id
+                }
                 None => {
                     let id = new_id();
                     let parent = c.parent.as_ref().and_then(|p| ids.get(p)).cloned();
                     tx.execute(
                         &format!(
                             "INSERT INTO category (id, key, parent_id, name, flow_default, nature, fixity, \
-                             report_group, color, sort, created_at, updated_at) \
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, {NOW_SQL}, {NOW_SQL})"
+                             report_group, color, sort, archived_at, created_at, updated_at) \
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, CASE WHEN ?11 THEN {NOW_SQL} END, \
+                             {NOW_SQL}, {NOW_SQL})"
                         ),
                         params![
                             id,
@@ -234,7 +256,8 @@ pub fn seed(db: &mut Db) -> R<()> {
                             c.fixity.map(|f| f.as_str()),
                             c.group,
                             c.color,
-                            c.sort
+                            c.sort,
+                            c.hidden
                         ],
                     )?;
                     added += 1;

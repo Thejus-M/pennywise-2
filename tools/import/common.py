@@ -172,7 +172,7 @@ KEYMAP = {
     "Balance Correction": ("adjust", {}),
     "Salary": ("salary", {"Bonus": "bonus", "Monthly": "monthly"}),
     "Rent Received": ("rent_in", {}),
-    "Returns & Interest": ("returns", {"Dividends": "dividends", "Interest": "interest", "Maturity": "invest.maturity"}),
+    "Returns & Interest": ("returns", {"Dividends": "dividends", "Interest": "interest", "Maturity": "maturity"}),
     "Cashback & Rewards": ("rewards", {"App": "app", "ATM Card": "card", "Refund": "refund", "UPI": "upi"}),
     "Housing": ("housing", {"Rent": "rent", "Repairs & Maintenance": "repairs", "Furnishing": "furnishing"}),
     "Bills & Utilities": ("bills", {"Electricity": "electricity", "Mobile": "mobile", "Internet": "internet",
@@ -181,16 +181,16 @@ KEYMAP = {
     "Groceries": ("groceries", {"Provisions": "provisions", "Vegetables & Fruits": "produce", "Meat & Fish": "meat",
                                 "Dairy & Bakery": "dairy", "Snacks & Drinks": "snacks",
                                 "Household Supplies": "household"}),
-    "Transport": ("transport", {"Parking": "parking", "Petrol": "fuel", "Transit": "public", "Cab & Auto": "cab",
+    "Transport": ("transport", {"Parking": "parking", "Petrol": "fuel", "Transit": "transit", "Cab & Auto": "cab",
                                 "Bus/Metro/Train": "public", "Tolls": "tolls"}),
-    "Vehicle": ("vehicle", {"Fines": "fines", "Insurance": "insurance.vehicle", "Parts": "parts",
+    "Vehicle": ("vehicle", {"Fines": "fines", "Insurance": "insurance", "Parts": "parts",
                             "Servicing": "servicing"}),
     "Health": ("health", {"Doctor": "doctor", "Medicine": "medicine", "Lab Tests": "tests",
-                          "Insurance": "insurance.health"}),
+                          "Insurance": "insurance"}),
     "Food Out": ("food_out", {"Breakfast": "breakfast", "Brunch": "brunch", "Delivery": "delivery",
                               "Dinner": "dinner", "Lunch": "lunch", "Others": "restaurants", "Sweets": "sweets"}),
     "Personal Care": ("personal", {"Grooming Products": "grooming", "Haircut": "salon",
-                                   "Self Care Product": "selfcare", "Teeth": "health.dental"}),
+                                   "Self Care Product": "selfcare", "Teeth": "teeth"}),
     "Fitness": ("fitness", {"Gym": "gym", "Sports": "sports"}),
     "Shopping": ("shopping", {"Clothing": "clothing", "Footwear": "footwear", "Luxury": "luxury", "Others": "other",
                               "Electronics": "electronics", "Home & Kitchen": "home"}),
@@ -198,17 +198,17 @@ KEYMAP = {
     "Gifts & Giving": ("family", {"Family Support": "support", "Gifts": "gifts"}),
     "Travel": ("travel", {"Travel": "tickets", "Place/event": "local", "Stay": "stay", "Travel Food": "food",
                           "Travel Shopping": "shopping"}),
-    "Education": ("education", {"Courses": "courses", "Finance": "courses"}),
-    "Investments": ("invest", {"Stocks": "stocks", "US Stocks": "us_stocks", "RD": "deposits", "FD": "deposits",
-                               "Mutual Funds": "mutual_funds", "Dividend": "returns.dividends"}),
+    "Education": ("education", {"Courses": "courses", "Finance": "finance"}),
+    "Investments": ("invest", {"Stocks": "stocks", "US Stocks": "us_stocks", "RD": "rd", "FD": "fd",
+                               "Mutual Funds": "mutual_funds", "Dividend": "dividend"}),
     "Bank & Card Fees": ("fees", {"Annual Fee": "annual", "Interest & Late Fee": "interest", "GST on Fees": "gst",
                                   "Fuel Surcharge": "fuel_surcharge", "Other Charges": "other"}),
-    "Loans & EMI": ("loan_cost", {"Principal": "transfer.loan_principal", "Interest": "interest",
+    "Loans & EMI": ("loan_cost", {"Principal": "principal", "Interest": "interest",
                                   "Fees & GST": "fees"}),
     "Friend Settlement": ("people", {"Lent": "lent", "Received": "repaid", "Settle": "settlement",
-                                     "Split Paid": "settlement"}),
+                                     "Split Paid": "split_paid"}),
     "Flatmates": ("flatmates", {"Bills Share": "bills", "Groceries Share": "groceries", "Settle": "settle"}),
-    "Uncategorized": ("misc", {}),
+    "Uncategorized": ("misc", {"Unknown": "unknown", "Miscellaneous": "miscellaneous"}),
 }
 
 
@@ -221,7 +221,7 @@ def mapped_key(name: str, sub: str) -> str | None:
     child = top[1].get(sub)
     if child is None:
         return top[0]
-    return child if "." in child or child in {"refund"} else f"{top[0]}.{child}"
+    return child if "." in child else f"{top[0]}.{child}"
 
 
 # ------------------------------------------------------------------ Pennywise side

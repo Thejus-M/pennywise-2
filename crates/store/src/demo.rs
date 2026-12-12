@@ -71,7 +71,7 @@ impl Filler<'_> {
                     "rate": (amount / qty * 100.0).round() / 100.0,
                     "category": {"category": cat, "subcategory": sub, "from": "bill"}});
                 if i == 5 {
-                    it["category"] = json!({"category": "Personal Care", "subcategory": "Toiletries", "from": "item"});
+                    it["category"] = json!({"category": "Personal Care", "subcategory": "Grooming Products", "from": "item"});
                 }
                 if i == 1 {
                     it["original"] = json!(x[1].as_f64().unwrap_or(0.0) + 40.0);
@@ -206,10 +206,10 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
     // A small fixed list of shops, picked in turn: the same demo every start.
     let food = [
         ("UPI/Swiggy/order", 412, "food_out.delivery"),
-        ("UPI/Chai Point", 120, "food_out.cafes"),
+        ("UPI/Chai Point", 120, "food_out.restaurants"),
         ("UPI/Udupi Grand/lunch", 260, "food_out.lunch"),
         ("UPI/Zomato/order", 538, "food_out.delivery"),
-        ("UPI/Third Wave Coffee", 340, "food_out.cafes"),
+        ("UPI/Third Wave Coffee", 340, "food_out.restaurants"),
     ];
     let shop = [
         ("UPI/BigBasket", 2_140, "groceries.provisions"),
@@ -304,7 +304,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
                 true,
                 649,
                 "NETFLIX.COM",
-                Some("subscriptions.streaming"),
+                Some("subscriptions.apps"),
                 "card_online",
             )?;
         }
@@ -409,17 +409,17 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         json!({"refund_txn_id": back, "purchase_txn_id": shoes}),
     )?;
 
-    // Your own category, with its own icon.
-    if let Some(fo) = f.cat("food_out") {
-        let c = f.run(
-            "category.create",
-            json!({"name": "Late-night snacks", "parent_id": fo, "icon": "moon"}),
+    // Late-night snacks, three nights.
+    for k in [30, 16, 6] {
+        f.pay(
+            &bank,
+            day(k),
+            true,
+            180,
+            "UPI/Midnight Maggi",
+            Some("food_out.restaurants"),
+            "upi",
         )?;
-        let cid = Filler::id(&c);
-        for k in [30, 16, 6] {
-            let t = f.pay(&bank, day(k), true, 180, "UPI/Midnight Maggi", None, "upi")?;
-            f.run("txn.categorise", json!({"id": t, "category_id": cid}))?;
-        }
     }
 
     // A dinner split three ways; Asha paid back (the line above), Rohan has not.
@@ -485,7 +485,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         true,
         340,
         "UPI/Third Wave Coffee/Indiranagar",
-        Some("food_out.cafes"),
+        Some("food_out.restaurants"),
         "upi",
     )?;
 
@@ -499,7 +499,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
             340.0,
             16.19,
             json!([["Cappuccino", 220.0], ["Banana bread", 120.0]]),
-            ("Eating out", "Cafes"),
+            ("Food Out", "Others"),
         ),
         (
             &photos[1],
@@ -537,7 +537,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
                 ["Service charge", 750.0],
                 ["Mocktails x3", 1035.0]
             ]),
-            ("Eating out", "Dinner"),
+            ("Food Out", "Dinner"),
         ),
     ];
     for (blob, txn, shop, d, total, tax, items, (cat, sub)) in bills {
@@ -564,7 +564,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
 
     for (name, rupees, cadence, start_on, key) in [
         ("Rent", 18_000, "monthly", 3, "housing.rent"),
-        ("Netflix", 649, "monthly", 7, "subscriptions.streaming"),
+        ("Netflix", 649, "monthly", 7, "subscriptions.apps"),
         ("Jio recharge", 299, "monthly", 12, "bills.mobile"),
         ("Claude Pro", 1_950, "monthly", 12, "subscriptions.ai"),
     ] {
@@ -612,8 +612,8 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
     // no model: these guesses are written as a run would leave them).
     for (d, rupees, text, key) in [
         (3, 340, "UPI/Rapido Bike/ride", "transport.cab"),
-        (4, 1_290, "UPI/Cult Fit/monthly", "health.fitness"),
-        (6, 260, "POS/Third Wave Coffee", "food_out.cafes"),
+        (4, 1_290, "UPI/Cult Fit/monthly", "fitness.gym"),
+        (6, 260, "POS/Third Wave Coffee", "food_out.restaurants"),
     ] {
         let id = f.pay(&bank, day(d), true, rupees, text, None, "upi")?;
         f.db.execute(
@@ -877,7 +877,7 @@ fn more(
                 ["Bamboo shoot curry", 300.0],
                 ["Coorg coffee x3", 300.0]
             ]),
-            ("Travel", "Food on trips"),
+            ("Travel", "Travel Food"),
         ),
         (
             &photos[1],
@@ -928,8 +928,8 @@ fn more(
         90.0,
         0.0,
         &json!([["Masala chai x2", 40.0], ["Samosa x2", 50.0]]),
-        "Eating out",
-        "Cafes",
+        "Food Out",
+        "Others",
     )?;
     f.run("bill.file", json!({"id": chai, "as": "cash"}))?;
     // A bill read but with no payment found yet: it waits in "to link".

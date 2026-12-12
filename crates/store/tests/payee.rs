@@ -208,7 +208,7 @@ fn imports_link_payees_and_use_the_builtin_list() {
 #[test]
 fn teach_merge_and_the_users_word_wins() {
     let mut v = payee_vault();
-    let food = cat(&v, "food_out.cafes");
+    let food = cat(&v, "food_out.restaurants");
     let (c, _) = v
         .run(
             "payee.teach",
@@ -218,11 +218,11 @@ fn teach_merge_and_the_users_word_wins() {
     // Both of Ravi's payments follow the rule.
     assert_eq!(
         counted(&v, RAVI1),
-        (Some("food_out.cafes".into()), "payee".into())
+        (Some("food_out.restaurants".into()), "payee".into())
     );
     assert_eq!(
         counted(&v, RAVI2),
-        (Some("food_out.cafes".into()), "payee".into())
+        (Some("food_out.restaurants".into()), "payee".into())
     );
     // "Ravikumar" is another key: not yet the same payee.
     assert_eq!(counted(&v, RAVI3).1, "none");
@@ -242,7 +242,7 @@ fn teach_merge_and_the_users_word_wins() {
         .unwrap();
     assert_eq!(
         counted(&v, RAVI3),
-        (Some("food_out.cafes".into()), "payee".into())
+        (Some("food_out.restaurants".into()), "payee".into())
     );
     v.healthy();
 

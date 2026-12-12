@@ -279,11 +279,12 @@ fn the_users_category_wins_over_a_transfer() {
     assert_eq!(v.link_of("SBI CARD PAYMENT 7001").unwrap().2, "linked");
     assert_eq!(v.month().expense_minor, before);
 
-    // A transfer category confirms a suggestion.
+    // A category that moves money (here Investments; the Transfers list is
+    // archived, as Pennywise 1 has none) confirms a suggestion.
     let own: String =
         v.v.main
             .query_row(
-                "SELECT id FROM category WHERE key = 'transfer.own'",
+                "SELECT id FROM category WHERE key = 'invest'",
                 [],
                 |r| r.get(0),
             )

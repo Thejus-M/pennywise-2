@@ -793,7 +793,17 @@ fn demo_data_fills_every_screen() {
         n("SELECT count(*) FROM split_share WHERE settled_at IS NOT NULL"),
         4
     );
-    assert_eq!(n("SELECT count(*) FROM category WHERE icon = 'moon'"), 1);
+    // Only Pennywise 1's categories: no category of the demo's own.
+    assert_eq!(
+        n("SELECT count(*) FROM category WHERE key IS NULL AND deleted_at IS NULL"),
+        0
+    );
+    assert_eq!(
+        n(
+            "SELECT count(*) FROM category WHERE parent_id IS NULL AND archived_at IS NULL AND deleted_at IS NULL"
+        ),
+        26
+    );
 }
 
 #[test]
