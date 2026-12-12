@@ -184,7 +184,7 @@
 							<p class="line {b.tone}">
 								{#if t.overBudget}<b>{r(-t.left)} over budget</b>
 								{:else if t.status === 'now'}<b>{r(t.left)} left</b> · about <b>{r(t.perDayLeft)}</b> a day for {t.daysLeft} {t.daysLeft === 1 ? 'day' : 'days'}
-								{:else if t.status === 'planned'}<b>{r(t.left)} to spend</b> · about {r(t.budget / t.days)} a day
+								{:else if t.status === 'planned'}<b>{r(t.left)} to spend</b> · about {r(t.perDayLeft)} a day
 								{:else}<b>{r(t.left)} under budget</b>{/if}
 							</p>
 						{:else}

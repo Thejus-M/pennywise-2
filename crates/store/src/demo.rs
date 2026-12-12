@@ -477,7 +477,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
     )?;
     f.run(
         "split.set",
-        json!({"txn_id": grocer, "shares": [{"name": "Karan (flatmate)", "amount_minor": 104_750}]}),
+        json!({"txn_id": grocer, "shares": [{"name": "Karan", "amount_minor": 104_750}]}),
     )?;
     let cafe = f.pay(
         &bank,
@@ -769,7 +769,7 @@ fn more(
     )?;
     f.run(
         "split.set",
-        json!({"txn_id": flights, "shares": [share("Karan (flatmate)", 4_230)]}),
+        json!({"txn_id": flights, "shares": [share("Karan", 4_230)]}),
     )?;
 
     // Everyday splits: a film, a cab, the flat's internet.
@@ -784,7 +784,7 @@ fn more(
     )?;
     f.run(
         "split.set",
-        json!({"txn_id": movie, "shares": [share("Asha", 380), share("Karan (flatmate)", 380)]}),
+        json!({"txn_id": movie, "shares": [share("Asha", 380), share("Karan", 380)]}),
     )?;
     let cab = f.pay(
         card,
@@ -810,7 +810,7 @@ fn more(
     )?;
     f.run(
         "split.set",
-        json!({"txn_id": wifi, "shares": [share("Karan (flatmate)", 590)]}),
+        json!({"txn_id": wifi, "shares": [share("Karan", 590)]}),
     )?;
     let karan_back = f.pay(
         bank,
@@ -821,7 +821,7 @@ fn more(
         None,
         "upi",
     )?;
-    if let Some(s) = f.share(&wifi, "Karan (flatmate)") {
+    if let Some(s) = f.share(&wifi, "Karan") {
         f.run("split.settle", json!({"id": s, "txn_id": karan_back}))?;
     }
 

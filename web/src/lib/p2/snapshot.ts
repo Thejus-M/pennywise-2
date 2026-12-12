@@ -291,8 +291,9 @@ export function buildSnapshot(v: Views): Any {
 		return {
 			id: b.id,
 			date: b.bill_on ?? (b.created_at ?? '').slice(0, 10),
-			merchant: b.merchant ?? '',
+			merchant: b.merchant ?? (b.state === 'failed' ? 'Could not be read' : ''),
 			title: d.title ?? '',
+			needsReview: b.state === 'failed' || b.link_state === 'suggested',
 			total: b.total_minor != null ? rupees(b.total_minor) : null,
 			tax: b.tax_minor != null ? rupees(b.tax_minor) : null,
 			state,
@@ -309,6 +310,8 @@ export function buildSnapshot(v: Views): Any {
 				name: x.description ?? '',
 				description: x.description ?? '',
 				amount: x.amount ?? 0,
+				qty: x.qty ?? null,
+				unit: x.unit ?? '',
 				original: x.original,
 				category: x.category?.category ?? '',
 				subcategory: x.category?.subcategory ?? ''
@@ -379,16 +382,34 @@ export function buildSnapshot(v: Views): Any {
 	});
 	const tripNever = (v.trips.never ?? []).map((id: string) => catNames(L, id).category).filter(Boolean);
 
-	const recurring = (v.recurring.series ?? []).map((s: Any) => ({
-		id: s.id,
-		name: s.name,
-		amount: rupees(s.amount_minor),
-		cadence: s.cadence,
-		active: !s.ended_on,
-		state: s.state,
-		nextOn: s.next_on,
-		dueOn: s.due_on
-	}));
+	// Pennywise 1's recurring rows: title, account, next, every/unit, state, paidOn, inDays, lastPaid.
+	const EVERY: Record<string, [number, string]> = { weekly: [1, 'week'], monthly: [1, 'month'], quarterly: [3, 'month'], yearly: [1, 'year'] };
+	const recurring = (v.recurring.series ?? []).map((s: Any) => {
+		const acc = accountList.find((a: Any) => a.id === s.account_id);
+		const last = [...(s.hits ?? [])].map((h: Any) => h.booked_on).sort().at(-1) ?? null;
+		const [every, unit] = EVERY[s.cadence] ?? [1, 'month'];
+		const state = s.state === 'not_started' ? 'due' : s.state;
+		const inDays = Number(s.in_days) || 0;
+		return {
+			id: s.id,
+			title: s.name,
+			name: s.name,
+			account: acc ? `${acc.name}${acc.last4 ? ' ••' + acc.last4 : ''}` : '',
+			amount: Math.abs(rupees(s.amount_minor)),
+			cadence: s.cadence,
+			every,
+			unit,
+			active: !s.ended_on && state !== 'ended',
+			state,
+			next: state === 'paid' ? s.next_on : (s.due_on ?? s.next_on),
+			inDays: state === 'due' ? Math.max(0, inDays) : inDays,
+			lateDays: state === 'late' ? Math.abs(inDays) : 0,
+			paidOn: state === 'paid' ? last : null,
+			lastPaid: last,
+			nextOn: s.next_on,
+			dueOn: s.due_on
+		};
+	});
 
 	return {
 		source: 'pennywise-2',
@@ -405,7 +426,7 @@ export function buildSnapshot(v: Views): Any {
 		bills,
 		receiptCategories,
 		receipts,
-		goods: v.goods.goods ?? [],
+		goods: goodsOf(v),
 		people,
 		groups,
 		trips,
@@ -413,4 +434,53 @@ export function buildSnapshot(v: Views): Any {
 		recurring,
 		dupes
 	};
+}
+
+/** Pennywise 2's items (one per name, a price per purchase) in Pennywise 1's shape:
+ *  history points, per-shop figures and the cheapest shop. Prices are per base unit. */
+function goodsOf(v: Views): Any[] {
+	const bills = new Map<string, Any>((v.bills.bills ?? []).map((b: Any) => [b.id, b]));
+	return (v.goods.goods ?? []).map((g: Any) => {
+		const shopNames: Record<string, string> = {};
+		const history = (g.prices ?? []).map((p: Any) => {
+			const shop = String(p.shop ?? 'unknown').trim().toLowerCase();
+			shopNames[shop] = p.shop ?? 'Unknown';
+			const price = rupees(p.unit_minor);
+			const amount = p.amount_minor == null ? null : rupees(p.amount_minor);
+			const items: Any[] = bills.get(p.bill_id)?.details?.items ?? [];
+			const line = items.findIndex((it: Any) => (it.description ?? it.name) === p.printed) + 1;
+			return { shop, date: p.date ?? null, price, receipt: p.bill_id, line: line || 1, qty: amount != null && price ? amount / price : null, amount };
+		});
+		history.sort((a: Any, b: Any) => String(a.date ?? '').localeCompare(String(b.date ?? '')));
+		const byShop = new Map<string, Any[]>();
+		for (const h of history) byShop.set(h.shop, [...(byShop.get(h.shop) ?? []), h]);
+		const shops = [...byShop].map(([shop, hs]) => {
+			const ps = hs.map((h: Any) => h.price);
+			const last = hs.at(-1);
+			return { shop, count: hs.length, avg: ps.reduce((a: number, x: number) => a + x, 0) / ps.length, min: Math.min(...ps), max: Math.max(...ps), last: last.price, lastDate: last.date };
+		});
+		const cheapest = shops.length ? shops.reduce((a, b) => (b.avg < a.avg ? b : a)) : null;
+		const last = history.at(-1);
+		const ps = history.map((h: Any) => h.price);
+		return {
+			key: g.key,
+			name: g.name,
+			category: g.category ?? null,
+			unit: g.prices?.[0]?.unit ?? null,
+			cheapest: cheapest?.shop ?? null,
+			cheapestPrice: cheapest?.avg ?? null,
+			lastPrice: last?.price ?? 0,
+			lastDate: last?.date ?? null,
+			lastShop: last?.shop ?? null,
+			firstDate: history[0]?.date ?? null,
+			count: history.length,
+			min: ps.length ? Math.min(...ps) : 0,
+			max: ps.length ? Math.max(...ps) : 0,
+			totalSpend: rupees(g.spent_minor),
+			totalQty: history.every((h: Any) => h.qty != null) ? history.reduce((a: number, h: Any) => a + h.qty, 0) : null,
+			shops,
+			history,
+			shopNames
+		};
+	});
 }
