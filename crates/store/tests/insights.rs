@@ -758,7 +758,19 @@ fn demo_data_fills_every_screen() {
     let n = |sql: &str| -> i64 { v.v.main.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(
         n("SELECT count(*) FROM bill WHERE deleted_at IS NULL AND state = 'read'"),
-        3
+        9
+    );
+    assert_eq!(
+        n("SELECT count(*) FROM bill WHERE deleted_at IS NULL AND filed_as = 'cash'"),
+        1
+    );
+    assert_eq!(n("SELECT count(*) FROM trip WHERE deleted_at IS NULL"), 2);
+    assert!(n("SELECT count(*) FROM payee") > 10);
+    let goods = pennywise_store::goods::list(&v.v.main).unwrap();
+    assert!(goods.len() > 20, "{}", goods.len());
+    assert!(
+        goods.iter().any(|g| g.prices.len() > 1),
+        "an item bought twice"
     );
     assert_eq!(
         n("SELECT count(*) FROM bill WHERE deleted_at IS NULL AND state = 'failed'"),
@@ -779,7 +791,7 @@ fn demo_data_fills_every_screen() {
     );
     assert_eq!(
         n("SELECT count(*) FROM split_share WHERE settled_at IS NOT NULL"),
-        1
+        4
     );
     assert_eq!(n("SELECT count(*) FROM category WHERE icon = 'moon'"), 1);
 }

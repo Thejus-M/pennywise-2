@@ -45,6 +45,62 @@ impl Filler<'_> {
         v["id"].as_str().unwrap_or_default().to_string()
     }
 
+    /// Write a made-up read of a bill photo: its shop, day, total and items.
+    #[allow(clippy::too_many_arguments)]
+    fn read_bill(
+        &mut self,
+        id: &str,
+        shop: &str,
+        d: Date,
+        total: f64,
+        tax: f64,
+        items: &Value,
+        cat: &str,
+        sub: &str,
+    ) -> crate::Result<()> {
+        let items: Vec<Value> = items
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(i, x)| {
+                // Made-up reads: one item has its own category, one an MRP above its price.
+                let amount = x[1].as_f64().unwrap_or(0.0);
+                let (qty, unit) = pack(x[0].as_str().unwrap_or_default());
+                let mut it = json!({"description": x[0], "amount": x[1], "qty": qty, "unit": unit,
+                    "rate": (amount / qty * 100.0).round() / 100.0,
+                    "category": {"category": cat, "subcategory": sub, "from": "bill"}});
+                if i == 5 {
+                    it["category"] = json!({"category": "Personal Care", "subcategory": "Toiletries", "from": "item"});
+                }
+                if i == 1 {
+                    it["original"] = json!(x[1].as_f64().unwrap_or(0.0) + 40.0);
+                }
+                it
+            })
+            .collect();
+        self.run(
+            "bill.read",
+            json!({"id": id, "merchant": shop, "date": d.to_string(), "total": total, "tax_total": tax,
+                   "details": {"items": items, "confidence": 0.94,
+                   "category": {"category": cat, "subcategory": sub}}}),
+        )?;
+        Ok(())
+    }
+
+    /// Someone's share on a split payment, by their name.
+    fn share(&self, txn: &str, name: &str) -> Option<String> {
+        self.db
+            .query_row(
+                "SELECT s.id FROM split_share s JOIN person p ON p.id = s.person_id \
+                 JOIN split sp ON sp.id = s.split_id \
+                 WHERE sp.txn_id = ?1 AND p.name = ?2 AND s.deleted_at IS NULL",
+                [txn, name],
+                |r| r.get(0),
+            )
+            .ok()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn pay(
         &mut self,
@@ -82,6 +138,31 @@ fn bank_text(out: bool, text: &str) -> String {
     let (name, remark) = rest.split_once('/').unwrap_or((rest, ""));
     let (way, dc) = if out { ("TO", "DR") } else { ("FROM", "CR") };
     format!("UPI- TRANSFER {way} 40123456789 UPI/{dc}/412345678901/{name}/SBIN/demo@ybl/{remark}")
+}
+
+/// How much of an item a bill line is, from its printed name: "Atta 5kg" is
+/// 5 kg, "Garlic naan x4" is 4 pieces, anything else is one piece.
+fn pack(name: &str) -> (f64, &'static str) {
+    let last = name.rsplit(' ').next().unwrap_or_default().to_lowercase();
+    if let Some(n) = last.strip_prefix('x').and_then(|n| n.parse::<f64>().ok()) {
+        return (n, "pcs");
+    }
+    let digits: String = last
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let unit = &last[digits.len()..];
+    let unit = match unit {
+        "kg" => "kg",
+        "g" => "g",
+        "l" => "l",
+        "ml" => "ml",
+        _ => return (1.0, "pcs"),
+    };
+    match digits.parse::<f64>() {
+        Ok(n) if n > 0.0 => (n, unit),
+        _ => (1.0, "pcs"),
+    }
 }
 
 /// Made-up receipt photos (crates/store/demo), drawn for the demo.
@@ -418,6 +499,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
             340.0,
             16.19,
             json!([["Cappuccino", 220.0], ["Banana bread", 120.0]]),
+            ("Eating out", "Cafes"),
         ),
         (
             &photos[1],
@@ -436,6 +518,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
                 ["Biscuits x3", 150.0],
                 ["Paneer 200g", 100.0]
             ]),
+            ("Groceries", "Provisions"),
         ),
         (
             &photos[2],
@@ -454,37 +537,15 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
                 ["Service charge", 750.0],
                 ["Mocktails x3", 1035.0]
             ]),
+            ("Eating out", "Dinner"),
         ),
     ];
-    for (blob, txn, shop, d, total, tax, items) in bills {
+    for (blob, txn, shop, d, total, tax, items, (cat, sub)) in bills {
         let b = Filler::id(&f.run(
             "bill.add",
             json!({"blob_id": blob, "mime": "image/jpeg", "txn_id": txn}),
         )?);
-        let items: Vec<Value> = items
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .map(|(i, x)| {
-                // Made-up reads: one item has its own category, one an MRP above its price.
-                let mut it = json!({"description": x[0], "amount": x[1],
-                    "category": {"category": "Groceries", "subcategory": "Provisions", "from": "bill"}});
-                if i == 5 {
-                    it["category"] = json!({"category": "Personal Care", "subcategory": "Toiletries", "from": "item"});
-                }
-                if i == 1 {
-                    it["original"] = json!(x[1].as_f64().unwrap_or(0.0) + 40.0);
-                }
-                it
-            })
-            .collect();
-        f.run(
-            "bill.read",
-            json!({"id": b, "merchant": shop, "date": d.to_string(), "total": total, "tax_total": tax,
-                   "details": {"items": items, "confidence": 0.94,
-                   "category": {"category": "Groceries", "subcategory": "Provisions"}}}),
-        )?;
+        f.read_bill(&b, shop, d, total, tax, &items, cat, sub)?;
     }
     // One more bill, not linked yet: the "to link" list has work.
     f.run(
@@ -498,6 +559,8 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
             json!({"id": id, "error": "demo: this one could not be read"}),
         )
     })?;
+
+    more(&mut f, &photos, today, &bank, &card)?;
 
     for (name, rupees, cadence, start_on, key) in [
         ("Rent", 18_000, "monthly", 3, "housing.rent"),
@@ -597,5 +660,295 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         "account.reconcile",
         json!({"account_id": bank, "up_to": up_to.to_string(), "balance_minor": bal}),
     )?;
+    Ok(())
+}
+
+/// More of the demo: two trips (one past, one coming), more splits and more
+/// bill photos, so the trips, split and bills screens all have plenty to show.
+fn more(
+    f: &mut Filler,
+    photos: &[String; 3],
+    today: Date,
+    bank: &str,
+    card: &str,
+) -> crate::Result<()> {
+    let day = |n: i64| today.add_days(-n).unwrap_or(today);
+    let share = |name: &str, rupees: i64| json!({"name": name, "amount_minor": rupees * 100});
+
+    // A weekend in Coorg, six weeks back, with a budget.
+    let coorg = Filler::id(&f.run(
+        "trip.add",
+        json!({"name": "Coorg weekend", "place": "Coorg", "start_on": day(44).to_string(),
+               "end_on": day(42).to_string(), "budget_minor": 1_500_000,
+               "note": "With Asha and Rohan"}),
+    )?);
+    // Train tickets booked before the trip: counted in by hand.
+    let train = f.pay(
+        bank,
+        day(52),
+        true,
+        1_840,
+        "IRCTC/Train tickets SBC-MYS",
+        Some("travel.tickets"),
+        "card_online",
+    )?;
+    f.run(
+        "trip.member",
+        json!({"trip_id": coorg, "txn_id": train, "mode": "add"}),
+    )?;
+    let stay = f.pay(
+        bank,
+        day(44),
+        true,
+        6_300,
+        "UPI/Misty Hills Homestay/2 nights",
+        Some("travel.stay"),
+        "upi",
+    )?;
+    f.run(
+        "split.set",
+        json!({"txn_id": stay, "shares": [share("Asha", 2_100), share("Rohan", 2_100)]}),
+    )?;
+    let lunch = f.pay(
+        bank,
+        day(43),
+        true,
+        1_260,
+        "UPI/Raintree Restaurant/lunch",
+        Some("travel.food"),
+        "upi",
+    )?;
+    let jeep = f.pay(
+        bank,
+        day(43),
+        true,
+        1_800,
+        "UPI/Abbey Falls jeep ride",
+        Some("travel.local"),
+        "upi",
+    )?;
+    f.run(
+        "split.set",
+        json!({"txn_id": jeep, "shares": [share("Asha", 600), share("Rohan", 600)]}),
+    )?;
+    f.pay(
+        card,
+        day(42),
+        true,
+        950,
+        "POS/Coorg Coffee Estate shop",
+        Some("travel.shopping"),
+        "card_pos",
+    )?;
+    // Asha paid back her part of the stay and the jeep.
+    let asha_back = f.pay(bank, day(40), false, 2_700, "UPI/Asha K/coorg", None, "upi")?;
+    for t in [&stay, &jeep] {
+        if let Some(s) = f.share(t, "Asha") {
+            f.run("split.settle", json!({"id": s, "txn_id": asha_back}))?;
+        }
+    }
+
+    // Goa with friends, in three weeks: flights already booked.
+    let goa = Filler::id(&f.run(
+        "trip.add",
+        json!({"name": "Goa with friends", "place": "Goa", "start_on": day(-17).to_string(),
+               "end_on": day(-21).to_string(), "budget_minor": 3_000_000}),
+    )?);
+    let flights = f.pay(
+        card,
+        day(5),
+        true,
+        8_460,
+        "MAKEMYTRIP/Flights BLR-GOI return",
+        Some("travel.tickets"),
+        "card_online",
+    )?;
+    f.run(
+        "trip.member",
+        json!({"trip_id": goa, "txn_id": flights, "mode": "add"}),
+    )?;
+    f.run(
+        "split.set",
+        json!({"txn_id": flights, "shares": [share("Karan (flatmate)", 4_230)]}),
+    )?;
+
+    // Everyday splits: a film, a cab, the flat's internet.
+    let movie = f.pay(
+        card,
+        day(11),
+        true,
+        1_140,
+        "BOOKMYSHOW/Movie tickets",
+        Some("entertainment.movies"),
+        "card_online",
+    )?;
+    f.run(
+        "split.set",
+        json!({"txn_id": movie, "shares": [share("Asha", 380), share("Karan (flatmate)", 380)]}),
+    )?;
+    let cab = f.pay(
+        card,
+        day(15),
+        true,
+        860,
+        "UPI/Uber/airport drop",
+        Some("transport.cab"),
+        "card_online",
+    )?;
+    f.run(
+        "split.set",
+        json!({"txn_id": cab, "shares": [share("Rohan", 430)]}),
+    )?;
+    let wifi = f.pay(
+        bank,
+        day(8),
+        true,
+        1_180,
+        "ACT FIBERNET/broadband",
+        Some("bills.internet"),
+        "nach",
+    )?;
+    f.run(
+        "split.set",
+        json!({"txn_id": wifi, "shares": [share("Karan (flatmate)", 590)]}),
+    )?;
+    let karan_back = f.pay(
+        bank,
+        day(6),
+        false,
+        590,
+        "UPI/Karan S/wifi share",
+        None,
+        "upi",
+    )?;
+    if let Some(s) = f.share(&wifi, "Karan (flatmate)") {
+        f.run("split.settle", json!({"id": s, "txn_id": karan_back}))?;
+    }
+
+    // More bill photos, read and linked to their payments.
+    let basket = f.pay(
+        bank,
+        day(13),
+        true,
+        1_756,
+        "UPI/Nature's Basket",
+        Some("groceries.provisions"),
+        "upi",
+    )?;
+    let pharmacy = f.pay(
+        bank,
+        day(19),
+        true,
+        642,
+        "UPI/Apollo Pharmacy",
+        Some("health.medicine"),
+        "upi",
+    )?;
+    let bills = [
+        (
+            &photos[1],
+            &basket,
+            "Nature's Basket",
+            day(13),
+            1756.0,
+            38.20,
+            json!([
+                ["Greek yoghurt", 145.0],
+                ["Sourdough bread", 210.0],
+                ["Avocados x2", 238.0],
+                ["Olive oil 500ml", 549.0],
+                ["Cherry tomatoes", 99.0],
+                ["Dish wash gel", 245.0],
+                ["Toor dal 1kg", 175.0],
+                ["Paneer 200g", 95.0]
+            ]),
+            ("Groceries", "Provisions"),
+        ),
+        (
+            &photos[2],
+            &lunch,
+            "Raintree Restaurant",
+            day(43),
+            1260.0,
+            60.0,
+            json!([
+                ["Pandi curry", 420.0],
+                ["Akki roti x4", 240.0],
+                ["Bamboo shoot curry", 300.0],
+                ["Coorg coffee x3", 300.0]
+            ]),
+            ("Travel", "Food on trips"),
+        ),
+        (
+            &photos[1],
+            &pharmacy,
+            "Apollo Pharmacy",
+            day(19),
+            642.0,
+            30.57,
+            json!([
+                ["Paracetamol 650", 32.0],
+                ["Vitamin D3", 310.0],
+                ["Cough syrup", 125.0],
+                ["Band-aid pack", 175.0]
+            ]),
+            ("Health", "Medicine"),
+        ),
+        (
+            &photos[2],
+            &stay,
+            "Misty Hills Homestay",
+            day(44),
+            6300.0,
+            300.0,
+            json!([
+                ["Room, 2 nights", 5000.0],
+                ["Breakfast x6", 900.0],
+                ["Bonfire", 400.0]
+            ]),
+            ("Travel", "Stay"),
+        ),
+    ];
+    for (blob, txn, shop, d, total, tax, items, (cat, sub)) in bills {
+        let b = Filler::id(&f.run(
+            "bill.add",
+            json!({"blob_id": blob, "mime": "image/jpeg", "txn_id": txn}),
+        )?);
+        f.read_bill(&b, shop, d, total, tax, &items, cat, sub)?;
+    }
+    // A bill paid in cash: filed, so it waits for no payment.
+    let chai = Filler::id(&f.run(
+        "bill.add",
+        json!({"blob_id": photos[0], "mime": "image/jpeg"}),
+    )?);
+    f.read_bill(
+        &chai,
+        "Corner chai stall",
+        day(2),
+        90.0,
+        0.0,
+        &json!([["Masala chai x2", 40.0], ["Samosa x2", 50.0]]),
+        "Eating out",
+        "Cafes",
+    )?;
+    f.run("bill.file", json!({"id": chai, "as": "cash"}))?;
+    // A bill read but with no payment found yet: it waits in "to link".
+    let books = Filler::id(&f.run(
+        "bill.add",
+        json!({"blob_id": photos[0], "mime": "image/jpeg"}),
+    )?);
+    f.read_bill(
+        &books,
+        "Crossword Bookstore",
+        day(6),
+        799.0,
+        38.05,
+        &json!([["Paperback novel", 499.0], ["Notebook", 300.0]]),
+        "Shopping",
+        "Books",
+    )?;
+
+    // Shops learnt from the payments, so merchants can be renamed and merged.
+    f.run("payee.scan", json!({}))?;
     Ok(())
 }
