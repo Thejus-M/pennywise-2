@@ -27,10 +27,13 @@
 	// until the new one (a long list) was built, so a switch felt stuck. The animation runs on the
 	// compositor, so it costs nothing while the page renders.
 	let contentEl = $state<HTMLElement>();
+	// Same route and same params: only the query changed (a filter), so no fade.
+	const samePage = (nav: { from: { route: { id: string | null }; params: Record<string, string> | null } | null; to: { route: { id: string | null }; params: Record<string, string> | null } | null }) =>
+		!!nav.from && !!nav.to && nav.from.route.id === nav.to.route.id && JSON.stringify(nav.from.params) === JSON.stringify(nav.to.params);
 	afterNavigate((nav) => {
-		if (nav.type === 'enter' || !contentEl || reduced() || nav.from?.url.pathname === nav.to?.url.pathname) return;
+		if (nav.type === 'enter' || !contentEl || reduced() || samePage(nav)) return;
 		// opacity only: a transform here would move every fixed bar and sheet inside the page while it runs
-		contentEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+		contentEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
 	});
 
 	// The loading page (app.html) fades out once there is something to show: the login, or the first data.

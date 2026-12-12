@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { slide } from 'svelte/transition';
+	// Due date, limits and statement details are rarely needed: one tap shows them.
+	let openDetails = $state<Record<string, boolean>>({});
 	import { popIn } from '#lib/motion.ts';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import Money from '#lib/ui/Money.svelte';
@@ -154,12 +157,17 @@
 					<div><span class="lbl">This cycle</span><span class="num mid" style="color: {tone(v.soFar.tone)}">{v.soFar.text}</span></div>
 				</div>
 				<p class="line2" class:debit={v.rightUrgent}><Money text={tidy(v.line2)} /></p>
-				<dl>
-					{#each billDetails(c, store.creditPools) as r (r.k)}
-						<dt>{r.k}</dt>
-						<dd><Money text={r.v} /></dd>
-					{/each}
-				</dl>
+				<button class="more" aria-expanded={!!openDetails[c.last4]} onclick={() => (openDetails[c.last4] = !openDetails[c.last4])}>
+					{openDetails[c.last4] ? 'Hide details' : 'Details'}
+				</button>
+				{#if openDetails[c.last4]}
+					<dl transition:slide={{ duration: 220 }}>
+						{#each billDetails(c, store.creditPools) as r (r.k)}
+							<dt>{r.k}</dt>
+							<dd><Money text={r.v} /></dd>
+						{/each}
+					</dl>
+				{/if}
 				{#if canMarkPaid(c, store.bills[c.last4])}
 					<button class="btn" onclick={() => store.setBillPaid(c.last4, !store.bills[c.last4]?.markedPaid)}>
 						{store.bills[c.last4]?.markedPaid ? 'Mark as unpaid' : 'Mark as paid'}
@@ -194,6 +202,17 @@
 </main>
 
 <style>
+	.more {
+		background: none;
+		border: 0;
+		padding: 4px 0;
+		color: var(--muted);
+		font: inherit;
+		font-size: 0.8em;
+		cursor: pointer;
+		text-decoration: underline dotted;
+		text-underline-offset: 3px;
+	}
 	.page {
 		width: min(100%, 560px);
 		margin: 0 auto;

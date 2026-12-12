@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { slide } from 'svelte/transition';
-	import { glide, quintOut } from '#lib/motion.ts';
+	import { glide, quintOut, buzz, hapticsOn } from '#lib/motion.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 	// Settings: look, banks (fetcher folder, login fields, install), about and
 	// the hidden developer switch (7 taps on the version). ROADMAP §3–4.
@@ -14,6 +14,14 @@
 
 	let theme = $state(getPref('theme'));
 	let size = $state(getPref('size'));
+	let haptics = $state(hapticsOn() ? '1' : '0');
+	const save = (k: string, v: string) => {
+		try {
+			localStorage.setItem(k, v);
+		} catch {
+			/* private mode */
+		}
+	};
 	let about = $state<any>(null);
 	let dirs = $state<Record<string, string>>({});
 	let values = $state<Record<string, Record<string, string>>>({});
@@ -140,6 +148,14 @@
 			<div class="wrap" use:glide={{ active: '.chip.active', bg: 'var(--chip-active)', radius: '999px' }}>
 				{#each [['s', 'Small'], ['m', 'Normal'], ['l', 'Large']] as [v, l] (v)}
 					<Chip active={size === v} onclick={() => { size = v; setPref('size', v); }}>{l}</Chip>
+				{/each}
+			</div>
+		</div>
+		<div class="line">
+			<span class="k">Vibration on taps</span>
+			<div class="wrap" use:glide={{ active: '.chip.active', bg: 'var(--chip-active)', radius: '999px' }}>
+				{#each [['1', 'On'], ['0', 'Off']] as [v, l] (v)}
+					<Chip active={haptics === v} onclick={() => { haptics = v; save('pw.haptics', v); if (v === '1') buzz('success'); }}>{l}</Chip>
 				{/each}
 			</div>
 		</div>
