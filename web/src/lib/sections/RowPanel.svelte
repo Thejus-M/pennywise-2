@@ -400,7 +400,7 @@
 							{#each nearby as c (c.r.id)}
 								<li>
 									<button class:exact={c.diff < 0.5} onclick={() => { store.linkReceipt(c.r.id, t.id); billMode = ''; }}>
-										{#if c.r.thumbPath || c.r.storedPath}<img src="/api/receipts/{c.r.id}/image?thumb=1" alt="" loading="lazy" />{/if}
+										{#if c.r.thumbPath || c.r.storedPath}<img src={store.photoUrl(c.r.id)} alt="" loading="lazy" />{/if}
 										<span class="mi"><b>{c.r.merchant || 'Receipt'}</b><span class="dim3">{c.r.date ? M.formatDate(c.r.date) : 'No date'}{c.diff < 0.5 ? ' · same amount' : ''}</span></span>
 										<span class="num">₹{M.formatGrouped(Math.abs(Number(c.r.total) || 0))}</span>
 									</button>

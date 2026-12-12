@@ -99,7 +99,7 @@
 	<div class="body" class:nophoto={!hasPhoto}>
 		{#if hasPhoto}
 			<button class="photo" class:zoom onclick={() => (zoom = !zoom)} aria-label={zoom ? 'Zoom out' : 'Zoom in'}>
-				<img src="/api/receipts/{receipt.id}/image" alt="The receipt" loading="lazy" />
+				<img src={store.photoUrl(receipt.id)} alt="The receipt" loading="lazy" />
 			</button>
 		{/if}
 		<div class="read">

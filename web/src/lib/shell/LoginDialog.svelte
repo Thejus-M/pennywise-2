@@ -72,7 +72,7 @@
 			</div>
 		{:else if qrStamp}
 			<p class="lead">Scan this with the {runBank.label} app on your phone.</p>
-			<div class="qr"><img src="/api/fetch/{runBank.id}/qr?u={encodeURIComponent(qrStamp)}" alt="Login QR for {runBank.label}" /></div>
+			<div class="qr"><img src={status?.qr} alt="Login QR for {runBank.label}" /></div>
 			<p class="hint">On the phone itself? Open pennywise on the PC to scan.</p>
 		{/if}
 		<p class="status">{status?.message}</p>

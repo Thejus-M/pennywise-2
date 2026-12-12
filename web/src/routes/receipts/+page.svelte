@@ -112,7 +112,7 @@
 						<li>
 							<button class:current={sel?.id === r.id} onclick={() => open(r.id)}>
 								{#if r.thumbPath || r.storedPath}
-									<img class="thumb" src="/api/receipts/{r.id}/image?thumb=1" alt="" loading="lazy" onload={(e) => (e.currentTarget as HTMLImageElement).classList.add("loaded")} />
+									<img class="thumb" src={store.photoUrl(r.id)} alt="" loading="lazy" onload={(e) => (e.currentTarget as HTMLImageElement).classList.add("loaded")} />
 								{:else}
 									<CatAvatar category={r.category?.category} amount={-1} size={40} />
 								{/if}

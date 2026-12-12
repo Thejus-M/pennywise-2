@@ -1,9 +1,26 @@
 <script lang="ts">
 	import { api } from '#lib/api.ts';
 	import { replay } from '#lib/motion.ts';
+	import { demoAvailable, demoLogin } from '#lib/p2/bridge.ts';
+	import { onMount } from 'svelte';
 	let formEl = $state<HTMLFormElement>();
 	let { onlogin }: { onlogin: () => void } = $props();
+	let username = $state('');
 	let password = $state('');
+	let demo = $state(false);
+	onMount(async () => (demo = await demoAvailable()));
+
+	async function tryDemo() {
+		busy = true;
+		error = '';
+		try {
+			if (await demoLogin()) onlogin();
+		} catch (err) {
+			error = (err as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
 	let error = $state('');
 	let busy = $state(false);
 
@@ -12,7 +29,7 @@
 		busy = true;
 		error = '';
 		try {
-			await api.post('/login', { password });
+			await api.post('/login', { username, password });
 			onlogin();
 		} catch (err) {
 			error = (err as Error).message;
@@ -28,13 +45,18 @@
 		<img src="/icon.svg" alt="" width="48" height="48" />
 		<h1>pennywise</h1>
 		<label>
-			<span class="label">Password</span>
+			<span class="label">Username</span>
 			<!-- svelte-ignore a11y_autofocus -->
-			<input type="password" bind:value={password} autocomplete="current-password" autofocus required />
+			<input bind:value={username} autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required />
+		</label>
+		<label>
+			<span class="label">Password</span>
+			<input type="password" bind:value={password} autocomplete="current-password" required />
 		</label>
 		{#if error}<p class="cap debit" role="alert">{error}</p>{/if}
-		<button class="btn" disabled={busy || !password}>{busy ? 'Checking…' : 'Log in'}</button>
-		<p class="cap dim3">Set or change the password on the PC with <code>penniwise setup</code>.</p>
+		<button class="btn" disabled={busy || !password || !username}>{busy ? 'Checking…' : 'Log in'}</button>
+		{#if demo}<button type="button" class="btn ghost" disabled={busy} onclick={tryDemo}>Try the demo</button>{/if}
+		<p class="cap dim3">The same account as Pennywise 2. The demo has made-up data only.</p>
 	</form>
 </main>
 
@@ -81,13 +103,15 @@
 		background: rgb(var(--accent-rgb) / 0.06);
 		border: 1px solid rgb(var(--accent-rgb) / 0.4);
 	}
+	.btn.ghost {
+		color: var(--dim-2);
+		background: none;
+		border-color: var(--chip);
+	}
 	.btn:disabled {
 		opacity: 0.5;
 	}
 	p {
 		margin: 0;
-	}
-	code {
-		color: var(--fg);
 	}
 </style>

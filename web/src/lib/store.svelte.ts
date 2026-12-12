@@ -3,6 +3,7 @@
 
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
+import { BridgeEvents, uploadBill, billPhoto } from '#lib/p2/bridge.ts';
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import { cacheGet, cacheSet } from '#lib/cache.ts';
@@ -360,7 +361,7 @@ class Store {
 		}
 	}
 
-	private source: EventSource | null = null;
+	private source: BridgeEvents | null = null;
 	private retry = 1000;
 	private opened = false;
 	private watchdog: ReturnType<typeof setTimeout> | undefined;
@@ -370,13 +371,13 @@ class Store {
 	private alive() {
 		clearTimeout(this.watchdog);
 		this.watchdog = setTimeout(() => {
-			if (this.source?.readyState !== EventSource.CLOSED) this.connect();
+			if (this.source?.readyState !== BridgeEvents.CLOSED) this.connect();
 		}, 40_000);
 	}
 
 	connect() {
 		this.source?.close();
-		const es = new EventSource('/api/events');
+		const es = new BridgeEvents();
 		this.source = es;
 		es.onopen = () => {
 			this.retry = 1000;
@@ -391,12 +392,12 @@ class Store {
 			es.close();
 			// A dropped event stream alone (screen off, a proxy timeout) is
 			// not "offline": ask the server once before saying so (QA R1-12).
-			fetch('/api/session', { cache: 'no-store' })
-				.then((r) => {
-					if (this.source === es) this.offline = !(r.ok || r.status === 401);
+			api.get('/session')
+				.then(() => {
+					if (this.source === es) this.offline = false;
 				})
-				.catch(() => {
-					if (this.source === es) this.offline = true;
+				.catch((e) => {
+					if (this.source === es) this.offline = !(e instanceof ApiError && e.status > 0);
 				});
 			setTimeout(() => this.connect(), this.retry);
 			this.retry = Math.min(this.retry * 2, 10_000);
@@ -822,21 +823,20 @@ class Store {
 		await this.write(cmds[0], this.patchReceipt(rid, { items: newItems, ...header }));
 		for (const c of cmds.slice(1)) await this.write(c);
 	}
+	/** Where a receipt's photo is shown from. */
+	photoUrl(id: string): string {
+		return billPhoto(id);
+	}
 	async uploadReceipt(file: File, linkTo?: string): Promise<string | null> {
 		const type = file.type || 'image/jpeg';
 		try {
-			const res = await fetch('/api/receipts/upload', { method: 'POST', headers: { 'content-type': type, 'x-filename': file.name }, body: file, credentials: 'same-origin' });
-			const d = await res.json();
-			if (!res.ok) throw new Error(d.error || res.statusText);
+			const d = await uploadBill(file.type ? file : new File([file], file.name, { type }), linkTo);
 			this.scanning = !!d.scanning;
 			this.jobLines = { ...this.jobLines, scan: [] };
-			if (linkTo && d.file) {
-				this.pendingLinks = { ...this.pendingLinks, [d.file]: linkTo };
-				save(PENDING_KEY, JSON.stringify(this.pendingLinks));
-			}
+			// Pennywise 2 links the bill to `linkTo` as it saves it: nothing to remember here.
 			this.toast(
 				d.scanning
-					? linkTo ? 'Photo saved. It links to this payment once it is read.' : 'Photo saved. Reading it now.'
+					? linkTo ? 'Photo saved and linked to this payment. Reading it now.' : 'Photo saved. Reading it now.'
 					: 'Photo saved. The receipt reader is not set up, so it is not read yet.',
 				'credit'
 			);
