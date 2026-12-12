@@ -1,0 +1,67 @@
+<script lang="ts">
+	// Cashew-style category circle: a tint of the category colour with the
+	// glyph in the full colour. No category: a neutral circle with an arrow.
+	import { store, M } from '#lib/store.svelte.ts';
+
+	let {
+		category = '',
+		sub = '',
+		amount = 0,
+		transfer = false,
+		size = 40,
+		badge = true
+	}: { category?: string; sub?: string; amount?: number; transfer?: boolean; size?: number; badge?: boolean } = $props();
+
+	const cat = $derived(category ? store.categories.find((c: any) => c.name === category) : null);
+	const color = $derived(transfer ? 'var(--accent)' : cat?.color || (amount < 0 ? 'var(--debit)' : 'var(--credit)'));
+	const icon = $derived(transfer ? '⇄' : cat ? M.categoryIcon(category, store.categories) : amount < 0 ? '↓' : '↑');
+	const subIcon = $derived(cat && sub ? M.subcategoryIcon(category, sub, store.categories) : '');
+</script>
+
+<span
+	class="av"
+	class:plain={!cat && !transfer}
+	style="--c: {color}; --s: {size}px"
+	title={category ? `${category}${sub ? ' › ' + sub : ''}` : ''}
+	aria-hidden="true"
+>
+	<span class="ico">{subIcon || icon}</span>
+	{#if subIcon && badge && size >= 32}
+		<!-- The category itself, as a small circle at the bottom right. -->
+		<span class="badge ico">{icon}</span>
+	{/if}
+</span>
+
+<style>
+	.av {
+		position: relative;
+		flex: none;
+		width: var(--s);
+		height: var(--s);
+		border-radius: 50%;
+		display: grid;
+		place-items: center;
+		background: color-mix(in srgb, var(--c) 24%, var(--surface));
+		color: color-mix(in srgb, var(--c) 80%, var(--fg));
+		font-size: calc(var(--s) * 0.45);
+		line-height: 1;
+	}
+	.av.plain {
+		background: var(--chip);
+		color: var(--c);
+	}
+	.badge {
+		position: absolute;
+		right: -2px;
+		bottom: -2px;
+		width: calc(var(--s) * 0.46);
+		height: calc(var(--s) * 0.46);
+		border-radius: 50%;
+		display: grid;
+		place-items: center;
+		background: color-mix(in srgb, var(--c) 70%, var(--surface));
+		color: var(--surface);
+		font-size: calc(var(--s) * 0.24);
+		box-shadow: 0 0 0 2px var(--surface);
+	}
+</style>

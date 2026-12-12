@@ -1,25 +1,43 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-		<meta name="text-scale" content="scale" />
-		<meta name="theme-color" content="#3d0f12" />
+		<meta name="theme-color" content="#0f1012" />
+		<meta name="color-scheme" content="dark light" />
 		<link rel="icon" href="/icon.svg" type="image/svg+xml" />
-		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 		<meta name="apple-mobile-web-app-capable" content="yes" />
-		<script>
-			try {
-				if (localStorage.getItem('pw-theme') === 'light') {
-					document.documentElement.dataset.theme = 'light';
-					document.querySelector('meta[name="theme-color"]').content = '#8f1c1c';
-				}
-			} catch (e) {}
-		</script>
+		<meta name="mobile-web-app-capable" content="yes" />
+		<link rel="preload" href="/fonts/jbm-nf-Regular.woff2" as="font" type="font/woff2" crossorigin />
+		<link rel="preload" href="/fonts/jbm-nf-Bold.woff2" as="font" type="font/woff2" crossorigin />
+		<title>pennywise</title>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
+		<!-- Loading page: shown before the app's code runs; the app fades it out once data is drawn. -->
+		<div id="splash" aria-label="Loading pennywise" role="status">
+			<svg viewBox="0 0 512 512" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<path class="p" d="M150 150V440M150 270a110 110 0 1 0 220 0a110 110 0 1 0 -220 0" stroke="#F0A33A" stroke-width="56" pathLength="1" />
+				<g class="balloon"><path d="M404 140q-16 22 -4 44" stroke="#E5484D" stroke-width="12" /><circle cx="404" cy="96" r="44" fill="#E5484D" /></g>
+			</svg>
+			<span>pennywise</span>
+		</div>
+		<style>
+			#splash { position: fixed; inset: 0; z-index: 1000; display: grid; place-content: center; justify-items: center; gap: 18px; background: #0f1012; transition: opacity 280ms cubic-bezier(.22,1,.36,1), visibility 0s linear 280ms; }
+			#splash svg { width: 96px; height: 96px; overflow: visible; }
+			#splash span { font: 600 14px/1 system-ui, sans-serif; letter-spacing: .04em; color: #a39889; opacity: 0; animation: sp-in 400ms 380ms ease-out forwards; }
+			/* the p draws in, the coin settles, then the balloon lifts on its string and bobs */
+			#splash .p { stroke-dasharray: 1; stroke-dashoffset: 1; animation: sp-draw 620ms cubic-bezier(.65,0,.35,1) forwards; }
+			#splash .balloon { transform-box: fill-box; transform-origin: 50% 100%; opacity: 0; animation: sp-lift 520ms 460ms cubic-bezier(.34,1.56,.64,1) forwards, sp-bob 1.6s 980ms ease-in-out 1; }
+			#splash.gone { opacity: 0; visibility: hidden; }
+			@keyframes sp-draw { to { stroke-dashoffset: 0; } }
+			@keyframes sp-lift { 0% { opacity: 0; transform: translateY(40px) scale(.6); } 100% { opacity: 1; transform: none; } }
+			@keyframes sp-bob { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-10px) rotate(4deg); } }
+			@keyframes sp-in { to { opacity: 1; } }
+			@media (prefers-reduced-motion: reduce) { #splash .p, #splash .balloon, #splash span { animation: none; stroke-dashoffset: 0; opacity: 1; } }
+		</style>
 		<div style="display: contents">%sveltekit.body%</div>
 	</body>
 </html>

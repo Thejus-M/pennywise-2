@@ -1,292 +1,407 @@
-<!-- Bills (build step 15): photos of shop bills. The server reads each one
-     (tesseract and a local vision model; nothing leaves it) and adds it to
-     the payment that paid for it, or asks when it is not sure. -->
 <script lang="ts">
-	import { api, message } from '#lib/api.ts';
-	import BillThumb from '#lib/BillThumb.svelte';
-	import BillViewer from '#lib/BillViewer.svelte';
-	import { addBill, type Bill } from '#lib/bills.ts';
-	import { inr } from '#lib/money.ts';
-	import { buzz } from '#lib/haptics.ts';
-	import { ledger, toast } from '#lib/ledger.svelte.ts';
-	import { app } from '#lib/session.svelte.ts';
+	import { popIn } from '#lib/motion.ts';
+	import Skeleton from '#lib/ui/Skeleton.svelte';
+	import Money from '#lib/ui/Money.svelte';
+	// Bills: one card per credit card with every detail, and the credit
+	// limit pools. FEATURES §5.
+	import { store, M } from '#lib/store.svelte.ts';
+	import { billDetails, tidy, billView, canMarkPaid } from '#lib/bills.ts';
+	import BankMark from '#lib/ui/BankMark.svelte';
+	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import Header from '#lib/sections/Header.svelte';
+	import RecurringList from '#lib/home/RecurringList.svelte';
+	import { press } from '#lib/motion.ts';
 
-	let bills = $state<Bill[]>([]);
-	let loaded = $state(false);
-	let error = $state('');
-	let sending = $state(0);
-	let open = $state<string | null>(null);
+	const rupees = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const tone = (t: string) => (t === 'debit' ? 'var(--debit)' : t === 'credit' ? 'var(--credit)' : t === 'pending' ? 'var(--pending)' : 'var(--fg)');
+	const limitTone = (p: number) => (p >= 50 ? 'var(--debit)' : p >= 30 ? 'var(--pending)' : 'var(--credit)');
+	const total = $derived(store.creditTotal);
 
-	$effect(() => {
-		void ledger.seq;
-		if (app.locked) return;
-		api<{ bills: Bill[] }>('/views/bills')
-			.then((r) => ((bills = r.bills), (loaded = true)))
-			.catch((e) => (error = message(e)));
+	// Desktop: one table, fields down the side and one column per card.
+	const cols = $derived(
+		store.cardList.map((c: any) => {
+			const v = billView(c, M.isBillPaid(c, store.bills[c.last4]), store.today);
+			const map = new Map(billDetails(c, store.creditPools).map((r) => [r.k, r.v]));
+			return { c, v, map };
+		})
+	);
+	// Fields already shown in the State, Bill, So far and Summary rows.
+	const SAME = new Set(['Status', 'Bill so far', 'Last bill', 'Left to pay', 'Pay by']);
+	const fields = $derived.by(() => {
+		const order: string[] = [];
+		for (const col of cols) for (const k of col.map.keys()) if (!order.includes(k) && !SAME.has(k)) order.push(k);
+		return order;
 	});
-
-	// Pennywise 1: tabs, search, month groups; on a big screen the open bill
-	// stands on the right and the first one opens by itself.
-	let tab = $state<'link' | 'linked' | 'all'>('link');
-	let q = $state('');
-	let wide = $state(false);
-	let folded = $state<string[]>([]);
-	$effect(() => {
-		const m = matchMedia('(min-width: 1100px)');
-		wide = m.matches;
-		const on = () => (wide = m.matches);
-		m.addEventListener('change', on);
-		return () => m.removeEventListener('change', on);
-	});
-	$effect(() => {
-		const id = new URLSearchParams(location.search).get('id');
-		if (id) open = id;
-	});
-	const toLink = (b: Bill) => b.state !== 'read' || b.link_state !== 'linked';
-	const counts = $derived({ link: bills.filter(toLink).length, linked: bills.filter((b) => !toLink(b)).length, all: bills.length });
-	const listed = $derived.by(() => {
-		const words = q.trim().toLowerCase();
-		return bills
-			.filter((b) => (tab === 'all' ? true : tab === 'link' ? toLink(b) : !toLink(b)))
-			.filter((b) => !words || `${b.merchant ?? ''} ${b.total_minor != null ? b.total_minor / 100 : ''}`.toLowerCase().includes(words));
-	});
-	const months = $derived.by(() => {
-		const m = new Map<string, Bill[]>();
-		for (const b of listed) {
-			const k = (b.bill_on ?? b.txn?.booked_on ?? '').slice(0, 7) || 'No date';
-			m.set(k, [...(m.get(k) ?? []), b]);
-		}
-		return [...m.entries()];
-	});
-	const monthName = (k: string) =>
-		k === 'No date' ? k : new Date(k + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
-	$effect(() => {
-		if (wide && loaded && (!open || !bills.some((b) => b.id === open)) && listed.length) open = listed[0].id;
-	});
-	$effect(() => {
-		if (!loaded) return;
-		const u = new URL(location.href);
-		if (open) u.searchParams.set('id', open);
-		else u.searchParams.delete('id');
-		history.replaceState(history.state, '', u);
-	});
-
-	const reading = $derived(bills.filter((b) => b.state === 'reading'));
-	const shown = $derived(bills.find((b) => b.id === open) ?? null);
-
-	async function chosen(e: Event) {
-		const input = e.currentTarget as HTMLInputElement;
-		const files = Array.from(input.files ?? []);
-		input.value = '';
-		if (!files.length) return;
-		error = '';
-		sending = files.length;
-		let ok = 0;
-		for (const f of files) {
-			try {
-				await addBill(f);
-				ok++;
-			} catch (err) {
-				error = message(err);
-			}
-			sending--;
-		}
-		if (ok) {
-			buzz('select');
-			toast(ok === 1 ? 'Bill added. Reading it now.' : `${ok} bills added. Reading them now.`);
-		} else buzz('warn');
-	}
+	// One precision in the table: whole rupees.
+	const whole = (v: string) =>
+		v.replace(/(-?)₹([\d,]+)(?:\.\d+)?/g, (_m, sign, a) => {
+			const n = Math.round(Number(a.replace(/,/g, '')));
+			return (n === 0 ? '' : sign) + '₹' + M.formatGrouped(n);
+		});
 </script>
 
-<header class="top">
-	<h1>Bills</h1>
-	<label class="plus" class:busy={sending > 0} title="Add bill photos">
-		<input type="file" accept="image/*" multiple onchange={chosen} disabled={sending > 0} />
-		<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-		<span class="sr">{sending ? `Sending ${sending}` : 'Add bill photos'}</span>
-	</label>
-</header>
-<p class="muted lead">Photos of shop bills. Pennywise reads each one on this server and adds it to the payment that paid for it.</p>
-{#if reading.length}<p class="muted small">Reading {reading.length} {reading.length === 1 ? 'bill' : 'bills'}, a few minutes each.</p>{/if}
-{#if error}<div class="error" role="alert">{error}</div>{/if}
+<svelte:head><title>Bills · pennywise</title></svelte:head>
 
-<div class="split" class:wide>
-	<div class="listcol">
-		<div class="search">
-			<input type="search" bind:value={q} placeholder="Search shop or amount" aria-label="Search bills" />
+<main class="page" class:wide={store.wide}>
+	{#if !store.wide}<Header back />{/if}
+	<header class="top">
+		<h1>Bills</h1>
+		<div class="figs">
+			<div><span class="lbl">To pay</span><span class="num big" class:debit={store.billsDue > 0} class:credit={store.billsDue <= 0}>{store.billsDue > 0 ? rupees(store.billsDue) : 'All paid'}</span></div>
+			<div><span class="lbl">This cycle</span><span class="num mid">{rupees(store.billsNext)}</span></div>
+			{#if total.limit > 0}
+				<div><span class="lbl">Credit used</span><span class="num mid" style="color: {limitTone(total.percent)}">{Math.round(total.percent)}%</span></div>
+			{/if}
 		</div>
-		<div class="tabs" role="tablist" aria-label="Bills">
-			<button role="tab" aria-selected={tab === 'link'} class:on={tab === 'link'} onclick={() => (tab = 'link')}>To link <span>{counts.link}</span></button>
-			<button role="tab" aria-selected={tab === 'linked'} class:on={tab === 'linked'} onclick={() => (tab = 'linked')}>Linked <span>{counts.linked}</span></button>
-			<button role="tab" aria-selected={tab === 'all'} class:on={tab === 'all'} onclick={() => (tab = 'all')}>All <span>{counts.all}</span></button>
-		</div>
-		{#each months as [m, list] (m)}
-			{@const shut = folded.includes(m)}
-			<section class="month">
-				<button class="mhead" aria-expanded={!shut} onclick={() => (folded = shut ? folded.filter((x) => x !== m) : [...folded, m])}>
-					<svg class="i chev" class:shut viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-					<span>{monthName(m)}</span>
-					<span class="muted">{list.length} {list.length === 1 ? 'bill' : 'bills'}</span>
-					<b class="num">{inr(list.reduce((a, b) => a + (b.total_minor ?? 0), 0))}</b>
-				</button>
-				{#if !shut}
-					<ul class="list">
-						{#each list as b (b.id)}<li class:sel={wide && open === b.id}><BillThumb bill={b} onopen={() => ((open = b.id), buzz('tap'))} /></li>{/each}
-					</ul>
-				{/if}
+	</header>
+
+	{#if !store.snap}
+		<Skeleton rows={6} height={220} />
+	{:else if store.cardList.length === 0}
+		<p class="empty">No credit cards yet. They appear after a bank fetch that reads a card.</p>
+	{/if}
+
+	{#if store.wide && cols.length > 0}
+		<div class="wide-grid">
+			<section class="card cmp-card">
+				<table class="tbl cmp">
+					<thead>
+						<tr>
+							<th></th>
+							{#each cols as col (col.c.last4)}
+								<th class="r">
+									<span class="head"><BankMark bank={col.c.bank} size={14} /><span><b>{col.c.bank} ••{col.c.last4}</b><span class="cn">{M.prettyCardName(col.c.name) || 'Credit card'}</span></span></span>
+								</th>
+							{/each}
+						</tr>
+					</thead>
+					<tbody>
+						<tr class="key">
+							<td>State</td>
+							{#each cols as col (col.c.last4)}<td class="r">{#key col.v.pill}<span class="pill" in:popIn={{ duration: 280 }} style="--t: {tone(col.v.pillTone)}">{col.v.pill.toLowerCase()}</span>{/key}</td>{/each}
+						</tr>
+						<tr class="key">
+							<td>Bill</td>
+							{#each cols as col (col.c.last4)}<td class="r num big-cell" style="color: {tone(col.v.bill.tone)}">{col.v.bill.text}</td>{/each}
+						</tr>
+						<tr class="key">
+							<td>This cycle</td>
+							{#each cols as col (col.c.last4)}<td class="r num" style="color: {tone(col.v.soFar.tone)}">{col.v.soFar.text}</td>{/each}
+						</tr>
+						<tr>
+							<td>Summary</td>
+							{#each cols as col (col.c.last4)}<td class="r wrap" class:debit={col.v.rightUrgent}><Money text={whole(tidy(col.v.line2))} /></td>{/each}
+						</tr>
+						{#each fields as k (k)}
+							<tr>
+								<td>{k}</td>
+								{#each cols as col (col.c.last4)}<td class="r wrap"><Money text={whole(col.map.get(k) ?? '–')} /></td>{/each}
+							</tr>
+						{/each}
+						<tr>
+							<td></td>
+							{#each cols as col (col.c.last4)}
+								<td class="r">
+									{#if canMarkPaid(col.c, store.bills[col.c.last4])}
+										<button class="btn small" use:press onclick={() => store.setBillPaid(col.c.last4, !store.bills[col.c.last4]?.markedPaid)}>
+											{store.bills[col.c.last4]?.markedPaid ? 'Mark unpaid' : 'Mark paid'}
+										</button>
+									{/if}
+								</td>
+							{/each}
+						</tr>
+					</tbody>
+				</table>
 			</section>
+			{#if total.limit > 0}
+				<section class="card pools">
+					<h2 class="card-title">Credit limits</h2>
+					{#each total.pools ?? [] as p (p.label)}
+						<div class="pool">
+							<div class="pl">
+								<b>{p.label}</b>
+								{#if p.credit > 0}
+									<span class="credit">{rupees(p.credit)} in credit</span>
+								{:else}
+									<span><span class="num">{rupees(p.used)}</span> of <span class="num">{rupees(p.limit)}</span></span>
+									<b style="color: {limitTone(p.percent)}">{Math.round(p.percent)}%</b>
+								{/if}
+							</div>
+							<div class="bar"><span class="grow-x" style="width: max(2px, {Math.min(100, p.percent)}%); background: {limitTone(p.percent)}"></span></div>
+							{#if p.cards > 1}<p class="shared">One limit shared by {p.cards} cards</p>{/if}
+						</div>
+					{/each}
+				</section>
+			{/if}
+		</div>
+	{:else}
+	<div class="grid">
+		{#each store.cardList as c, ci (c.last4)}
+			{@const paid = M.isBillPaid(c, store.bills[c.last4])}
+			{@const v = billView(c, paid, store.today)}
+			{@const network = M.cardNetwork({ accountType: 'credit', last4: c.last4 }, store.cardOverviews)}
+			<article class="card bill stagger-in" style="--i: {ci}">
+				<header>
+					<span class="logo"><BankMark bank={c.bank} size={18} /></span>
+					<span class="name">
+						<b>{c.bank} ••{c.last4}</b>
+						<span class="cardname">{M.prettyCardName(c.name) || 'Credit card'} <NetworkMark {network} size={11} /></span>
+					</span>
+					{#key v.pill}<span class="pill" in:popIn={{ duration: 280 }} style="--t: {tone(v.pillTone)}">{v.pill}</span>{/key}
+				</header>
+				<div class="amounts">
+					<div><span class="lbl">Bill</span><span class="num big" style="color: {tone(v.bill.tone)}">{v.bill.text}</span></div>
+					<div><span class="lbl">This cycle</span><span class="num mid" style="color: {tone(v.soFar.tone)}">{v.soFar.text}</span></div>
+				</div>
+				<p class="line2" class:debit={v.rightUrgent}><Money text={tidy(v.line2)} /></p>
+				<dl>
+					{#each billDetails(c, store.creditPools) as r (r.k)}
+						<dt>{r.k}</dt>
+						<dd><Money text={r.v} /></dd>
+					{/each}
+				</dl>
+				{#if canMarkPaid(c, store.bills[c.last4])}
+					<button class="btn" onclick={() => store.setBillPaid(c.last4, !store.bills[c.last4]?.markedPaid)}>
+						{store.bills[c.last4]?.markedPaid ? 'Mark as unpaid' : 'Mark as paid'}
+					</button>
+				{/if}
+			</article>
 		{/each}
-		{#if loaded && !listed.length}
-			<div class="empty">
-				<p class="empty-title">{bills.length ? 'Nothing here' : 'No bills yet'}</p>
-				<p class="muted">{bills.length ? (tab === 'link' ? 'Every bill has its payment.' : 'No bill matches.') : 'Add a photo of a shop bill with +. Its items and GST show on the payment.'}</p>
-			</div>
+
+		{#if total.limit > 0}
+			<article class="card pools">
+				<h2 class="card-title">Credit limits</h2>
+				{#each total.pools ?? [] as p (p.label)}
+					<div class="pool">
+						<div class="pl">
+							<b>{p.label}</b>
+							{#if p.credit > 0}
+								<span class="credit">{rupees(p.credit)} in credit</span>
+							{:else}
+								<span><span class="num">{rupees(p.used)}</span> of <span class="num">{rupees(p.limit)}</span></span>
+								<b style="color: {limitTone(p.percent)}">{Math.round(p.percent)}%</b>
+							{/if}
+						</div>
+						<div class="bar"><span class="grow-x" style="width: max(2px, {Math.min(100, p.percent)}%); background: {limitTone(p.percent)}"></span></div>
+						{#if p.cards > 1}<p class="shared">One limit shared by {p.cards} cards</p>{/if}
+					</div>
+				{/each}
+			</article>
 		{/if}
 	</div>
-	{#if wide}
-		<div class="viewcol">
-			{#if shown}{#key shown.id}<BillViewer bill={shown} docked onclose={() => (open = null)} />{/key}{:else}<p class="muted">Pick a bill.</p>{/if}
-		</div>
 	{/if}
-</div>
-
-{#if shown && !wide}<BillViewer bill={shown} onclose={() => (open = null)} />{/if}
+	<div class="rec-wrap"><RecurringList /></div>
+</main>
 
 <style>
+	.page {
+		width: min(100%, 560px);
+		margin: 0 auto;
+		padding: 12px 12px 48px;
+		display: grid;
+		gap: 18px;
+	}
+	.page.wide {
+		width: 100%;
+		margin: 0 auto;
+		max-width: var(--page-max);
+		padding: 24px 28px 48px;
+	}
 	.top {
 		display: flex;
-		align-items: center;
+		flex-wrap: wrap;
+		align-items: flex-end;
 		justify-content: space-between;
+		gap: 12px 32px;
 	}
-	.top h1 {
+	h1 {
 		margin: 0;
+		font-size: var(--t-xl);
 	}
-	.plus {
-		position: relative;
+	.figs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px 36px;
+	}
+	.figs > div,
+	.amounts > div {
 		display: grid;
-		place-items: center;
-		width: 40px;
-		height: 40px;
-		border-radius: 12px;
-		background: var(--accent);
-		color: var(--on-accent);
-		cursor: pointer;
 	}
-	.plus.busy {
-		opacity: 0.6;
+	.lbl {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--dim-2);
 	}
-	.plus input {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		opacity: 0;
+	.big {
+		font-size: 28px;
+		font-weight: 700;
 	}
-	.plus:focus-within {
-		outline: 2px solid var(--fg);
-		outline-offset: 2px;
+	.mid {
+		font-size: 20px;
+		font-weight: 700;
 	}
-	.sr {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
-	}
-	.split.wide {
+	.grid {
 		display: grid;
-		grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
-		gap: var(--s-6);
+		gap: 18px;
+		grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
 		align-items: start;
 	}
-	.viewcol {
-		position: sticky;
-		top: var(--s-3);
-		max-height: calc(100dvh - var(--s-6));
-		overflow-y: auto;
-		padding: var(--s-4);
-		border-radius: var(--radius);
-		background: var(--raised);
-	}
-	.search {
-		position: sticky;
-		top: 0;
-		z-index: 1;
-		padding: var(--s-2) 0;
-		background: var(--bg);
-	}
-	.search input {
-		width: 100%;
-		border-radius: 999px;
-	}
-	.tabs {
+	.bill header {
 		display: flex;
-		gap: 2px;
-		border-bottom: 1px solid var(--line);
-		margin-bottom: var(--s-2);
-	}
-	.tabs button {
-		all: unset;
-		cursor: pointer;
-		min-height: 40px;
-		padding: 0 var(--s-3);
-		font-size: var(--t-sm);
-		font-weight: 600;
-		color: var(--muted);
-		border-bottom: 2px solid transparent;
-		margin-bottom: -1px;
-	}
-	.tabs button.on {
-		color: var(--fg);
-		border-bottom-color: var(--accent);
-	}
-	.tabs button span {
-		font-weight: 400;
-		color: var(--muted);
-	}
-	.month {
-		margin-top: var(--s-2);
-	}
-	.mhead {
-		all: unset;
-		cursor: pointer;
-		box-sizing: border-box;
-		width: 100%;
-		display: grid;
-		grid-template-columns: 14px 1fr auto auto;
 		align-items: center;
-		gap: var(--s-2);
-		min-height: 36px;
-		font-size: var(--t-sm);
-		font-weight: 600;
+		gap: 12px;
+		margin-bottom: 14px;
 	}
-	.chev {
-		width: 14px;
-		height: 14px;
-		transition: transform var(--t-fast);
+	.logo {
+		width: 44px;
+		height: 44px;
+		border-radius: 14px;
+		background: var(--raised);
+		display: grid;
+		place-items: center;
+		flex: none;
 	}
-	.chev.shut {
-		transform: rotate(-90deg);
+	.name {
+		flex: 1;
+		display: grid;
+		min-width: 0;
 	}
-	li.sel {
-		background: rgb(var(--accent-rgb) / 0.1);
-		box-shadow: inset 3px 0 0 var(--accent);
+	.cardname {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		color: var(--dim-2);
 	}
-	.lead {
-		max-width: 60ch;
+	.pill {
+		font-size: 12px;
+		font-weight: 700;
+		padding: 3px 10px;
+		border-radius: 10px;
+		color: var(--t);
+		background: color-mix(in srgb, var(--t) 16%, transparent);
+		white-space: nowrap;
 	}
-	section {
-		margin-top: var(--s-4);
+	.amounts {
+		display: flex;
+		gap: 28px;
 	}
-	.list {
-		list-style: none;
+	.line2 {
+		margin: 8px 0 12px;
+		font-size: 14px;
+		color: var(--dim-1);
+	}
+	dl {
+		margin: 0 0 14px;
+		padding-top: 12px;
+		border-top: 1px solid var(--sep);
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 6px 16px;
+		font-size: 13px;
+	}
+	dt {
+		color: var(--dim-2);
+	}
+	dd {
 		margin: 0;
-		padding: 0;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
 	}
-	.list > li {
-		border-bottom: 1px solid var(--line);
+	.btn {
+		padding: 10px 16px;
+		border-radius: 14px;
+		font-weight: 700;
+		color: var(--accent-text);
+		background: var(--accent-container);
+	}
+	.btn:hover {
+		background: var(--chip-active-hover);
+	}
+	.pool {
+		display: grid;
+		gap: 6px;
+		padding: 8px 0;
+	}
+	.pl {
+		display: flex;
+		gap: 10px;
+		align-items: baseline;
+		font-size: 14px;
+	}
+	.pl > :nth-child(2) {
+		flex: 1;
+		color: var(--dim-1);
+	}
+	.bar {
+		height: 8px;
+		border-radius: 4px;
+		background: var(--track);
+		overflow: hidden;
+	}
+	.bar span {
+		display: block;
+		height: 100%;
+		border-radius: 4px;
+	}
+	.shared {
+		margin: 0;
+		font-size: 12px;
+		color: var(--dim-3);
 	}
 	.empty {
-		margin-top: var(--s-6, 48px);
-		text-align: center;
+		color: var(--dim-2);
 	}
+	.wide-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 320px;
+		gap: var(--s-3);
+		align-items: start;
+	}
+	.cmp-card {
+		overflow-x: auto;
+	}
+	.cmp th {
+		height: auto;
+		padding-top: 4px;
+		padding-bottom: 8px;
+		vertical-align: bottom;
+	}
+	.head {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		text-align: left;
+		color: var(--fg);
+		font-size: 13px;
+	}
+	.head > span {
+		display: grid;
+	}
+	.cn {
+		font-size: 11px;
+		color: var(--dim-3);
+		font-weight: 500;
+	}
+	.cmp td:first-child {
+		color: var(--dim-2);
+		font-size: 12px;
+	}
+	.cmp tr.key td {
+		height: 38px;
+	}
+	.big-cell {
+		font-size: 17px;
+		font-weight: 700;
+	}
+	.cmp .wrap {
+		white-space: normal;
+		font-size: 12px;
+	}
+	.btn.small {
+		padding: 6px 12px;
+		font-size: 12px;
+		min-height: 30px;
+	}
+	.rec-wrap { margin-top: 16px; }
 </style>

@@ -1,0 +1,44 @@
+<script lang="ts">
+	import { press } from '#lib/motion.ts';
+	// While a trip is on: one slim line on Home, "✈ Goa · day 3 of 7 · ₹2,900 a day left".
+	/* eslint-disable @typescript-eslint/no-explicit-any */
+	import { store, M } from '#lib/store.svelte.ts';
+	// `always` (phone Home): when no trip is on, the next planned one, else a way to plan one.
+	let { always = false }: { always?: boolean } = $props();
+	const t = $derived<any>(store.trips.find((x: any) => x.status === 'now') ?? null);
+	const next = $derived<any>(always && !t ? ([...store.trips].filter((x: any) => x.status === 'planned').sort((a: any, b: any) => a.start.localeCompare(b.start))[0] ?? null) : null);
+	const r = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0)));
+</script>
+
+{#if t}
+	<a class="trip-banner lift-on-hover" class:over={t.overBudget} href="/trips/{t.id}" use:press>
+		<span class="p" aria-hidden="true">✈</span>
+		<span class="t"><b>{t.name}</b> · day {t.dayOf} of {t.days}</span>
+		<span class="v">
+			{#if t.budget == null}{r(t.total)} spent
+			{:else if t.overBudget}{r(-t.left)} over budget
+			{:else}{r(t.perDayLeft)} a day left{/if}
+		</span>
+	</a>
+{:else if always}
+	<a class="trip-banner quiet" href={next ? `/trips/${next.id}` : '/trips'}>
+		<span class="p" aria-hidden="true">✈</span>
+		{#if next}
+			<span class="t"><b>{next.name}</b> · {next.startsIn === 1 ? 'tomorrow' : `in ${next.startsIn} days`}</span>
+			<span class="v">{next.budget ? r(next.budget) : 'Trips ›'}</span>
+		{:else}
+			<span class="t"><b>Trips</b> · plan one, its spending stays together</span>
+			<span class="v">›</span>
+		{/if}
+	</a>
+{/if}
+
+<style>
+	.trip-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border-radius: 14px; background: var(--accent-container); color: var(--accent-text); text-decoration: none; font-size: 13px; }
+	.trip-banner.quiet { background: var(--surface); color: var(--fg); }
+	.trip-banner.quiet .p { color: var(--accent-text); }
+	.trip-banner.over { background: var(--debit-container); color: var(--debit); }
+	.p { font-size: 16px; }
+	.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.v { font-family: var(--mono); font-weight: 700; }
+</style>
