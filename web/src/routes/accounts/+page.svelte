@@ -1,328 +1,430 @@
 <script lang="ts">
-	import BankMark, { bankOf } from '#lib/BankMark.svelte';
-	import NetworkMark from '#lib/NetworkMark.svelte';
-	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
-	import { today } from '#lib/dates.ts';
-	import { ledger, run, type Account } from '#lib/ledger.svelte.ts';
-	import { inr, plain } from '#lib/money.ts';
-	import Sheet from '#lib/Sheet.svelte';
-	import Fresh from '#lib/Fresh.svelte';
-	import GapNote from '#lib/GapNote.svelte';
+	import { springOut } from '#lib/motion.ts';
+	import { flip } from 'svelte/animate';
+	// Accounts: every bank, its accounts and cards, when it was last
+	// fetched and how that went, with Fetch and Cancel.
+	import { store, M } from '#lib/store.svelte.ts';
+	import { ago, freshnessText as stateText } from '#lib/insights.ts';
+	import BankMark from '#lib/ui/BankMark.svelte';
+	import Header from '#lib/sections/Header.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
+	import AccountLock from '#lib/ui/AccountLock.svelte';
+	import Sparkline from '#lib/ui/Sparkline.svelte';
+	import { press } from '#lib/motion.ts';
+	import { filterToQuery } from '#lib/urlFilter.ts';
 
-	const KINDS: [string, string][] = [
-		['savings', 'Savings account'],
-		['current', 'Current account'],
-		['credit_card', 'Credit card'],
-		['cash', 'Cash'],
-		['wallet', 'Wallet (Paytm, Amazon Pay, …)'],
-		['upi_lite', 'UPI Lite'],
-		['loan', 'Loan (money I owe)'],
-		['lent', 'Money I lent'],
-		['fd', 'Fixed deposit'],
-		['rd', 'Recurring deposit'],
-		['ppf', 'PPF'],
-		['epf', 'EPF'],
-		['vpf', 'VPF'],
-		['nps', 'NPS'],
-		['mutual_fund', 'Mutual funds'],
-		['broker', 'Stocks (demat)'],
-		['bond', 'Bonds'],
-		['gold', 'Gold'],
-		['property', 'Property'],
-		['vehicle', 'Vehicle'],
-		['insurance', 'Insurance with cash value'],
-		['other_asset', 'Other asset'],
-		['other_liability', 'Other debt']
-	];
-	const LIABILITY = ['credit_card', 'loan', 'other_liability'];
-	const kindLabel = (k: string) => KINDS.find((x) => x[0] === k)?.[1] ?? k;
-
-	const live = $derived(ledger.accounts.filter((a) => !a.archived));
-	const archived = $derived(ledger.accounts.filter((a) => a.archived));
-	const have = $derived(live.filter((a) => a.class === 'asset').reduce((s, a) => s + a.balance_minor, 0));
-	const owe = $derived(live.filter((a) => a.class === 'liability').reduce((s, a) => s + a.balance_minor, 0));
-
-	// ---------------------------------------------------------------- form
-	let editing = $state<Account | 'new' | null>(null);
-	let kind = $state('savings');
-	let name = $state('');
-	let institution = $state('');
-	let last4 = $state('');
-	let network = $state('');
-	let balance = $state('');
-	let asOf = $state(today());
-	let limit = $state('');
-	let stmtDay = $state('');
-	let dueDay = $state('');
-	let error = $state('');
-	let busy = $state(false);
-	const liability = $derived(LIABILITY.includes(editing && editing !== 'new' ? editing.kind : kind));
-
-	let recDay = $state(today());
-	let recBal = $state('');
-	async function reconcile(a: Account) {
-		const minor = Math.round(Number(recBal.replace(/[,₹\s]/g, '')) * 100);
-		if (!Number.isFinite(minor)) return;
-		await run('account.reconcile', { account_id: a.id, up_to: recDay, balance_minor: minor }, `Checked and locked up to ${recDay}`);
-		recBal = '';
-	}
-	async function unlock(a: Account) {
-		await run('account.unlock', { account_id: a.id }, 'Unlocked');
-	}
-
-	function open(a: Account | 'new') {
-		error = '';
-		if (a === 'new') {
-			kind = 'credit_card';
-			name = institution = last4 = balance = limit = stmtDay = dueDay = '';
-			asOf = today();
-		} else {
-			kind = a.kind;
-			name = a.name;
-			institution = a.institution ?? '';
-			last4 = a.last4 ?? '';
-			network = a.network ?? '';
-			balance = plain(LIABILITY.includes(a.kind) ? -a.opening_minor : a.opening_minor);
-			if (balance === '0.00') balance = '';
-			asOf = a.opening_date;
-			limit = a.card?.limit_minor != null ? plain(a.card.limit_minor) : '';
-			stmtDay = a.card?.statement_day ? String(a.card.statement_day) : '';
-			dueDay = a.card?.due_day ? String(a.card.due_day) : '';
+	const rupees = (n: number) => '₹' + M.formatGrouped(n);
+	// Card dues in whole rupees, as on Bills and Home (QA R1-19).
+	const whole = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	// AN7: arrange mode shows up and down buttons beside each bank.
+	let arranging = $state(false);
+	const accountsOf = (txdb: string) => store.balances.filter((x: any) => x.bank === txdb && x.accountType !== 'credit');
+	const cardsOf = (txdb: string) => store.cardList.filter((c: any) => c.bank === txdb);
+	// The fetcher's status line in the product's words: the result, and the
+	// count of each warning (balance mismatches, …), never file paths.
+	function summary(msg: string): string {
+		const parts = String(msg || '').split(/\s+·\s+/).map((p) => p.trim()).filter(Boolean);
+		const out: string[] = [];
+		for (const [i, p] of parts.entries()) {
+			if (/\/|\.html?\b|\.png\b/.test(p)) continue;
+			let x = i === 0 ? p.replace(/^[A-Za-z]+:\s*/, '') : p.split(':')[0];
+			x = x.replace(/\s*\([^)]*\)/g, '').replace(/\.$/, '').trim();
+			if (x) out.push(x);
 		}
-		editing = a;
+		return out.join(' · ');
 	}
-
-	function close() {
-		editing = null;
-		if (page.url.searchParams.get('new')) goto('/accounts', { replace: true });
-	}
-
-	async function save(e: SubmitEvent) {
-		e.preventDefault();
-		busy = true;
-		error = '';
-		const amount = balance.trim() ? (liability ? '-' : '') + balance.trim() : '0';
-		const card =
-			(editing === 'new' ? kind : (editing as Account).kind) === 'credit_card'
-				? { limit, statement_day: stmtDay ? Number(stmtDay) : null, due_day: dueDay ? Number(dueDay) : null }
-				: undefined;
-		try {
-			if (editing === 'new') {
-				await run(
-					'account.create',
-					{ name, kind, institution, last4, opening: amount, opening_date: asOf, card },
-					'Account added'
-				);
-			} else if (editing) {
-				await run(
-					'account.update',
-					{ id: editing.id, if_updated_at: editing.updated_at, name, institution, last4, network, opening: amount, opening_date: asOf, card },
-					'Account saved'
-				);
-			}
-			close();
-		} catch (err) {
-			error = (err as Error).message;
-		} finally {
-			busy = false;
-		}
-	}
-
-	async function archive(a: Account, on: boolean) {
-		busy = true;
-		try {
-			await run('account.archive', { id: a.id, archived: on }, on ? 'Account archived' : 'Account restored');
-			close();
-		} catch (err) {
-			error = (err as Error).message;
-		} finally {
-			busy = false;
-		}
+	// QA R1-23: open Transactions on the accounts of this bank whose running
+	// balance does not add up (all of the bank's accounts if none is known).
+	function checkHref(bank: string) {
+		const known = new Set(store.accountOptions.map((o: any) => o.key));
+		const bad = Object.entries(store.balanceChecks)
+			.filter(([id, c]: [string, any]) => id.split('|')[0] === bank && (c?.problems ?? 0) > 0 && known.has(id))
+			.map(([id]) => id);
+		const accounts = bad.length ? bad : store.accountOptions.filter((o: any) => o.bank === bank).map((o: any) => o.key);
+		const qs = filterToQuery({ ...M.defaultFilter(), accounts });
+		return qs ? `/transactions?${qs}` : '/transactions';
 	}
 </script>
 
-<div class="spread">
-	<h1>Accounts</h1>
-</div>
-<p class="muted">
-	Every place that holds your money or a debt is an account: bank, card, cash, wallet, loan. Moving
-	money between them is a transfer, never spending.
-</p>
+{#snippet arrows(b: any)}
+	{@const i = store.banks.findIndex((x: any) => x.id === b.id)}
+	<span class="arrows">
+		<button aria-label="Move {b.label} up" disabled={i === 0} onclick={() => store.moveBank(b.id, -1)}><Icon name="up" size={16} /></button>
+		<button aria-label="Move {b.label} down" disabled={i === store.banks.length - 1} onclick={() => store.moveBank(b.id, 1)}><Icon name="down" size={16} /></button>
+	</span>
+{/snippet}
 
-<div class="addrow"><button onclick={() => open('new')}>+ Add a credit card</button></div>
+<svelte:head><title>Accounts · pennywise</title></svelte:head>
 
-{#if live.length}
-	<section class="card">
-		<ul>
-			{#each live as a (a.id)}
-				<li>
-					<button class="row-btn" onclick={() => open(a)}>
-						<span class="main">
-							<span class="name"><Fresh account={a.id} /><BankMark bank={bankOf(a.institution, a.name)} size={16} /> {a.name} <NetworkMark network={a.network} size={11} /></span>
-							<span class="muted small">
-								{kindLabel(a.kind)}{a.institution ? ` · ${a.institution}` : ''}{a.last4 ? ` ••${a.last4}` : ''}
-							</span>
-						</span>
-						<span class="amount" class:in={a.class === 'asset' && a.balance_minor > 0}>{inr(a.balance_minor)}</span>
-					</button>
-					<GapNote account={a} />
-					{#if a.lock}
-						<p class="muted small lockline" class:warn={a.lock.now_minor !== a.lock.balance_minor}>
-							🔒 Checked up to {a.lock.up_to}{a.lock.now_minor !== a.lock.balance_minor
-								? ` · a new line changed it by ${inr(a.lock.now_minor - a.lock.balance_minor)}`
-								: ''}
-						</p>
+<main class="page" class:wide={store.wide}>
+	{#if !store.wide}<Header back />{/if}
+	<header class="top">
+		<h1>Accounts</h1>
+		<div class="actions">
+			<button class="btn ghost" aria-pressed={arranging} onclick={() => (arranging = !arranging)}>{arranging ? 'Done' : 'Arrange'}</button>
+			<a class="btn ghost" href="/settings">Set up banks</a>
+			<button class="btn" disabled={!!store.running} onclick={() => store.fetchAll()}>{store.running ? 'Fetching…' : 'Fetch all'}</button>
+		</div>
+	</header>
+
+	{#if store.wide}
+		<section class="card">
+			<table class="tbl acc">
+				<thead>
+					<tr><th>Bank</th><th>Account</th><th class="r">Balance or due</th><th>90 days</th><th>Last fetch</th><th class="grow">Result</th><th class="r"></th></tr>
+				</thead>
+					{#each store.banks as b (b.id)}
+						{@const st = store.fetchStatus[b.id]}
+						{@const f = store.freshOf(b)}
+						{@const lines = [
+							...accountsOf(b.txdb).map((a: any) => ({ id: a.accountId, label: 'Savings ••' + a.last4, amount: rupees(a.balance), word: '', tone: '', lockable: true })),
+							...cardsOf(b.txdb).map((c: any) => {
+								const p = M.billParts(c);
+								return { lockable: false, id: c.accountId, label: 'Card ••' + c.last4, amount: p.inCredit ? whole(Math.abs(p.payNow)) : p.payNow > 0 ? whole(p.payNow) : '', word: p.inCredit ? 'credit' : p.payNow > 0 ? 'due' : 'no dues', tone: p.inCredit ? 'credit' : p.payNow > 0 ? 'debit' : '' };
+							})
+						]}
+					<tbody animate:flip={{ duration: 360, easing: springOut }}>
+						{#each lines.length ? lines : [{ id: b.id, label: b.configured ? 'No accounts read yet' : 'Not set up', amount: '', word: '', tone: '', lockable: false }] as l, i (l.id)}
+							<tr class:first={i === 0}>
+								<td>{#if i === 0}<span class="bk">{#if arranging}{@render arrows(b)}{/if}<BankMark bank={b.txdb} size={14} /><b>{b.label}</b><span class="sub">{b.login === 'qr' ? 'QR' : 'OTP'}</span></span>{/if}</td>
+								<td class="sub">{l.label}{#if l.lockable}<AccountLock accountId={l.id} />{/if}</td>
+								<td class="r" class:debit={l.tone === 'debit'} class:credit={l.tone === 'credit'}>{#if l.amount}<span class="num">{l.amount}</span>{/if}{#if l.word}<span class="sub gap">{l.word}</span>{/if}</td>
+								<td>{#if l.lockable}<Sparkline accountId={l.id} />{/if}</td>
+								<td>{#if i === 0}<span class="st {f}"><span class="dot"></span>{store.running === b.id ? 'fetching now' : ago(store.lastFetched[b.txdb], store.now)}</span>{/if}</td>
+								<td class="grow sub">{#if i === 0 && st?.message}{summary(st.message)}{/if}</td>
+								<td class="r act">
+									{#if i === 0}
+										{#if st?.message}<details class="log inline"><summary>Log <Icon name="down" size={12} /></summary><pre>{st.message}</pre></details>{/if}
+										{#if !b.configured || !b.installed}
+											<a class="btn small ghost" href="/settings">Set up</a>
+										{:else if store.running === b.id}
+											<button class="btn small" use:press onclick={() => store.cancelFetch()}>Cancel</button>
+										{:else}
+											<button class="btn small" use:press disabled={!!store.running} onclick={() => store.startFetch(b.id)}>Fetch</button>
+										{/if}
+									{/if}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+					{/each}
+			</table>
+		</section>
+	{:else}
+	<div class="grid">
+		{#each store.banks as b, bi (b.id)}
+			{@const st = store.fetchStatus[b.id]}
+			{@const f = store.freshOf(b)}
+			<article class="card bank stagger-in" style="--i: {bi}" animate:flip={{ duration: 360, easing: springOut }} class:off={!b.configured}>
+				<header>
+					{#if arranging}{@render arrows(b)}{/if}
+					<span class="logo"><BankMark bank={b.txdb} size={20} /></span>
+					<span class="name"><b>{b.label}</b><span class="sub">{b.login === 'qr' ? 'QR login' : 'OTP login'}</span></span>
+					{#if b.configured && b.installed}
+						{#if store.running === b.id}
+							<button class="btn" onclick={() => store.cancelFetch()}>Cancel</button>
+						{:else}
+							<button class="btn" disabled={!!store.running} onclick={() => store.startFetch(b.id)}>Fetch</button>
+						{/if}
 					{/if}
-				</li>
-			{/each}
-		</ul>
-		<p class="muted small total">
-			You have {inr(have)}{owe < 0 ? ` · you owe ${inr(-owe)}` : ''} · net {inr(have + owe)}
-		</p>
-	</section>
-{:else}
-	<section class="card empty">
-		<p>No accounts yet. They appear after your first bank fetch. <a href="/banks">Add your bank</a></p>
-	</section>
-{/if}
-
-{#if archived.length}
-	<details class="card">
-		<summary>Archived ({archived.length})</summary>
-		<ul>
-			{#each archived as a (a.id)}
-				<li class="spread">
-					<span>{a.name}</span>
-					<button onclick={() => archive(a, false)} disabled={busy}>Restore</button>
-				</li>
-			{/each}
-		</ul>
-	</details>
-{/if}
-
-{#if editing}
-	<Sheet title={editing === 'new' ? 'Add a credit card' : 'Edit account'} onclose={close}>
-		<form class="stack" onsubmit={save}>
-			{#if editing === 'new'}
-				<p class="muted small">Bank accounts come from your bank. A credit card is added here, so you can track its bills.</p>
-			{/if}
-			<label>
-				Name
-				<input bind:value={name} maxlength="60" placeholder="SBI savings, HDFC card, Cash" required />
-			</label>
-			<div class="grid2">
-				<label>Bank (optional)<input bind:value={institution} maxlength="60" /></label>
-				<label>Last 4 digits (optional)<input bind:value={last4} inputmode="numeric" maxlength="4" pattern={'[0-9]{4}'} /></label>
-			</div>
-			{#if editing !== 'new'}
-				<label
-					>Card network (optional)
-					<select bind:value={network}>
-						<option value="">None</option>
-						<option value="visa">VISA</option>
-						<option value="rupay">RuPay</option>
-						<option value="mastercard">Mastercard</option>
-						<option value="amex">American Express</option>
-						<option value="diners">Diners Club</option>
-					</select>
-				</label>
-			{/if}
-			<p class="muted small">The balance and payments come from your bank.</p>
-			{#if error}<div class="error" role="alert">{error}</div>{/if}
-			<div class="row">
-				<button class="primary" type="submit" disabled={busy || !name.trim()}>{busy ? 'Saving…' : 'Save'}</button>
-				{#if editing !== 'new'}
-					<button type="button" class="danger" disabled={busy} onclick={() => archive(editing as Account, true)}>Archive</button>
-				{/if}
-			</div>
-		</form>
-			{#if editing && editing !== 'new'}
-			{@const a = editing}
-			<section class="stack rec">
-				<h3>Check against the bank</h3>
-				{#if a.lock}
-					<p class="muted small">Locked up to {a.lock.up_to} at {inr(a.lock.balance_minor)}. Payments on or before that day cannot change.</p>
-					<button onclick={() => unlock(a)}>Unlock</button>
+				</header>
+				{#if !b.configured}
+					<p class="muted">Not set up. <a href="/settings">Add it in Settings</a>.</p>
+				{:else if !b.installed}
+					<p class="muted">Not installed yet. <a href="/settings">Install it in Settings</a>.</p>
 				{:else}
-					<p class="muted small">Enter the balance the bank shows at the end of a day. If Pennywise agrees, payments up to that day are locked.</p>
+					<p class="state {f}"><span class="dot"></span>{stateText[f]} · {ago(store.lastFetched[b.txdb], store.now)}</p>
+					<!-- The link follows the mismatch state, not the last fetch message (QA R2-11). -->
+					{#if f === 'mismatch'}<p class="msg">{store.bankProblems(b.txdb)} running-balance mismatch{store.bankProblems(b.txdb) > 1 ? 'es' : ''}. A row may be missing or changed.</p>
+						<a class="mm hit" href={checkHref(b.txdb)}>Check the rows in Transactions</a>{/if}
+					{#if st?.message}
+						<p class="msg">{summary(st.message)}</p>
+						{#if f !== 'mismatch' && /mismatch/i.test(st.message)}<a class="mm hit" href={checkHref(b.txdb)}>Check the rows in Transactions</a>{/if}
+						<details class="log"><summary class="hit">Fetch log <Icon name="down" size={14} /></summary><pre>{st.message}</pre></details>
+					{/if}
+					<ul>
+						{#each accountsOf(b.txdb) as a (a.accountId)}
+							<li><span>Savings ••{a.last4} <AccountLock accountId={a.accountId} /></span><span class="num">{rupees(a.balance)}</span></li>
+							<li class="spark-line"><span class="sub">90 days</span><Sparkline accountId={a.accountId} width={180} /></li>
+						{/each}
+						{#each cardsOf(b.txdb) as c (c.last4)}
+							{@const p = M.billParts(c)}
+							<li>
+								<span>Card ••{c.last4}</span>
+								<span class:debit={p.payNow > 0 && !p.inCredit} class:credit={p.inCredit}>
+									{#if p.inCredit}<span class="num">{whole(Math.abs(p.payNow))}</span> in credit{:else if p.payNow > 0}<span class="num">{whole(p.payNow)}</span> due{:else}no dues{/if}
+								</span>
+							</li>
+						{/each}
+					</ul>
 				{/if}
-				<div class="two">
-					<label>Day<input type="date" bind:value={recDay} max={today()} /></label>
-					<label>Bank balance ₹<input inputmode="decimal" bind:value={recBal} placeholder="12,345.67" /></label>
-				</div>
-				<button class="primary" disabled={!recBal.trim()} onclick={() => reconcile(a)}>Check and lock</button>
-			</section>
-		{/if}
-	</Sheet>
-{/if}
+			</article>
+		{/each}
+	</div>
+	{/if}
+</main>
 
 <style>
-	.addrow {
-		display: flex;
-		justify-content: flex-end;
-		margin-bottom: var(--s-2);
-	}
-	.lockline {
-		margin: 2px 0 0;
-		padding-left: var(--s-4);
-	}
-	.lockline.warn {
-		color: var(--warn, var(--accent-ink));
-	}
-	.rec {
-		margin-top: var(--s-5);
-		padding-top: var(--s-4);
-		border-top: 1px solid var(--line, var(--surface));
-	}
-	.rec h3 {
-		margin: 0;
-	}
-	.two {
+	.page {
+		width: min(100%, 560px);
+		margin: 0 auto;
+		padding: 12px 12px 48px;
 		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: var(--s-2);
+		gap: 18px;
+	}
+	.page.wide {
+		width: 100%;
+		margin: 0 auto;
+		max-width: var(--page-max);
+		padding: 24px 28px 48px;
+	}
+	.top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	h1 {
+		margin: 0;
+		font-size: var(--t-xl);
+	}
+	/* Phone: the buttons go under the title, each on one line (QA R1-17). */
+	.actions {
+		display: flex;
+		gap: 8px;
+		white-space: nowrap;
+	}
+	.grid {
+		display: grid;
+		gap: 18px;
+		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+	}
+	.bank.off {
+		opacity: 0.7;
+	}
+	.bank header {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.logo {
+		width: 48px;
+		height: 48px;
+		border-radius: 16px;
+		background: var(--raised);
+		display: grid;
+		place-items: center;
+		flex: none;
+	}
+	.name {
+		flex: 1;
+		display: grid;
+	}
+	.sub {
+		font-size: 13px;
+		color: var(--dim-2);
+	}
+	.btn {
+		padding: 9px 16px;
+		border-radius: 14px;
+		font-weight: 700;
+		color: var(--accent-text);
+		background: var(--accent-container);
+		text-decoration: none;
+		font-size: 14px;
+		min-height: 40px;
+		display: inline-flex;
+		align-items: center;
+	}
+	.btn:hover:not(:disabled) {
+		background: var(--chip-active-hover);
+	}
+	.btn:disabled {
+		opacity: 0.45;
+	}
+	.btn.ghost {
+		background: var(--chip);
+		color: var(--fg);
+	}
+	.state {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 14px 0 4px;
+		font-size: 14px;
+		font-weight: 600;
+	}
+	.dot {
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--credit);
+	}
+	.stale .dot,
+	.never .dot {
+		background: var(--dim-4);
+	}
+	.failed,
+	.mismatch {
+		color: var(--debit);
+	}
+	.failed .dot,
+	.mismatch .dot {
+		background: var(--debit);
+	}
+	.msg {
+		margin: 0 0 8px;
+		font-size: 13px;
+		color: var(--dim-2);
+		overflow-wrap: anywhere;
+	}
+	.mm {
+		font-size: 13px;
+		font-weight: 700;
+		color: var(--accent-text);
+	}
+	.log {
+		margin-top: 6px;
+		font-size: 12px;
+		color: var(--dim-2);
+	}
+	.log summary {
+		cursor: pointer;
+		font-weight: 600;
+		list-style: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.log summary::-webkit-details-marker {
+		display: none;
+	}
+	.log[open] summary :global(svg) {
+		transform: rotate(180deg);
+	}
+	.log pre {
+		margin: 6px 0 0;
+		padding: 10px;
+		border-radius: 12px;
+		background: var(--sunken);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		font-family: var(--mono);
+		max-height: 200px;
+		overflow: auto;
+	}
+	.muted {
+		color: var(--dim-2);
+	}
+	.muted a {
+		color: var(--accent-text);
 	}
 	ul {
 		list-style: none;
-		margin: 0;
-		padding: 0;
+		margin: 8px 0 0;
+		padding: 10px 0 0;
+		border-top: 1px solid var(--sep);
+		display: grid;
+		gap: 8px;
 	}
-	li + li {
-		border-top: 1px solid var(--line);
-	}
-	li.spread {
-		padding: var(--s-2) 0;
-	}
-	.row-btn {
+	li {
 		display: flex;
-		width: 100%;
-		align-items: center;
 		justify-content: space-between;
-		gap: var(--s-3);
-		background: none;
-		border: 0;
-		text-align: left;
-		font-weight: 400;
-		padding: var(--s-3) var(--s-1);
-		min-height: 56px;
+		font-size: 14px;
 	}
-	.name {
+	.acc .act {
+		white-space: nowrap;
+	}
+	.log.inline {
+		display: inline-block;
+		margin: 0 8px 0 0;
+		vertical-align: middle;
+		position: relative;
+	}
+	.log.inline pre {
+		position: absolute;
+		right: 0;
+		top: 26px;
+		z-index: 5;
+		width: min(560px, 60vw);
+		box-shadow: var(--elev);
+		text-align: left;
+	}
+	.acc tr.first td {
+		border-top: 1px solid var(--sep);
+	}
+	.acc tbody tr:first-child td {
+		border-top: 0;
+	}
+	.acc td {
+		border-bottom: 0;
+	}
+	.bk {
 		display: inline-flex;
 		align-items: center;
-		gap: var(--s-2);
+		gap: 8px;
 	}
-	.main {
+	.sub {
+		color: var(--dim-2);
+		font-size: 12px;
+	}
+	.gap {
+		margin-left: 4px;
+	}
+	.st {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12px;
+	}
+	.st .dot {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--credit);
+	}
+	.st.stale .dot,
+	.st.never .dot {
+		background: var(--dim-4);
+	}
+	.st.failed,
+	.st.mismatch {
+		color: var(--debit);
+	}
+	.st.failed .dot,
+	.st.mismatch .dot {
+		background: var(--debit);
+	}
+	.btn.small {
+		padding: 5px 12px;
+		min-height: 30px;
+		font-size: 12px;
+	}
+	.arrows {
+		display: inline-flex;
+		gap: 2px;
+		margin-right: 6px;
+	}
+	.arrows button {
+		width: 36px;
+		height: 36px;
+		border-radius: 10px;
 		display: grid;
+		place-items: center;
+		background: var(--raised);
+		color: var(--fg);
+		border: 0;
 	}
-	.small {
-		font-size: var(--t-sm);
+	.arrows button:disabled {
+		opacity: 0.3;
 	}
-	.total {
-		margin: var(--s-3) 0 0;
+	.spark-line {
+		border-top: 0 !important;
+		padding-top: 0 !important;
 	}
-	summary {
-		cursor: pointer;
-		color: var(--muted);
+	.spark-line .sub {
+		font-size: 12px;
+		color: var(--dim-3);
 	}
 </style>

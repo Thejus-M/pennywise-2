@@ -1,202 +1,151 @@
-<!-- Trips (the widget's trips): payments in a trip's dates join it by
-     themselves; take one out, or never count a category on a trip. -->
 <script lang="ts">
-	import { api, message } from '#lib/api.ts';
-	import { app } from '#lib/session.svelte.ts';
-	import { buzz } from '#lib/haptics.ts';
-	import { categoryLabel, ledger, run } from '#lib/ledger.svelte.ts';
-	import { inr } from '#lib/money.ts';
-	import { dayLabel } from '#lib/dates.ts';
-	import Sheet from '#lib/Sheet.svelte';
+	// Trips: plan a journey with a budget; every payment in its dates joins it by itself. The page lists the
+	// trip on now (with money left per day), the ones coming up, and the past ones. A trip opens on its own
+	// page (/trips/<id>). Trip spending is kept out of everyday spending and shown as one figure.
+	/* eslint-disable @typescript-eslint/no-explicit-any */
+	import { goto } from '$app/navigation';
+	import { store, M } from '#lib/store.svelte.ts';
+	import { press } from '#lib/motion.ts';
+	import Header from '#lib/sections/Header.svelte';
+	import PlanSheet from '#lib/trips/PlanSheet.svelte';
+	import { budgetBar, rangeLabel, whenLabel } from '#lib/trips/trips.ts';
 
-	type TT = { id: string; booked_on: string; amount_minor: number; text: string; category_id: string | null; how: 'date' | 'add' | 'remove' };
-	type Trip = {
-		id: string; name: string; place: string | null; start_on: string; end_on: string; budget_minor: number | null;
-		note: string | null; spent_minor: number; by_category: [string, number][]; txns: TT[];
-	};
-
-	let trips = $state<Trip[] | null>(null);
-	let never = $state<string[]>([]);
-	let error = $state('');
-	let openId = $state<string | null>(null);
-	let form = $state<{ id?: string; name: string; place: string; start_on: string; end_on: string; budget: string } | null>(null);
-
-	async function load() {
-		try {
-			const r = await api<{ trips: Trip[]; never: string[] }>('/views/trips');
-			trips = r.trips;
-			never = r.never;
-		} catch (e) {
-			error = message(e);
-		}
-	}
-	$effect(() => {
-		void ledger.seq;
-		if (!app.locked) load();
-	});
-
-	function edit(t?: Trip) {
-		buzz('tap');
-		form = t
-			? { id: t.id, name: t.name, place: t.place ?? '', start_on: t.start_on, end_on: t.end_on, budget: t.budget_minor ? String(t.budget_minor / 100) : '' }
-			: { name: '', place: '', start_on: '', end_on: '', budget: '' };
-	}
-	async function save() {
-		if (!form) return;
-		const f = { name: form.name, place: form.place || null, start_on: form.start_on, end_on: form.end_on, budget_minor: form.budget ? Math.round(Number(form.budget.replace(/[,₹\s]/g, '')) * 100) || null : null };
-		try {
-			if (form.id) await run('trip.update', { id: form.id, ...f }, 'Trip saved');
-			else await run('trip.add', f, 'Trip added');
-			form = null;
-		} catch (e) {
-			error = message(e);
-		}
-	}
-	async function remove(t: Trip) {
-		await run('trip.remove', { id: t.id }, 'Trip removed');
-		form = null;
-	}
-	async function toggle(t: Trip, x: TT) {
-		buzz('tap');
-		const mode = x.how === 'remove' ? 'auto' : x.how === 'add' ? 'auto' : 'remove';
-		await run('trip.member', { trip_id: t.id, txn_id: x.id, mode }, mode === 'remove' ? 'Not for this trip' : 'Back on the trip');
-	}
-	async function neverCat(c: string) {
-		await run('trip.never', { category_id: c, never: true }, 'This category no longer joins trips');
-	}
+	const year = new Date().getFullYear();
+	const all = $derived<any[]>(store.trips);
+	const now = $derived(all.filter((t) => t.status === 'now'));
+	const coming = $derived(all.filter((t) => t.status === 'planned').sort((a, b) => a.start.localeCompare(b.start)));
+	const past = $derived(all.filter((t) => t.status === 'done'));
+	const r = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0)));
+	let planning = $state(false);
+	const open = (id: number) => goto(`/trips/${id}`);
 </script>
 
-<svelte:head><title>Trips · Pennywise</title></svelte:head>
+<svelte:head><title>Trips · pennywise</title></svelte:head>
 
-<h1>Trips</h1>
-<p class="lead">Name a trip and give its dates: every payment in those dates joins it, counted apart from everyday spending.</p>
-{#if error}<p class="err">{error}</p>{/if}
-<button class="primary" onclick={() => edit()}>+ New trip</button>
+<main class="page" class:wide={store.wide}>
+	{#if !store.wide}<Header back />{/if}
+	<header class="top">
+		<div>
+			<h1>Trips</h1>
+			<p class="lead">Payments in a trip's dates join it by themselves. Trips stay out of everyday spending.</p>
+		</div>
+		{#if all.length}<button class="btn primary" use:press onclick={() => (planning = true)}>Plan a trip</button>{/if}
+	</header>
 
-{#if trips === null}
-	<p class="muted">Loading…</p>
-{:else if !trips.length}
-	<section class="card empty"><p>No trips yet.</p></section>
-{:else}
-	{#each trips as t (t.id)}
-		{@const pct = t.budget_minor ? Math.min(100, Math.round((t.spent_minor / t.budget_minor) * 100)) : null}
-		<section class="card trip">
-			<button class="head" aria-expanded={openId === t.id} onclick={() => ((openId = openId === t.id ? null : t.id), buzz('tap'))}>
-				<span class="main">
-					<span class="name">✈ {t.name}</span>
-					<span class="muted small">{dayLabel(t.start_on)} – {dayLabel(t.end_on)}{t.place ? ` · ${t.place}` : ''}</span>
-				</span>
-				<span class="num">{inr(t.spent_minor)}{#if t.budget_minor}<span class="muted small"> of {inr(t.budget_minor)}</span>{/if}</span>
-			</button>
-			{#if pct !== null}<div class="bar"><i style:width="{pct}%" class:over={t.spent_minor > (t.budget_minor ?? 0)}></i></div>{/if}
-			{#if openId === t.id}
-				<div class="cats">
-					{#each t.by_category as [c, v] (c)}
-						<span class="chip">{categoryLabel(c) || 'No category'} {inr(v)}{#if c && !never.includes(c)}<button class="x" title="Never count this category on a trip" onclick={() => neverCat(c)}>×</button>{/if}</span>
-					{/each}
-				</div>
-				<ul class="txns">
-					{#each t.txns as x (x.id)}
-						<li class:out={x.how === 'remove'}>
-							<button class="tick" aria-pressed={x.how !== 'remove'} onclick={() => toggle(t, x)}>{x.how === 'remove' ? '○' : '●'}</button>
-							<span class="t"><span>{x.text}</span><span class="muted small">{dayLabel(x.booked_on)} · {categoryLabel(x.category_id) || 'No category'}{x.how === 'add' ? ' · added by hand' : ''}</span></span>
-							<span class="num">{inr(-x.amount_minor)}</span>
-						</li>
-					{/each}
-				</ul>
-				<button class="link small" onclick={() => edit(t)}>Edit trip</button>
-			{/if}
+	{#if all.length === 0}
+		<section class="card empty">
+			<div class="plane" aria-hidden="true">✈</div>
+			<h2>Keep a trip's spending together</h2>
+			<ol>
+				<li><b>Name it and pick the dates.</b> Add a budget if you like.</li>
+				<li><b>Payments in those dates join by themselves,</b> from every account.</li>
+				<li><b>Take out what was not for the trip,</b> and add tickets or hotels paid before.</li>
+			</ol>
+			<button class="btn primary big" use:press onclick={() => (planning = true)}>Plan a trip</button>
 		</section>
-	{/each}
-{/if}
+	{/if}
 
-{#if form}
-	<Sheet onclose={() => (form = null)} title={form.id ? 'Edit trip' : 'New trip'}>
-		<form class="f" onsubmit={(e) => (e.preventDefault(), save())}>
-			<label>Name<input bind:value={form.name} maxlength="80" required placeholder="Goa" /></label>
-			<label>Place<input bind:value={form.place} maxlength="80" /></label>
-			<label>From<input type="date" bind:value={form.start_on} required /></label>
-			<label>To<input type="date" bind:value={form.end_on} required /></label>
-			<label>Budget (optional)<input inputmode="decimal" bind:value={form.budget} placeholder="what you plan to spend" /></label>
-			<button class="primary" type="submit">Save</button>
-			{#if form.id}<button type="button" class="link danger" onclick={() => remove(trips!.find((x) => x.id === form!.id)!)}>Remove trip</button>{/if}
-		</form>
-	</Sheet>
-{/if}
+	{#each now as t (t.id)}
+		{@const b = budgetBar(t.total, t.budget)}
+		<button class="card hero" use:press onclick={() => open(t.id)}>
+			<span class="tag on">On a trip now</span>
+			<span class="hname">✈ {t.name}{#if t.place}<span class="place">&nbsp;· {t.place}</span>{/if}</span>
+			<span class="sub">{whenLabel(t)} · {rangeLabel(t.start, t.end, year)}</span>
+			<span class="spent"><b>{r(t.total)}</b>{#if t.budget}<span class="of"> of {r(t.budget)}</span>{/if}</span>
+			{#if t.budget}
+				<span class="bar {b.tone}"><span style="width:{b.pct * 100}%"></span></span>
+				<span class="left {b.tone}">
+					{#if t.overBudget}{r(-t.left)} over budget
+					{:else}{r(t.left)} left · about <b>{r(t.perDayLeft)} a day</b> for {t.daysLeft} {t.daysLeft === 1 ? 'day' : 'days'}{/if}
+				</span>
+			{:else}
+				<span class="left">{r(t.perDaySpent)} a day so far · <u>set a budget</u></span>
+			{/if}
+		</button>
+	{/each}
+
+	{#if coming.length}
+		<h2 class="grp">Coming up</h2>
+		<ul class="list">
+			{#each coming as t (t.id)}
+				<li>
+					<button class="row" use:press onclick={() => open(t.id)}>
+						<span class="ic" aria-hidden="true">✈</span>
+						<span class="nm">{t.name}<span class="sub">{#if t.place}{t.place} · {/if}{rangeLabel(t.start, t.end, year)} · {whenLabel(t)}</span></span>
+						<span class="fig">{t.budget ? r(t.budget) : ''}<span class="sub">{t.budget ? 'budget' : 'no budget yet'}</span></span>
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+
+	{#if past.length}
+		<h2 class="grp">Past trips</h2>
+		<ul class="list">
+			{#each past as t (t.id)}
+				<li>
+					<button class="row" use:press onclick={() => open(t.id)}>
+						<span class="ic done" aria-hidden="true">✈</span>
+						<span class="nm">{t.name}<span class="sub">{#if t.place}{t.place} · {/if}{rangeLabel(t.start, t.end, year)} · {t.count} {t.count === 1 ? 'payment' : 'payments'}</span></span>
+						<span class="fig">{r(t.total)}{#if t.budget}<span class="sub" class:over={t.overBudget}>{t.overBudget ? r(-t.left) + ' over' : r(t.left) + ' under'}</span>{/if}</span>
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+</main>
+
+{#if planning}<PlanSheet onclose={() => (planning = false)} onsaved={open} />{/if}
 
 <style>
-	.trip {
-		margin-top: var(--s-3);
-	}
-	.head {
-		display: flex;
-		width: 100%;
-		gap: var(--s-3);
-		align-items: center;
-		text-align: left;
-	}
-	.main {
-		display: grid;
-		flex: 1;
-		min-width: 0;
-	}
-	.name {
-		font-weight: 700;
-	}
-	.bar {
-		height: 6px;
-		border-radius: 3px;
-		background: var(--surface);
-		margin-top: var(--s-2);
-		overflow: hidden;
-	}
-	.bar i {
-		display: block;
-		height: 100%;
-		background: var(--accent, var(--fg));
-	}
-	.bar i.over {
-		background: var(--warn);
-	}
-	.cats {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-		margin: var(--s-3) 0;
-	}
-	.x {
-		margin-left: 4px;
-	}
-	.txns {
-		list-style: none;
-		padding: 0;
-		display: grid;
-		gap: 8px;
-	}
-	.txns li {
-		display: flex;
-		gap: var(--s-2);
-		align-items: center;
-	}
-	.txns li.out {
-		opacity: 0.5;
-	}
-	.t {
-		display: grid;
-		flex: 1;
-		min-width: 0;
-	}
-	.t > span:first-child {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.f {
-		display: grid;
-		gap: var(--s-3);
-	}
-	.f label {
-		display: grid;
-		gap: 4px;
+	.page.wide { padding-right: 28px; box-sizing: border-box; max-width: 900px; }
+	.page:not(.wide) { padding: 0 12px 24px; box-sizing: border-box; }
+	.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding-top: 16px; }
+	h1 { margin: 0; font-size: 24px; }
+	.lead { margin: 4px 0 0; color: var(--dim-2); font-size: 13px; max-width: 52ch; }
+	.card { padding: 16px; margin-top: 16px; }
+	.empty { display: grid; justify-items: start; gap: 12px; padding: 24px; }
+	.plane { font-size: 28px; width: 52px; height: 52px; display: grid; place-items: center; border-radius: 16px; background: var(--accent-container); color: var(--accent-text); }
+	.empty h2 { margin: 0; font-size: 18px; }
+	.empty ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--dim-1); font-size: 14px; }
+	.empty b { color: var(--fg); font-weight: 600; }
+	.hero { display: grid; gap: 6px; width: 100%; border: 0; text-align: left; color: var(--fg); font: inherit; cursor: pointer; background: var(--surface); border-radius: var(--radius-card, 14px); transition: background 120ms; }
+	.hero:hover { background: var(--raised); }
+	.tag { justify-self: start; padding: 2px 8px; border-radius: 8px; font-size: 11px; font-weight: 700; }
+	.tag.on { background: var(--accent-container); color: var(--accent-text); }
+	.hname { font-size: 20px; font-weight: 700; }
+	.place { color: var(--dim-2); font-weight: 400; }
+	.sub { display: block; color: var(--dim-2); font-size: 12px; font-weight: 400; }
+	.spent b { font-size: 28px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+	.of { color: var(--dim-2); font-size: 15px; }
+	.bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+	.bar span { display: block; height: 100%; border-radius: 4px; background: var(--credit); transition: width 400ms var(--ease-out); }
+	.bar.near span { background: var(--pending); }
+	.bar.over span { background: var(--debit); }
+	.left { font-size: 13px; color: var(--dim-1); }
+	.left.over { color: var(--debit); }
+	.left b { color: var(--fg); }
+	.grp { margin: 24px 0 8px; font-size: 13px; color: var(--dim-1); }
+	.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+	.row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 14px; border: 0; border-radius: 14px; background: var(--surface); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background 120ms; }
+	.row:hover { background: var(--raised); }
+	.ic { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: var(--accent-container); color: var(--accent-text); }
+	.ic.done { background: var(--chip); color: var(--dim-1); }
+	.nm { display: grid; min-width: 0; font-weight: 600; font-size: 14px; }
+	.fig { display: grid; justify-items: end; font-family: var(--mono); font-weight: 700; font-size: 14px; }
+	.fig .sub { font-family: var(--font, inherit); }
+	.over { color: var(--debit); }
+	.btn { height: 40px; padding: 0 18px; border: 0; border-radius: 14px; background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
+	.btn.big { height: 46px; padding: 0 24px; font-size: 14px; }
+	@media (max-width: 899px) {
+		.top { flex-direction: column; align-items: stretch; gap: 12px; }
+		.top .btn { width: 100%; height: 46px; }
+		.hname { font-size: 18px; }
+		.spent b { font-size: 26px; }
+		.row { min-height: 64px; padding: 8px 12px; }
+		.nm { overflow: hidden; }
+		.nm, .nm .sub { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+		.fig { white-space: nowrap; }
 	}
 </style>

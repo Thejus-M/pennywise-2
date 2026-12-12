@@ -1,0 +1,1045 @@
+// App state: the snapshot, the values worked out from it (with the widget's
+// own Model.js), optimistic edits, the write queue and the live events.
+
+import * as M from '#lib/model/widget.js';
+import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
+import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
+import { csvFileName, download, toCsv } from '#lib/csv.ts';
+import { cacheGet, cacheSet } from '#lib/cache.ts';
+import { filterByCategory } from '#lib/categories.ts';
+
+type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+export type Toast = { id: number; text: string; tone?: 'debit' | 'credit' | ''; retry?: () => void; key?: string };
+
+const SNAP_KEY = 'pw.snapshot';
+const ETAG_KEY = 'pw.etag';
+const FILTER_KEY = 'pw.filter';
+const PENDING_KEY = 'pw.pendingLinks';
+
+class Store {
+	snap = $state.raw<Any>(null);
+	etag: string | null = null;
+	loading = $state(true);
+	/** The server could not be reached; data is from the cache. */
+	offline = $state(false);
+	/** A refresh is on its way (the "updating…" line). */
+	refreshing = $state(false);
+	/** Only the recent summary is in; the full list is still coming. */
+	partial = $state(false);
+	/** The last refresh failed (RECENT · NOT REFRESHED). */
+	refreshError = $state('');
+	cachedAt = $state('');
+	today = $state(M.todayIso());
+	/** The clock, moved once a minute, so "4h ago" texts age on every page alike (QA R2-14). */
+	now = $state(Date.now());
+	toasts = $state.raw<Toast[]>([]);
+	developer = $state(false);
+	modules = $state.raw<Record<string, boolean>>({});
+
+	filter = $state.raw<Any>(M.defaultFilter());
+	selectionMode = $state(false);
+	selected = $state.raw<Record<string, boolean>>({});
+	openId = $state<string | null>(null);
+	editId = $state<string | null>(null);
+	infoId = $state<string | null>(null);
+	/** App layout (≥ 900px): navigation rail, dashboard, side panels. */
+	wide = $state(false);
+	/** Category filter (Transactions page, Home category links). */
+	category = $state('');
+	/** Subcategory filter inside `category` ('' = every subcategory). */
+	subcategory = $state('');
+	/** Sets the category filter; a new category clears the subcategory. */
+	pickCategory(cat: string, sub = '') {
+		this.category = cat;
+		this.subcategory = cat ? sub : '';
+	}
+	/** The month the Home dashboard shows (YYYY-MM). */
+	homeMonth = $state(M.todayIso().slice(0, 7));
+
+	banks = $state.raw<Any[]>([]);
+	fetchStatus = $state.raw<Record<string, Any>>({});
+	running = $state<string | null>(null);
+	jobLines = $state.raw<Record<string, string[]>>({});
+
+	private pendingWrites = 0;
+	private stale = false;
+	private writeNo = 0;
+	private toastNo = 0;
+
+	// ---- values worked out from the snapshot ----------------------------
+
+	transactions: Any[] = $derived(this.snap?.transactions ?? []);
+	cardOverviews: Record<string, Any> = $derived.by(() => {
+		const out: Record<string, Any> = {};
+		for (const c of this.snap?.cardOverviews ?? []) if (c?.last4) out[c.last4] = c;
+		return out;
+	});
+	cardList: Any[] = $derived(Object.values(this.cardOverviews).sort(M.billOrder));
+	bills: Record<string, Any> = $derived(this.snap?.bills ?? {});
+	accountNames: Record<string, string> = $derived(this.snap?.accountNames ?? {});
+	merchantNames: Record<string, string> = $derived(this.snap?.merchantNames ?? {});
+	txnNotes: Record<string, string> = $derived(this.snap?.txnNotes ?? {});
+	categories: Any[] = $derived(this.snap?.receiptCategories ?? []);
+	balances: Any[] = $derived(this.snap?.balances ?? []);
+	lastFetched: Record<string, string> = $derived(this.snap?.lastFetched ?? {});
+	/** accountId → { problems, firstDate }: running balances that do not add up. */
+	balanceChecks: Record<string, Any> = $derived(this.snap?.balanceChecks ?? {});
+	/** accountId → the date the account is locked through (Reconcile and lock). */
+	locks: Record<string, string> = $derived(this.snap?.locks ?? {});
+	/** Hours after which a bank counts as stale (Settings → Appearance). */
+	staleHours = $state(Number(load('pw.staleHours')) || 48);
+
+	/** Balance-check problems of every account of one bank. */
+	bankProblems(bank: string): number {
+		let n = 0;
+		for (const [id, c] of Object.entries(this.balanceChecks)) if (id.split('|')[0] === bank) n += c?.problems ?? 0;
+		return n;
+	}
+	/** The freshness dot of one bank (b: a /api/banks entry). */
+	freshOf(b: Any): Freshness {
+		return freshness(this.lastFetched[b.txdb], this.fetchStatus[b.id]?.stage, this.now, this.staleHours, this.bankProblems(b.txdb) > 0);
+	}
+	setStaleHours(h: number) {
+		this.staleHours = h;
+		save('pw.staleHours', String(h));
+	}
+
+	monthSummary = $derived(periodSummary(this.transactions, this.today.slice(0, 7)));
+	billsDue: number = $derived(M.billsDueTotal(this.cardList, this.bills));
+	billsNext: number = $derived(M.billsNextTotal(this.cardList));
+	creditPools: Any[] = $derived(M.creditLimitPools(this.cardList));
+	creditTotal: Any = $derived(M.creditLimitTotal(this.creditPools));
+	/** Recurring payments past due with no bank row (Cashew's series, dev mode): the Bills badge. */
+	recurringLate: number = $derived((this.snap?.recurring ?? []).filter((s: Any) => s.active && s.state === 'late').length);
+	anyBillDue: boolean = $derived(this.cardList.some((c) => !M.isBillPaid(c, this.bills[c.last4])));
+
+	/** Bank rank from the order set on the Accounts page (AN7). */
+	bankRank(bank: string): number {
+		const i = this.banks.findIndex((b) => b.txdb === bank);
+		return i === -1 ? 99 : i;
+	}
+	accountOptions: Any[] = $derived(
+		[...M.accountOptions(this.transactions, this.cardOverviews, this.accountNames)].sort(
+			(a: Any, b: Any) => this.bankRank(String(a.bank ?? '').toUpperCase()) - this.bankRank(String(b.bank ?? '').toUpperCase())
+		)
+	);
+	/** Moves a bank up (-1) or down (+1); the order is saved on the server. */
+	async moveBank(id: string, delta: number) {
+		const list = [...this.banks];
+		const i = list.findIndex((b) => b.id === id);
+		const j = i + delta;
+		if (i === -1 || j < 0 || j >= list.length) return;
+		[list[i], list[j]] = [list[j], list[i]];
+		this.banks = list;
+		try {
+			await api.post('/bank-order', { ids: list.map((b) => b.id) });
+		} catch (e) {
+			this.toast(`Could not save the order: ${(e as Error).message}`, 'debit');
+			this.loadBanks();
+		}
+	}
+	/** The filter chips, with the category (it lives outside the filter) as one more chip. */
+	filterChips: Any[] = $derived([
+		...M.activeFilterChips(this.filter, this.accountOptions),
+		...(this.category ? [{ id: 'category', label: this.category + (this.subcategory ? ' › ' + this.subcategory : '') }] : [])
+	]);
+	/** Active parts besides the search text (the Filter button's count). */
+	filterCount: number = $derived(M.countActive(this.filter) + (this.category ? 1 : 0));
+	filterBounds: Any = $derived(M.filterBounds(this.transactions));
+
+	billText: Record<string, string> = $derived.by(() => {
+		const m: Record<string, string> = {};
+		for (const r of this.snap?.receipts ?? []) {
+			if (r.state !== 'linked' || !r.transactionId) continue;
+			const items = (r.items ?? []).map((x: Any) => x.name || x.description || '').join(' ');
+			m[r.transactionId] = [r.merchant || '', r.title || '', items].join(' ');
+		}
+		return m;
+	});
+	/** Items: every bill item name with its shop prices and history (snapshot.goods, lib/goods.ts). */
+	goods: Any[] = $derived(this.snap?.goods ?? []);
+	/** People for splits and the bill splitter's saved groups (txdb splits). */
+	people: Any[] = $derived(this.snap?.people ?? []);
+	groups: Any[] = $derived(this.snap?.groups ?? []);
+	receipts: Any[] = $derived(
+		[...(this.snap?.receipts ?? [])].sort((a: Any, b: Any) => String(b.date ?? '').localeCompare(String(a.date ?? '')))
+	);
+	/** transaction id → its linked receipt. */
+	receiptByTxn: Record<string, Any> = $derived.by(() => {
+		const m: Record<string, Any> = {};
+		for (const r of this.snap?.receipts ?? []) {
+			if (r.state !== 'linked' || !r.transactionId) continue;
+			m[r.transactionId] = r;
+			for (const id of r.refundIds ?? []) m[id] = r;
+		}
+		return m;
+	});
+	toLink: number = $derived((this.snap?.receipts ?? []).filter((r: Any) => r.state === 'unmatched').length);
+	scanning = $state(false);
+	linkedIds: Record<string, boolean> = $derived.by(() => {
+		const m: Record<string, boolean> = {};
+		for (const r of this.snap?.receipts ?? []) {
+			if (r.state !== 'linked' || !r.transactionId) continue;
+			m[r.transactionId] = true;
+			for (const id of r.refundIds ?? []) m[id] = true;
+		}
+		return m;
+	});
+
+	/** The rows after every filter part except the category: what the
+	 *  category counts are taken from. */
+	beforeCategory: Any[] = $derived(
+		M.filterTransactions(this.transactions, this.filter, {
+			nameOverrides: this.merchantNames,
+			linkedIds: this.linkedIds,
+			today: this.today,
+			notes: this.txnNotes,
+			bills: this.billText
+		})
+	);
+	filtered: Any[] = $derived(filterByCategory(this.beforeCategory, this.category, this.subcategory));
+	rows: Any[] = $derived(
+		M.flattenGroups(
+			M.groupByDate(M.collapseTransfers(this.filtered, this.snap?.transfers ?? [], this.transactions), this.today)
+		)
+	);
+	/** Rows not reviewed yet (the header badge, N TO REVIEW). */
+	toReview: number = $derived(this.transactions.filter((t: Any) => !t.tracked && !t.accountClosed).length);
+
+	// ---- loading ---------------------------------------------------------
+
+	init() {
+		// Saved data first (IndexedDB), then the server. Small things (banks,
+		// about) come from localStorage at once.
+		this.restoreSmall();
+		cacheGet(SNAP_KEY).then((cached) => {
+			if (cached && !this.snap) {
+				try {
+					this.snap = JSON.parse(cached);
+					this.etag = load(ETAG_KEY);
+					this.cachedAt = load('pw.cachedAt') ?? '';
+					this.loading = false;
+					this.restoreFilter();
+				} catch {
+					cacheSet(SNAP_KEY, null);
+				}
+			}
+			this.refresh().then(() => this.restoreFilter());
+		});
+		const mq = window.matchMedia('(min-width: 900px)');
+		this.wide = mq.matches;
+		mq.addEventListener('change', (e) => (this.wide = e.matches));
+		this.connect();
+		this.loadAbout();
+		this.loadBanks();
+		// "Today" moves at midnight even with the page left open.
+		setInterval(() => {
+			this.now = Date.now();
+			const t = M.todayIso();
+			if (t !== this.today) this.today = t;
+		}, 60_000);
+		// back online, or the page came back from the back/forward cache (a PWA resumed): the stream may be
+		// stale and changes may have been missed
+		window.addEventListener('online', () => {
+			this.connect();
+			this.refresh();
+		});
+		window.addEventListener('pageshow', (e) => {
+			if (e.persisted) {
+				this.connect();
+				this.refresh();
+			}
+		});
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'visible') {
+				this.today = M.todayIso();
+				this.now = Date.now();
+				this.refresh();
+			}
+		});
+	}
+
+	// One refresh at a time: a second ask while one runs is kept and run after it, so an older answer can
+	// never land after a newer one and keep old data on screen.
+	private inFlight: Promise<void> | null = null;
+	private again = false;
+	private againForce = false;
+	async refresh(force = false) {
+		if (this.pendingWrites > 0) {
+			this.stale = true;
+			return;
+		}
+		if (this.inFlight) {
+			this.again = true;
+			this.againForce ||= force;
+			return this.inFlight;
+		}
+		this.inFlight = this.refreshOnce(force);
+		try {
+			await this.inFlight;
+		} finally {
+			this.inFlight = null;
+		}
+		if (this.again) {
+			const f = this.againForce;
+			this.again = false;
+			this.againForce = false;
+			await this.refresh(f);
+		}
+	}
+	private async refreshOnce(force: boolean) {
+		this.refreshing = true;
+		try {
+			// Nothing saved yet: draw from the small recent summary first.
+			if (!this.snap) {
+				try {
+					const sum = await getSnapshot(null, 'summary');
+					if (sum && !this.snap) {
+						this.snap = JSON.parse(sum.text);
+						this.partial = true;
+						this.loading = false;
+					}
+				} catch {
+					/* the full read below reports the error */
+				}
+			}
+			const res = await getSnapshot(force || this.partial ? null : this.etag);
+			this.offline = false;
+			this.refreshError = '';
+			if (res) {
+				const before = this.snap && !this.partial ? new Set<string>(this.transactions.map((t: Any) => t.id)) : null;
+				this.snap = JSON.parse(res.text);
+				this.partial = false;
+				if (before) this.markFresh(before);
+				this.etag = res.etag;
+				this.cachedAt = new Date().toISOString();
+				cacheSet(SNAP_KEY, res.text);
+				save(ETAG_KEY, res.etag);
+				save('pw.cachedAt', this.cachedAt);
+				this.applyPendingLinks();
+			}
+		} catch (e) {
+			if (e instanceof ApiError) {
+				if (e.status !== 401) this.refreshError = e.message;
+			} else {
+				this.offline = true;
+			}
+		} finally {
+			this.loading = false;
+			this.refreshing = false;
+		}
+	}
+
+	/** Rows that arrived with the last refresh (a fetch): they slide in and
+	 *  glow for a moment (.arrive). Only a handful: a first sync of hundreds
+	 *  of rows is not "new rows arriving". */
+	fresh = $state.raw<Set<string>>(new Set());
+	private freshTimer: ReturnType<typeof setTimeout> | undefined;
+	private markFresh(before: Set<string>) {
+		const added = this.transactions.filter((t: Any) => !before.has(t.id)).map((t: Any) => t.id);
+		if (added.length === 0 || added.length > 40) return;
+		this.fresh = new Set(added);
+		clearTimeout(this.freshTimer);
+		this.freshTimer = setTimeout(() => (this.fresh = new Set()), 2600);
+	}
+
+	/** The last banks and about answers, so Accounts and Settings draw at once. */
+	private restoreSmall() {
+		try {
+			const b = load('pw.banks');
+			if (b) this.banks = JSON.parse(b);
+			const a = load('pw.about');
+			if (a) {
+				const x = JSON.parse(a);
+				this.developer = !!x.developer;
+				this.modules = x.modules ?? {};
+			}
+		} catch {
+			/* old or broken value */
+		}
+	}
+
+	private source: EventSource | null = null;
+	private retry = 1000;
+	private opened = false;
+	private watchdog: ReturnType<typeof setTimeout> | undefined;
+	private snapSeen = 0;
+	/** Any event (the server pings every 15 s) proves the stream is alive. 40 s of silence: it is dead
+	 *  without saying so (phone network change, NAT timeout). Reconnect; the open refreshes. */
+	private alive() {
+		clearTimeout(this.watchdog);
+		this.watchdog = setTimeout(() => {
+			if (this.source?.readyState !== EventSource.CLOSED) this.connect();
+		}, 40_000);
+	}
+
+	connect() {
+		this.source?.close();
+		const es = new EventSource('/api/events');
+		this.source = es;
+		es.onopen = () => {
+			this.retry = 1000;
+			this.offline = false;
+			this.alive();
+			// changes made while the stream was down sent no event: fetch them now
+			if (this.opened) this.refresh();
+			this.opened = true;
+		};
+		es.onerror = () => {
+			clearTimeout(this.watchdog);
+			es.close();
+			// A dropped event stream alone (screen off, a proxy timeout) is
+			// not "offline": ask the server once before saying so (QA R1-12).
+			fetch('/api/session', { cache: 'no-store' })
+				.then((r) => {
+					if (this.source === es) this.offline = !(r.ok || r.status === 401);
+				})
+				.catch(() => {
+					if (this.source === es) this.offline = true;
+				});
+			setTimeout(() => this.connect(), this.retry);
+			this.retry = Math.min(this.retry * 2, 10_000);
+		};
+		const on = (name: string, fn: (d: Any) => void) =>
+			es.addEventListener(name, (ev) => {
+				this.alive();
+				try {
+					fn(JSON.parse((ev as MessageEvent).data));
+				} catch {
+					/* malformed event */
+				}
+			});
+		on('snapshot', () => {
+			this.snapSeen++;
+			this.refresh();
+		});
+		// the server dropped events for this page (it fell behind): reload everything
+		on('resync', () => this.refresh(true));
+		on('ping', () => {});
+		on('snapshot-error', (d) => (this.refreshError = d.error || 'the data refresh failed'));
+		on('day-changed', () => (this.today = M.todayIso()));
+		on('fetch-start', (d) => (this.running = d.bank));
+		on('fetch-status', (d) => (this.fetchStatus = { ...this.fetchStatus, [d.bank]: d.status }));
+		on('fetch-done', (d) => this.fetchDone(d));
+		on('job', (d) => {
+			// A scan streams the model's reply token by token: keep far more of it.
+			const lines = [...(this.jobLines[d.job] ?? []), d.line].slice(d.job === 'scan' ? -6000 : -200);
+			this.jobLines = { ...this.jobLines, [d.job]: lines };
+		});
+		on('job-done', (d) => {
+			if (d.job === 'cashew') {
+				this.cashewSyncing = null;
+				this.toast(d.ok ? 'Sent to Cashew.' : `Cashew sync failed: ${d.error}`, d.ok ? 'credit' : 'debit');
+				return;
+			}
+			if (d.job === 'scan') {
+				this.scanning = false;
+				this.toast(d.ok ? 'Receipts read and linked where possible.' : `Reading receipts failed: ${d.error}`, d.ok ? 'credit' : 'debit');
+				return;
+			}
+			this.toast(d.ok ? 'Install finished.' : `Install failed: ${d.error}`, d.ok ? 'credit' : 'debit');
+			this.loadBanks();
+		});
+	}
+
+	async loadAbout() {
+		try {
+			const a = await api.get<Any>('/about');
+			this.developer = !!a.developer;
+			this.modules = a.modules ?? {};
+			save('pw.about', JSON.stringify({ developer: a.developer, modules: a.modules }));
+		} catch {
+			/* offline */
+		}
+	}
+
+	async loadBanks() {
+		try {
+			const b = await api.get<Any>('/banks');
+			this.banks = b.banks;
+			save('pw.banks', JSON.stringify(b.banks));
+			this.running = b.running;
+			const st: Record<string, Any> = {};
+			for (const x of b.banks) st[x.id] = x.status;
+			this.fetchStatus = st;
+		} catch {
+			/* offline */
+		}
+	}
+
+	// ---- fetching --------------------------------------------------------
+
+	private fetchQueue: string[] = [];
+
+	async startFetch(bank: string) {
+		try {
+			await api.post(`/fetch/${bank}`);
+			this.running = bank;
+		} catch (e) {
+			this.toast((e as Error).message, 'debit');
+			this.fetchQueue = [];
+		}
+	}
+
+	fetchAll() {
+		const ids = this.banks.filter((b) => b.configured && b.installed).map((b) => b.id);
+		if (ids.length === 0) {
+			this.toast('No bank is set up yet. Open Settings → Banks.');
+			return;
+		}
+		this.fetchQueue = ids.slice(1);
+		this.startFetch(ids[0]);
+	}
+
+	get fetchingAll() {
+		return this.fetchQueue.length > 0;
+	}
+
+	/** How the last fetch ended, for a moment (the fetch button's tick or cross). */
+	fetchOutcome = $state<{ ok: boolean } | null>(null);
+	private outcomeTimer: ReturnType<typeof setTimeout> | undefined;
+	private showOutcome(ok: boolean) {
+		this.fetchOutcome = { ok };
+		clearTimeout(this.outcomeTimer);
+		this.outcomeTimer = setTimeout(() => (this.fetchOutcome = null), 1600);
+	}
+
+	private fetchDone(d: Any) {
+		this.running = null;
+		this.fetchStatus = { ...this.fetchStatus, [d.bank]: d.status };
+		const label = d.bank.toUpperCase();
+		const run = d.lastRun;
+		const stage = d.status?.stage;
+		if (stage === 'cancelled') {
+			this.fetchQueue = [];
+		} else if (run?.outcome === 'done' || stage === 'done') {
+			if (this.fetchQueue.length === 0) this.showOutcome(true);
+			const n = typeof run?.added === 'number' ? run.added : null;
+			const total = typeof run?.total === 'number' ? ` · ${run.total} saved in total` : '';
+			this.toast(
+				n === null ? `${label} fetch finished` : (n > 0 ? `${label}: ${n} new transactions` : `${label}: no new transactions`) + total,
+				'credit'
+			);
+		} else {
+			this.showOutcome(false);
+			this.toast(`${label} fetch failed${d.status?.message ? ': ' + d.status.message : ''}`, 'debit');
+		}
+		this.loadBanks();
+		const next = this.fetchQueue.shift();
+		if (next && stage !== 'cancelled') this.startFetch(next);
+	}
+
+	async sendOtp(code: string) {
+		try {
+			await api.post('/fetch/otp', { code });
+		} catch (e) {
+			this.toast((e as Error).message, 'debit');
+		}
+	}
+
+	async cancelFetch() {
+		this.fetchQueue = [];
+		try {
+			await api.post('/fetch/cancel');
+		} catch (e) {
+			this.toast((e as Error).message, 'debit');
+		}
+	}
+
+	// ---- writes ----------------------------------------------------------
+
+	/** Applies `patch` to the snapshot at once, then runs the command. A
+	 *  failed write reloads the real snapshot, which undoes the patch. */
+	async write(args: string[], patch?: (s: Any) => Any) {
+		if (this.offline) {
+			this.toast('Needs the server. Try again when it is back.', 'debit');
+			return;
+		}
+		if (patch && this.snap) this.snap = patch(this.snap);
+		this.pendingWrites++;
+		const writeNo = ++this.writeNo;
+		let failed = false;
+		const seen = this.snapSeen;
+		try {
+			await api.post('/txdb', { args, write_no: writeNo });
+			// the snapshot event normally follows; if it does not come (a lost event), fetch anyway
+			setTimeout(() => {
+				if (this.snapSeen === seen && this.pendingWrites === 0) this.refresh();
+			}, 4000);
+		} catch (e) {
+			failed = true;
+			this.toast(`Could not save: ${(e as Error).message}`, 'debit', () => this.write(args, patch));
+		} finally {
+			this.pendingWrites--;
+			if (this.pendingWrites === 0 && (this.stale || failed)) {
+				this.stale = false;
+				this.refresh(true);
+			}
+		}
+	}
+
+	/** With Cashew on, `tracked` means "this row is in Cashew". The sync and the widget's check find that
+	 *  by themselves, so it is never set by hand here. */
+	get cashewTracks(): boolean {
+		return this.developer && !!this.modules?.cashew;
+	}
+	/** The Cashew sync running on the server's PC (the widget's sync): '' = all rows, an id = that payment
+	 *  only, null = none running. */
+	cashewSyncing = $state<string | null>(null);
+	async cashewSync(only = '') {
+		if (this.cashewSyncing !== null) return;
+		this.cashewSyncing = only;
+		try {
+			await api.post('/cashew/sync', only ? { only } : {});
+			this.toast(only ? 'Sending this payment to Cashew…' : 'Syncing with Cashew…', '', undefined, 'cashew');
+		} catch (e) {
+			this.cashewSyncing = null;
+			this.toast(`Could not start the Cashew sync: ${(e as Error).message}`, 'debit');
+		}
+	}
+
+	setReviewed(ids: string[], value: boolean) {
+		if (ids.length === 0 || this.cashewTracks) return;
+		const set = new Set(ids);
+		const args = ids.length === 1 ? ['set-tracked', ids[0], value ? '1' : '0'] : ['set-tracked-many', value ? '1' : '0', ...ids];
+		this.write(args, (s) => ({
+			...s,
+			transactions: s.transactions.map((t: Any) => (set.has(t.id) ? { ...t, tracked: value } : t))
+		}));
+	}
+
+	rename(groupKey: string, name: string) {
+		const n = name.trim();
+		this.write(n ? ['rename', groupKey, n] : ['rename', groupKey], (s) => {
+			const names = { ...(s.merchantNames ?? {}) };
+			if (n) names[groupKey] = n;
+			else delete names[groupKey];
+			return { ...s, merchantNames: names };
+		});
+	}
+
+	setNote(id: string, note: string) {
+		const n = note.trim();
+		this.write(['txn-note', id, n], (s) => {
+			const notes = { ...(s.txnNotes ?? {}) };
+			if (n) notes[id] = n;
+			else delete notes[id];
+			return { ...s, txnNotes: notes };
+		});
+	}
+
+	setCategory(t: Any, category: string, sub: string, onlyThis: boolean) {
+		const key = t.groupKey;
+		this.write(['txn-category', t.id, category, sub, ...(onlyThis ? ['--only-this'] : [])], (s) => ({
+			...s,
+			transactions: s.transactions.map((x: Any) =>
+				x.id === t.id || (!onlyThis && key && x.groupKey === key)
+					? { ...x, category, subcategory: sub, categoryBy: onlyThis ? 'txn' : 'payee' }
+					: x
+			)
+		}));
+	}
+
+	setBillPaid(last4: string, value: boolean) {
+		const card = this.cardOverviews[last4];
+		const acct = card?.accountId ?? `HDFC|credit|${last4}`;
+		this.write(['bill-paid', acct, value ? '1' : '0'], (s) => ({
+			...s,
+			bills: { ...(s.bills ?? {}), [last4]: { ...((s.bills ?? {})[last4] ?? {}), markedPaid: value } }
+		}));
+	}
+
+	// ---- review run (TR2) -------------------------------------------------
+
+	/** A pass through the rows to review: each opens in edit mode, and a
+	 *  category pick (or "Mark reviewed") moves on to the next one. */
+	reviewRun = $state(false);
+	private reviewSkipped = new Set<string>();
+	reviewLeft: number = $derived(this.reviewRun ? this.toReview : 0);
+
+	startReview() {
+		if (this.cashewTracks) return; // nothing to mark by hand: in Cashew is found by the sync
+		this.showReview();
+		this.reviewSkipped.clear();
+		this.reviewRun = true;
+		this.reviewNext();
+	}
+	/** Marks `doneId` reviewed (when given) and opens the next row to review. */
+	reviewNext(doneId?: string) {
+		if (doneId) {
+			if (this.cashewTracks) this.reviewSkipped.add(doneId);
+			else this.setReviewed([doneId], true);
+		}
+		const next = this.transactions.find(
+			(t: Any) => !t.tracked && !t.accountClosed && t.id !== doneId && !this.reviewSkipped.has(t.id)
+		);
+		if (!next) {
+			this.stopReview();
+			this.toast(this.toReview ? 'Review run finished. Skipped rows stay to review.' : 'Review done. Every row is checked.', 'credit');
+			return;
+		}
+		this.edit(next.id);
+	}
+	skipReview() {
+		if (this.openId) this.reviewSkipped.add(this.openId);
+		this.reviewNext();
+	}
+	stopReview() {
+		this.reviewRun = false;
+		this.closeRow();
+	}
+
+	/** Opens the row in edit mode (F2, ✎). */
+	edit(id: string) {
+		this.openId = id;
+		this.infoId = null;
+		this.editId = id;
+	}
+	/** Toggles the "Explain" card (I, ⓘ). */
+	explain(id: string) {
+		this.openId = id;
+		this.editId = null;
+		this.infoId = this.infoId === id ? null : id;
+	}
+	closeRow() {
+		this.openId = this.editId = this.infoId = null;
+	}
+
+	// ---- receipts and notes ----------------------------------------------
+
+	private patchReceipt(id: string, patch: Any) {
+		return (s: Any) => ({ ...s, receipts: (s.receipts ?? []).map((r: Any) => (r.id === id ? { ...r, ...patch } : r)) });
+	}
+	// ---- trips (txdb trips; the snapshot reloads after each write)
+	trips: Any[] = $derived(this.snap?.trips ?? []);
+	async createTrip(name: string, start: string, end: string, place = '', budget: number | null = null) {
+		await this.write(['trip-create', name, start, end, ...(place ? ['--place', place] : []), ...(budget != null ? ['--budget', String(budget)] : [])]);
+	}
+	async editTrip(id: number, name: string, start: string, end: string, place = '', budget: number | null = null) {
+		await this.write(['trip-edit', String(id), name, start, end, '--place', place, '--budget', budget != null ? String(budget) : '-']);
+	}
+	deleteTrip(id: number) {
+		return this.write(['trip-delete', String(id)]);
+	}
+	addToTrip(id: number, txnId: string) {
+		return this.write(['trip-add', String(id), txnId]);
+	}
+	removeFromTrip(id: number, txnId: string) {
+		return this.write(['trip-remove', String(id), txnId]);
+	}
+	/** Categories that never join a trip by themselves (txdb trip-never). */
+	tripNever: string[] = $derived(this.snap?.tripNever ?? []);
+	setTripNever(category: string, on: boolean) {
+		return this.write(['trip-never', category, on ? '1' : '0'], (s) => ({
+			...s,
+			tripNever: on ? [...(s.tripNever ?? []), category] : (s.tripNever ?? []).filter((c: string) => c !== category)
+		}));
+	}
+	setTripBudget(id: number, category: string, amount: number | null) {
+		return this.write(['trip-budget', String(id), category, amount != null ? String(amount) : '-']);
+	}
+
+	// ---- refunds (txdb refunds; same commands as the widget, Panel.qml linkRefund … unexpectRefund)
+	linkRefund(refundId: string, originalId: string, note = '') {
+		this.write(['refund-link', refundId, originalId || '-', note]);
+	}
+	unlinkRefund(refundId: string) {
+		this.write(['refund-unlink', refundId]);
+	}
+	markNotRefund(refundId: string) {
+		this.write(['refund-not', refundId]);
+	}
+	async allowRefund(refundId: string) {
+		await this.write(['refund-restore', refundId]);
+		this.write(['refund-verify']);
+	}
+	setRefundMode(refundId: string, mode: 'income' | 'skip' | 'lent') {
+		this.write(['refund-mode', refundId, mode]);
+	}
+	expectRefund(originalId: string) {
+		this.write(['refund-expect', originalId]);
+	}
+	unexpectRefund(originalId: string) {
+		this.write(['refund-unexpect', originalId]);
+	}
+
+	// ---- splits (same commands as the widget; the snapshot reloads after each)
+	splitTxn(id: string, people: { person: string; amount: number }[], detail: Any) {
+		this.write(['txn-split', id, ...people.map((p) => `${p.person}=${p.amount}`), ...(detail ? ['--detail', JSON.stringify(detail)] : [])]);
+	}
+	unsplitTxn(id: string) {
+		this.write(['txn-unsplit', id]);
+	}
+	settleSplit(id: string, person: string, creditId = '') {
+		this.write(creditId ? ['split-settle', id, person, creditId] : ['split-settle', id, person]);
+	}
+	unsettleSplit(id: string, person: string) {
+		this.write(['split-unsettle', id, person]);
+	}
+	addPerson(name: string): string {
+		name = name.trim();
+		if (!name) return '';
+		const have = this.people.find((p: Any) => p.name.toLowerCase() === name.toLowerCase());
+		if (have) return have.name;
+		this.write(['person-add', name], (s) => ({ ...s, people: [...(s.people ?? []), { name, source: 'manual', count: 0, lastDate: '' }] }));
+		return name;
+	}
+	saveGroup(name: string, members: string[]) {
+		name = name.trim();
+		if (!name || !members.length) return;
+		this.write(['group-save', name, ...members], (s) => ({
+			...s,
+			groups: [...(s.groups ?? []).filter((g: Any) => g.name.toLowerCase() !== name.toLowerCase()), { name, members: [...members] }]
+		}));
+	}
+	deleteGroup(name: string) {
+		this.write(['group-delete', name], (s) => ({ ...s, groups: (s.groups ?? []).filter((g: Any) => g.name !== name) }));
+	}
+
+	linkReceipt(id: string, txnId: string) {
+		this.write(['receipt-link', id, txnId], this.patchReceipt(id, { state: 'linked', transactionId: txnId }));
+	}
+	unlinkReceipt(id: string) {
+		this.write(['receipt-unlink', id], this.patchReceipt(id, { state: 'unmatched', transactionId: null }));
+	}
+	receiptCash(id: string) {
+		this.write(['receipt-cash', id], this.patchReceipt(id, { state: 'cash', transactionId: null }));
+	}
+	receiptIgnore(id: string) {
+		this.write(['receipt-ignore', id], this.patchReceipt(id, { state: 'ignored', transactionId: null }));
+	}
+	removeReceipt(id: string) {
+		this.write(['receipt-remove', id], (s: Any) => ({ ...s, receipts: (s.receipts ?? []).filter((r: Any) => r.id !== id) }));
+	}
+	/** A bill typed as lines ("Milk 60", one item per line), filed on the transaction. */
+	noteBill(txnId: string, text: string) {
+		this.write(['note-bill', txnId, text.replace(/\n/g, '\\n')]);
+	}
+	/** Applies an edited bill: the commands from receiptCommands(), in order. */
+	async saveReceiptItems(rid: string, cmds: string[][], newItems: Any[], header: Any) {
+		if (cmds.length === 0) return;
+		await this.write(cmds[0], this.patchReceipt(rid, { items: newItems, ...header }));
+		for (const c of cmds.slice(1)) await this.write(c);
+	}
+	async uploadReceipt(file: File, linkTo?: string): Promise<string | null> {
+		const type = file.type || 'image/jpeg';
+		try {
+			const res = await fetch('/api/receipts/upload', { method: 'POST', headers: { 'content-type': type, 'x-filename': file.name }, body: file, credentials: 'same-origin' });
+			const d = await res.json();
+			if (!res.ok) throw new Error(d.error || res.statusText);
+			this.scanning = !!d.scanning;
+			this.jobLines = { ...this.jobLines, scan: [] };
+			if (linkTo && d.file) {
+				this.pendingLinks = { ...this.pendingLinks, [d.file]: linkTo };
+				save(PENDING_KEY, JSON.stringify(this.pendingLinks));
+			}
+			this.toast(
+				d.scanning
+					? linkTo ? 'Photo saved. It links to this payment once it is read.' : 'Photo saved. Reading it now.'
+					: 'Photo saved. The receipt reader is not set up, so it is not read yet.',
+				'credit'
+			);
+			return d.file ?? null;
+		} catch (e) {
+			this.toast(`Upload failed: ${(e as Error).message}`, 'debit');
+			return null;
+		}
+	}
+
+	// ---- drop a file on a row (RC2) ----------------------------------------
+
+	/** Uploaded file name → the transaction it was dropped on. When the
+	 *  reader has made a receipt from that file, it is linked to the row. */
+	pendingLinks: Record<string, string> = (() => {
+		try {
+			return JSON.parse(load(PENDING_KEY) || '{}');
+		} catch {
+			return {};
+		}
+	})();
+	private applyPendingLinks() {
+		const files = Object.keys(this.pendingLinks);
+		if (files.length === 0) return;
+		let changed = false;
+		for (const r of this.snap?.receipts ?? []) {
+			const file = files.find((f) => String(r.sourcePath ?? '').endsWith(f) || String(r.storedPath ?? '').includes(f.replace(/\.\w+$/, '')));
+			if (!file) continue;
+			const txn = this.pendingLinks[file];
+			delete this.pendingLinks[file];
+			changed = true;
+			if (r.state === 'unmatched') this.linkReceipt(r.id, txn);
+			else if (r.transactionId !== txn) this.toast('The dropped receipt was linked to another payment by the reader. Check it in Receipts.');
+		}
+		if (changed) save(PENDING_KEY, JSON.stringify(this.pendingLinks));
+	}
+
+	// ---- duplicates (TR9) and merged payees (TR16) --------------------------
+
+	dupes: string[][] = $derived(this.snap?.dupes ?? []);
+	notDuplicate(a: string, b: string) {
+		this.write(['dupe-ok', a, b], (s) => ({
+			...s,
+			dupes: (s.dupes ?? []).filter((p: string[]) => !(p.includes(a) && p.includes(b))),
+			transactions: s.transactions.map((t: Any) => (t.id === a || t.id === b ? { ...t, dupeOf: undefined } : t))
+		}));
+	}
+	removeCopy(id: string) {
+		this.closeRow();
+		this.write(['dupe-remove', id], (s) => ({
+			...s,
+			dupes: (s.dupes ?? []).filter((p: string[]) => !p.includes(id)),
+			transactions: s.transactions.filter((t: Any) => t.id !== id).map((t: Any) => (t.dupeOf === id ? { ...t, dupeOf: undefined } : t))
+		}));
+	}
+	/** Treat payee `from` as payee `to`: one name, one taught category, one Top payees line. */
+	mergePayee(from: string, to: string) {
+		this.write(['merchant-merge', from, to], (s) => ({
+			...s,
+			merchantAlias: { ...(s.merchantAlias ?? {}), [from]: to },
+			transactions: s.transactions.map((t: Any) => (t.groupKey === from ? { ...t, groupKey: to, groupKeyOrig: from } : t))
+		}));
+		this.toast('Payees merged.', 'credit', undefined);
+	}
+	unmergePayee(from: string) {
+		this.write(['merchant-merge', '--undo', from], (s) => {
+			const alias = { ...(s.merchantAlias ?? {}) };
+			delete alias[from];
+			return {
+				...s,
+				merchantAlias: alias,
+				transactions: s.transactions.map((t: Any) => (t.groupKeyOrig === from ? { ...t, groupKey: from, groupKeyOrig: undefined } : t))
+			};
+		});
+	}
+
+	splitTransfer(ids: string[]) {
+		this.write(['transfer-split', ...ids]);
+	}
+
+	/** DI1: the rows the current filter shows, as a CSV download. */
+	exportCsv() {
+		const rows = this.filtered;
+		if (rows.length === 0) {
+			this.toast('No rows to export. Change the filters first.');
+			return;
+		}
+		download(
+			toCsv(rows, {
+				name: (t) => M.transactionDisplayName(t, this.merchantNames),
+				account: (t) => M.accountChipText(t, this.cardOverviews, this.accountNames),
+				note: (t) => this.txnNotes[t.id] || ''
+			}),
+			csvFileName(rows, this.today)
+		);
+		this.toast(`Exported ${rows.length} rows.`, 'credit');
+	}
+
+	// ---- filter ----------------------------------------------------------
+
+	setFilterPart(part: string, value: Any) {
+		if (JSON.stringify(this.filter[part]) === JSON.stringify(value)) return;
+		this.filter = M.filterWithPart(this.filter, part, value);
+		this.saveFilter();
+	}
+	toggleAccount(key: string) {
+		const list = [...this.filter.accounts];
+		const at = list.indexOf(key);
+		if (at === -1) list.push(key);
+		else list.splice(at, 1);
+		this.setFilterPart('accounts', list);
+	}
+	cycle(part: string, order: Any[]) {
+		const at = order.indexOf(this.filter[part]);
+		this.setFilterPart(part, order[(at + 1) % order.length]);
+	}
+	/** Opens the Transactions page with one day, a category, or the review queue. */
+	showDay(date: string) {
+		this.category = '';
+		this.subcategory = '';
+		this.filter = M.filterWithPeriod(M.defaultFilter(), date, date);
+	}
+	showCategory(name: string, ym: string, sub = '') {
+		if (ym.startsWith('FY-')) {
+			const y = Number(ym.slice(3));
+			this.filter = M.filterWithPeriod(M.defaultFilter(), `${y}-04-01`, `${y + 1}-03-31`);
+		} else if (ym.startsWith('R:')) {
+			this.filter = M.filterWithPeriod(M.defaultFilter(), ym.slice(2, 12), ym.slice(13, 23));
+		} else this.filter = M.filterWithPart(M.defaultFilter(), 'month', ym);
+		this.category = name;
+		this.subcategory = sub;
+	}
+	/** Transactions from one day to another (either may be empty: open on that side). */
+	setPeriod(from: string, to: string) {
+		this.filter = M.filterWithPeriod(this.filter, from, to);
+		this.saveFilter();
+	}
+	/** Transactions of one financial year (April to March). */
+	showFy(fy: string) {
+		const y = Number(fy.slice(3));
+		this.filter = M.filterWithPeriod(this.filter, `${y}-04-01`, `${y + 1}-03-31`);
+		this.saveFilter();
+	}
+	showReview() {
+		this.category = '';
+		this.subcategory = '';
+		this.filter = M.filterWithPart(M.defaultFilter(), 'tracked', 'untracked');
+	}
+	removeChip(id: string) {
+		if (id === 'category') {
+			this.category = '';
+			this.subcategory = '';
+			return;
+		}
+		this.filter = M.removeFilterPart(this.filter, id);
+		this.saveFilter();
+	}
+	clearFilters() {
+		this.category = '';
+		this.subcategory = '';
+		this.filter = M.defaultFilter();
+		this.saveFilter();
+	}
+	private saveFilter() {
+		save(FILTER_KEY, M.serializeFilter(this.filter, ''));
+	}
+	private filterRestored = false;
+	/** A filter from the URL wins over the one saved on this device. */
+	useUrlFilter(filter: Any, category: string, subcategory = '') {
+		this.filterRestored = true;
+		this.filter = filter;
+		this.category = category;
+		this.subcategory = category ? subcategory : '';
+	}
+	/** Once, after the accounts are known, so a saved account that no longer
+	 *  exists is dropped. The search text and the month are never restored. */
+	private restoreFilter() {
+		if (this.filterRestored || this.transactions.length === 0) return;
+		this.filterRestored = true;
+		const text = load(FILTER_KEY);
+		if (!text) return;
+		try {
+			const f = M.restoreFilter(text, this.accountOptions);
+			this.filter = { ...f, q: '', month: '', from: '', to: '' };
+		} catch {
+			/* old or broken value */
+		}
+	}
+
+	// ---- toasts ----------------------------------------------------------
+
+	/** `key`: a newer toast with the same key replaces the older one
+	 *  (QA R1-13: "Amounts hidden" then "Amounts shown"). */
+	toast(text: string, tone: Toast['tone'] = '', retry?: () => void, key?: string) {
+		const id = ++this.toastNo;
+		const keep = key ? this.toasts.filter((t) => t.key !== key) : this.toasts;
+		this.toasts = [...keep, { id, text, tone, retry, key }];
+		setTimeout(() => this.dismiss(id), retry ? 8000 : 4500);
+	}
+	dismiss(id: number) {
+		this.toasts = this.toasts.filter((t) => t.id !== id);
+	}
+}
+
+export const store = new Store();
+export { M };

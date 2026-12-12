@@ -1,3 +1,3 @@
-// Single-page app: no server-side rendering; the Rust daemon serves the static build.
+// A client-only app: the Rust server serves index.html for every route.
 export const ssr = false;
 export const prerender = false;

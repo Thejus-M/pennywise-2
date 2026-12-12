@@ -1,0 +1,75 @@
+// Filters in the URL (TR11): the Transactions filter as a query string, so
+// a link, a bookmark and the back button keep it.
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+const CHOICES: Record<string, string[]> = {
+	dir: ['in', 'out'],
+	tracked: ['tracked', 'untracked', 'tosync'],
+	transfers: ['only', 'hide'],
+	bill: ['has', 'none'],
+	pending: ['only', 'hide'],
+	refund: ['linked', 'needs']
+};
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH = /^(\d{4}-(0[1-9]|1[0-2])|30d)$/;
+
+/** Only the parts that differ from the default go in. */
+export function filterToQuery(f: any, category = '', subcategory = ''): string {
+	const p = new URLSearchParams();
+	if (f.q) p.set('q', f.q);
+	for (const k of Object.keys(CHOICES)) if (f[k] && f[k] !== 'any') p.set(k, f[k]);
+	if (f.accounts?.length) p.set('acct', [...f.accounts].sort().join(','));
+	if (f.min != null) p.set('min', String(f.min));
+	if (f.max != null) p.set('max', String(f.max));
+	if (f.month) p.set('month', f.month);
+	else {
+		if (f.from) p.set('from', f.from);
+		if (f.to) p.set('to', f.to);
+	}
+	if (category) p.set('cat', category);
+	if (category && subcategory) p.set('sub', subcategory);
+	return p.toString();
+}
+
+/** The filter a query string asks for, on top of `base` (the default
+ *  filter). Unknown or broken values are dropped. null: nothing in it. */
+export function queryToFilter(params: URLSearchParams, base: any, accountKeys: string[]): { filter: any; category: string; subcategory: string } | null {
+	const keys = ['q', 'acct', 'min', 'max', 'month', 'from', 'to', 'cat', ...Object.keys(CHOICES)];
+	if (!keys.some((k) => params.has(k))) return null;
+	const f = JSON.parse(JSON.stringify(base));
+	const q = params.get('q');
+	if (q) f.q = q.slice(0, 200);
+	for (const [k, ok] of Object.entries(CHOICES)) {
+		const v = params.get(k);
+		if (v && ok.includes(v)) f[k] = v;
+	}
+	const acct = params.get('acct');
+	// No accounts known yet (a cold load before the data is in): keep them all.
+	if (acct) f.accounts = acct.split(',').filter((a) => a && (accountKeys.length === 0 || accountKeys.includes(a)));
+	for (const k of ['min', 'max']) {
+		const v = Number(params.get(k));
+		if (params.has(k) && Number.isFinite(v) && v > 0) f[k] = v;
+	}
+	const month = params.get('month') ?? '';
+	if (MONTH.test(month)) f.month = month;
+	else {
+		const from = params.get('from') ?? '';
+		const to = params.get('to') ?? '';
+		if (DATE.test(from)) f.from = from;
+		if (DATE.test(to)) f.to = to;
+	}
+	const category = (params.get('cat') ?? '').slice(0, 80);
+	return { filter: f, category, subcategory: category ? (params.get('sub') ?? '').slice(0, 80) : '' };
+}
+
+/** Two query strings ask for the same thing: same parameters, any order,
+ *  with or without the leading "?". */
+export function sameQuery(a: string, b: string): boolean {
+	const norm = (s: string) => {
+		const p = new URLSearchParams(s.replace(/^\?/, ''));
+		p.sort();
+		return p.toString();
+	};
+	return norm(a) === norm(b);
+}

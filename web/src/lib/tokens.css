@@ -1,56 +1,106 @@
-/* Pennywise 2.0 design tokens: "Khata Night". The rules are in DESIGN.md.
-   Dark is the default; <html data-theme="light"> switches every role. */
+/* pennywise design tokens, v2: Cashew-inspired. Sans text (Figtree),
+   monospace only for amounts and category glyphs, rounded tonal surfaces.
+   Sizes on the phone feed are written in dp (× --scale); app pages use px. */
 
-@import '@fontsource-variable/anek-latin/wght.css';
-@import '@fontsource-variable/baloo-2/wght.css';
+@font-face {
+	font-family: 'Figtree';
+	src: url('/fonts/figtree.woff2') format('woff2');
+	font-weight: 300 900;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'PW Mono';
+	src: url('/fonts/jbm-nf-Regular.woff2') format('woff2');
+	font-weight: 400;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'PW Mono';
+	src: url('/fonts/jbm-nf-Bold.woff2') format('woff2');
+	font-weight: 700;
+	font-display: swap;
+}
 
 :root {
-	/* ground and pages */
-	--bg: #150e0e;
-	--cover: #3d0f12;
-	--on-cover: #fff5f2;
-	--on-cover-muted: #e0b8b2;
-	--surface: #1f1516;
-	--raised: #2a1c1d;
-	--line: #2e1f20;
-	--margin: rgb(255 154 143 / 0.32);
-	--fg: #f6ece8;
-	--fg-rgb: 246 236 232;
-	--muted: #b39a95;
+	--scale: 1.3;
+	--dp: calc(var(--scale) * 1px);
 
-	/* the gold string */
-	--accent: #f2b705;
-	--accent-rgb: 242 183 5;
-	--accent-ink: #f2b705;
-	--on-accent: #3d0f12;
-	--cover-accent: #f2b705;
-	--on-cover-accent: #3d0f12;
+	/* Ground and surfaces (tonal, no shadows on cards). */
+	--bg: #0f1012;
+	--surface: #17181b;
+	--raised: #1f2125;
+	--sunken: #0b0c0d;
+	--fg: #ececee;
+	--fg-rgb: 236 236 238;
+	--muted: #a3a5ad;
 
-	/* money and states */
-	--out: #ff9a8f;
-	--in: #77d69c;
-	--warn: #f2b705;
-	--warn-bg: #3e2d08;
-	--danger: #ff6b5e;
-	--danger-bg: #3b1a19;
-	--ok-bg: #18301f;
+	/* Seed accent (the widget's amber) and its tonal container. */
+	--accent: #f0a33a;
+	--accent-rgb: 240 163 58;
+	--on-accent: #1d1305;
+	--accent-container: #3a2a12;
+	--accent-text: #f6c27d;
 
-	--scrim: rgb(8 3 3 / 0.62);
-	--elev: 0 18px 48px rgb(0 0 0 / 0.5), 0 3px 10px rgb(0 0 0 / 0.35);
-	--press: rgb(var(--fg-rgb) / 0.07);
+	--debit: #ef7a72;
+	--credit: #5cc26e;
+	--pending: #e2b24f;
+	--debit-container: #3b1f1d;
+	--credit-container: #1b3321;
 
-	/* type */
-	--font: 'Anek Latin Variable', system-ui, sans-serif;
-	--brand: 'Baloo 2 Variable', 'Anek Latin Variable', system-ui, sans-serif;
+	/* Text greys, all ≥ 4.5:1 on --surface. */
+	--dim-1: #b3b5bc;
+	--dim-2: #a3a5ad;
+	--dim-3: #9b9da5;
+	--dim-4: #92949c;
+	--track: #2b2d32;
+	--mark-bill: #5cc26e;
+	--mark-note: #6aa9ff;
+	--mark-refund: #b48cff;
+	--scrim: rgb(0 0 0 / 0.55);
+
+	--fill-normal: rgb(var(--fg-rgb) / 0.04);
+	--fill-hover: rgb(var(--fg-rgb) / 0.07);
+	--fill-selected: rgb(var(--fg-rgb) / 0.12);
+	--fill-pressed: rgb(var(--fg-rgb) / 0.16);
+	--border-normal: rgb(var(--fg-rgb) / 0.16);
+	--focus: rgb(var(--accent-rgb) / 0.9);
+	--sep: rgb(var(--fg-rgb) / 0.08);
+	--chip: rgb(var(--fg-rgb) / 0.06);
+	--chip-hover: rgb(var(--fg-rgb) / 0.1);
+	--chip-active: var(--accent-container);
+	--chip-active-hover: #46331a;
+	--pill: rgb(var(--fg-rgb) / 0.08);
+	--row-selected: rgb(var(--accent-rgb) / 0.12);
+
+	--sans: 'Figtree', ui-sans-serif, system-ui, sans-serif;
+	--mono: 'PW Mono', 'JetBrainsMono Nerd Font', ui-monospace, monospace;
+	--font: var(--sans);
+
+	/* Phone feed sizes (dp). */
+	--fs-caption: calc(10 * var(--dp));
+	--fs-body: calc(12 * var(--dp));
+	--fs-subtitle: calc(12.5 * var(--dp));
+	--fs-title: calc(14 * var(--dp));
+
+	/* App pages (px). */
 	--t-xs: 12px;
 	--t-sm: 13px;
 	--t-md: 15px;
-	--t-row: 17px;
-	--t-lg: 20px;
-	--t-xl: 28px;
-	--t-figure: 40px;
+	--t-lg: 18px;
+	--t-xl: 24px;
+	--t-hero: clamp(30px, 2.6vw, 40px);
 
-	/* space and shape */
+	--page-max: 1480px;
+	--radius: 12px;
+	--radius-card: 14px;
+	--radius-sm: 8px;
+	--col: calc(360 * var(--dp));
+	--pad: calc(14 * var(--dp));
+	--row-h: calc(52 * var(--dp));
+	--row-px: calc(12 * var(--dp));
+	--gap: calc(10 * var(--dp));
+
+	/* 4px spacing scale. */
 	--s-1: 4px;
 	--s-2: 8px;
 	--s-3: 12px;
@@ -58,58 +108,675 @@
 	--s-5: 20px;
 	--s-6: 24px;
 	--s-8: 32px;
-	--side: 18px;
-	--radius-sm: 10px;
-	--radius: 14px;
-	--radius-sheet: 22px;
-	--margin-x: 70px;
 
-	/* motion */
+	/* Motion: slow in / slow out, snappy durations, one spring. */
+	--ease: cubic-bezier(0.2, 0.9, 0.3, 1);
 	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+	--ease-in: cubic-bezier(0.5, 0, 0.75, 0);
+	--ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+	--ease-settle: cubic-bezier(0.22, 1, 0.36, 1); /* ease-out-quint; overshoot lives in the keyframes */
+	--t-xfast: 90ms;
 	--t-fast: 120ms;
-	--t-mid: 200ms;
-	--t-slow: 320ms;
-
-	/* bank rings (Banks page): each bank's own colour, the same in both themes */
-	--bank-sbi: #1a3c8f;
-	--bank-hdfc: #004c8f;
-	--bank-icici: #ae282e;
-	--bank-axis: #97144d;
-	--bank-indmoney: #2f5d50;
-	--on-bank: #ffffff;
-	/* a QR code is scanned off white: the tile under it never follows the theme */
-	--qr-tile: #ffffff;
-
+	--t-mid: 180ms;
+	--t-slow: 240ms;
+	--t-xslow: 360ms;
+	--t-hero: 560ms;
+	/* A soft spring: about 4% overshoot, settles by 80%. linear() where the
+	   browser has it; the settle curve otherwise. */
+	--ease-spring: var(--ease-settle);
+	--ease-exit: cubic-bezier(0.4, 0, 1, 1);
+	--stagger: 28ms;
+	--elev: 0 12px 40px rgb(0 0 0 / 0.45), 0 2px 8px rgb(0 0 0 / 0.3);
 	color-scheme: dark;
 }
 
+/* Light theme: same roles. */
 :root[data-theme='light'] {
-	--bg: #ffffff;
-	--cover: #8f1c1c;
-	--on-cover: #ffffff;
-	--on-cover-muted: #f6d3cf;
-	--surface: #fbf4f3;
-	--raised: #ffffff;
-	--line: #f0dcdc;
-	--margin: rgb(179 38 30 / 0.28);
-	--fg: #1d1515;
-	--fg-rgb: 29 21 21;
-	--muted: #7a6563;
-
-	--accent: #9e1b1b;
-	--accent-rgb: 158 27 27;
-	--accent-ink: #9e1b1b;
+	--bg: #f4f4f1;
+	--surface: #ffffff;
+	--raised: #f0efeb;
+	--sunken: #e9e8e4;
+	--fg: #1c1d20;
+	--fg-rgb: 28 29 32;
+	--muted: #5d6068;
+	--accent: #b5650a;
+	--accent-rgb: 181 101 10;
 	--on-accent: #ffffff;
-
-	--out: #b3261e;
-	--in: #1f7a4d;
-	--warn: #865a00;
-	--warn-bg: #fcefc8;
-	--danger: #b3261e;
-	--danger-bg: #fbe4e1;
-	--ok-bg: #ddf1e5;
-
-	--scrim: rgb(40 10 10 / 0.38);
-	--elev: 0 18px 48px rgb(60 10 10 / 0.18), 0 3px 10px rgb(60 10 10 / 0.1);
+	--accent-container: #fbe6c8;
+	--accent-text: #7a4306;
+	--debit: #c0392b;
+	--credit: #23803a;
+	--pending: #956108;
+	--debit-container: #fbe1de;
+	--credit-container: #dcf1e0;
+	--dim-1: #4f525a;
+	--dim-2: #5d6068;
+	--dim-3: #63666e;
+	--dim-4: #6b6e76;
+	--track: #e3e2dd;
+	--mark-bill: #23803a;
+	--mark-note: #1f63c6;
+	--mark-refund: #7443c9;
+	--scrim: rgb(0 0 0 / 0.3);
+	--chip-active-hover: #f7d9ae;
+	--elev: 0 12px 40px rgb(0 0 0 / 0.14), 0 2px 8px rgb(0 0 0 / 0.08);
 	color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+	:root:not([data-theme='dark']):not([data-theme='light']) {
+		--bg: #f4f4f1;
+		--surface: #ffffff;
+		--raised: #f0efeb;
+		--sunken: #e9e8e4;
+		--fg: #1c1d20;
+		--fg-rgb: 28 29 32;
+		--muted: #5d6068;
+		--accent: #b5650a;
+		--accent-rgb: 181 101 10;
+		--on-accent: #ffffff;
+		--accent-container: #fbe6c8;
+		--accent-text: #7a4306;
+		--debit: #c0392b;
+		--credit: #23803a;
+		--pending: #956108;
+		--debit-container: #fbe1de;
+		--credit-container: #dcf1e0;
+		--dim-1: #4f525a;
+		--dim-2: #5d6068;
+		--dim-3: #63666e;
+		--dim-4: #6b6e76;
+		--track: #e3e2dd;
+		--mark-bill: #23803a;
+		--mark-note: #1f63c6;
+		--mark-refund: #7443c9;
+		--scrim: rgb(0 0 0 / 0.3);
+		--chip-active-hover: #f7d9ae;
+		--elev: 0 12px 40px rgb(0 0 0 / 0.14), 0 2px 8px rgb(0 0 0 / 0.08);
+		color-scheme: light;
+	}
+}
+
+:root[data-scale='s'] {
+	--scale: 1.15;
+}
+:root[data-scale='l'] {
+	--scale: 1.5;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--fg);
+	font-family: var(--sans);
+	font-size: var(--fs-body);
+	line-height: 1.4;
+	-webkit-text-size-adjust: 100%;
+	-webkit-tap-highlight-color: transparent;
+	-webkit-font-smoothing: antialiased;
+}
+
+::selection {
+	background: rgb(var(--accent-rgb) / 0.35);
+	color: var(--fg);
+}
+
+* {
+	scrollbar-width: thin;
+	scrollbar-color: rgb(var(--fg-rgb) / 0.18) transparent;
+}
+
+button,
+input,
+textarea,
+select {
+	font: inherit;
+	color: inherit;
+	caret-color: var(--accent);
+}
+
+button {
+	background: none;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+}
+button:disabled {
+	cursor: default;
+}
+
+a {
+	color: inherit;
+}
+
+:focus {
+	outline: none;
+}
+:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+/* Money and glyphs: monospace, tabular. */
+.num,
+.amt,
+.bal,
+.money {
+	font-family: var(--mono);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.01em;
+}
+/* Display-size figures use the text face with tabular digits: monospace
+   gives the comma a full cell and big amounts read with gaps. */
+.num.big,
+.num.spent,
+.num.mid {
+	font-family: var(--sans);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.02em;
+}
+
+.glyph,
+.ico {
+	font-family: var(--mono);
+	font-weight: 400;
+}
+
+/* A tonal card: the main surface of the app pages. Compact on desktop:
+   the dashboard shows a lot of data in a small area. */
+.card {
+	background: var(--surface);
+	border-radius: 14px;
+	padding: var(--s-3) var(--s-4) var(--s-4);
+	min-width: 0;
+}
+/* Solid drawing: only things you can click rise one tonal step on hover
+   (cards stay flat). */
+@media (hover: hover) {
+	.lift-on-hover {
+		transition:
+			transform var(--t-fast) var(--ease-out),
+			background-color var(--t-fast) var(--ease-out);
+	}
+	.lift-on-hover:hover {
+		transform: translateY(-1px);
+		background-color: var(--raised);
+	}
+}
+.card-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s-3);
+	min-height: 28px;
+	margin: 0 0 var(--s-2);
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--dim-1);
+}
+.card-title .count {
+	margin-left: 6px;
+	padding: 0 7px;
+	border-radius: 9px;
+	background: var(--accent-container);
+	color: var(--accent-text);
+	font-size: 12px;
+}
+
+/* Tabs in a card title (Recent | To review, Categories | Changed, …). */
+.card-title .tabs {
+	display: flex;
+	gap: 4px;
+}
+
+.card-title .tabs button {
+	padding: 4px 10px;
+	border-radius: 8px;
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--dim-2);
+}
+
+.card-title .tabs button:hover {
+	background: var(--fill-hover);
+}
+
+.card-title .tabs button.on {
+	background: var(--fill-selected);
+	color: var(--fg);
+}
+@media (max-width: 899px) {
+	.card-title .tabs button {
+		min-height: 40px;
+	}
+}
+
+/* Dense data tables: 34px rows, small column labels, figures right-aligned
+   in their own column. */
+.tbl {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+.tbl th {
+	height: 26px;
+	padding: 0 var(--s-2);
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--dim-3);
+	text-align: left;
+	white-space: nowrap;
+	border-bottom: 1px solid var(--sep);
+}
+.tbl td {
+	height: 34px;
+	padding: 0 var(--s-2);
+	border-bottom: 1px solid var(--sep);
+	white-space: nowrap;
+}
+.tbl tr:last-child td {
+	border-bottom: 0;
+}
+.tbl th:first-child,
+.tbl td:first-child {
+	padding-left: 0;
+}
+.tbl th:last-child,
+.tbl td:last-child {
+	padding-right: 0;
+}
+.tbl .r {
+	text-align: right;
+}
+.tbl .grow {
+	width: 100%;
+	max-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.tbl tbody tr {
+	transition: background-color var(--t-fast) var(--ease-out);
+}
+.tbl tbody tr.click {
+	cursor: pointer;
+}
+.tbl tbody tr.click:hover {
+	background: var(--fill-hover);
+}
+.tbl .sub {
+	color: var(--dim-2);
+	font-size: 12px;
+}
+.bar-cell {
+	display: block;
+	height: 6px;
+	min-width: 40px;
+	border-radius: 3px;
+	background: var(--track);
+	overflow: hidden;
+}
+.bar-cell > span {
+	display: block;
+	height: 100%;
+	border-radius: 3px;
+}
+
+/* Bigger hit areas: small icon buttons reach a 40px target. */
+.hit {
+	position: relative;
+}
+.hit::before {
+	content: '';
+	position: absolute;
+	inset: 50% auto auto 50%;
+	width: max(100%, 40px);
+	height: max(100%, 40px);
+	transform: translate(-50%, -50%);
+}
+/* Touch: 44px targets (QA R1-9). */
+@media (pointer: coarse) {
+	.hit::before {
+		width: max(100%, 44px);
+		height: max(100%, 44px);
+	}
+}
+
+/* Squash and stretch on press (with the press action), springing back. */
+.pressable {
+	transition: transform var(--t-fast) var(--ease-settle);
+}
+.pressable.pressed {
+	transform: scale(0.96, 0.94);
+	transition-duration: 80ms;
+	transition-timing-function: var(--ease-out);
+}
+
+/* Exaggerated feedback. */
+@keyframes pw-shake {
+	20%, 60% { transform: translateX(-6px); }
+	40%, 80% { transform: translateX(6px); }
+}
+.shake {
+	animation: pw-shake 280ms var(--ease-in-out);
+}
+@keyframes pw-pop {
+	0% { transform: scale(0.6); opacity: 0; }
+	60% { transform: scale(1.18); opacity: 1; }
+	100% { transform: scale(1); }
+}
+.pop {
+	animation: pw-pop var(--t-slow) var(--ease-settle);
+}
+@keyframes pw-flash {
+	from { background-color: rgb(var(--accent-rgb) / 0.22); }
+}
+.flash {
+	animation: pw-flash 300ms var(--ease-out);
+}
+@keyframes pw-pulse {
+	0% { box-shadow: 0 0 0 0 rgb(var(--accent-rgb) / 0.55); }
+	100% { box-shadow: 0 0 0 10px rgb(var(--accent-rgb) / 0); }
+}
+.pulse {
+	animation: pw-pulse 300ms var(--ease-out);
+}
+
+/* Pose to pose: route changes cross-fade with a short slide. */
+@media (prefers-reduced-motion: no-preference) {
+	::view-transition-old(main) {
+		animation: pw-out var(--t-fast) var(--ease-exit) both;
+	}
+	::view-transition-new(main) {
+		animation: pw-in var(--t-slow) var(--ease-out) both;
+	}
+	/* Direction-aware: forward in the tab order moves left, back moves right. */
+	:root.vt-forward::view-transition-old(main) {
+		animation: pw-out-left var(--t-fast) var(--ease-exit) both;
+	}
+	:root.vt-forward::view-transition-new(main) {
+		animation: pw-in-right var(--t-slow) var(--ease-out) both;
+	}
+	:root.vt-back::view-transition-old(main) {
+		animation: pw-out-right var(--t-fast) var(--ease-exit) both;
+	}
+	:root.vt-back::view-transition-new(main) {
+		animation: pw-in-left var(--t-slow) var(--ease-out) both;
+	}
+}
+@keyframes pw-out-left {
+	to { opacity: 0; transform: translateX(-12px); }
+}
+@keyframes pw-in-right {
+	from { opacity: 0; transform: translateX(16px); }
+}
+@keyframes pw-out-right {
+	to { opacity: 0; transform: translateX(12px); }
+}
+@keyframes pw-in-left {
+	from { opacity: 0; transform: translateX(-16px); }
+}
+@keyframes pw-out {
+	to { opacity: 0; transform: translateY(-4px); }
+}
+@keyframes pw-in {
+	from { opacity: 0; transform: translateY(6px); }
+}
+.card-title a,
+.card-title .link {
+	font-size: var(--t-sm);
+	font-weight: 600;
+	color: var(--accent-text);
+	text-decoration: none;
+}
+
+.cap {
+	font-size: var(--fs-caption);
+}
+.b {
+	font-weight: 700;
+}
+.dim1 {
+	color: var(--dim-1);
+}
+.dim2 {
+	color: var(--dim-2);
+}
+.dim3 {
+	color: var(--dim-3);
+}
+.debit {
+	color: var(--debit);
+}
+.credit {
+	color: var(--credit);
+}
+.pending {
+	color: var(--pending);
+}
+.accent {
+	color: var(--accent);
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+	:root {
+		--ease-spring: linear(0, 0.12 4%, 0.38 9%, 0.66 15%, 0.86 21%, 0.98 28%, 1.035 36%, 1.045 42%, 1.03 52%, 1.008 66%, 0.998 80%, 1);
+	}
+}
+
+/* ---- motion library (lib/motion.ts uses these) ------------------------- */
+
+/* Staging: a list that appears as a list rises in one after another. The
+   delay is capped at 8 steps so a long list never makes you wait. */
+@keyframes pw-rise {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+}
+.stagger-in {
+	animation: pw-rise var(--t-xslow) var(--ease-out) both;
+	animation-delay: calc(min(var(--i, 0), 8) * var(--stagger));
+}
+/* First data: content replaces the skeleton with a soft fade and rise. */
+.enter {
+	animation: pw-rise var(--t-slow) var(--ease-out) both;
+}
+/* Something new arrived (a fetch): it slides down into place and glows,
+   then the glow fades (secondary action). */
+@keyframes pw-arrive {
+	0% {
+		opacity: 0;
+		transform: translateY(-14px);
+		background-color: rgb(var(--accent-rgb) / 0.28);
+	}
+	30% {
+		opacity: 1;
+		transform: none;
+	}
+	100% {
+		background-color: rgb(var(--accent-rgb) / 0);
+	}
+}
+.arrive {
+	animation: pw-arrive 2400ms var(--ease-out) both;
+	border-radius: 16px;
+}
+/* A value changed in place (a figure, a pill): a short lift and settle. */
+@keyframes pw-bump {
+	40% {
+		transform: translateY(-2px) scale(1.04);
+	}
+}
+.bump {
+	animation: pw-bump var(--t-slow) var(--ease-spring);
+}
+/* Accordion: height without animating height. Wrap the body in .fold; the
+   inner child must have min-height: 0 (the .fold > * rule sets it). */
+.fold {
+	display: grid;
+	grid-template-rows: 0fr;
+	opacity: 0;
+	transition:
+		grid-template-rows var(--t-slow) var(--ease-out),
+		opacity var(--t-mid) var(--ease-out);
+}
+.fold.open {
+	grid-template-rows: 1fr;
+	opacity: 1;
+}
+.fold > * {
+	min-height: 0;
+	overflow: hidden;
+}
+/* Shared indicator (use:glide): one pill moves between the options. */
+.glide-host {
+	isolation: isolate;
+}
+.glide-pill {
+	position: absolute;
+	left: 0;
+	top: 0;
+	z-index: -1;
+	border-radius: var(--glide-radius, 10px);
+	background: var(--glide-bg, var(--accent-container));
+	pointer-events: none;
+	transition:
+		transform var(--t-xslow) var(--ease-spring),
+		width var(--t-xslow) var(--ease-spring),
+		height var(--t-xslow) var(--ease-spring),
+		opacity var(--t-fast) linear;
+}
+.glide-pill.instant {
+	transition: none;
+}
+/* Bars and meters (category share, top payees, credit used, limits) grow
+   from the left when they appear and glide when the value changes. A row
+   index in --i staggers them. */
+@keyframes pw-grow-x {
+	from {
+		transform: scaleX(0);
+	}
+}
+.bar-cell > span,
+.grow-x {
+	transform-origin: 0 50%;
+	animation: pw-grow-x 560ms var(--ease-spring) both;
+	animation-delay: calc(min(var(--i, 0), 10) * 32ms + 80ms);
+	transition: width var(--t-xslow) var(--ease-spring);
+}
+/* Theme reveal (revealTheme): the new theme is clipped to a growing
+   circle from the pressed control; the old one stays still under it. */
+:root.theme-vt::view-transition-old(root),
+:root.theme-vt::view-transition-new(root) {
+	animation: none;
+	mix-blend-mode: normal;
+}
+:root.theme-vt::view-transition-old(root) {
+	z-index: 0;
+}
+:root.theme-vt::view-transition-new(root) {
+	z-index: 1;
+}
+/* In a glide group the moving pill is the active background. */
+.card-title .tabs.glide-host button.on {
+	background: transparent;
+}
+.glide-host .chip.active,
+.glide-host .chip.active:hover {
+	background: transparent !important;
+}
+.chip-wrap {
+	display: inline-flex;
+}
+/* A list whose filter changed settles into its new rows (no per-row
+   motion: rows of a virtual list also mount while scrolling). */
+@keyframes pw-refilter {
+	from {
+		opacity: 0.35;
+		transform: translateY(6px);
+	}
+}
+.refilter {
+	animation: pw-refilter var(--t-slow) var(--ease-out);
+}
+/* Focus rings fade in instead of snapping. */
+:focus-visible {
+	transition: outline-offset var(--t-fast) var(--ease-out);
+}
+
+/* Reduced motion: no movement at all. Opacity and colour changes that carry
+   meaning stay, as short fades (The Still Screen Rule). */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		transition-duration: 0ms !important;
+		animation-duration: 0ms !important;
+		animation-delay: 0ms !important;
+	}
+	.fold,
+	.glide-pill,
+	.rm-fade {
+		transition-property: opacity !important;
+		transition-duration: 120ms !important;
+	}
+}
+
+/* Hide amounts (PS1): every money figure is blurred while the root carries
+   data-hide. Charts keep their shape and lose their figures. A figure that
+   needs hiding and is not caught here takes the .money class. The bill
+   slip (BillSlip.svelte) keeps its own figure classes: .a, .qty, the gap. */
+:root[data-hide] :is(.num, .amt, .bal, .money, .kpi .v, .big, .tip span, .pill-amt, .slip .a, .slip .qty, .slip .gap > span) {
+	filter: blur(7px);
+	transition: filter var(--t-fast) var(--ease-out);
+}
+:root[data-hide] :is(.num, .amt, .bal, .money, .kpi .v, .big, .slip .a, .slip .qty, .slip .gap > span):hover {
+	filter: none;
+}
+@media (hover: none) {
+	:root[data-hide] :is(.num, .amt, .bal, .money, .kpi .v, .big, .slip .a, .slip .qty, .slip .gap > span):hover {
+		filter: blur(7px);
+	}
+}
+/* A count in a money place (KPI "To review") stays readable (QA R1-27). */
+:root[data-hide] .kpi .v.not-money {
+	filter: none;
+}
+
+/* Exaggerated feedback, kept small: every button gives under the finger (Fitts: you see the hit). */
+@media (prefers-reduced-motion: no-preference) {
+	button:not(:disabled),
+	[role='button'],
+	a.btn {
+		transition:
+			scale var(--t-fast) var(--ease-out),
+			background-color var(--t-fast) var(--ease-out),
+			color var(--t-fast) var(--ease-out),
+			opacity var(--t-fast) var(--ease-out);
+	}
+	button:not(:disabled):active,
+	[role='button']:active,
+	a.btn:active {
+		scale: 0.97; /* `scale`, not `transform`: buttons placed with a transform keep their place */
+	}
+	/* a row is wide: a press barely moves it */
+	[data-row]:active {
+		scale: 0.995;
+	}
 }

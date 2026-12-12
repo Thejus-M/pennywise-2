@@ -1,39 +1,66 @@
-// Export payments as CSV, in the browser: the file never passes through the
-// server or anywhere else. Amounts are rupees with 2 decimals (money out is
-// negative), dates are YYYY-MM-DD, so a spreadsheet reads them as numbers.
+// Export the rows the current filter shows as CSV (DI1). Runs in the
+// browser; nothing is sent anywhere.
 
-import { accountName, categoryLabel, type TxnRow } from './ledger.svelte.ts';
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { fyLabel, fyOf } from './insights';
 
-const FLOW: Record<string, string> = { transfer: 'Transfer', refund: 'Refund', lent: 'Lent', repaid: 'Paid back', borrowed: 'Borrowed' };
+const COLUMNS = ['Date', 'Name', 'Amount (₹)', 'Category', 'Subcategory', 'Account', 'Bank', 'Note', 'Reviewed', 'Transfer', 'Bank text', 'Id'];
 
-function cell(v: string): string {
-	// Quote every text cell; a leading = + - @ would run as a formula in a spreadsheet.
-	const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
-	return `"${safe.replace(/"/g, '""')}"`;
+/** One CSV field: quoted when it holds a comma, quote or line break. Text
+ *  that a spreadsheet would read as a formula gets a leading apostrophe. */
+export function csvField(v: unknown): string {
+	if (v === null || v === undefined) return '';
+	if (typeof v === 'number') return String(Math.round(v * 100) / 100);
+	let s = String(v);
+	if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+	return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-export function toCsv(rows: TxnRow[]): string {
-	const head = ['Date', 'Account', 'Payee', 'Bank text', 'Amount', 'Category', 'Kind', 'Note', 'Reviewed'];
-	const lines = rows.map((r) =>
-		[
-			r.booked_on,
-			cell(accountName(r.account_id)),
-			cell(r.payee ?? ''),
-			cell(r.text),
-			(r.amount_minor / 100).toFixed(2),
-			cell(r.category_id ? categoryLabel(r.category_id) : ''),
-			cell(r.transfer?.state === 'linked' ? 'Transfer' : r.flow ? (FLOW[r.flow] ?? r.flow) : ''),
-			cell(r.note ?? ''),
-			r.to_review ? 'no' : 'yes'
-		].join(',')
-	);
-	return '﻿' + [head.join(','), ...lines].join('\r\n') + '\r\n';
+export type CsvHelpers = {
+	name: (t: any) => string;
+	account: (t: any) => string;
+	note: (t: any) => string;
+};
+
+export function toCsv(rows: any[], h: CsvHelpers): string {
+	const lines = [COLUMNS.join(',')];
+	for (const t of rows) {
+		const leg = !!(t.transferId || t.transferSelf);
+		lines.push(
+			[
+				t.date,
+				h.name(t),
+				t.amount,
+				leg ? '' : t.category || '',
+				leg ? '' : t.subcategory || '',
+				h.account(t),
+				t.bank,
+				h.note(t),
+				t.tracked ? 'yes' : 'no',
+				leg ? 'yes' : 'no',
+				t.merchant,
+				t.id
+			]
+				.map(csvField)
+				.join(',')
+		);
+	}
+	// A byte-order mark so spreadsheet apps read ₹ and names as UTF-8.
+	return '﻿' + lines.join('\r\n') + '\r\n';
 }
 
-export function download(name: string, text: string) {
+/** "pennywise-FY26-27-2026-11-21.csv": the FY of the newest row shown. */
+export function csvFileName(rows: any[], today: string): string {
+	const newest = rows.reduce((m: string, t: any) => (t.date > m ? t.date : m), '') || today;
+	return `pennywise-${fyLabel(fyOf(newest)).replace(' ', '')}-${today}.csv`;
+}
+
+export function download(text: string, name: string) {
 	const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
-	const a = Object.assign(document.createElement('a'), { href: url, download: name });
-	document.body.append(a);
+	const a = document.createElement('a');
+	a.href = url;
+	a.download = name;
+	document.body.appendChild(a);
 	a.click();
 	a.remove();
 	setTimeout(() => URL.revokeObjectURL(url), 1000);

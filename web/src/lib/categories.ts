@@ -1,0 +1,47 @@
+// One rule for the category filter: the list (store.filtered) and the counts
+// in CategoryFilter use the same functions, so they always agree.
+// A transfer between your own accounts has no category and is never in a
+// category, not even Uncategorized. A row with no category and a row whose
+// category is the word "Uncategorized" are both Uncategorized.
+
+type Row = { category?: string; subcategory?: string; transferId?: string; transferSelf?: unknown };
+
+export const UNCATEGORIZED = 'Uncategorized';
+/** Subcategory key for a row with no subcategory. */
+export const NO_SUB = '(none)';
+
+export const isTransferRow = (t: Row): boolean => !!(t.transferId || t.transferSelf);
+export const catOf = (t: Row): string => t.category || UNCATEGORIZED;
+export const subOf = (t: Row): string => t.subcategory || NO_SUB;
+
+/** True when row `t` is in category `c` (and subcategory `s`, '' = any). */
+export function inCategory(t: Row, c: string, s = ''): boolean {
+	if (!c) return true;
+	if (isTransferRow(t)) return false;
+	return catOf(t) === c && (!s || subOf(t) === s);
+}
+
+export function filterByCategory<T extends Row>(rows: T[], c: string, s = ''): T[] {
+	return c ? rows.filter((t) => inCategory(t, c, s)) : rows;
+}
+
+export type CatCount = { name: string; n: number; subs: [string, number][] };
+
+/** Row counts per category and subcategory, largest first. The current pick
+ *  (`keep`, and its subcategory `keepSub`) is listed with 0 when no row has it. */
+export function categoryCounts(rows: Row[], keep = '', keepSub = ''): CatCount[] {
+	const by = new Map<string, { n: number; subs: Map<string, number> }>();
+	if (keep) by.set(keep, { n: 0, subs: new Map(keepSub ? [[keepSub, 0]] : []) });
+	for (const t of rows) {
+		if (isTransferRow(t)) continue;
+		const k = catOf(t);
+		const e = by.get(k) ?? { n: 0, subs: new Map() };
+		e.n++;
+		const s = subOf(t);
+		e.subs.set(s, (e.subs.get(s) ?? 0) + 1);
+		by.set(k, e);
+	}
+	return [...by.entries()]
+		.map(([name, e]) => ({ name, n: e.n, subs: [...e.subs.entries()].sort((a, b) => b[1] - a[1]) }))
+		.sort((a, b) => b.n - a.n);
+}

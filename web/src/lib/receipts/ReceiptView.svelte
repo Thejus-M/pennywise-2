@@ -1,0 +1,338 @@
+<script lang="ts">
+	// One receipt: the photo (click to zoom), what was read from it, the
+	// payment it is linked to, and what to do with it.
+	import { store, M } from '#lib/store.svelte.ts';
+	import { replay } from '#lib/motion.ts';
+	import LinkPicker from './LinkPicker.svelte';
+	import BillEditor from './BillEditor.svelte';
+	import BillSlip from './BillSlip.svelte';
+	import { receiptCommands, receiptNotes, rowsFromItems, slipLines, type BillRow } from './bill-lines';
+	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
+
+	let { receipt, onclose }: { receipt: any; onclose?: () => void } = $props();
+
+	let zoom = $state(false);
+	let editing = $state(false);
+	let rows = $state<BillRow[]>([]);
+	let head = $state({ merchant: '', date: '', total: '' });
+	function startEdit() {
+		rows = rowsFromItems(receipt.items ?? []);
+		if (rows.length === 0) rows = [{ d: '', q: '', p: '' }];
+		head = { merchant: receipt.merchant ?? '', date: receipt.date ?? '', total: String(receipt.total ?? '') };
+		editing = true;
+	}
+	function saveEdit() {
+		const before = { merchant: receipt.merchant ?? '', date: receipt.date ?? '', total: String(receipt.total ?? '') };
+		const cmds = receiptCommands(receipt.id, rowsFromItems(receipt.items ?? []), rows, before, head);
+		const items = rows.filter((r) => r.d.trim()).map((r, i) => ({ line: r.line ?? 1000 + i, description: r.d.trim(), qty: r.q === '' ? null : Number(r.q), amount: r.p === '' ? null : Number(r.p) }));
+		store.saveReceiptItems(receipt.id, cmds, items, { merchant: head.merchant, date: head.date, total: Number(head.total) || receipt.total });
+		editing = false;
+	}
+	let linking = $state(false);
+	let armed = $state(false);
+	let armTimer: ReturnType<typeof setTimeout>;
+	let removeBtn = $state<HTMLButtonElement>();
+
+	const txn = $derived(receipt.transactionId ? store.transactions.find((t: any) => t.id === receipt.transactionId) : null);
+	const hasPhoto = $derived(!!receipt.storedPath || !!receipt.imageSaved);
+	const r2 = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.abs(Number(n))));
+	const stateText: Record<string, string> = { unmatched: 'To link', linked: 'Linked', cash: 'Paid in cash', ignored: 'Not a bill' };
+	// A bill with no item lines but a subtotal, fees or tax still gets the
+	// slip, which knows when the tax is already in a fee (QA R2-9).
+	const slip = $derived(!slipLines(receipt).empty);
+	const notes = $derived(receiptNotes(receipt, slip && !editing));
+	const title = $derived(receipt.merchant || (txn ? M.transactionDisplayName(txn, store.merchantNames) : '') || 'Receipt');
+
+	function remove() {
+		if (!armed) {
+			armed = true;
+			replay(removeBtn, 'shake');
+			clearTimeout(armTimer);
+			armTimer = setTimeout(() => (armed = false), 3500);
+			return;
+		}
+		armed = false;
+		store.removeReceipt(receipt.id);
+		onclose?.();
+	}
+</script>
+
+<article class="view">
+	<header>
+		<CatAvatar category={receipt.category?.category} amount={-1} size={40} />
+		<div class="ttl">
+			<h2>{title}</h2>
+			<span class="sub">{receipt.date ? M.formatDate(receipt.date) : 'No date'}{receipt.time ? ' · ' + M.formatClock(receipt.time) : ''}{receipt.platform ? ' · ' + receipt.platform : ''}</span>
+		</div>
+		<div class="tot">
+			<span class="num big">{r2(receipt.total)}</span>
+			<span class="state s-{receipt.state}">{stateText[receipt.state] ?? receipt.state}</span>
+		</div>
+		{#if onclose}<button class="close hit" aria-label="Close" onclick={onclose}><Icon name="close" /></button>{/if}
+	</header>
+
+	{#if linking}
+		<LinkPicker {receipt} oncancel={() => (linking = false)} onpick={(id) => { store.linkReceipt(receipt.id, id); linking = false; }} />
+	{:else}
+		<div class="actions">
+			{#if receipt.state === 'linked'}
+				<button class="btn" onclick={() => store.unlinkReceipt(receipt.id)}>Unlink</button>
+			{:else}
+				<button class="btn primary" onclick={() => (linking = true)}>Link to a payment</button>
+			{/if}
+			<button class="btn" onclick={startEdit}>Edit bill</button>
+			{#if receipt.state !== 'cash'}<button class="btn" onclick={() => store.receiptCash(receipt.id)}>Paid in cash</button>{/if}
+			{#if receipt.state !== 'ignored'}<button class="btn" onclick={() => store.receiptIgnore(receipt.id)}>Not a bill</button>{/if}
+			<span class="spacer"></span>
+			<button class="btn danger" bind:this={removeBtn} onclick={remove}>{armed ? 'Click again to remove' : 'Remove'}</button>
+		</div>
+	{/if}
+
+	{#if txn}
+		<a class="linked" href="/transactions" onclick={() => { store.clearFilters(); store.openId = txn.id; }}>
+			<span>Paid by <b>{M.transactionDisplayName(txn, store.merchantNames)}</b> on {M.formatDate(txn.date)}, ••{txn.last4}</span>
+			<span class="num">{M.formatAmount(txn)}</span>
+		</a>
+	{/if}
+
+	<div class="body" class:nophoto={!hasPhoto}>
+		{#if hasPhoto}
+			<button class="photo" class:zoom onclick={() => (zoom = !zoom)} aria-label={zoom ? 'Zoom out' : 'Zoom in'}>
+				<img src="/api/receipts/{receipt.id}/image" alt="The receipt" loading="lazy" />
+			</button>
+		{/if}
+		<div class="read">
+			{#if editing}
+				<div class="head-fields">
+					<label><span>Shop</span><input bind:value={head.merchant} placeholder="Shop name" /></label>
+					<label><span>Date</span><input type="date" bind:value={head.date} /></label>
+					<label><span>Total</span><input class="num" bind:value={head.total} inputmode="decimal" /></label>
+				</div>
+				<BillEditor bind:rows target={Number(head.total) || null} saveLabel="Save changes" onsave={saveEdit} oncancel={() => (editing = false)} />
+			{:else if slip}
+				<BillSlip {receipt} />
+			{:else}
+				<p class="sub">No items on this bill yet. Use Edit bill to type them.</p>
+			{/if}
+			<dl>
+				{#if editing || !slip}<dt class="b">Total</dt><dd class="num b">{r2(receipt.total)}</dd>{/if}
+				{#if receipt.paymentMethod}<dt>Paid by</dt><dd>{receipt.paymentMethod}</dd>{/if}
+				{#if receipt.category?.category}<dt>Category</dt><dd>{receipt.category.category}{receipt.category.subcategory ? ' › ' + receipt.category.subcategory : ''}</dd>{/if}
+			</dl>
+			{#if notes.length > 0}
+				<ul class="warn">
+					{#each notes as w, i (i)}<li>{w}</li>{/each}
+				</ul>
+			{/if}
+		</div>
+	</div>
+</article>
+
+<style>
+	.view {
+		display: grid;
+		gap: 12px;
+		align-content: start;
+	}
+	header {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.ttl {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+	}
+	h2 {
+		margin: 0;
+		font-size: 17px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sub {
+		font-size: 12px;
+		color: var(--dim-2);
+		margin: 0;
+	}
+	.tot {
+		display: grid;
+		justify-items: end;
+		gap: 2px;
+	}
+	.big {
+		font-size: 22px;
+		font-weight: 700;
+	}
+	.state {
+		font-size: 11px;
+		font-weight: 700;
+		padding: 2px 8px;
+		border-radius: 7px;
+		background: var(--chip);
+	}
+	.s-unmatched {
+		background: var(--accent-container);
+		color: var(--accent-text);
+	}
+	.s-linked {
+		background: var(--credit-container);
+		color: var(--credit);
+	}
+	.close {
+		width: 32px;
+		height: 32px;
+		border-radius: 10px;
+		display: grid;
+		place-items: center;
+		color: var(--dim-1);
+	}
+	.close:hover {
+		background: var(--fill-hover);
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.spacer {
+		flex: 1;
+	}
+	.btn {
+		min-height: 34px;
+		padding: 0 12px;
+		border-radius: 10px;
+		font-size: 13px;
+		font-weight: 700;
+		background: var(--chip);
+	}
+	.btn:hover {
+		background: var(--chip-hover);
+	}
+	.btn.primary {
+		background: var(--accent-container);
+		color: var(--accent-text);
+	}
+	.btn.danger {
+		color: var(--debit);
+		background: none;
+	}
+	.btn.danger:hover {
+		background: var(--debit-container);
+	}
+	.linked {
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 8px 12px;
+		border-radius: 10px;
+		background: var(--credit-container);
+		font-size: 13px;
+		text-decoration: none;
+	}
+	/* The amount never breaks after its minus sign (QA R3-7). */
+	.linked .num {
+		flex: none;
+		white-space: nowrap;
+	}
+	.body {
+		display: grid;
+		grid-template-columns: minmax(0, 220px) minmax(0, 1fr);
+		gap: 16px;
+		align-items: start;
+	}
+	.body.nophoto {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.photo {
+		display: block;
+		padding: 0;
+		border-radius: 12px;
+		overflow: hidden;
+		background: var(--sunken);
+		cursor: zoom-in;
+		max-height: 520px;
+		overflow-y: auto;
+	}
+	.photo img {
+		display: block;
+		width: 100%;
+	}
+	.photo.zoom {
+		position: fixed;
+		inset: 24px;
+		z-index: 60;
+		max-height: none;
+		cursor: zoom-out;
+		box-shadow: var(--elev);
+		display: grid;
+		place-items: start center;
+		background: rgb(0 0 0 / 0.85);
+	}
+	.photo.zoom img {
+		width: auto;
+		max-width: 100%;
+	}
+	.head-fields {
+		display: grid;
+		grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr);
+		gap: 8px;
+	}
+	.head-fields label {
+		display: grid;
+		gap: 3px;
+		font-size: 11px;
+		font-weight: 600;
+		color: var(--dim-3);
+	}
+	.head-fields input {
+		min-width: 0;
+		height: 32px;
+		padding: 0 8px;
+		border-radius: 8px;
+		background: var(--raised);
+		border: 1px solid transparent;
+		font-size: 13px;
+		color: var(--fg);
+	}
+	.head-fields input:focus {
+		border-color: var(--accent);
+	}
+	.read {
+		display: grid;
+		gap: 10px;
+		min-width: 0;
+	}
+	dl {
+		margin: 0;
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 4px 16px;
+		font-size: 13px;
+	}
+	dt {
+		color: var(--dim-2);
+	}
+	dd {
+		margin: 0;
+		text-align: right;
+	}
+	.warn {
+		margin: 0;
+		padding: 8px 12px 8px 26px;
+		border-radius: 10px;
+		background: color-mix(in srgb, var(--pending) 12%, transparent);
+		color: var(--pending);
+		font-size: 12px;
+	}
+	@media (max-width: 899px) {
+		.body {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.photo {
+			max-height: 360px;
+		}
+	}
+</style>

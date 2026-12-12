@@ -1,0 +1,101 @@
+<script lang="ts">
+	import Money from '#lib/ui/Money.svelte';
+	// Phone: card bills as a short list (the desktop shows a table).
+	import { store, M } from '#lib/store.svelte.ts';
+	import { tidy, billView } from '#lib/bills.ts';
+	import BankMark from '#lib/ui/BankMark.svelte';
+
+	const r = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const tone = (t: string) => (t === 'debit' ? 'var(--debit)' : t === 'credit' ? 'var(--credit)' : t === 'pending' ? 'var(--pending)' : 'var(--fg)');
+</script>
+
+{#if store.cardList.length > 0}
+	<section class="card" aria-labelledby="pb-title">
+		<h2 class="card-title" id="pb-title">
+			<span>Bills · <span class="num" class:debit={store.billsDue > 0}>{r(store.billsDue)}</span> to pay</span>
+			<a class="hit" href="/bills">Details</a>
+		</h2>
+		<ul>
+			{#each store.cardList as c (c.last4)}
+				{@const v = billView(c, M.isBillPaid(c, store.bills[c.last4]), store.today)}
+				<li>
+					<a href="/bills">
+						<span class="logo"><BankMark bank={c.bank} size={14} /></span>
+						<span class="info"><b>{c.bank} ••{c.last4}</b><span class="sub"><Money text={tidy(v.line2)} /></span></span>
+						<span class="right">
+							<span class="num amt" style="color: {tone(v.bill.tone)}">{v.bill.text}</span>
+							<span class="pill" style="--t: {tone(v.pillTone)}">{v.pill.toLowerCase()}</span>
+						</span>
+					</a>
+				</li>
+			{/each}
+		</ul>
+	</section>
+{/if}
+
+<style>
+	.card {
+		padding: 16px 20px;
+		border-radius: var(--radius-card);
+	}
+	.card-title {
+		font-size: 15px;
+		color: var(--fg);
+	}
+	ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+	}
+	li a {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 56px;
+		text-decoration: none;
+		color: inherit;
+		border-top: 1px solid var(--sep);
+	}
+	li:first-child a {
+		border-top: 0;
+	}
+	.logo {
+		width: 36px;
+		height: 36px;
+		border-radius: 12px;
+		background: var(--raised);
+		display: grid;
+		place-items: center;
+		flex: none;
+	}
+	.info {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+		font-size: 14px;
+	}
+	.sub {
+		font-size: 12px;
+		color: var(--dim-2);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.right {
+		display: grid;
+		justify-items: end;
+		gap: 2px;
+	}
+	.amt {
+		font-weight: 700;
+	}
+	.pill {
+		font-size: 11px;
+		font-weight: 700;
+		padding: 1px 7px;
+		border-radius: 7px;
+		color: var(--t);
+		background: color-mix(in srgb, var(--t) 15%, transparent);
+	}
+</style>
