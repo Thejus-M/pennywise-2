@@ -116,7 +116,7 @@ async function bankList(): Promise<Any> {
 		const txdb = String(a.institution || a.name || 'Other').toUpperCase();
 		if (seen.has(txdb)) continue;
 		seen.add(txdb);
-		out.push({ id: `inst:${txdb}`, txdb, label: a.institution || a.name, configured: true, installed: false, p2: false, status: null });
+		out.push({ id: `inst:${txdb}`, txdb, label: a.institution || a.name, configured: true, installed: false, manual: true, p2: false, status: null });
 	}
 	const order: string[] = views?.settings?.settings?.[BANK_ORDER] ?? [];
 	const rank = (id: string) => {
@@ -356,7 +356,7 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	}
 	if (m(/^\/banks\/[^/]+(\/env|\/install)?$/)) throw new NotYet('Bank setup from this screen');
 	if (path === '/receipts/pending') return { files: [] };
-	if (path === '/receipts/reader') return { ready: true, model: 'Pennywise 2' };
+	if (path === '/receipts/reader') return { reader: true, ready: true, inbox: '', model: 'Pennywise 2' };
 	if (path === '/receipts/scan' || path === '/receipts/pending/remove') return { ok: true };
 	if (path === '/calendar') throw new NotYet('The calendar feed');
 	if (path === '/cashew/sync') throw new NotYet('Cashew sync');

@@ -130,6 +130,8 @@
 				</header>
 				{#if !b.configured}
 					<p class="muted">Not set up. <a href="/settings">Add it in Settings</a>.</p>
+				{:else if b.manual}
+					<p class="muted">No bank sign-in: payments come from statement imports or are added by hand.</p>
 				{:else if !b.installed}
 					<p class="muted">Not installed yet. <a href="/settings">Install it in Settings</a>.</p>
 				{:else}
@@ -142,22 +144,22 @@
 						{#if f !== 'mismatch' && /mismatch/i.test(st.message)}<a class="mm hit" href={checkHref(b.txdb)}>Check the rows in Transactions</a>{/if}
 						<details class="log"><summary class="hit">Fetch log <Icon name="down" size={14} /></summary><pre>{st.message}</pre></details>
 					{/if}
-					<ul>
-						{#each accountsOf(b.txdb) as a (a.accountId)}
-							<li><span>Savings ••{a.last4} <AccountLock accountId={a.accountId} /></span><span class="num">{rupees(a.balance)}</span></li>
-							<li class="spark-line"><span class="sub">90 days</span><Sparkline accountId={a.accountId} width={180} /></li>
-						{/each}
-						{#each cardsOf(b.txdb) as c (c.last4)}
-							{@const p = M.billParts(c)}
-							<li>
-								<span>Card ••{c.last4}</span>
-								<span class:debit={p.payNow > 0 && !p.inCredit} class:credit={p.inCredit}>
-									{#if p.inCredit}<span class="num">{whole(Math.abs(p.payNow))}</span> in credit{:else if p.payNow > 0}<span class="num">{whole(p.payNow)}</span> due{:else}no dues{/if}
-								</span>
-							</li>
-						{/each}
-					</ul>
 				{/if}
+				<ul>
+					{#each accountsOf(b.txdb) as a (a.accountId)}
+						<li><span>Savings ••{a.last4} <AccountLock accountId={a.accountId} /></span><span class="num">{rupees(a.balance)}</span></li>
+						<li class="spark-line"><span class="sub">90 days</span><Sparkline accountId={a.accountId} width={180} /></li>
+					{/each}
+					{#each cardsOf(b.txdb) as c (c.last4)}
+						{@const p = M.billParts(c)}
+						<li>
+							<span>Card ••{c.last4}</span>
+							<span class:debit={p.payNow > 0 && !p.inCredit} class:credit={p.inCredit}>
+								{#if p.inCredit}<span class="num">{whole(Math.abs(p.payNow))}</span> in credit{:else if p.payNow > 0}<span class="num">{whole(p.payNow)}</span> due{:else}no dues{/if}
+							</span>
+						</li>
+					{/each}
+				</ul>
 			</article>
 		{/each}
 	</div>

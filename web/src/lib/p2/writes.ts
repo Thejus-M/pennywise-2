@@ -316,7 +316,6 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 	}
 }
 
-/** A whole edited bill (Pennywise 1's bill editor), saved in one bill.edit. */
 /** Saves a bill edited by hand: header and items, each item keeping what the reader found
  *  for it (its category, MRP) unless the edit changed it. */
 export async function saveBill(ctx: WriteCtx, id: string, items: Any[], header: Any): Promise<void> {
