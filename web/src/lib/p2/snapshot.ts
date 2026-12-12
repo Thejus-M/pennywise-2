@@ -137,6 +137,12 @@ export function buildSnapshot(v: Views): Any {
 		});
 	}
 
+	// Who owes what on each split payment (Pennywise 1's txn.split), from the People view.
+	const sharesOf = new Map<string, Any[]>();
+	for (const p of v.people.people ?? [])
+		for (const sh of p.shares ?? [])
+			sharesOf.set(sh.txn_id, [...(sharesOf.get(sh.txn_id) ?? []), { person: p.name, share: rupees(sh.amount_minor), settled: !!sh.settled_at, id: sh.id }]);
+
 	const txnNotes: Record<string, string> = {};
 	const dupes: string[][] = [];
 	const transactions = v.txns.map((r: Any) => {
@@ -179,7 +185,13 @@ export function buildSnapshot(v: Views): Any {
 		} else if (r.refund === 'pending') t.refundState = 'expected';
 		else if (r.refund === 'refunded') t.refunded = true;
 		if (r.dup) t.dupeOf = '';
-		if (r.split_lines > 0 && r.people?.length) t.split = { people: r.people.map((name: string) => ({ person: name })) };
+		const shares = sharesOf.get(r.id);
+		if (shares?.length) {
+			const paid = -rupees(r.amount_minor);
+			const others = shares.reduce((n: number, x: Any) => n + x.share, 0);
+			const owed = shares.filter((x: Any) => !x.settled).reduce((n: number, x: Any) => n + x.share, 0);
+			t.split = { people: shares, paid, myShare: Math.round((paid - others) * 100) / 100, owed, detail: null };
+		}
 		const trip = tripOf.get(r.id);
 		if (trip) t.tripId = trip;
 		return t;
