@@ -166,6 +166,8 @@ pub enum Command {
     RefundConfirm(refund::LinkId),
     #[serde(rename = "refund.reject")]
     RefundReject(refund::LinkId),
+    #[serde(rename = "refund.restore")]
+    RefundRestore(refund::TxnId),
     #[serde(rename = "refund.expect")]
     RefundExpect(refund::Purchase),
     #[serde(rename = "envelope.set")]
@@ -266,6 +268,7 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "refund.link",
     "refund.confirm",
     "refund.reject",
+    "refund.restore",
     "refund.expect",
     "txn.not_duplicate",
     "txn.hide_duplicate",
@@ -419,6 +422,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::RefundLink(a) => command::execute(db, meta, |tx| refund::link(tx, &a)),
         Command::RefundConfirm(a) => command::execute(db, meta, |tx| refund::confirm(tx, &a)),
         Command::RefundReject(a) => command::execute(db, meta, |tx| refund::reject(tx, &a)),
+        Command::RefundRestore(a) => command::execute(db, meta, |tx| refund::restore(tx, &a)),
         Command::RefundExpect(a) => command::execute(db, meta, |tx| refund::expect(tx, &a)),
         Command::TxnNotDuplicate(a) => {
             command::execute(db, meta, |tx| refund::not_duplicate(tx, &a))

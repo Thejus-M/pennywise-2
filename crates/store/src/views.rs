@@ -292,9 +292,9 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
          (SELECT CASE WHEN f.refund_txn_id = t.id THEN f.state \
                       WHEN f.state = 'pending' THEN 'pending' ELSE 'refunded' END \
           FROM refund_link f WHERE f.deleted_at IS NULL \
-          AND ((f.refund_txn_id = t.id AND f.state IN ('linked', 'suggested')) \
+          AND ((f.refund_txn_id = t.id AND f.state IN ('linked', 'suggested', 'rejected')) \
                OR (f.purchase_txn_id = t.id AND f.state IN ('linked', 'pending'))) \
-          ORDER BY f.state = 'pending' DESC LIMIT 1), \
+          ORDER BY f.state = 'pending' DESC, f.state = 'rejected' LIMIT 1), \
          coalesce(u.dup_ok, 0) = 0 AND t.status <> 'void' AND EXISTS (DUP), \
          (SELECT p.name FROM payee p WHERE p.id = d0.payee_id), \
          (SELECT count(*) FROM bill b WHERE b.txn_id = t.id AND b.deleted_at IS NULL \

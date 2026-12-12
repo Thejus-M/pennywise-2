@@ -279,6 +279,22 @@ pub fn reject(tx: &Transaction, a: &LinkId) -> R<Value> {
     Ok(json!({ "id": a.id }))
 }
 
+/// `refund.restore`: forget the user's "not a refund" on this money in, so the
+/// next scan may suggest a purchase for it again.
+pub fn restore(tx: &Transaction, a: &TxnId) -> R<Value> {
+    let n = tx.execute(
+        &format!(
+            "UPDATE refund_link SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} \
+             WHERE refund_txn_id = ?1 AND state = 'rejected' AND deleted_at IS NULL"
+        ),
+        [&a.id],
+    )?;
+    if n == 0 {
+        return Err(rejected("this payment is not marked as not a refund"));
+    }
+    Ok(json!({ "id": a.id }))
+}
+
 /// `refund.expect`: the user waits for money back for this purchase.
 pub fn expect(tx: &Transaction, a: &Purchase) -> R<Value> {
     let p = amount_of(tx, &a.purchase_txn_id)?;

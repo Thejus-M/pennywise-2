@@ -283,11 +283,9 @@ fn the_users_category_wins_over_a_transfer() {
     // archived, as Pennywise 1 has none) confirms a suggestion.
     let own: String =
         v.v.main
-            .query_row(
-                "SELECT id FROM category WHERE key = 'invest'",
-                [],
-                |r| r.get(0),
-            )
+            .query_row("SELECT id FROM category WHERE key = 'invest'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
     let neft = v.txn_id("NEFT OUT");
     v.run("txn.categorise", json!({ "id": neft, "category_id": own }))
