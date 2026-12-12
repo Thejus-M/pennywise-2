@@ -101,8 +101,10 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 			const t = (ctx.snap?.transactions ?? []).find((x: Any) => x.groupKey === groupKey);
 			const payee = t ? await payeeIdOf(t.id) : null;
 			if (!payee) throw new P2Error(400, 'invalid', 'This payment has no payee to rename yet.');
-			if (!newName) throw new NotYet('Going back to the bank’s own name');
-			await command('payee.rename', { id: payee, name: newName });
+			// No name: back to the bank's own text for it.
+			const name = newName || String(t?.merchant ?? '').trim().slice(0, 80);
+			if (!name) throw new P2Error(400, 'invalid', 'The bank gave no name for this payment.');
+			await command('payee.rename', { id: payee, name });
 			return;
 		}
 		case 'bill-paid': {
@@ -296,9 +298,12 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 			await command('setting.set', { key: 'trip.category_budgets', value: all });
 			return;
 		}
-		case 'transfer-restore':
 		case 'refund-restore':
+			await command('refund.restore', { id: pos[0] });
+			return;
+		case 'transfer-restore':
 		case 'refund-mode':
+			// refund-mode is how a refund goes to Cashew: it comes with the Cashew import.
 			throw new NotYet('This refund or transfer option');
 		case 'goods-set-category':
 		case 'goods-merge': {

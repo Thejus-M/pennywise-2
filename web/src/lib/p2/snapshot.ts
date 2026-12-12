@@ -184,6 +184,7 @@ export function buildSnapshot(v: Views): Any {
 			t.refundState = r.refund === 'linked' ? 'linked' : 'suggested';
 		} else if (r.refund === 'pending') t.refundState = 'expected';
 		else if (r.refund === 'refunded') t.refunded = true;
+		else if (r.refund === 'rejected') t.refundNot = true;
 		if (r.dup) t.dupeOf = '';
 		const shares = sharesOf.get(r.id);
 		if (shares?.length) {

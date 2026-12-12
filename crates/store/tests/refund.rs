@@ -261,6 +261,24 @@ fn partial_refund_limit_and_waiting_mark() {
         refund_of(&v, "UPI REFUND AMAZON PAY").unwrap().1,
         "rejected"
     );
+    let amz_in = v.txn_id("UPI REFUND AMAZON PAY");
+    let row = views::txns(&v.v.main, &Default::default())
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == amz_in)
+        .unwrap();
+    assert_eq!(row.refund.as_deref(), Some("rejected"));
+    // "Find it by itself again": the mark goes and the next scan suggests it.
+    v.run("refund.restore", json!({ "id": amz_in })).unwrap();
+    assert!(matches!(
+        v.run("refund.restore", json!({ "id": amz_in })),
+        Err(CmdError::Rejected(_))
+    ));
+    v.run("refund.scan", json!({})).unwrap();
+    assert_eq!(
+        refund_of(&v, "UPI REFUND AMAZON PAY").unwrap().1,
+        "suggested"
+    );
     v.healthy();
 }
 
