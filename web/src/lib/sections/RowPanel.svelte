@@ -7,6 +7,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import CategoryPicker from './CategoryPicker.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import { slide } from 'svelte/transition';
 	import BillSlip from '#lib/receipts/BillSlip.svelte';
 	import { replay, glide } from '#lib/motion.ts';
 	import { lineShares, personInitials, splitColor } from '#lib/split/maths.ts';
@@ -80,6 +81,12 @@
 	);
 	// Unlink asks for a second tap within 4 s (QA R2-5).
 	let unlinkArmed = $state(false);
+	// Phone layout: the essentials first; the bill opens on a tap, and the bank
+	// remark, trip, refund, raw text, explain and unlink wait under "More".
+	// The side panel (wide screens) has room for everything.
+	let more = $state(false);
+	let slipOpen = $state(false);
+	const showMore = $derived(side || more);
 	let unlinkTimer: ReturnType<typeof setTimeout> | undefined;
 	function unlink(id: string) {
 		clearTimeout(unlinkTimer);
@@ -285,7 +292,7 @@
 			{#if t.groupKeyOrig}
 				<p class="dim2">Merged with another payee. <button class="link" onclick={() => store.unmergePayee(t.groupKeyOrig)}>Undo merge</button></p>
 			{/if}
-			{#if note || remark}
+			{#if note || (remark && showMore)}
 				<div class="sect note-sect">
 					<div class="sect-head"><span class="lbl">{note ? 'Note' : 'Bank remark'}</span></div>
 					<p class="note-text">{note || remark}</p>
@@ -382,13 +389,25 @@
 						<span class="acts">
 							<!-- QA R2-5: away from Open, and a second tap to confirm. -->
 							{#if !split}<a class="split-ic" href="/split/{t.id}" title="Split with friends (import from Cashew inside)" aria-label="Split with friends"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><circle cx="17" cy="9" r="2.5" /><path d="M3.5 19c.6-3 2.8-5 5.5-5s4.9 2 5.5 5M15 14.2c2.6-.3 4.8 1.4 5.5 4.8" /></svg></a>{/if}
-							<button class="link unlink" class:armed={unlinkArmed} onclick={() => unlink(receipt.id)}>{unlinkArmed ? 'Tap again to unlink' : 'Unlink'}</button>
+							{#if showMore}<button class="link unlink" class:armed={unlinkArmed} onclick={() => unlink(receipt.id)}>{unlinkArmed ? 'Tap again to unlink' : 'Unlink'}</button>{/if}
+							{#if !side}<a class="link" href="/receipts?id={receipt.id}">Open</a>{/if}
 						</span>
 					</div>
-					<a class="slip-link" href="/receipts?id={receipt.id}" aria-label="Open the bill to edit it">
-						<BillSlip {receipt} readonly />
-					</a>
-					<p class="dim3 slip-note">To change the bill, open it. <a class="link" href="/receipts?id={receipt.id}">Open bill</a></p>
+					{#if side || slipOpen}
+						<a class="slip-link" href="/receipts?id={receipt.id}" aria-label="Open the bill to edit it" transition:slide={{ duration: 200 }}>
+							<BillSlip {receipt} readonly />
+						</a>
+					{/if}
+					{#if !side}
+						<button class="bill-sum" aria-expanded={slipOpen} onclick={() => (slipOpen = !slipOpen)}>
+							<span class="bs-name">{receipt.merchant || 'Bill'}</span>
+							<span class="dim3">{(receipt.items ?? []).length} item{(receipt.items ?? []).length === 1 ? '' : 's'}</span>
+							<span class="num">₹{M.formatGrouped(Math.abs(Number(receipt.total) || 0))}</span>
+							<span class="chev" class:up={slipOpen} aria-hidden="true">›</span>
+						</button>
+					{:else}
+						<p class="dim3 slip-note">To change the bill, open it. <a class="link" href="/receipts?id={receipt.id}">Open bill</a></p>
+					{/if}
 				</div>
 			{:else if !receipt && t.amount < 0 && !isLeg}
 				<div class="sect">
@@ -419,6 +438,14 @@
 				</div>
 			{/if}
 
+			{#if !side}
+				<button class="more-btn" aria-expanded={more} onclick={() => (more = !more)}>
+					{more ? 'Less' : 'More · trip, refund, bank details'}
+					<span class="chev" class:up={more} aria-hidden="true">›</span>
+				</button>
+			{/if}
+			{#if showMore}
+			<div class="more-body" transition:slide={{ duration: side ? 0 : 220 }}>
 			{#if t.amount < 0 && !isLeg && store.trips.length}
 				<div class="sect trip-sect">
 					<label class="trip-pick">
@@ -463,6 +490,8 @@
 					<button class="link" onclick={() => store.explain(t.id)}>Explain</button>
 				</p>
 			{/if}
+			</div>
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -481,6 +510,16 @@
 		overflow-wrap: anywhere;
 	}
 	.slip-note { margin: 4px 0 0; }
+	.bill-sum, .more-btn {
+		display: flex; align-items: baseline; gap: 10px; width: 100%;
+		background: var(--surface-2, rgba(127, 127, 127, 0.08)); border: 0; border-radius: 12px;
+		padding: 10px 12px; color: inherit; font: inherit; text-align: left; cursor: pointer;
+	}
+	.bill-sum .bs-name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.more-btn { background: none; padding: 8px 0; color: var(--muted); font-size: 0.9em; justify-content: flex-start; }
+	.chev { display: inline-block; transform: rotate(90deg); transition: transform 0.2s; opacity: 0.7; }
+	.chev.up { transform: rotate(-90deg); }
+	@media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
 	.acts-line { margin: 0 0 6px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 	.panel {
 		position: relative;
