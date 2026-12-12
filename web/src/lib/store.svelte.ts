@@ -717,16 +717,16 @@ class Store {
 	async createTrip(name: string, start: string, end: string, place = '', budget: number | null = null) {
 		await this.write(['trip-create', name, start, end, ...(place ? ['--place', place] : []), ...(budget != null ? ['--budget', String(budget)] : [])]);
 	}
-	async editTrip(id: number, name: string, start: string, end: string, place = '', budget: number | null = null) {
+	async editTrip(id: string, name: string, start: string, end: string, place = '', budget: number | null = null) {
 		await this.write(['trip-edit', String(id), name, start, end, '--place', place, '--budget', budget != null ? String(budget) : '-']);
 	}
-	deleteTrip(id: number) {
+	deleteTrip(id: string) {
 		return this.write(['trip-delete', String(id)]);
 	}
-	addToTrip(id: number, txnId: string) {
+	addToTrip(id: string, txnId: string) {
 		return this.write(['trip-add', String(id), txnId]);
 	}
-	removeFromTrip(id: number, txnId: string) {
+	removeFromTrip(id: string, txnId: string) {
 		return this.write(['trip-remove', String(id), txnId]);
 	}
 	/** Categories that never join a trip by themselves (txdb trip-never). */
@@ -737,7 +737,7 @@ class Store {
 			tripNever: on ? [...(s.tripNever ?? []), category] : (s.tripNever ?? []).filter((c: string) => c !== category)
 		}));
 	}
-	setTripBudget(id: number, category: string, amount: number | null) {
+	setTripBudget(id: string, category: string, amount: number | null) {
 		return this.write(['trip-budget', String(id), category, amount != null ? String(amount) : '-']);
 	}
 
@@ -820,8 +820,8 @@ class Store {
 	/** Applies an edited bill: the commands from receiptCommands(), in order. */
 	async saveReceiptItems(rid: string, cmds: string[][], newItems: Any[], header: Any) {
 		if (cmds.length === 0) return;
-		await this.write(cmds[0], this.patchReceipt(rid, { items: newItems, ...header }));
-		for (const c of cmds.slice(1)) await this.write(c);
+		// Pennywise 2 saves the whole bill in one change (one undo).
+		await this.write(['receipt-save', rid, JSON.stringify({ items: newItems, header })], this.patchReceipt(rid, { items: newItems, ...header }));
 	}
 	/** Where a receipt's photo is shown from. */
 	photoUrl(id: string): string {

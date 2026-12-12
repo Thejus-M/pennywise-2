@@ -56,3 +56,10 @@ export function newId(): string {
 export function command(name: string, args: unknown) {
 	return p2('/commands', { body: { cmd_id: newId(), name, args } });
 }
+
+/** A command whose id the caller keeps (to undo it later with `undo`). */
+export async function commandWithId(name: string, args: unknown): Promise<string> {
+	const cmd_id = newId();
+	await p2('/commands', { body: { cmd_id, name, args } });
+	return cmd_id;
+}

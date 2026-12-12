@@ -425,7 +425,7 @@
 						<span class="lbl">Trip</span>
 						<select value={t.tripId ?? ''} onchange={(e) => {
 							const v = e.currentTarget.value;
-							if (v) store.addToTrip(Number(v), t.id);
+							if (v) store.addToTrip(v, t.id);
 							else if (t.tripId != null) store.removeFromTrip(t.tripId, t.id);
 						}} aria-label="Trip for this payment">
 							<option value="">None</option>

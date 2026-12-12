@@ -17,7 +17,7 @@
 	const past = $derived(all.filter((t) => t.status === 'done'));
 	const r = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0)));
 	let planning = $state(false);
-	const open = (id: number) => goto(`/trips/${id}`);
+	const open = (id: string) => goto(`/trips/${id}`);
 </script>
 
 <svelte:head><title>Trips · pennywise</title></svelte:head>

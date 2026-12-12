@@ -8,7 +8,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { overlapOf, paymentsIn, quickRanges, rangeLabel } from './trips';
 
-	let { trip = null, onclose, onsaved }: { trip?: any; onclose: () => void; onsaved?: (id: number) => void } = $props();
+	let { trip = null, onclose, onsaved }: { trip?: any; onclose: () => void; onsaved?: (id: string) => void } = $props();
 	const init = untrack(() => trip);
 	let name = $state(init?.name ?? '');
 	let place = $state(init?.place ?? '');
