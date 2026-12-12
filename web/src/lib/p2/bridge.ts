@@ -1,0 +1,382 @@
+// The bridge: Pennywise 1's screens talk to "/api/..." the way they did with the
+// old Python/Rust server. Here each of those calls becomes Pennywise 2 calls
+// (/api/v1). The screens stay as they were; only this file knows Pennywise 2.
+//
+//   api.ts         →  handle(method, path, body)
+//   getSnapshot()  →  snapshotText()   (built from Pennywise 2's views)
+//   EventSource    →  BridgeEvents     (Pennywise 2's "seq" stream → "snapshot")
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+import { p2, P2Error, setCsrf } from './client.ts';
+import { buildSnapshot, loadViews, type Views } from './snapshot.ts';
+import { runWrite, NotYet } from './writes.ts';
+
+type Any = any;
+
+export class BridgeError extends Error {
+	constructor(
+		public status: number,
+		message: string
+	) {
+		super(message);
+	}
+}
+
+// ---- snapshot ---------------------------------------------------------------
+
+let views: Views | null = null;
+let snap: Any = null;
+let snapText = '';
+let snapTag = '';
+let building: Promise<void> | null = null;
+let dirty = true;
+
+function hash(s: string): string {
+	let h = 2166136261;
+	for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+	return (h >>> 0).toString(36) + '-' + s.length.toString(36);
+}
+
+async function rebuild() {
+	views = await loadViews();
+	snap = buildSnapshot(views);
+	snapText = JSON.stringify(snap);
+	snapTag = `"${hash(snapText)}"`;
+	dirty = false;
+}
+
+async function fresh() {
+	if (!dirty && snap) return;
+	if (!building) building = rebuild().finally(() => (building = null));
+	await building;
+}
+
+/** Marks the snapshot out of date (a write or a change on the server). */
+export function invalidate() {
+	dirty = true;
+}
+
+/** Pennywise 1's GET /api/snapshot. null: unchanged since `etag`. */
+export async function snapshotText(etag: string | null): Promise<{ text: string; etag: string } | null> {
+	try {
+		await fresh();
+	} catch (e) {
+		throw asBridge(e);
+	}
+	if (etag && etag === snapTag) return null;
+	return { text: snapText, etag: snapTag };
+}
+
+function asBridge(e: unknown): BridgeError {
+	if (e instanceof BridgeError) return e;
+	if (e instanceof P2Error) {
+		if (e.status === 401 || e.status === 423) onLoggedOut?.();
+		return new BridgeError(e.status === 423 ? 401 : e.status, e.message);
+	}
+	return new BridgeError(0, (e as Error)?.message || 'network error');
+}
+
+let onLoggedOut: (() => void) | undefined;
+export function setLoggedOutHandler(fn: () => void) {
+	onLoggedOut = fn;
+}
+
+// ---- banks and fetching -------------------------------------------------------
+
+/** The bank (Pennywise 1 "txdb" name, e.g. "HDFC") of a Pennywise 2 connector. */
+const txdbOf = (c: Any) => String(c.bank || c.label || '').toUpperCase();
+
+const BANK_ORDER = 'ui.bank_order';
+
+async function bankList(): Promise<Any> {
+	await fresh();
+	const v = await p2('/views/banks');
+	const connectors: Any[] = v.banks ?? [];
+	const out: Any[] = [];
+	const seen = new Set<string>();
+	for (const c of connectors) {
+		const txdb = txdbOf(c);
+		seen.add(txdb);
+		out.push({
+			id: c.id,
+			txdb,
+			label: c.label || txdb,
+			configured: true,
+			installed: !!c.has_login,
+			login: !!c.has_login,
+			p2: true,
+			status: statusOf(c.id),
+			lastRun: c.last_run ?? null
+		});
+	}
+	// Banks that only have accounts (added by hand or by a statement): shown, never fetched.
+	for (const a of views?.accounts.accounts ?? []) {
+		if (a.archived) continue;
+		const txdb = String(a.institution || a.name || 'Other').toUpperCase();
+		if (seen.has(txdb)) continue;
+		seen.add(txdb);
+		out.push({ id: `inst:${txdb}`, txdb, label: a.institution || a.name, configured: true, installed: false, p2: false, status: null });
+	}
+	const order: string[] = views?.settings?.settings?.[BANK_ORDER] ?? [];
+	const rank = (id: string) => {
+		const i = order.indexOf(id);
+		return i === -1 ? 999 : i;
+	};
+	out.sort((a, b) => rank(a.id) - rank(b.id));
+	const job = v.job;
+	return { banks: out, running: job && !finished(job.status) ? job.connector_id : null };
+}
+
+const finished = (s: string) => s === 'done' || s === 'failed' || s === 'cancelled';
+
+/** Pennywise 1's fetch status ({ stage, message, updated, qr? }) for each running bank. */
+const status: Record<string, Any> = {};
+const statusOf = (id: string) => status[id] ?? null;
+
+function toStatus(job: Any): Any {
+	const msg = job.error || (job.progress ?? []).at(-1) || '';
+	const updated = new Date().toISOString();
+	switch (job.status) {
+		case 'need_otp':
+		case 'need_input':
+			return { stage: 'otp-needed', message: job.need?.hint || msg || 'Waiting for the code', updated };
+		case 'qr':
+			return { stage: 'qr-ready', message: msg, updated: String(job.need?.expires_at ?? updated), qr: job.need?.png_b64 ? `data:image/png;base64,${job.need.png_b64}` : '' };
+		case 'done':
+			return { stage: 'done', message: msg, updated };
+		case 'failed':
+			return { stage: 'error', message: job.error || 'the fetch failed', updated };
+		case 'cancelled':
+			return { stage: 'cancelled', message: 'Cancelled', updated };
+		default:
+			return { stage: 'running', message: msg, updated };
+	}
+}
+
+let polling: ReturnType<typeof setTimeout> | undefined;
+function pollJob(bank: string) {
+	clearTimeout(polling);
+	let last = '';
+	const tick = async () => {
+		let job: Any = null;
+		try {
+			job = (await p2('/jobs/current')).job;
+		} catch {
+			polling = setTimeout(tick, 3000);
+			return;
+		}
+		if (!job) {
+			emit('fetch-done', { bank, status: { stage: 'error', message: 'the fetch stopped' } });
+			return;
+		}
+		const st = toStatus(job);
+		status[bank] = st;
+		const key = `${st.stage}|${st.message}|${st.updated}`;
+		if (finished(job.status)) {
+			invalidate();
+			const added = job.result?.added ?? job.result?.new ?? null;
+			emit('fetch-done', { bank, status: st, lastRun: { outcome: job.status === 'done' ? 'done' : job.status, added, total: job.result?.total } });
+			emit('snapshot', {});
+			return;
+		}
+		if (key !== last) emit('fetch-status', { bank, status: st });
+		last = key;
+		polling = setTimeout(tick, 1500);
+	};
+	polling = setTimeout(tick, 600);
+}
+
+// ---- events -----------------------------------------------------------------
+
+type Listener = (ev: MessageEvent) => void;
+const sources = new Set<BridgeEvents>();
+function emit(name: string, data: Any) {
+	for (const s of sources) s.fire(name, data);
+}
+
+/** What the bridge listens to for changes. The preview swaps in a fake (mock.ts). */
+export let changesFactory: () => { onmessage: ((seq: number) => void) | null; onopen: (() => void) | null; onerror: (() => void) | null; close(): void } = () => {
+	const es = new EventSource('/api/v1/changes');
+	const h = { onmessage: null as ((seq: number) => void) | null, onopen: null as (() => void) | null, onerror: null as (() => void) | null, close: () => es.close() };
+	es.onopen = () => h.onopen?.();
+	es.onerror = () => h.onerror?.();
+	es.addEventListener('seq', (e) => h.onmessage?.(Number((e as MessageEvent).data)));
+	return h;
+};
+export function setChangesFactory(f: typeof changesFactory) {
+	changesFactory = f;
+}
+
+/** Looks like an EventSource to the store: Pennywise 1's event names, from Pennywise 2's change stream. */
+export class BridgeEvents {
+	static readonly CLOSED = 2;
+	readyState = 0;
+	onopen: (() => void) | null = null;
+	onerror: (() => void) | null = null;
+	private listeners = new Map<string, Listener[]>();
+	private inner = changesFactory();
+	private ping: ReturnType<typeof setInterval>;
+	private lastSeq = -1;
+
+	constructor() {
+		sources.add(this);
+		this.inner.onopen = () => {
+			this.readyState = 1;
+			this.onopen?.();
+		};
+		this.inner.onerror = () => {
+			this.readyState = BridgeEvents.CLOSED;
+			this.onerror?.();
+		};
+		this.inner.onmessage = (seq) => {
+			// The first number is where the log stands now, not a change.
+			if (this.lastSeq !== -1 && seq !== this.lastSeq) {
+				invalidate();
+				this.fire('snapshot', {});
+			}
+			this.lastSeq = seq;
+		};
+		// Pennywise 1's watchdog wants a sign of life every 15 s.
+		this.ping = setInterval(() => this.readyState === 1 && this.fire('ping', {}), 15_000);
+	}
+	addEventListener(name: string, fn: Listener) {
+		this.listeners.set(name, [...(this.listeners.get(name) ?? []), fn]);
+	}
+	fire(name: string, data: Any) {
+		for (const fn of this.listeners.get(name) ?? []) fn(new MessageEvent(name, { data: JSON.stringify(data) }));
+	}
+	close() {
+		this.readyState = BridgeEvents.CLOSED;
+		clearInterval(this.ping);
+		sources.delete(this);
+		this.inner.close();
+	}
+}
+
+// ---- the old /api calls -------------------------------------------------------------
+
+async function session(): Promise<Any> {
+	try {
+		const s = await p2('/auth/session');
+		setCsrf(s.csrf);
+		return { loggedIn: !!s.unlocked, username: s.username, demo: false };
+	} catch (e) {
+		if (e instanceof P2Error && (e.status === 401 || e.status === 423)) return { loggedIn: false };
+		throw e;
+	}
+}
+
+async function login(body: Any): Promise<Any> {
+	const username = String(body?.username ?? '').trim();
+	const password = String(body?.password ?? '');
+	// Already signed in but the vault is locked: the password unlocks it.
+	if (!username) {
+		const r = await p2('/auth/unlock', { body: { password } });
+		if (r?.csrf) setCsrf(r.csrf);
+		invalidate();
+		return { ok: true };
+	}
+	const r = await p2('/auth/login', { body: { username, password, ...(body?.totp ? { totp: body.totp } : {}) } });
+	setCsrf(r.csrf);
+	invalidate();
+	return { ok: true };
+}
+
+/** The demo account, when the server offers one (a sign-in with made-up data). */
+export async function demoLogin(): Promise<boolean> {
+	const d = await p2('/auth/demo');
+	if (!d?.enabled) return false;
+	await login({ username: d.username, password: d.password });
+	return true;
+}
+
+export async function demoAvailable(): Promise<boolean> {
+	try {
+		return !!(await p2('/auth/demo'))?.enabled;
+	} catch {
+		return false;
+	}
+}
+
+async function write(body: Any): Promise<Any> {
+	await fresh();
+	await runWrite(body.args, { views: views!, snap });
+	invalidate();
+	emit('snapshot', {});
+	return { ok: true };
+}
+
+/** Pennywise 1's api.get/post/del, answered by Pennywise 2. */
+export async function handle(method: string, path: string, body?: Any): Promise<Any> {
+	try {
+		return await route(method, path.split('?')[0], body);
+	} catch (e) {
+		throw asBridge(e);
+	}
+}
+
+async function route(method: string, path: string, body: Any): Promise<Any> {
+	const m = (re: RegExp) => path.match(re);
+	let x: RegExpMatchArray | null;
+	if (path === '/session') return session();
+	if (path === '/login') return login(body);
+	if (path === '/logout') {
+		await p2('/auth/logout', { body: {} }).catch(() => null);
+		views = snap = null;
+		invalidate();
+		return { ok: true };
+	}
+	if (path === '/about') return { developer: false, modules: {}, reader: true, server: 'pennywise-2' };
+	if (path === '/developer') return { developer: false, modules: {} };
+	if (path === '/txdb') return write(body);
+	if (path === '/banks' && method === 'GET') return bankList();
+	if (path === '/bank-order') {
+		await p2('/commands', { body: { cmd_id: crypto.randomUUID(), name: 'setting.set', args: { key: BANK_ORDER, value: body?.ids ?? [] } } });
+		invalidate();
+		return { ok: true };
+	}
+	if ((x = m(/^\/fetch\/(otp|cancel)$/))) {
+		if (x[1] === 'otp') return p2('/jobs/current/answer', { body: { value: String(body?.code ?? '') } });
+		return p2('/jobs/current/cancel', { body: {} });
+	}
+	if ((x = m(/^\/fetch\/([^/]+)$/))) {
+		const id = decodeURIComponent(x[1]);
+		if (id.startsWith('inst:')) throw new BridgeError(400, 'This bank has no login in Pennywise 2 yet, so it cannot fetch.');
+		await p2(`/banks/${encodeURIComponent(id)}/fetch`, { body: {} });
+		status[id] = { stage: 'running', message: 'Starting', updated: new Date().toISOString() };
+		emit('fetch-start', { bank: id });
+		pollJob(id);
+		return { ok: true };
+	}
+	if ((x = m(/^\/banks\/([^/]+)$/)) && method === 'DELETE') {
+		const id = decodeURIComponent(x[1]);
+		if (id.startsWith('inst:')) throw new BridgeError(400, 'This bank has no login to remove.');
+		return p2(`/banks/${encodeURIComponent(id)}/remove`, { body: {} });
+	}
+	if (m(/^\/banks\/[^/]+(\/env|\/install)?$/)) throw new NotYet('Bank setup from this screen');
+	if (path === '/receipts/pending') return { files: [] };
+	if (path === '/receipts/reader') return { ready: true, model: 'Pennywise 2' };
+	if (path === '/receipts/scan' || path === '/receipts/pending/remove') return { ok: true };
+	if (path === '/calendar') throw new NotYet('The calendar feed');
+	if (path === '/cashew/sync') throw new NotYet('Cashew sync');
+	throw new BridgeError(404, `not found: ${path}`);
+}
+
+/** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server). */
+export async function uploadBill(file: File, txnId?: string): Promise<{ file: string; scanning: boolean }> {
+	try {
+		const r = await p2(`/bills${txnId ? `?txn=${encodeURIComponent(txnId)}` : ''}`, { raw: file });
+		invalidate();
+		emit('snapshot', {});
+		return { file: r.id, scanning: true };
+	} catch (e) {
+		throw asBridge(e);
+	}
+}
+
+/** Where a bill's photo is (Pennywise 1 used /api/receipts/{id}/image). */
+export let billPhoto = (id: string) => `/api/v1/bills/${encodeURIComponent(id)}/photo`;
+export function setBillPhoto(f: (id: string) => string) {
+	billPhoto = f;
+}

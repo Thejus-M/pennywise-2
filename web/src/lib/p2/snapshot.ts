@@ -1,0 +1,378 @@
+// Builds the Pennywise 1 "snapshot" (the one JSON read model every Pennywise 1
+// screen draws from) out of Pennywise 2's views. Pennywise 2 stays the source
+// of truth: amounts, bill states, transfers and refunds are its verdicts; this
+// file only reshapes them into the fields the old screens read.
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+import { p2 } from './client.ts';
+import { iconGlyph } from './icons.ts';
+
+type Any = any;
+
+const rupees = (minor: number | null | undefined) => (minor ?? 0) / 100;
+/** The bank pages' money strings, which Pennywise 1's bill maths parses back. */
+const money = (minor: number | null | undefined) => {
+	const n = rupees(minor);
+	return (n < 0 ? '- ₹' : '₹') + Math.abs(n).toFixed(2);
+};
+
+function todayIso() {
+	const d = new Date();
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Every payment, newest first, in pages of 500. */
+async function allTxns(): Promise<Any[]> {
+	const out: Any[] = [];
+	let before = '';
+	for (let page = 0; page < 200; page++) {
+		const q = new URLSearchParams({ limit: '500' });
+		if (before) q.set('before', before);
+		const { txns } = await p2<{ txns: Any[] }>(`/views/txns?${q}`);
+		out.push(...txns);
+		if (txns.length < 500) break;
+		const last = txns[txns.length - 1];
+		before = `${last.booked_on},${last.id}`;
+	}
+	return out;
+}
+
+const soft = <T>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
+
+export type Views = {
+	accounts: Any;
+	cards: Any;
+	categories: Any;
+	txns: Any[];
+	bills: Any;
+	people: Any;
+	trips: Any;
+	recurring: Any;
+	settings: Any;
+	goods: Any;
+};
+
+export async function loadViews(): Promise<Views> {
+	const today = todayIso();
+	const [accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods] = await Promise.all([
+		p2('/views/accounts'),
+		soft(p2(`/views/cards?today=${today}`), { cards: [] }),
+		p2('/views/categories'),
+		allTxns(),
+		soft(p2('/views/bills'), { bills: [] }),
+		soft(p2('/views/people'), { people: [], names: [] }),
+		soft(p2('/views/trips'), { trips: [], never: [] }),
+		soft(p2(`/views/recurring?today=${today}`), { series: [], suggestions: [] }),
+		soft(p2('/views/settings'), { settings: {} }),
+		soft(p2('/views/goods'), { goods: [] })
+	]);
+	return { accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods };
+}
+
+/** Pennywise 1's account type: a credit card is "credit", every other account is "checking". */
+const accountType = (a: Any) => (a?.kind === 'credit_card' ? 'credit' : 'checking');
+const bankOf = (a: Any) => String(a?.institution || a?.name || 'Other').toUpperCase();
+
+export type Lookups = {
+	accounts: Map<string, Any>;
+	cats: Map<string, Any>;
+	/** "Category" or "Category › Sub" → category id. */
+	catByName: Map<string, string>;
+};
+
+export function lookups(v: Views): Lookups {
+	const accounts = new Map<string, Any>((v.accounts.accounts ?? []).map((a: Any) => [a.id, a]));
+	const cats = new Map<string, Any>((v.categories.categories ?? []).map((c: Any) => [c.id, c]));
+	const catByName = new Map<string, string>();
+	for (const c of cats.values()) {
+		if (c.archived) continue;
+		const parent = c.parent_id ? cats.get(c.parent_id) : null;
+		if (parent) catByName.set(`${parent.name}\u0000${c.name}`, c.id);
+		else catByName.set(`${c.name}\u0000`, c.id);
+	}
+	return { accounts, cats, catByName };
+}
+
+/** A category id as Pennywise 1's two names: { category, subcategory }. */
+function catNames(L: Lookups, id: string | null | undefined): { category: string; subcategory: string } {
+	const c = id ? L.cats.get(id) : null;
+	if (!c) return { category: '', subcategory: '' };
+	const parent = c.parent_id ? L.cats.get(c.parent_id) : null;
+	return parent ? { category: parent.name, subcategory: c.name } : { category: c.name, subcategory: '' };
+}
+
+const catBy = (src: string | null | undefined) => (src === 'txn' ? 'txn' : src === 'payee' || src === 'rule' ? 'payee' : src || '');
+
+export function buildSnapshot(v: Views): Any {
+	const L = lookups(v);
+	const accountList: Any[] = (v.accounts.accounts ?? []).filter((a: Any) => !a.archived || true);
+
+	// ---- transactions --------------------------------------------------
+	const tripOf = new Map<string, string>();
+	for (const t of v.trips.trips ?? []) for (const x of t.txns ?? []) if (x.how !== 'remove') tripOf.set(x.id, t.id);
+
+	// A confirmed transfer whose both sides are here becomes Pennywise 1's "out>in" pair.
+	const byLink = new Map<string, Any[]>();
+	for (const r of v.txns) if (r.transfer && r.transfer.state !== 'rejected') byLink.set(r.transfer.id, [...(byLink.get(r.transfer.id) ?? []), r]);
+	const pairOf = new Map<string, string>();
+	const transfers: Any[] = [];
+	for (const [linkId, rows] of byLink) {
+		const out = rows.find((r) => r.amount_minor < 0);
+		const inn = rows.find((r) => r.amount_minor > 0);
+		if (!out || !inn) continue;
+		const pid = `${out.id}>${inn.id}`;
+		pairOf.set(out.id, pid);
+		pairOf.set(inn.id, pid);
+		transfers.push({
+			id: pid,
+			linkId,
+			kind: out.transfer.kind,
+			state: out.transfer.state,
+			matchedBy: out.transfer.state === 'suggested' ? 'suggested' : 'amount',
+			certainty: out.transfer.certainty,
+			isNew: out.transfer.state === 'suggested',
+			outBank: bankOf(L.accounts.get(out.account_id)),
+			inBank: bankOf(L.accounts.get(inn.account_id))
+		});
+	}
+
+	const txnNotes: Record<string, string> = {};
+	const dupes: string[][] = [];
+	const transactions = v.txns.map((r: Any) => {
+		const a = L.accounts.get(r.account_id);
+		const { category, subcategory } = catNames(L, r.split_lines > 0 ? r.my_category_id : r.category_id);
+		if (r.note) txnNotes[r.id] = r.note;
+		const t: Any = {
+			id: r.id,
+			date: r.booked_on,
+			amount: rupees(r.amount_minor),
+			currency: 'INR',
+			merchant: r.text,
+			counterparty: r.name || r.payee || '',
+			groupKey: r.payee ? `payee:${r.payee}` : `text:${r.text}`,
+			note: r.remark || '',
+			bank: bankOf(a),
+			accountType: accountType(a),
+			last4: a?.last4 ?? '',
+			accountId: r.account_id,
+			accountClosed: !!a?.archived,
+			status: r.status,
+			rail: r.rail,
+			category,
+			subcategory,
+			categoryBy: catBy(r.cat_source),
+			flow: r.flow,
+			tracked: !r.to_review,
+			locked: r.locked,
+			recurring: r.recurring,
+			people: r.people,
+			bills: r.bills,
+			// Pennywise 2 ids, for writes that need them.
+			p2: { categoryId: r.category_id, payee: r.payee, transferLink: r.transfer?.id ?? null }
+		};
+		const pair = pairOf.get(r.id);
+		if (pair) t.transferId = pair;
+		if (r.refund === 'linked' || r.refund === 'suggested') {
+			t.refundOf = null;
+			t.refundState = r.refund === 'linked' ? 'linked' : 'suggested';
+		} else if (r.refund === 'pending') t.refundState = 'expected';
+		else if (r.refund === 'refunded') t.refunded = true;
+		if (r.dup) t.dupeOf = '';
+		if (r.split_lines > 0 && r.people?.length) t.split = { people: r.people.map((name: string) => ({ person: name })) };
+		const trip = tripOf.get(r.id);
+		if (trip) t.tripId = trip;
+		return t;
+	});
+
+	// ---- accounts, balances and cards -------------------------------------
+	const accountNames: Record<string, string> = {};
+	const balances: Any[] = [];
+	const lastFetched: Record<string, string> = {};
+	const locks: Record<string, string> = {};
+	for (const a of accountList) {
+		if (a.last4) accountNames[a.last4] = a.name;
+		const bank = bankOf(a);
+		if (a.last_txn_on && (!lastFetched[bank] || a.updated_at > lastFetched[bank])) lastFetched[bank] = a.updated_at;
+		if (a.lock?.up_to) locks[a.id] = a.lock.up_to;
+		if (a.kind === 'credit_card' || a.archived) continue;
+		balances.push({
+			accountId: a.id,
+			bank,
+			accountType: 'checking',
+			last4: a.last4 ?? '',
+			name: a.name,
+			kind: a.kind,
+			balance: rupees(a.balance_minor),
+			asOf: a.last_txn_on
+		});
+	}
+
+	const bills: Record<string, Any> = {};
+	const cardOverviews: Any[] = [];
+	for (const c of v.cards.cards ?? []) {
+		const a = L.accounts.get(c.account_id);
+		if (!a || a.archived) continue;
+		const owed = Math.max(0, -(a.balance_minor ?? 0));
+		const st = (c.statements ?? [])[0] ?? null;
+		const left = st ? Math.max(0, st.left_minor ?? 0) : 0;
+		const unbilled = Math.max(0, owed - left);
+		const lastPay = st?.payments?.[st.payments.length - 1];
+		cardOverviews.push({
+			accountId: c.account_id,
+			last4: c.last4,
+			bank: bankOf(a),
+			name: c.name || a.name,
+			network: a.network ? String(a.network).toUpperCase() : '',
+			total_outstanding: money(owed - (a.balance_minor > 0 ? a.balance_minor : 0)),
+			last_statement_amount: st ? money(st.amount_minor) : '',
+			unbilled_purchases: money(unbilled),
+			unbilled_credits: '',
+			unsettled_amount: '',
+			minimum_due: st?.min_due_minor ? money(st.min_due_minor) : '',
+			payment_status: st && (st.state === 'paid' || left <= 0) ? 'PAID' : '',
+			statementDate: st?.closes_on ?? '',
+			dueDate: st?.due_on ?? '',
+			billingDay: c.statement_day ?? null,
+			credit_limit_total: c.limit_minor ? money(c.limit_minor) : '',
+			last_payment_amount: lastPay ? money(lastPay.amount_minor) : '',
+			last_payment_date: lastPay?.booked_on ?? '',
+			p2: { statementId: st?.id ?? null, state: st?.state ?? null }
+		});
+		if (st?.paid_marked) bills[c.last4] = { markedPaid: true };
+	}
+
+	// ---- categories --------------------------------------------------------
+	const cats: Any[] = v.categories.categories ?? [];
+	const receiptCategories = cats
+		.filter((c) => !c.parent_id && !c.archived)
+		.sort((a, b) => a.sort - b.sort)
+		.map((c) => {
+			const subs = cats.filter((s) => s.parent_id === c.id && !s.archived).sort((a, b) => a.sort - b.sort);
+			const subIcons: Record<string, string> = {};
+			for (const s of subs) subIcons[s.name] = iconGlyph(s.icon || s.key);
+			return {
+				id: c.id,
+				name: c.name,
+				type: c.flow === 'income' ? 'income' : c.flow === 'transfer' ? 'balance' : 'expense',
+				color: c.color,
+				icon: iconGlyph(c.icon || c.key),
+				subcategories: subs.map((s) => s.name),
+				subIcons
+			};
+		});
+
+	// ---- receipts (Pennywise 2 "bills") -------------------------------------
+	const receipts = (v.bills.bills ?? []).map((b: Any) => {
+		const d = b.details ?? {};
+		const txnId = typeof b.txn === 'string' ? b.txn : (b.txn?.id ?? null);
+		const state =
+			b.state === 'reading' || b.state === 'queued'
+				? 'unmatched'
+				: b.link_state === 'linked'
+					? 'linked'
+					: b.link_state === 'cash'
+						? 'cash'
+						: b.link_state === 'ignored'
+							? 'ignored'
+							: 'unmatched';
+		return {
+			id: b.id,
+			date: b.bill_on ?? (b.created_at ?? '').slice(0, 10),
+			merchant: b.merchant ?? '',
+			title: d.title ?? '',
+			total: b.total_minor != null ? rupees(b.total_minor) : null,
+			tax: b.tax_minor != null ? rupees(b.tax_minor) : null,
+			state,
+			linkState: b.link_state,
+			readState: b.state,
+			scanning: b.state === 'reading' || b.state === 'queued',
+			error: b.error,
+			transactionId: state === 'linked' ? txnId : null,
+			suggestedTxn: b.link_state === 'suggested' ? txnId : null,
+			category: d.category?.category ?? '',
+			subcategory: d.category?.subcategory ?? '',
+			items: (d.items ?? []).map((x: Any, i: number) => ({
+				line: i + 1,
+				name: x.description ?? '',
+				description: x.description ?? '',
+				amount: x.amount ?? 0,
+				original: x.original,
+				category: x.category?.category ?? '',
+				subcategory: x.category?.subcategory ?? ''
+			})),
+			imageSaved: b.source !== 'manual',
+			storedPath: b.source !== 'manual' ? b.id : '',
+			thumbPath: b.source !== 'manual' ? b.id : ''
+		};
+	});
+
+	// ---- people, groups, trips, recurring ------------------------------------
+	const people = (v.people.people ?? []).map((p: Any) => ({
+		id: p.id,
+		name: p.name,
+		source: 'manual',
+		count: (p.shares ?? []).length,
+		lastDate: (p.shares ?? []).map((s: Any) => s.booked_on).sort().pop() ?? '',
+		owes: rupees(p.owes_minor)
+	}));
+	const groups = Array.isArray(v.settings.settings?.['split.groups']) ? v.settings.settings['split.groups'] : [];
+
+	const today = todayIso();
+	const trips = (v.trips.trips ?? []).map((t: Any) => {
+		const days = Math.round((Date.parse(t.end_on) - Date.parse(t.start_on)) / 86400000) + 1;
+		const status = today < t.start_on ? 'planned' : today > t.end_on ? 'done' : 'now';
+		return {
+			id: t.id,
+			name: t.name,
+			place: t.place ?? '',
+			start: t.start_on,
+			end: t.end_on,
+			budget: t.budget_minor != null ? rupees(t.budget_minor) : null,
+			note: t.note ?? '',
+			spent: rupees(t.spent_minor),
+			days,
+			status,
+			dayOf: status === 'now' ? Math.round((Date.parse(today) - Date.parse(t.start_on)) / 86400000) + 1 : 0,
+			startsIn: status === 'planned' ? Math.round((Date.parse(t.start_on) - Date.parse(today)) / 86400000) : 0,
+			byCategory: (t.by_category ?? []).map(([id, m]: [string, number]) => ({ ...catNames(L, id), amount: rupees(m) })),
+			txnIds: (t.txns ?? []).filter((x: Any) => x.how !== 'remove').map((x: Any) => x.id)
+		};
+	});
+	const tripNever = (v.trips.never ?? []).map((id: string) => catNames(L, id).category).filter(Boolean);
+
+	const recurring = (v.recurring.series ?? []).map((s: Any) => ({
+		id: s.id,
+		name: s.name,
+		amount: rupees(s.amount_minor),
+		cadence: s.cadence,
+		active: !s.ended_on,
+		state: s.state,
+		nextOn: s.next_on,
+		dueOn: s.due_on
+	}));
+
+	return {
+		source: 'pennywise-2',
+		transactions,
+		transfers,
+		txnNotes,
+		merchantNames: {},
+		accountNames,
+		balances,
+		balanceChecks: {},
+		locks,
+		lastFetched,
+		cardOverviews,
+		bills,
+		receiptCategories,
+		receipts,
+		goods: v.goods.goods ?? [],
+		people,
+		groups,
+		trips,
+		tripNever,
+		recurring,
+		dupes
+	};
+}
