@@ -6,6 +6,7 @@ pub mod auth;
 pub mod bills;
 pub mod enrich;
 pub mod error;
+pub mod feed;
 mod guess;
 pub mod jobs;
 pub mod security;
@@ -107,6 +108,9 @@ routes! {
     GET "/api/v1/changes" Vault api::changes;
     POST "/api/v1/enrich/match" Vault enrich::find;
     POST "/api/v1/enrich/command" Vault enrich::command;
+    GET "/api/v1/calendar" Vault feed::get;
+    POST "/api/v1/calendar" Vault feed::set;
+    GET "/api/v1/calendar.ics" Public feed::ics;
     GET "/api/v1/admin/users" Admin admin::users;
     POST "/api/v1/admin/invites" Admin admin::invite;
     POST "/api/v1/admin/users/{username}/disable" Admin admin::disable;

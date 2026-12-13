@@ -358,7 +358,7 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	if (path === '/receipts/pending') return { files: [] };
 	if (path === '/receipts/reader') return { reader: true, ready: true, inbox: '', model: 'Pennywise 2' };
 	if (path === '/receipts/scan' || path === '/receipts/pending/remove') return { ok: true };
-	if (path === '/calendar') throw new NotYet('The calendar feed');
+	if (path === '/calendar') return method === 'GET' ? p2('/calendar') : p2('/calendar', { body: body ?? {} });
 	if (path === '/cashew/sync') throw new NotYet('Cashew sync');
 	throw new BridgeError(404, `not found: ${path}`);
 }

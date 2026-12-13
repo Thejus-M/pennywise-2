@@ -27,6 +27,7 @@ pub mod demo;
 pub mod derive;
 pub mod enrich;
 pub mod envelope;
+pub mod feed;
 pub mod goal;
 pub mod goods;
 pub mod guess;

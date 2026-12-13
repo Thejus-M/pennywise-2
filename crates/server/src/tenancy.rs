@@ -100,6 +100,14 @@ impl Registry {
         self.lock_map().get(vault_id).cloned()
     }
 
+    /// Read an open vault without counting it as use: the idle lock still runs.
+    /// For the calendar feed, which a calendar app polls with no person there.
+    pub(crate) fn peek<T>(&self, vault_id: &str, f: impl FnOnce(&Vault) -> T) -> Option<T> {
+        let e = self.get(vault_id)?;
+        let g = e.vault.lock().unwrap_or_else(PoisonError::into_inner);
+        g.as_ref().map(f)
+    }
+
     pub fn is_open(&self, vault_id: &str) -> bool {
         self.lock_map().contains_key(vault_id)
     }
@@ -348,6 +356,16 @@ impl UserDb {
             r
         })
         .await?
+    }
+
+    /// Rebuild this vault's calendar feed.
+    pub(crate) async fn refresh_feed(&self) -> ApiResult<()> {
+        let st = self.state.clone();
+        self.with(move |v| {
+            crate::feed::refresh(&st, v);
+            Ok(())
+        })
+        .await
     }
 
     pub(crate) fn vault_id(&self) -> &str {
