@@ -475,10 +475,6 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         Some("groceries.provisions"),
         "upi",
     )?;
-    f.run(
-        "split.set",
-        json!({"txn_id": grocer, "shares": [{"name": "Karan", "amount_minor": 104_750}]}),
-    )?;
     let cafe = f.pay(
         &bank,
         day(3),
@@ -546,6 +542,24 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
             json!({"blob_id": blob, "mime": "image/jpeg", "txn_id": txn}),
         )?);
         f.read_bill(&b, shop, d, total, tax, &items, cat, sub)?;
+        // The groceries, split by item with a flatmate: the staples shared,
+        // the biscuits his, the detergent mine and filed as household.
+        if txn == &grocer {
+            let household = f.cat("groceries.household");
+            let dairy = f.cat("groceries.dairy");
+            f.run(
+                "bill.assign",
+                json!({"id": b, "items": [
+                    {"line": 0, "people": ["Karan"]},
+                    {"line": 1, "people": ["Karan"]},
+                    {"line": 2, "people": ["Karan"]},
+                    {"line": 3, "people": ["Karan"]},
+                    {"line": 4, "people": ["Karan"]},
+                    {"line": 5, "category_id": household},
+                    {"line": 6, "people": ["Karan"], "me": false},
+                    {"line": 7, "category_id": dairy}]}),
+            )?;
+        }
     }
     // One more bill, not linked yet: the "to link" list has work.
     f.run(

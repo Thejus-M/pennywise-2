@@ -6,6 +6,7 @@
 	import LinkPicker from './LinkPicker.svelte';
 	import BillEditor from './BillEditor.svelte';
 	import BillSlip from './BillSlip.svelte';
+	import BillBoard from './BillBoard.svelte';
 	import { receiptCommands, receiptNotes, rowsFromItems, slipLines, type BillRow } from './bill-lines';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -106,7 +107,7 @@
 
 	{#if txn}
 		<div class="tools" role="toolbar" aria-label="What to do with the payment">
-			<a class="btn" href="/split/{txn.id}">{people ? `Split · ${people + 1} people` : 'Split by item'}</a>
+			{#if !people}<a class="btn" href="/split/{txn.id}">Split by amount</a>{/if}
 			{#if store.trips.length}
 				<label class="trip">
 					<span>Trip</span>
@@ -146,6 +147,8 @@
 					<label><span>Total</span><input class="num" bind:value={head.total} inputmode="decimal" /></label>
 				</div>
 				<BillEditor bind:rows target={Number(head.total) || null} saveLabel="Save changes" onsave={saveEdit} oncancel={() => (editing = false)} />
+			{:else if slip && txn}
+				<BillBoard {receipt} {txn} />
 			{:else if slip}
 				<BillSlip {receipt} />
 			{:else}
