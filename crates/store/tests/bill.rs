@@ -444,3 +444,121 @@ fn a_bill_filed_as_cash_waits_for_no_payment() {
     );
     v.healthy();
 }
+
+fn lines(v: &V, txn: &str) -> Vec<(i64, Option<String>, Option<String>)> {
+    let mut s =
+        v.v.main
+            .prepare(
+                "SELECT amount_minor, category_id, flow FROM txn_alloc \
+                 WHERE txn_id = ?1 AND deleted_at IS NULL ORDER BY line_no",
+            )
+            .unwrap();
+    s.query_map([txn], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn a_bill_splits_and_files_by_item() {
+    let mut v = bill_vault();
+    let kirana = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, Some(&kirana));
+    // Items add to 400; the payment is 402, so 2 of tax spreads over them.
+    v.run(
+        "bill.edit",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+                "details": { "manual": true, "items": [
+                    { "description": "Dal", "qty": 1, "amount": 200.0 },
+                    { "description": "Soap", "qty": 1, "amount": 100.0 },
+                    { "description": "Chips", "qty": 1, "amount": 100.0 } ] } }),
+    )
+    .unwrap();
+    let groceries = cat_id(&v, "groceries");
+    let shopping = cat_id(&v, "shopping");
+    // Only my items, in two categories: two lines, nobody owes.
+    v.run(
+        "bill.assign",
+        json!({ "id": id, "items": [
+            { "line": 0, "category_id": groceries },
+            { "line": 1, "category_id": shopping },
+            { "line": 2, "category_id": groceries } ] }),
+    )
+    .unwrap();
+    assert_eq!(
+        lines(&v, &kirana),
+        vec![
+            (-301_50, Some(groceries.clone()), None),
+            (-100_50, Some(shopping.clone()), None)
+        ]
+    );
+    v.healthy();
+
+    // Asha shares the dal, Ravi has the chips alone.
+    let (c, r) = v
+        .run(
+            "bill.assign",
+            json!({ "id": id, "items": [
+                { "line": 0, "category_id": groceries, "people": ["Asha"] },
+                { "line": 1, "category_id": shopping },
+                { "line": 2, "people": ["Ravi"], "me": false } ] }),
+        )
+        .unwrap();
+    assert_eq!(r["shares"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        lines(&v, &kirana),
+        vec![
+            (-100_50, Some(groceries.clone()), None),
+            (-100_50, Some(shopping.clone()), None),
+            (-100_50, None, Some("lent".into())),
+            (-100_50, None, Some("lent".into())),
+        ]
+    );
+    let saved: String =
+        v.v.main
+            .query_row(
+                "SELECT json_extract(details, '$.assign') FROM bill WHERE id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert!(saved.contains("Ravi"));
+    v.healthy();
+
+    // Bad picks are refused and change nothing.
+    for bad in [
+        json!({ "id": id, "items": [{ "line": 9 }] }),
+        json!({ "id": id, "items": [{ "line": 0 }, { "line": 0 }] }),
+        json!({ "id": id, "items": [{ "line": 0, "me": false }] }),
+        json!({ "id": id, "items": [{ "line": 0, "category_id": "nope" }] }),
+    ] {
+        assert!(v.run("bill.assign", bad).is_err());
+    }
+    assert_eq!(lines(&v, &kirana).len(), 4);
+
+    // Undo puts the earlier picks back.
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(lines(&v, &kirana).len(), 2);
+    v.healthy();
+
+    // Once someone paid back, the split stays as it is.
+    v.run(
+        "bill.assign",
+        json!({ "id": id, "items": [{ "line": 2, "people": ["Ravi"], "me": false }] }),
+    )
+    .unwrap();
+    let share: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM split_share WHERE deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    v.run("split.settle", json!({ "id": share })).unwrap();
+    assert!(
+        v.run("bill.assign", json!({ "id": id, "items": [] }))
+            .is_err()
+    );
+    v.healthy();
+}
