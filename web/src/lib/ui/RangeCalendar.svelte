@@ -172,16 +172,16 @@
 	.rc { display: grid; gap: 8px; width: 100%; max-width: 340px; }
 	.typed { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 	.typed label { display: grid; gap: 4px; font-size: 12px; color: var(--dim-2); }
-	.typed input { height: 36px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; min-width: 0; }
+	.typed input { height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; min-width: 0; }
 	.typed input:focus { outline: none; box-shadow: 0 0 0 2px var(--focus); }
 	.typed input.bad { box-shadow: 0 0 0 2px var(--debit); }
 	.head { display: flex; align-items: center; justify-content: space-between; }
 	.head b { font-size: 13px; }
-	.nav { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 10px; background: none; color: var(--dim-1); cursor: pointer; }
+	.nav { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--r-md); background: none; color: var(--dim-1); cursor: pointer; }
 	.nav:hover { background: var(--fill-hover); color: var(--fg); }
 	.grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
 	.dow { text-align: center; font-size: 11px; color: var(--dim-3); padding: 2px 0; }
-	.day { transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), border-radius 120ms; height: 34px; border: 0; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
+	.day { transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), border-radius 120ms; height: 34px; border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
 	.day:hover { background: var(--fill-hover); }
 	.day.out { color: var(--dim-3); }
 	.day.today { font-weight: 700; text-decoration: underline; }
@@ -191,7 +191,7 @@
 	.day:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 	.foot { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim-2); }
 	.sp { flex: 1; }
-	.act { height: 30px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--chip); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+	.act { height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 	.act.on { background: var(--accent-container); color: var(--accent-text); }
 	@media (max-width: 899px) {
 		.rc { max-width: none; }

@@ -66,7 +66,7 @@
 		position: relative;
 		width: 44px;
 		height: 44px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		display: grid;
 		place-items: center;
 		color: var(--dim-1);
@@ -104,7 +104,7 @@
 		min-width: 18px;
 		height: 18px;
 		padding: 0 5px;
-		border-radius: 9px;
+		border-radius: var(--r-sm);
 		background: var(--accent);
 		color: var(--on-accent);
 		font-size: 11px;

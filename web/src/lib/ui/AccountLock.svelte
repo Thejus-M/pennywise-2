@@ -36,7 +36,7 @@
 		gap: 4px;
 		min-height: 28px;
 		padding: 0 8px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		font-size: 12px;
 		font-weight: 600;
 		color: var(--dim-2);

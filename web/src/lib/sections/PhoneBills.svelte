@@ -63,7 +63,7 @@
 	.logo {
 		width: 36px;
 		height: 36px;
-		border-radius: 12px;
+		border-radius: var(--r-md);
 		background: var(--raised);
 		display: grid;
 		place-items: center;
@@ -94,7 +94,7 @@
 		font-size: 11px;
 		font-weight: 700;
 		padding: 1px 7px;
-		border-radius: 7px;
+		border-radius: var(--r-sm);
 		color: var(--t);
 		background: color-mix(in srgb, var(--t) 15%, transparent);
 	}

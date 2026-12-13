@@ -34,11 +34,11 @@
 {/if}
 
 <style>
-	.trip-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border-radius: 14px; background: var(--accent-container); color: var(--accent-text); text-decoration: none; font-size: 13px; }
+	.trip-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border-radius: var(--r-lg); background: var(--accent-container); color: var(--accent-text); text-decoration: none; font-size: 13px; }
 	.trip-banner.quiet { background: var(--surface); color: var(--fg); }
 	.trip-banner.quiet .p { color: var(--accent-text); }
 	.trip-banner.over { background: var(--debit-container); color: var(--debit); }
-	.p { font-size: 16px; }
+	.p { font-size: 15px; }
 	.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.v { font-family: var(--mono); font-weight: 700; }
 </style>

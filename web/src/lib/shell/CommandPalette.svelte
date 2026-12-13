@@ -105,7 +105,7 @@
 		width: min(560px, calc(100vw - 32px));
 		padding: 8px;
 		border: 0;
-		border-radius: 18px;
+		border-radius: var(--r-lg);
 		background: var(--raised);
 		color: var(--fg);
 		box-shadow: var(--elev);
@@ -140,7 +140,7 @@
 		height: 46px;
 		border: 0;
 		background: none;
-		font-size: 16px;
+		font-size: 15px;
 		color: var(--fg);
 	}
 	/* The dialog itself is the focus context. */
@@ -154,7 +154,7 @@
 		font-family: var(--mono);
 		font-size: 11px;
 		padding: 1px 6px;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--border-normal);
 	}
 	ul {
@@ -170,7 +170,7 @@
 		justify-content: space-between;
 		gap: 12px;
 		padding: 9px 12px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		font-size: 14px;
 		text-align: left;
 	}

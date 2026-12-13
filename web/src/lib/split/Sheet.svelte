@@ -50,7 +50,7 @@
 		left: 0; right: 0; bottom: 0; max-height: 86vh; border-radius: 28px 28px 0 0; padding-bottom: env(safe-area-inset-bottom);
 		box-shadow: 0 -12px 40px rgb(0 0 0 / 0.45); animation: rise 240ms var(--ease-out); }
 	@media (min-width: 900px) {
-		.sheet { left: 50%; right: auto; bottom: auto; top: 50%; width: min(460px, calc(100vw - 48px)); max-height: min(720px, 86vh); border-radius: 28px; transform: translate(-50%, -50%);
+		.sheet { left: 50%; right: auto; bottom: auto; top: 50%; width: min(460px, calc(100vw - 48px)); max-height: min(720px, 86vh); border-radius: var(--r-xl); transform: translate(-50%, -50%);
 			box-shadow: 0 12px 40px rgb(0 0 0 / 0.45), 0 2px 8px rgb(0 0 0 / 0.3); animation: pop 200ms var(--ease-out); }
 		.grab { display: none; }
 	}
@@ -59,12 +59,12 @@
 	.grab { width: 36px; height: 4px; border-radius: 2px; background: var(--border-normal); margin: 8px auto 0; }
 	header { display: flex; align-items: flex-start; gap: 12px; padding: 16px 20px 8px; }
 	.t { flex: 1; min-width: 0; }
-	h2 { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.3; }
+	h2 { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.3; }
 	p { margin: 2px 0 0; color: var(--dim-2); font-size: 12px; }
-	.sh-x { display: grid; place-items: center; width: 40px; height: 40px; touch-action: manipulation; margin: -4px -8px 0 0; border: 0; border-radius: 10px; background: none; color: var(--dim-2); cursor: pointer; }
+	.sh-x { display: grid; place-items: center; width: 40px; height: 40px; touch-action: manipulation; margin: -4px -8px 0 0; border: 0; border-radius: var(--r-md); background: none; color: var(--dim-2); cursor: pointer; }
 	.sh-x:hover { background: var(--fill-hover); color: var(--fg); }
 	.sh-x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-	.body { flex: 1; min-height: 0; overflow: auto; padding: 4px 20px 12px; scrollbar-width: thin; }
+	.body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 20px 12px; scrollbar-width: thin; }
 	footer { display: flex; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--sep); }
 	@keyframes fade { from { opacity: 0; } }
 	@keyframes rise { from { transform: translateY(24px); opacity: 0; } }

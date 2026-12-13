@@ -52,7 +52,7 @@
 		gap: 4px;
 		width: 66px;
 		padding: 8px 2px 6px;
-		border-radius: 12px;
+		border-radius: var(--r-md);
 		color: var(--dim-1);
 		transition: background-color var(--t-fast) var(--ease-out);
 	}
@@ -86,7 +86,7 @@
 		height: 16px;
 		padding: 0 4px;
 		box-sizing: border-box;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		background: var(--raised);
 		color: var(--fg);
 		font-family: var(--mono);

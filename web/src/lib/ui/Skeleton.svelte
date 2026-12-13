@@ -21,7 +21,7 @@
 
 <style>
 	.sk {
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		background: var(--surface);
 		padding: 14px 16px;
 		display: grid;
@@ -61,7 +61,7 @@
 	.bar {
 		display: block;
 		height: 12px;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background: var(--track);
 		position: relative;
 		overflow: hidden;

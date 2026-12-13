@@ -103,7 +103,7 @@
 		gap: 12px;
 		align-items: baseline;
 		padding: 6px 8px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		color: inherit;
 		text-decoration: none;
 	}
@@ -121,7 +121,7 @@
 		display: flex;
 		gap: 2px;
 		height: 8px;
-		border-radius: 4px;
+		border-radius: var(--r-xs);
 		overflow: hidden;
 		margin-bottom: 6px;
 	}

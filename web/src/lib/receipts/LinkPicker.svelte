@@ -66,7 +66,7 @@
 		font-weight: 600;
 		color: var(--dim-1);
 		padding: 4px 8px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 	}
 	.x:hover {
 		background: var(--fill-hover);
@@ -74,7 +74,7 @@
 	input {
 		height: 36px;
 		padding: 0 12px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: var(--raised);
 		border: 1px solid transparent;
 		font-size: 14px;
@@ -95,6 +95,7 @@
 		gap: 2px;
 		max-height: 360px;
 		overflow: auto;
+		overscroll-behavior: contain;
 	}
 	li button {
 		width: 100%;
@@ -102,7 +103,7 @@
 		align-items: center;
 		gap: 10px;
 		padding: 6px 8px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		text-align: left;
 	}
 	li button:hover {

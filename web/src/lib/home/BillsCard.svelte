@@ -54,7 +54,7 @@
 		font-size: 11px;
 		font-weight: 700;
 		padding: 2px 7px;
-		border-radius: 7px;
+		border-radius: var(--r-sm);
 		color: var(--t);
 		background: color-mix(in srgb, var(--t) 15%, transparent);
 	}

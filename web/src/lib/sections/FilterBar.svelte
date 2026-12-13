@@ -249,7 +249,7 @@
 	.count {
 		min-width: calc(14 * var(--dp));
 		height: calc(14 * var(--dp));
-		border-radius: 99px;
+		border-radius: var(--r-pill);
 		background: var(--accent);
 		color: var(--bg);
 		display: inline-grid;
@@ -313,7 +313,7 @@
 		display: inline-flex;
 		align-items: center;
 		height: calc(26 * var(--dp));
-		border-radius: 99px;
+		border-radius: var(--r-pill);
 		background: var(--chip);
 	}
 	.stepper button {
@@ -321,7 +321,7 @@
 		place-items: center;
 		width: calc(24 * var(--dp));
 		height: 100%;
-		border-radius: 99px;
+		border-radius: var(--r-pill);
 	}
 	.stepper button:hover {
 		background: var(--chip-hover);
@@ -405,11 +405,11 @@
 		background: var(--bg);
 		border-bottom: 1px solid var(--sep);
 	}
-	.sheet-head b { font-size: 16px; }
-	.sheet-head .cnt { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent-container); color: var(--accent-text); font-size: 12px; font-weight: 700; display: inline-grid; place-items: center; }
+	.sheet-head b { font-size: 15px; }
+	.sheet-head .cnt { min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 12px; font-weight: 700; display: inline-grid; place-items: center; }
 	.sheet-head .sp { flex: 1; }
-	.sheet-head .reset { min-height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; }
-	.phone .done.top { min-height: 40px; padding: 0 16px; background: var(--accent-container); color: var(--accent-text); border-radius: 12px; }
+	.sheet-head .reset { min-height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; }
+	.phone .done.top { min-height: 40px; padding: 0 16px; background: var(--accent-container); color: var(--accent-text); border-radius: var(--r-md); }
 	@keyframes sheet {
 		from {
 			transform: translateY(40px);

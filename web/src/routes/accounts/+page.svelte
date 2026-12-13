@@ -213,7 +213,7 @@
 	.logo {
 		width: 48px;
 		height: 48px;
-		border-radius: 16px;
+		border-radius: var(--r-lg);
 		background: var(--raised);
 		display: grid;
 		place-items: center;
@@ -229,7 +229,7 @@
 	}
 	.btn {
 		padding: 9px 16px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		font-weight: 700;
 		color: var(--accent-text);
 		background: var(--accent-container);
@@ -308,7 +308,7 @@
 	.log pre {
 		margin: 6px 0 0;
 		padding: 10px;
-		border-radius: 12px;
+		border-radius: var(--r-md);
 		background: var(--sunken);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
@@ -411,7 +411,7 @@
 	.arrows button {
 		width: 36px;
 		height: 36px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		display: grid;
 		place-items: center;
 		background: var(--raised);

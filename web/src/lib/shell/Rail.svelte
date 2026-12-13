@@ -96,7 +96,7 @@
 	}
 	.logo img {
 		display: block;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 	}
 	ul {
 		list-style: none;
@@ -119,7 +119,7 @@
 		position: relative;
 		width: 56px;
 		height: 32px;
-		border-radius: 16px;
+		border-radius: var(--r-lg);
 		display: grid;
 		place-items: center;
 		transition: background-color 150ms var(--ease);
@@ -152,7 +152,7 @@
 		min-width: 18px;
 		height: 18px;
 		padding: 0 5px;
-		border-radius: 9px;
+		border-radius: var(--r-sm);
 		background: var(--accent);
 		color: var(--on-accent);
 		font-size: 11px;
@@ -174,7 +174,7 @@
 		margin-top: auto;
 		width: 52px;
 		height: 52px;
-		border-radius: 16px;
+		border-radius: var(--r-lg);
 		background: var(--accent-container);
 		color: var(--accent-text);
 		display: grid;
@@ -214,7 +214,7 @@
 	.eye {
 		width: 44px;
 		height: 36px;
-		border-radius: 12px;
+		border-radius: var(--r-md);
 		display: grid;
 		place-items: center;
 		color: var(--dim-2);
@@ -233,5 +233,5 @@
 		color: var(--credit);
 		transition: background-color var(--t-slow) var(--ease-out), color var(--t-slow) var(--ease-out);
 	}
-	.badge.late { background: var(--debit); color: #fff; }
+	.badge.late { background: var(--debit); color: var(--on-debit); }
 </style>

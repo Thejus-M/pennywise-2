@@ -81,7 +81,7 @@
 		gap: 12px;
 		min-height: 60px;
 		padding: 8px 12px;
-		border-radius: 16px;
+		border-radius: var(--r-lg);
 		cursor: pointer;
 		outline-offset: -2px;
 		transition: background-color 120ms var(--ease);
@@ -174,7 +174,7 @@
 		font-size: 11px;
 		font-weight: 700;
 		padding: 1px 8px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		background: var(--chip);
 		color: var(--dim-1);
 	}

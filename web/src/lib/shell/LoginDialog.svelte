@@ -84,7 +84,7 @@
 	dialog {
 		border: 0;
 		padding: 24px;
-		border-radius: 28px;
+		border-radius: var(--r-xl);
 		background: var(--raised);
 		color: var(--fg);
 		box-shadow: var(--elev);
@@ -119,7 +119,7 @@
 		font-family: var(--mono);
 		font-size: 24px;
 		font-weight: 700;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		background: var(--surface);
 		border: 2px solid transparent;
 	}
@@ -130,7 +130,7 @@
 		display: grid;
 		place-items: center;
 		padding: 16px;
-		border-radius: 20px;
+		border-radius: var(--r-xl);
 		background: #0b1628;
 	}
 	.qr img {
@@ -150,7 +150,7 @@
 	.btn {
 		font-weight: 700;
 		padding: 10px 16px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		color: var(--accent-text);
 		background: var(--accent-container);
 	}

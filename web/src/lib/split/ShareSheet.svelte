@@ -87,21 +87,21 @@
 
 <style>
 	.who { display: flex; gap: 4px; overflow-x: auto; margin: 0 -4px 10px; padding: 2px 4px 4px; scrollbar-width: none; }
-	.w { flex: none; display: grid; justify-items: center; gap: 4px; width: 60px; padding: 6px 0; border: 0; border-radius: 12px; background: none; color: var(--dim-1); font: inherit; font-size: 11px; cursor: pointer; touch-action: manipulation; }
+	.w { flex: none; display: grid; justify-items: center; gap: 4px; width: 60px; padding: 6px 0; border: 0; border-radius: var(--r-md); background: none; color: var(--dim-1); font: inherit; font-size: 11px; cursor: pointer; touch-action: manipulation; }
 	.w span:last-child { max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.w.on { background: var(--row-selected); color: var(--fg); font-weight: 600; }
 	.av { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--c); color: #111; font-size: 11px; font-weight: 800; }
 	.av.all { background: var(--chip-hover); color: var(--fg); }
 	.w.on .av { box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px var(--c, var(--accent)); }
-	.seg { display: flex; padding: 2px; margin-bottom: 10px; border-radius: 10px; background: var(--chip); }
-	.seg button { flex: 1; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--dim-1); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+	.seg { display: flex; padding: 2px; margin-bottom: 10px; border-radius: var(--r-md); background: var(--chip); }
+	.seg button { flex: 1; height: 32px; border: 0; border-radius: var(--r-sm); background: none; color: var(--dim-1); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 	.seg button.on { background: var(--surface); color: var(--fg); }
-	.prev { display: grid; place-items: center; min-height: 160px; border-radius: 14px; background: var(--sunken); overflow: hidden; }
+	.prev { display: grid; place-items: center; min-height: 160px; border-radius: var(--r-lg); background: var(--sunken); overflow: hidden; }
 	.prev img { display: block; width: 100%; height: auto; }
-	.txt { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--sunken); font-family: var(--mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
+	.txt { margin: 0; padding: 12px 14px; border-radius: var(--r-lg); background: var(--sunken); font-family: var(--mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
 	.hint { color: var(--dim-2); font-size: 12px; }
 	.note { margin: 8px 0 0; color: var(--accent-text); font-size: 12px; }
-	.btn { height: 40px; padding: 0 16px; border: 0; border-radius: 14px; background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+	.btn { height: 40px; padding: 0 16px; border: 0; border-radius: var(--r-lg); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
 	.btn:hover { background: var(--chip-hover); }
 	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
 	.grow { flex: 1; }

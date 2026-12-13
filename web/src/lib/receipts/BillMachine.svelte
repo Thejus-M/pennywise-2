@@ -139,7 +139,7 @@
 		flex: none;
 		display: flex;
 		padding: 2px;
-		border-radius: 999px;
+		border-radius: var(--r-pill);
 		background: var(--fill-normal, var(--chip));
 	}
 	.seg button,
@@ -150,7 +150,7 @@
 		font: inherit;
 		font-size: 12px;
 		padding: 4px 10px;
-		border-radius: 999px;
+		border-radius: var(--r-pill);
 		cursor: pointer;
 	}
 	.seg button.on {
@@ -199,7 +199,7 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		border: 0;
-		border-radius: 999px;
+		border-radius: var(--r-pill);
 		padding: 4px 10px;
 		font: inherit;
 		font-size: 12px;
@@ -253,7 +253,8 @@
 		padding: 12px;
 		max-height: 360px;
 		overflow: auto;
-		border-radius: 10px;
+		overscroll-behavior: contain;
+		border-radius: var(--r-md);
 		background: var(--sunken);
 		font-family: var(--mono, ui-monospace, monospace);
 		font-size: 12px;

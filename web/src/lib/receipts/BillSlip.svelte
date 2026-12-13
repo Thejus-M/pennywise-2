@@ -169,7 +169,7 @@
 		display: inline-block;
 		margin-left: 6px;
 		padding: 0 6px;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background: var(--accent-container);
 		color: var(--accent-text);
 		font-size: 10px;
@@ -205,14 +205,14 @@
 		justify-content: space-between;
 		gap: 6px;
 		padding: 6px 8px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		background: color-mix(in srgb, var(--pending) 14%, transparent);
 		font-size: 12px;
 	}
 	.fix {
 		min-height: 40px;
 		padding: 0 12px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: var(--accent-container);
 		color: var(--accent-text);
 		font-weight: 700;

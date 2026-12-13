@@ -142,13 +142,13 @@
 
 <style>
 	:global(.calscrim) { position: fixed; inset: 0; z-index: 60; border: 0; background: transparent; }
-	:global(.calpop) { position: fixed; z-index: 61; padding: 14px; border-radius: 16px; background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / 0.3); width: 320px; }
+	:global(.calpop) { position: fixed; z-index: 61; padding: 14px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / 0.3); width: 320px; }
 	.strip {
 		position: relative;
 		display: grid;
 		grid-template-columns: auto repeat(8, minmax(0, 1fr));
 		gap: 1px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		overflow: hidden;
 		background: var(--sep);
 	}
@@ -186,7 +186,7 @@
 	}
 	.seg button {
 		padding: 1px 8px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		font-size: 11px;
 		font-weight: 600;
 		color: var(--dim-3);
@@ -204,7 +204,7 @@
 	.nav {
 		width: 28px;
 		height: 28px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		display: grid;
 		place-items: center;
 		color: var(--dim-1);
@@ -242,7 +242,7 @@
 		text-overflow: ellipsis;
 	}
 	.main .v {
-		font-size: 22px;
+		font-size: 20px;
 	}
 	.sub {
 		font-size: 11px;

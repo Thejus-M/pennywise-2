@@ -96,7 +96,7 @@
 	.tick {
 		width: 24px;
 		height: 24px;
-		border-radius: 7px;
+		border-radius: var(--r-sm);
 		display: inline-grid;
 		place-items: center;
 		color: var(--dim-4);

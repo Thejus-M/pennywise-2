@@ -33,7 +33,7 @@
 <style>
 	.rec { padding: 12px 16px 14px; }
 	.head { display: flex; justify-content: space-between; align-items: center; min-height: 28px; }
-	.late { margin-left: 8px; padding: 1px 8px; border-radius: 8px; background: var(--debit); color: #fff; font-size: 11px; }
+	.late { margin-left: 8px; padding: 1px 8px; border-radius: var(--r-sm); background: var(--debit); color: var(--on-debit); font-size: 11px; }
 	h2 { margin: 0; font-size: 13px; font-weight: 700; color: var(--dim-1); }
 	.link { border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 	ul { list-style: none; margin: 4px 0 0; padding: 0; }
@@ -42,7 +42,7 @@
 	.nm, .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.sub { color: var(--dim-2); font-size: 12px; font-weight: 400; }
 	.amt { font-family: var(--mono); font-weight: 700; font-size: 13px; text-align: right; }
-	.pill { grid-column: 1 / -1; justify-self: start; padding: 1px 8px; border-radius: 8px; font-size: 11px; font-weight: 700; --c: var(--dim-2); color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); }
+	.pill { grid-column: 1 / -1; justify-self: start; padding: 1px 8px; border-radius: var(--r-sm); font-size: 11px; font-weight: 700; --c: var(--dim-2); color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); }
 	.pill.credit { --c: var(--credit); }
 	.pill.debit { --c: var(--debit); }
 	.pill.pending { --c: var(--pending); }

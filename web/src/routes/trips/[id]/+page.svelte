@@ -320,17 +320,17 @@
 	.ttl { flex: 1; min-width: 0; }
 	h1 { margin: 0; font-size: 20px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.meta { margin: 2px 0 0; color: var(--dim-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.status { flex: none; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--chip); color: var(--dim-1); }
+	.status { flex: none; padding: 3px 10px; border-radius: var(--r-pill); font-size: 12px; font-weight: 700; background: var(--chip); color: var(--dim-1); }
 	.status.now { background: var(--accent-container); color: var(--accent-text); }
-	.icon-btn { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: var(--chip); color: var(--fg); cursor: pointer; flex: none; }
+	.icon-btn { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); cursor: pointer; flex: none; }
 	.wide .icon-btn { width: 38px; height: 38px; }
 	.menu-wrap { position: relative; }
-	.menu { position: absolute; right: 0; top: 50px; z-index: 30; display: grid; min-width: 220px; padding: 6px; border-radius: 14px; background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45), 0 2px 8px rgb(0 0 0 / .3); }
-	.menu button { height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--fg); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+	.menu { position: absolute; right: 0; top: 50px; z-index: 30; display: grid; min-width: 220px; padding: 6px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45), 0 2px 8px rgb(0 0 0 / .3); }
+	.menu button { height: 44px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 	.menu button:hover { background: var(--fill-hover); }
 	.danger { color: var(--debit) !important; }
-	.tabs { display: flex; gap: 2px; padding: 3px; margin-bottom: 8px; border-radius: 12px; background: var(--chip); }
-	.tabs button { flex: 1; height: 38px; border: 0; border-radius: 10px; background: none; color: var(--dim-1); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+	.tabs { display: flex; gap: 2px; padding: 3px; margin-bottom: 8px; border-radius: var(--r-md); background: var(--chip); }
+	.tabs button { flex: 1; height: 38px; border: 0; border-radius: var(--r-md); background: none; color: var(--dim-1); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 	.tabs button { position: relative; z-index: 1; }
 	.tabs button.on { color: var(--fg); }
 	.tabs { --glide-bg: var(--surface); }
@@ -365,12 +365,12 @@
 
 	/* category tiles: two per row on the phone */
 	.tiles { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-	.tile { display: grid; gap: 4px; width: 100%; min-height: 76px; padding: 10px 12px; border: 0; border-radius: 14px; background: var(--sunken); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background 120ms; }
+	.tile { display: grid; gap: 4px; width: 100%; min-height: 76px; padding: 10px 12px; border: 0; border-radius: var(--r-lg); background: var(--sunken); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background 120ms; }
 	.tile:hover { background: var(--fill-hover); }
 	.tile.on { background: var(--row-selected); }
 	.tn { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--dim-1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 	.tn i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
-	.tv { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+	.tv { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
 	.tb { font-size: 11px; color: var(--dim-2); }
 	.tb.over { color: var(--debit); }
 	.tbar { height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
@@ -386,31 +386,31 @@
 	.chk input { width: 20px; height: 20px; margin: 0; accent-color: var(--debit); }
 	.tr-main { min-width: 0; position: relative; }
 	.byhand { position: absolute; right: 8px; bottom: 2px; z-index: 1; font-size: 10px; color: var(--dim-3); pointer-events: none; }
-	.fchip { height: 30px; padding: 0 12px; margin: 4px 0; border: 0; border-radius: 999px; background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+	.fchip { height: 30px; padding: 0 12px; margin: 4px 0; border: 0; border-radius: var(--r-pill); background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 	.sidepanel { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
 
 	/* rules */
 	.nchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; align-items: center; }
-	.nchip { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border-radius: 999px; background: var(--chip); font-size: 12px; font-weight: 600; }
+	.nchip { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border-radius: var(--r-pill); background: var(--chip); font-size: 12px; font-weight: 600; }
 	.nchip.rec { color: var(--dim-2); }
-	.nchip button { border: 0; background: none; color: var(--dim-2); font-size: 16px; cursor: pointer; padding: 0 0 0 4px; }
-	.nchips select { height: 32px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 600; }
+	.nchip button { border: 0; background: none; color: var(--dim-2); font-size: 15px; cursor: pointer; padding: 0 0 0 4px; }
+	.nchips select { height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 600; }
 
 	/* phone actions */
-	.fab { position: fixed; z-index: 25; right: 16px; bottom: calc(var(--tabbar-h, 72px) + 16px); display: inline-flex; align-items: center; gap: 6px; height: 52px; padding: 0 20px 0 16px; border: 0; border-radius: 18px; background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 15px; font-weight: 700; box-shadow: 0 8px 24px rgb(0 0 0 / .4); cursor: pointer; }
-	.dock { position: fixed; z-index: 25; left: 12px; right: 12px; bottom: calc(var(--tabbar-h, 72px) + 12px); display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 16px; border-radius: 18px; background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45); font-size: 13px; color: var(--dim-1); }
+	.fab { position: fixed; z-index: 25; right: 16px; bottom: calc(var(--tabbar-h, 72px) + 16px); display: inline-flex; align-items: center; gap: 6px; height: 52px; padding: 0 20px 0 16px; border: 0; border-radius: var(--r-lg); background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 15px; font-weight: 700; box-shadow: 0 8px 24px rgb(0 0 0 / .4); cursor: pointer; }
+	.dock { position: fixed; z-index: 25; left: 12px; right: 12px; bottom: calc(var(--tabbar-h, 72px) + 12px); display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 16px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45); font-size: 13px; color: var(--dim-1); }
 
 	/* add sheet */
 	.addtop { position: sticky; top: -4px; z-index: 2; margin: 0 -20px; padding: 4px 20px 6px; background: var(--raised); }
-	.search { width: 100%; box-sizing: border-box; height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; font-size: 15px; }
+	.search { width: 100%; box-sizing: border-box; height: 44px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: var(--surface); color: var(--fg); font: inherit; font-size: 15px; }
 	.search:focus { outline: none; box-shadow: 0 0 0 2px var(--focus); }
 	.qchips { display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; }
-	.qchips button { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--chip); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+	.qchips button { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--chip); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 	.qchips button.on { background: var(--accent-container); color: var(--accent-text); }
 
 	.link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; min-height: 36px; }
 	.link.quiet { margin-top: 10px; color: var(--dim-2); font-weight: 600; }
-	.btn { height: 40px; padding: 0 16px; border: 0; border-radius: 14px; background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+	.btn { height: 40px; padding: 0 16px; border: 0; border-radius: var(--r-lg); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
 	.btn.danger { background: var(--debit-container); }
 	.btn:disabled { opacity: .45; }

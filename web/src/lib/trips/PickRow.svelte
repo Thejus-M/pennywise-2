@@ -27,7 +27,7 @@
 </label>
 
 <style>
-	.pick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: 60px; padding: 6px 8px; border-radius: 14px; cursor: pointer; }
+	.pick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: 60px; padding: 6px 8px; border-radius: var(--r-lg); cursor: pointer; }
 	.pick:hover { background: var(--fill-hover); }
 	.pick.on { background: var(--row-selected); }
 	.mid { display: grid; min-width: 0; }

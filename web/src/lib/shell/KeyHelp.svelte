@@ -62,7 +62,7 @@
 		width: min(460px, calc(100vw - 32px));
 		padding: 20px 22px;
 		border: 0;
-		border-radius: 18px;
+		border-radius: var(--r-lg);
 		background: var(--raised);
 		color: var(--fg);
 		box-shadow: var(--elev);
@@ -103,7 +103,7 @@
 		font-size: 12px;
 		font-weight: 700;
 		padding: 2px 7px;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background: var(--surface);
 		border: 1px solid var(--sep);
 		white-space: nowrap;
@@ -112,7 +112,7 @@
 		font-family: var(--mono);
 		font-size: 12px;
 		padding: 4px 8px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		background: var(--surface);
 		border: 0;
 		color: var(--dim-2);

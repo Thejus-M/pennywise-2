@@ -59,7 +59,7 @@
 		width: fit-content;
 		margin: 0;
 		padding: 4px 12px;
-		border-radius: 999px;
+		border-radius: var(--r-pill);
 		background: var(--raised);
 		color: var(--dim-2);
 		font-size: 12px;
@@ -97,7 +97,7 @@
 		align-items: center;
 		gap: 10px;
 		padding: 10px 14px;
-		border-radius: 16px;
+		border-radius: var(--r-lg);
 		background: var(--accent-container);
 		color: var(--accent-text);
 		font-size: 14px;
@@ -135,7 +135,7 @@
 	.btn {
 		font-weight: 700;
 		padding: 6px 12px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: rgb(var(--fg-rgb) / 0.08);
 		min-height: 36px;
 	}

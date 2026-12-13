@@ -30,7 +30,7 @@
 		gap: calc(4 * var(--dp));
 		height: calc(26 * var(--dp));
 		padding: 0 calc(9 * var(--dp));
-		border-radius: 999px;
+		border-radius: var(--r-pill);
 		background: var(--chip);
 		font-size: var(--fs-caption);
 		white-space: nowrap;
