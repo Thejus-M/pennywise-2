@@ -805,6 +805,11 @@ class Store {
 	confirmReceipt(id: string, txnId: string) {
 		this.write(['receipt-confirm', id], this.patchReceipt(id, { state: 'linked', transactionId: txnId, suggestedTxn: null, needsReview: false }));
 	}
+	/** Category and people per bill item (bill.assign). picks: one per line, 1-based. */
+	assignReceipt(id: string, picks: { line: number; category: string; subcategory: string; people: string[]; me: boolean }[]) {
+		const assign = Object.fromEntries(picks.map((p) => [p.line, { category: p.category, subcategory: p.subcategory, people: p.people, me: p.me }]));
+		return this.write(['receipt-assign', id, JSON.stringify(picks)], this.patchReceipt(id, { assign }));
+	}
 	unlinkReceipt(id: string) {
 		this.write(['receipt-unlink', id], this.patchReceipt(id, { state: 'unmatched', transactionId: null }));
 	}

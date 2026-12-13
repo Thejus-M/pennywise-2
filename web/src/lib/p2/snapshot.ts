@@ -306,6 +306,13 @@ export function buildSnapshot(v: Views): Any {
 			suggestedTxn: b.link_state === 'suggested' ? txnId : null,
 			// Pennywise 1's shape: { category, subcategory } or null.
 			category: d.category?.category ? { category: d.category.category, subcategory: d.category.subcategory ?? '' } : null,
+			// bill.assign's picks by line: who shares the item and the category of my part.
+			assign: Object.fromEntries(
+				(Array.isArray(d.assign) ? d.assign : []).map((p: Any) => {
+					const c = catNames(L, p.category_id);
+					return [Number(p.line) + 1, { category: c.category, subcategory: c.subcategory, people: (p.people ?? []).map(String), me: p.me !== false }];
+				})
+			),
 			items: (d.items ?? []).map((x: Any, i: number) => ({
 				line: i + 1,
 				name: x.description ?? '',

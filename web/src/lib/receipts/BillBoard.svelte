@@ -1,0 +1,550 @@
+<script lang="ts">
+	// The bill as the payment's main view: every item with the category of my
+	// part, and (eye button) who shares it. People sit as badges on top; tap a
+	// name, then tap the items they had. Saving sends it all at once
+	// (bill.assign): tax, fees and discounts spread over the items on the
+	// server, so the parts always add up to the payment. The amounts on the
+	// badges come from the server after saving, never worked out here.
+	import { store, M } from '#lib/store.svelte.ts';
+	import { slipLines } from './bill-lines.ts';
+	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
+	import { personInitials, splitColor } from '#lib/split/maths.ts';
+	import { buzz, popIn } from '#lib/motion.ts';
+	import { slide } from 'svelte/transition';
+
+	type Pick = { category: string; subcategory: string; people: string[]; me: boolean };
+
+	let { receipt, txn = null, open = '' }: { receipt: any; txn?: any; open?: string } = $props();
+
+	const items = $derived<any[]>(receipt.items ?? []);
+	const s = $derived(slipLines(receipt));
+	// Only a bill linked to money paid out can be split or filed by item.
+	const editable = $derived(!!txn && txn.amount < 0 && receipt.state === 'linked');
+	const split = $derived<any>(txn?.split ?? null);
+
+	function fromSaved(): Record<number, Pick> {
+		const out: Record<number, Pick> = {};
+		for (const it of receipt.items ?? []) {
+			const a = receipt.assign?.[it.line];
+			out[it.line] = a
+				? { category: a.category ?? '', subcategory: a.subcategory ?? '', people: [...(a.people ?? [])], me: a.me !== false }
+				: { category: it.category ?? '', subcategory: it.subcategory ?? '', people: [], me: true };
+		}
+		return out;
+	}
+	const savedKey = $derived(JSON.stringify([receipt.id, receipt.assign ?? null, items.map((i) => [i.line, i.category, i.subcategory])]));
+	let draft = $state<Record<number, Pick>>({});
+	let extra = $state<string[]>([]);
+	$effect(() => {
+		void savedKey;
+		draft = fromSaved();
+		extra = [];
+	});
+	const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(fromSaved()));
+
+	// Everyone on the bill: the ones picked, the ones on the payment's split, the ones just added.
+	const names = $derived.by(() => {
+		const seen: string[] = [];
+		const add = (n: string) => n && !seen.some((x) => x.toLowerCase() === n.toLowerCase()) && seen.push(n);
+		for (const it of items) for (const n of draft[it.line]?.people ?? []) add(n);
+		for (const p of split?.people ?? []) add(p.person);
+		for (const n of extra) add(n);
+		return seen;
+	});
+	const order = $derived(['You', ...names]);
+	const anyone = $derived(names.length > 0);
+	let eye = $state(false);
+	let eyeSet = false;
+	$effect(() => {
+		if (!eyeSet && anyone) {
+			eye = true;
+			eyeSet = true;
+		}
+	});
+	let active = $state<string | null>(null);
+	let picking = $state<number | null>(null);
+	let adding = $state(false);
+	let newName = $state('');
+	let saving = $state(false);
+
+	const rs = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0) * 100) / 100);
+	const on = (line: number, who: string) => (who === 'You' ? draft[line]?.me !== false : (draft[line]?.people ?? []).includes(who));
+	const whoOn = (line: number) => order.filter((n) => on(line, n));
+	const countOf = (who: string) => items.filter((it) => Number(it.amount) > 0 && on(it.line, who)).length;
+	// Saved amounts, from the server: the payment's split.
+	function savedTotal(who: string): number | null {
+		if (dirty) return null;
+		if (who === 'You') return split ? split.myShare : txn ? Math.abs(txn.amount) : null;
+		return (split?.people ?? []).find((p: any) => p.person === who)?.share ?? null;
+	}
+	const settled = (who: string) => !!(split?.people ?? []).find((p: any) => p.person === who)?.settled;
+	const catText = (p: Pick | undefined) =>
+		p?.category ? p.category + (p.subcategory ? ' › ' + p.subcategory : '') : txn?.category ? txn.category + (txn.subcategory ? ' › ' + txn.subcategory : '') : 'Category';
+
+	function tapItem(line: number) {
+		if (!editable || !eye || !active) return;
+		const p = draft[line];
+		if (!p) return;
+		if (active === 'You') p.me = !p.me;
+		else p.people = p.people.includes(active) ? p.people.filter((n) => n !== active) : [...p.people, active];
+		buzz('tap');
+	}
+	function pickCat(line: number, cat: string, sub: string) {
+		const p = draft[line];
+		if (p) {
+			p.category = cat;
+			p.subcategory = sub;
+		}
+		picking = null;
+		buzz('tap');
+	}
+	function addPerson() {
+		const n = newName.trim().replace(/\s+/g, ' ');
+		newName = '';
+		adding = false;
+		if (!n) return;
+		if (/^(you|me)$/i.test(n)) {
+			store.toast('“You” is you already. Use another name.', 'debit');
+			return;
+		}
+		const have = names.find((x) => x.toLowerCase() === n.toLowerCase());
+		if (!have) extra = [...extra, n];
+		active = have ?? n;
+		buzz('tap');
+	}
+	function dropPerson(who: string) {
+		for (const it of items) {
+			const p = draft[it.line];
+			if (p) p.people = p.people.filter((n) => n !== who);
+		}
+		extra = extra.filter((n) => n !== who);
+		active = null;
+	}
+	// A line with a price that nobody is on.
+	const orphan = $derived(items.find((it) => Number(it.amount) > 0 && !draft[it.line]?.me && !(draft[it.line]?.people ?? []).length) ?? null);
+	async function save() {
+		if (orphan) {
+			store.toast(`Nobody is on ${orphan.description || 'an item'}. Tap a name, then the item.`, 'debit');
+			return;
+		}
+		saving = true;
+		const picks = items.map((it) => ({ line: it.line, ...draft[it.line] }));
+		try {
+			await store.assignReceipt(receipt.id, picks);
+			buzz('success');
+			active = null;
+		} finally {
+			saving = false;
+		}
+	}
+	const known = $derived<string[]>((store.people ?? []).map((p: any) => p.name).filter((n: string) => !names.includes(n)));
+	const listId = `bb-${Math.random().toString(36).slice(2, 8)}`;
+</script>
+
+<div class="board" class:eye>
+	<div class="bar">
+		<div class="ttl">
+			<b>{receipt.merchant || 'Bill'}</b>
+			<span class="dim3">{items.length} item{items.length === 1 ? '' : 's'}{receipt.date ? ' · ' + M.formatDate(receipt.date) : ''}</span>
+		</div>
+		{#if open}<a class="link" href={open}>Open</a>{/if}
+		{#if editable || anyone}
+			<button class="eye-btn" class:on={eye} aria-pressed={eye} aria-label={eye ? 'Hide who shares' : 'Show who shares'} title={eye ? 'Hide who shares' : 'Show who shares'}
+				onclick={() => { eye = !eye; eyeSet = true; if (!eye) active = null; buzz('tap'); }}>
+				{#if eye}
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></svg>
+				{:else}
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /><path d="M4 4l16 16" /></svg>
+				{/if}
+				{#if anyone}<span class="cnt">{names.length + 1}</span>{/if}
+			</button>
+		{/if}
+	</div>
+
+	{#if eye}
+		<div class="people" transition:slide={{ duration: 180 }}>
+			<div class="badges" role="group" aria-label="Who shares this bill">
+				{#each order as who (who)}
+					{@const tot = savedTotal(who)}
+					<button class="badge" class:active={active === who} class:dim={!!active && active !== who} style="--c: {splitColor(who, order)}" aria-pressed={active === who}
+						disabled={!editable} in:popIn={{ duration: 180 }}
+						onclick={() => { active = active === who ? null : who; buzz('tap'); }}>
+						<span class="ini">{who === 'You' ? 'Y' : personInitials(who)}</span>
+						<span class="nm">{who}</span>
+						<span class="amt">{tot != null ? rs(tot) : `${countOf(who)} item${countOf(who) === 1 ? '' : 's'}`}{#if who !== 'You' && settled(who)} ✓{/if}</span>
+					</button>
+				{/each}
+				{#if editable}
+					{#if adding}
+						<!-- svelte-ignore a11y_autofocus -->
+						<input class="add-in" bind:value={newName} list={listId} placeholder="Name" maxlength="60" autofocus
+							onkeydown={(e) => { if (e.key === 'Enter') addPerson(); if (e.key === 'Escape') { adding = false; newName = ''; } }}
+							onblur={addPerson} />
+						<datalist id={listId}>{#each known as n (n)}<option value={n}></option>{/each}</datalist>
+					{:else}
+						<button class="badge add" onclick={() => (adding = true)}>+ Add</button>
+					{/if}
+				{/if}
+			</div>
+			{#if editable}
+				<p class="hint">
+					{#if active}
+						Tap the items {active === 'You' ? 'you' : active} had.
+						{#if active !== 'You'}<button class="link" onclick={() => active && dropPerson(active)}>Take {active} off the bill</button>{/if}
+						<button class="link" onclick={() => (active = null)}>Done</button>
+					{:else}
+						Tap a name, then tap the items they had. Tax and charges are shared the same way.
+					{/if}
+				</p>
+			{/if}
+			{#if split && Object.keys(receipt.assign ?? {}).length === 0}
+				<p class="hint dim3">This payment is split by amount. Assigning items replaces that split.</p>
+			{/if}
+		</div>
+	{/if}
+
+	<div class="slip">
+		{#each items as it (it.line)}
+			{@const p = draft[it.line]}
+			{@const q = Number(it.qty)}
+			{@const has = !!active && on(it.line, active)}
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="item" class:tappable={editable && eye && !!active} class:has class:off={!!active && !has}
+				role={editable && eye && active ? 'button' : undefined} tabindex={editable && eye && active ? 0 : undefined}
+				aria-pressed={editable && eye && active ? has : undefined}
+				onclick={() => tapItem(it.line)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapItem(it.line); } }}>
+				<span class="d">
+					<span class="name">{it.description || it.name || 'Item'}</span>
+					{#if q && q !== 1 && !String(it.description ?? '').includes(String(q))}<span class="qty">× {Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}{it.unit ? ' ' + it.unit : ''}</span>{/if}
+				</span>
+				<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}</span>
+				<span class="under">
+					{#if Number(it.amount) > 0}
+						{#if p?.me !== false}
+							{#if editable}
+								<button class="cat" class:unset={!p?.category} aria-expanded={picking === it.line}
+									onclick={(e) => { e.stopPropagation(); picking = picking === it.line ? null : it.line; }}>{catText(p)}</button>
+							{:else if p?.category}<span class="cat ro">{catText(p)}</span>{/if}
+						{:else}<span class="cat ro dim3">not mine</span>{/if}
+						{#if eye}
+							<span class="who">
+								{#each whoOn(it.line) as w (w)}<i class="pc" style="background:{splitColor(w, order)}" title={w}>{w === 'You' ? 'Y' : personInitials(w)}</i>{/each}
+							</span>
+						{/if}
+					{/if}
+				</span>
+			</div>
+			{#if picking === it.line}
+				<div class="picker" transition:slide={{ duration: 180 }}>
+					<CategoryPicker amount={-1} current={p?.category ?? ''} onpick={(c, sub) => pickCat(it.line, c, sub)} />
+				</div>
+			{/if}
+		{/each}
+		{#if s.lines.length}
+			<div class="rule thin"></div>
+			{#each s.lines as l, i (i)}
+				<div class="item extra"><span class="d">{l.label}</span><span class="a">{l.note === 'free' ? 'free' : (Number(l.amount) < 0 ? '-' : '') + rs(Number(l.amount))}</span></div>
+			{/each}
+		{/if}
+		<div class="rule"></div>
+		<div class="item total"><span class="d">Total</span><span class="a">{rs(s.printed ?? receipt.total)}</span></div>
+		{#if txn && receipt.total != null && Math.abs(Math.abs(txn.amount) - Math.abs(Number(receipt.total))) >= 0.01}
+			<p class="paid dim3">Paid {rs(txn.amount)}; the difference is shared like tax.</p>
+		{/if}
+	</div>
+
+	{#if dirty && editable}
+		<div class="savebar" transition:slide={{ duration: 160 }}>
+			<span class="dim2">{orphan ? `Nobody is on ${orphan.description || 'an item'} yet` : 'Not saved yet'}</span>
+			<button class="btn" onclick={() => { draft = fromSaved(); extra = []; active = null; }}>Undo</button>
+			<button class="btn primary" disabled={saving || !!orphan} onclick={save}>{saving ? 'Saving…' : 'Save'}</button>
+		</div>
+	{/if}
+</div>
+
+<style>
+	.board {
+		display: grid;
+		gap: 8px;
+		min-width: 0;
+	}
+	.bar {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.ttl {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+	}
+	.ttl b {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.ttl span {
+		font-size: 12px;
+	}
+	.eye-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 34px;
+		padding: 0 10px;
+		border-radius: 17px;
+		border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+		background: none;
+		color: var(--dim-2);
+		cursor: pointer;
+		transition: background 0.18s, color 0.18s, transform 0.12s;
+	}
+	.eye-btn:active {
+		transform: scale(0.94);
+	}
+	.eye-btn.on {
+		background: var(--fill-selected, rgba(127, 127, 127, 0.15));
+		color: var(--fg);
+	}
+	.eye-btn svg {
+		width: 18px;
+		height: 18px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.8;
+		stroke-linecap: round;
+	}
+	.cnt {
+		font-size: 12px;
+		font-weight: 600;
+	}
+	.people {
+		display: grid;
+		gap: 6px;
+	}
+	.badges {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.badge {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 3px 10px 3px 3px;
+		border-radius: 18px;
+		border: 1.5px solid color-mix(in srgb, var(--c) 55%, transparent);
+		background: color-mix(in srgb, var(--c) 14%, transparent);
+		color: var(--fg);
+		font: inherit;
+		font-size: 13px;
+		cursor: pointer;
+		transition: opacity 0.18s, transform 0.12s, box-shadow 0.18s;
+	}
+	.badge:disabled {
+		cursor: default;
+	}
+	.badge:active:not(:disabled) {
+		transform: scale(0.95);
+	}
+	.badge.active {
+		box-shadow: 0 0 0 2px var(--c);
+		background: color-mix(in srgb, var(--c) 28%, transparent);
+	}
+	.badge.dim {
+		opacity: 0.5;
+	}
+	.badge .ini {
+		display: inline-grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		background: var(--c);
+		color: #fff;
+		font-size: 11px;
+		font-weight: 700;
+	}
+	.badge .nm {
+		font-weight: 600;
+		max-width: 9em;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.badge .amt {
+		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+		font-size: 12px;
+		color: var(--dim-2);
+	}
+	.badge.add {
+		--c: var(--dim-3, #888);
+		padding: 6px 12px;
+		border-style: dashed;
+		background: none;
+		color: var(--dim-2);
+	}
+	.add-in {
+		width: 9em;
+		padding: 6px 10px;
+		border-radius: 18px;
+		border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
+		background: var(--raised);
+		color: inherit;
+		font: inherit;
+		font-size: 13px;
+	}
+	.hint {
+		margin: 0;
+		font-size: 12px;
+		color: var(--dim-2);
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 10px;
+		align-items: baseline;
+	}
+	.slip {
+		position: relative;
+		margin-top: 6px;
+		padding: 14px 12px 10px;
+		border-radius: 0 0 12px 12px;
+		background: var(--raised);
+		display: grid;
+		gap: 2px;
+		font-size: 13px;
+		overflow-wrap: anywhere;
+	}
+	.slip::before {
+		content: '';
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: -5px;
+		height: 10px;
+		background: radial-gradient(circle at 5px 0, transparent 4px, var(--raised) 4.5px) 0 0 / 10px 10px repeat-x;
+	}
+	.item {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		column-gap: 12px;
+		row-gap: 3px;
+		align-items: baseline;
+		padding: 6px 6px;
+		margin: 0 -6px;
+		border-radius: 8px;
+		transition: background 0.15s, opacity 0.15s;
+	}
+	.item.tappable {
+		cursor: pointer;
+	}
+	.item.tappable:active {
+		background: var(--fill-selected, rgba(127, 127, 127, 0.12));
+	}
+	.item.has {
+		background: color-mix(in srgb, var(--accent) 10%, transparent);
+	}
+	.item.off {
+		opacity: 0.55;
+	}
+	.item.extra {
+		padding: 2px 6px;
+		color: var(--dim-2);
+	}
+	.item.total {
+		font-weight: 700;
+		font-size: 14px;
+	}
+	.name {
+		line-height: 1.35;
+	}
+	.qty {
+		margin-left: 6px;
+		font-size: 12px;
+		color: var(--dim-3);
+		font-variant-numeric: tabular-nums;
+	}
+	.a {
+		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+	}
+	.under {
+		grid-column: 1 / -1;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 0;
+	}
+	.under:empty {
+		display: none;
+	}
+	.cat {
+		font: inherit;
+		font-size: 11.5px;
+		padding: 2px 8px;
+		border-radius: 10px;
+		border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+		background: none;
+		color: var(--dim-2);
+		cursor: pointer;
+		max-width: 60%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.cat.unset {
+		border-style: dashed;
+	}
+	.cat.ro {
+		cursor: default;
+		border-color: transparent;
+		padding-left: 0;
+	}
+	.who {
+		margin-left: auto;
+		display: inline-flex;
+	}
+	.pc {
+		display: inline-grid;
+		place-items: center;
+		width: 20px;
+		height: 20px;
+		margin-left: -4px;
+		border-radius: 50%;
+		border: 1.5px solid var(--raised);
+		color: #fff;
+		font-size: 9.5px;
+		font-style: normal;
+		font-weight: 700;
+	}
+	.picker {
+		padding: 6px 0 10px;
+	}
+	.rule {
+		border-top: 1px dashed var(--line, rgba(127, 127, 127, 0.35));
+		margin: 6px 0;
+	}
+	.rule.thin {
+		opacity: 0.6;
+	}
+	.paid {
+		margin: 4px 0 0;
+		font-size: 12px;
+	}
+	.savebar {
+		position: sticky;
+		bottom: 8px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 10px;
+		border-radius: 14px;
+		background: var(--surface-2, var(--raised));
+		box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
+	}
+	.savebar span {
+		flex: 1;
+		font-size: 12.5px;
+	}
+</style>
