@@ -1503,3 +1503,103 @@ async fn a_device_passcode_unlocks_and_five_wrong_ones_remove_it() {
     let r = t.call("GET", "/api/v1/views/settings", &anu, None).await;
     assert_eq!(r.status, StatusCode::LOCKED);
 }
+
+#[tokio::test]
+async fn calendar_feed_by_secret_link() {
+    let t = setup(1000);
+    t.state.reset_demo().unwrap();
+    let r = t
+        .call("GET", "/api/v1/auth/demo", &Who::default(), None)
+        .await;
+    let (u, p) = (
+        r.body["username"].as_str().unwrap().to_string(),
+        r.body["password"].as_str().unwrap().to_string(),
+    );
+    let demo = t.login(&u, &p).await;
+    let r = t.call("GET", "/api/v1/calendar", &demo, None).await;
+    assert_eq!(
+        r.body,
+        json!({"enabled": false, "token": null, "amounts": false})
+    );
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/calendar",
+            &demo,
+            Some(json!({"enabled": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let token = r.body["token"].as_str().unwrap().to_string();
+    assert_eq!(token.len(), 64);
+    let feed = |tok: &str| format!("/api/v1/calendar.ics?token={tok}");
+    let r = t.call("GET", &feed(&token), &Who::default(), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert!(r.raw.starts_with("BEGIN:VCALENDAR\r\n"), "{}", r.raw);
+    assert!(r.raw.contains("BEGIN:VEVENT"), "{}", r.raw);
+    assert!(!r.raw.contains('₹'), "no amounts by default");
+    // A wrong token and no token get the same answer.
+    for bad in [
+        feed(&"0".repeat(64)),
+        feed("x"),
+        "/api/v1/calendar.ics".into(),
+    ] {
+        let r = t.call("GET", &bad, &Who::default(), None).await;
+        assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE, "{bad}");
+    }
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/calendar",
+            &demo,
+            Some(json!({"amounts": true})),
+        )
+        .await;
+    assert_eq!(r.body["token"], json!(token), "same link");
+    let r = t.call("GET", &feed(&token), &Who::default(), None).await;
+    assert!(r.raw.contains('₹'), "{}", r.raw);
+    // Fetching the feed is not use: the vault still locks when idle.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let _ = t.call("GET", &feed(&token), &Who::default(), None).await;
+    assert_eq!(t.state.sweep_idle_after(Duration::from_millis(1)), 1);
+    // Locked: the last feed is still served.
+    let r = t.call("GET", &feed(&token), &Who::default(), None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.raw.contains('₹'));
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/unlock",
+            &demo,
+            Some(json!({"password": p})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    // A new link cuts off the old one.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/calendar",
+            &demo,
+            Some(json!({"rotate": true})),
+        )
+        .await;
+    let new = r.body["token"].as_str().unwrap().to_string();
+    assert_ne!(new, token);
+    let r = t.call("GET", &feed(&token), &Who::default(), None).await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+    let r = t.call("GET", &feed(&new), &Who::default(), None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    // Turned off: gone.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/calendar",
+            &demo,
+            Some(json!({"enabled": false})),
+        )
+        .await;
+    assert_eq!(r.body["enabled"], json!(false));
+    let r = t.call("GET", &feed(&new), &Who::default(), None).await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+}

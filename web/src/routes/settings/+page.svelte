@@ -29,7 +29,7 @@
 
 	// BC8: the calendar feed of due dates.
 	let cal = $state<{ enabled: boolean; token: string | null; amounts: boolean } | null>(null);
-	const calUrl = $derived(cal?.token ? `${location.origin}/api/calendar.ics?token=${cal.token}` : '');
+	const calUrl = $derived(cal?.token ? `${location.origin}/api/v1/calendar.ics?token=${cal.token}` : '');
 	async function setCal(body: Record<string, boolean>) {
 		try {
 			cal = await api.post('/calendar', body);
@@ -261,7 +261,7 @@
 					<a class="btn ghost" href={calUrl.replace(/^https?:/, 'webcal:')}>Open in calendar</a>
 					<button class="btn quiet" onclick={() => confirm('Make a new link? Calendars that use the old link stop getting updates.') && setCal({ rotate: true })}>New link</button>
 				</div>
-				<p class="cap dim3">The calendar app must reach this PC (same Wi-Fi, or Tailscale) to refresh.</p>
+				<p class="cap dim3">The calendar app must reach this PC (same Wi-Fi, or Tailscale) to refresh. It gets new dates while pennywise is unlocked; when locked, it keeps the last ones.</p>
 			{/if}
 		{/if}
 	</section>

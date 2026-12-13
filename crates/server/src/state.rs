@@ -65,6 +65,8 @@ pub(crate) struct Inner {
     /// Bills being read: what the model wrote so far (memory only).
     pub bill_live: crate::bills::LiveMap,
     pub guess_live: crate::guess::GuessMap,
+    /// Built calendar feeds (memory only).
+    pub feeds: crate::feed::Feeds,
 }
 
 impl AppState {
@@ -82,6 +84,7 @@ impl AppState {
                 readers: Semaphore::new(1),
                 bill_live: Default::default(),
                 guess_live: Default::default(),
+                feeds: Default::default(),
             }),
         })
     }

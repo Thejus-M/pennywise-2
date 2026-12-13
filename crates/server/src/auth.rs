@@ -110,6 +110,7 @@ async fn start_session(
     let (token, csrf) = state
         .blocking(move |st| {
             let vault = crate::tenancy::open_vault(st, &who)?;
+            crate::feed::refresh(st, &vault);
             st.inner.registry.insert(vault);
             st.system(|s| -> ApiResult<(String, String)> {
                 s.login_succeeded(&who)?;
@@ -196,6 +197,7 @@ pub async fn unlock(
     state
         .blocking(move |st| {
             let vault = crate::tenancy::open_vault(st, &who)?;
+            crate::feed::refresh(st, &vault);
             st.inner.registry.insert(vault);
             st.system(|s| Ok(s.login_succeeded(&who)?))
         })
@@ -529,6 +531,7 @@ pub async fn passcode_unlock(
             let out: ApiResult<Result<(), bool>> = match who {
                 Ok(who) => {
                     let vault = crate::tenancy::open_vault(st, &who)?;
+                    crate::feed::refresh(st, &vault);
                     st.inner.registry.insert(vault);
                     st.system(|s| s.login_succeeded(&who))?;
                     Ok(Ok(()))

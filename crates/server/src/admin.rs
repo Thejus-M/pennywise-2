@@ -65,6 +65,7 @@ async fn set_state(
             if !active {
                 let vault = st.system(|s| s.vault_id_of(&uid))?;
                 st.inner.registry.lock_vault(&vault);
+                st.inner.feeds.drop_vault(&vault);
             }
             Ok(())
         })
@@ -124,6 +125,7 @@ pub async fn clear(
                 ));
             }
             st.inner.registry.lock_vault(&vault);
+            st.inner.feeds.drop_vault(&vault);
             st.system(|s| s.revoke_user_sessions(&uid))?;
             pennywise_store::vault::clear(&st.cfg().data, &vault)?;
             tracing::info!("an admin cleared a vault");
