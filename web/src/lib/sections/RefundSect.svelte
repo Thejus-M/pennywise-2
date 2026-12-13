@@ -155,7 +155,7 @@
 	.sm { font-size: 12px; }
 	.pend { color: var(--pending); font-size: 13px; }
 	.mode { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-	.mode button { height: 26px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--chip); color: var(--dim-1); font: inherit; font-size: 12px; cursor: pointer; }
+	.mode button { height: 26px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: var(--chip); color: var(--dim-1); font: inherit; font-size: 12px; cursor: pointer; }
 	.mode button.on { background: var(--accent-container); color: var(--accent-text); }
 	.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--sep); }
 	.ask > .lst, .ask > p { flex-basis: 100%; }

@@ -79,7 +79,7 @@
 	}
 	.review {
 		padding: 4px 10px;
-		border-radius: 12px;
+		border-radius: var(--r-md);
 		background: var(--accent-container);
 		color: var(--accent-text);
 		font-size: 13px;
@@ -96,7 +96,7 @@
 	.icon {
 		height: 44px;
 		padding: 0 12px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -123,7 +123,7 @@
 		align-items: center;
 		gap: 6px 14px;
 		padding: 10px 14px;
-		border-radius: 16px;
+		border-radius: var(--r-lg);
 		background: var(--surface);
 		font-size: 14px;
 	}

@@ -70,7 +70,7 @@
 	.nm { display: grid; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.sub { color: var(--dim-2); font-size: 12px; white-space: normal; }
 	.sub.bad, .link.bad { color: var(--debit); }
-	.btn { height: 34px; padding: 0 14px; border: 0; border-radius: 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+	.btn { height: 34px; padding: 0 14px; border: 0; border-radius: var(--r-md); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
 	.btn:disabled { opacity: 0.5; }
 	.link { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }

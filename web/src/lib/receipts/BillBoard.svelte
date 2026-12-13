@@ -332,7 +332,7 @@
 		align-items: center;
 		gap: 6px;
 		padding: 3px 10px 3px 3px;
-		border-radius: 18px;
+		border-radius: var(--r-lg);
 		border: 1.5px solid color-mix(in srgb, var(--c) 55%, transparent);
 		background: color-mix(in srgb, var(--c) 14%, transparent);
 		color: var(--fg);
@@ -361,7 +361,7 @@
 		height: 24px;
 		border-radius: 50%;
 		background: var(--c);
-		color: #fff;
+		color: #111;
 		font-size: 11px;
 		font-weight: 700;
 	}
@@ -388,7 +388,7 @@
 	.add-in {
 		width: 9em;
 		padding: 6px 10px;
-		border-radius: 18px;
+		border-radius: var(--r-lg);
 		border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
 		background: var(--raised);
 		color: inherit;
@@ -432,7 +432,7 @@
 		align-items: baseline;
 		padding: 6px 6px;
 		margin: 0 -6px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		transition: background 0.15s, opacity 0.15s;
 	}
 	.item.tappable {
@@ -481,9 +481,9 @@
 	}
 	.cat {
 		font: inherit;
-		font-size: 11.5px;
+		font-size: 11px;
 		padding: 2px 8px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
 		background: none;
 		color: var(--dim-2);
@@ -513,8 +513,8 @@
 		margin-left: -4px;
 		border-radius: 50%;
 		border: 1.5px solid var(--raised);
-		color: #fff;
-		font-size: 9.5px;
+		color: #111;
+		font-size: 10px;
 		font-style: normal;
 		font-weight: 700;
 	}
@@ -539,12 +539,12 @@
 		align-items: center;
 		gap: 8px;
 		padding: 8px 10px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		background: var(--surface-2, var(--raised));
 		box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
 	}
 	.savebar span {
 		flex: 1;
-		font-size: 12.5px;
+		font-size: 13px;
 	}
 </style>

@@ -105,7 +105,7 @@
 		width: 48px;
 		height: 48px;
 		flex: none;
-		border-radius: 16px;
+		border-radius: var(--r-lg);
 		background: var(--accent-container);
 		color: var(--accent-text);
 		display: grid;

@@ -171,7 +171,7 @@
 	.btn {
 		min-height: 40px;
 		padding: 0 16px;
-		border-radius: 12px;
+		border-radius: var(--r-md);
 		font-size: 14px;
 		font-weight: 700;
 		background: var(--chip);
@@ -185,7 +185,7 @@
 		align-items: center;
 		gap: 10px;
 		padding: 8px 12px;
-		border-radius: 12px;
+		border-radius: var(--r-md);
 		background: var(--accent-container);
 		color: var(--accent-text);
 		font-size: 13px;
@@ -222,7 +222,7 @@
 	.tabs button {
 		height: 32px;
 		padding: 0 12px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		font-size: 13px;
 		font-weight: 600;
 		color: var(--dim-1);
@@ -274,7 +274,7 @@
 		align-items: center;
 		gap: 12px;
 		padding: 6px 8px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		text-align: left;
 		transition: background-color var(--t-fast) var(--ease-out);
 	}
@@ -289,7 +289,7 @@
 	.thumb {
 		width: 40px;
 		height: 40px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		object-fit: cover;
 		flex: none;
 		background: var(--sunken);
@@ -324,7 +324,7 @@
 		font-size: 11px;
 		font-weight: 700;
 		padding: 1px 7px;
-		border-radius: 7px;
+		border-radius: var(--r-sm);
 		background: var(--chip);
 		color: var(--dim-1);
 	}

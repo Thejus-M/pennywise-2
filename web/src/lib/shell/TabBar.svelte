@@ -174,7 +174,7 @@
 		min-width: 18px;
 		height: 18px;
 		padding: 0 5px;
-		border-radius: 9px;
+		border-radius: var(--r-sm);
 		background: var(--accent);
 		color: var(--on-accent);
 		font-size: 11px;
@@ -210,7 +210,7 @@
 		display: grid;
 		gap: 2px;
 		padding: 8px;
-		border-radius: 18px;
+		border-radius: var(--r-lg);
 		background: var(--raised);
 		box-shadow: var(--elev);
 	}
@@ -222,7 +222,7 @@
 		gap: 14px;
 		min-height: 48px;
 		padding: 0 14px;
-		border-radius: 12px;
+		border-radius: var(--r-md);
 		color: var(--fg);
 		font-size: 15px;
 		font-weight: 600;
@@ -242,5 +242,5 @@
 		position: static;
 		margin-left: auto;
 	}
-	.badge.late { background: var(--debit); color: #fff; }
+	.badge.late { background: var(--debit); color: var(--on-debit); }
 </style>

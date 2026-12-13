@@ -25,7 +25,7 @@
 		flex-wrap: wrap;
 		gap: 8px;
 		padding: 8px 12px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		background: var(--accent-container);
 		color: var(--accent-text);
 		font-size: 14px;

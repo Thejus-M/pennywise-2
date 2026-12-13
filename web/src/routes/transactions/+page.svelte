@@ -249,7 +249,7 @@
 			height: 16px;
 			margin-left: 4px;
 			padding: 0 4px;
-			border-radius: 99px;
+			border-radius: var(--r-pill);
 			background: var(--accent);
 			color: var(--bg);
 			display: inline-grid;

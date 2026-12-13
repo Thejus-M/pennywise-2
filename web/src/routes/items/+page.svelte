@@ -534,7 +534,7 @@
 	.name {
 		all: unset; cursor: pointer; font-weight: 600; color: var(--fg);
 		display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
-		text-transform: capitalize; border-radius: 6px;
+		text-transform: capitalize; border-radius: var(--r-sm);
 	}
 	.name:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
 	.strong { color: var(--fg); font-weight: 600; }
@@ -564,7 +564,7 @@
 	.spark circle { fill: var(--accent); }
 	.none { color: var(--dim-4); }
 
-	.tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 7px; line-height: 1.5; }
+	.tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: var(--r-sm); line-height: 1.5; }
 	.tag.good { color: var(--credit); background: color-mix(in srgb, var(--credit) 16%, transparent); }
 
 	/* The table sheds its least needed columns as it narrows. */
@@ -577,7 +577,7 @@
 	.bd {
 		display: grid; gap: 12px 20px; padding: 12px 12px 16px;
 		grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(240px, 0.9fr);
-		margin: 0 0 4px; border-radius: 12px; background: var(--bg);
+		margin: 0 0 4px; border-radius: var(--r-md); background: var(--bg);
 	}
 	@container (max-width: 1080px) {
 		.bd { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -594,7 +594,7 @@
 	.hint.good { color: var(--credit); }
 	.bill { color: var(--accent-text, var(--accent)); font-weight: 600; text-decoration: none; font-size: 12px; }
 	.bill:hover { text-decoration: underline; text-underline-offset: 3px; }
-	.bill:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; border-radius: 4px; }
+	.bill:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; border-radius: var(--r-xs); }
 	.trend { width: 100%; max-width: 460px; height: auto; display: block; }
 	.trend .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 	.trend .area { fill: var(--accent); opacity: 0.12; }
@@ -603,12 +603,12 @@
 	.settings { display: grid; gap: 10px; margin-top: 12px; }
 	.field { display: flex; flex-direction: column; }
 	.field select {
-		height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid transparent;
+		height: 36px; padding: 0 10px; border-radius: var(--r-md); border: 1px solid transparent;
 		background: var(--raised); color: var(--fg); cursor: pointer;
 	}
 	.field select:hover { background: var(--fill-hover); }
 	.field select:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
-	.merge input { height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid transparent; background: var(--raised); color: var(--fg); }
+	.merge input { height: 36px; padding: 0 12px; border-radius: var(--r-md); border: 1px solid transparent; background: var(--raised); color: var(--fg); }
 	.merge input:focus { border-color: var(--accent); outline: none; }
 	.merge .row { display: flex; gap: 8px; margin-top: 6px; }
 	.merge input { flex: 1; min-width: 0; }
@@ -640,9 +640,9 @@
 	.dhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 	.dhead h2 { margin: 0; font-size: var(--fs-subtitle); text-transform: capitalize; }
 	.headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 12px 0; }
-	.big { font-size: 22px; font-weight: 700; }
+	.big { font-size: 20px; font-weight: 700; }
 	.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
-	.facts div { display: grid; gap: 2px; padding: 8px 10px; border-radius: 12px; background: var(--chip); }
+	.facts div { display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--r-md); background: var(--chip); }
 	.facts dt { font-size: 11px; font-weight: 600; color: var(--dim-3); }
 	.facts dd { margin: 0; }
 	.facts .range { flex-direction: column; align-items: flex-start; gap: 4px; }

@@ -95,7 +95,7 @@
 		min-width: 0;
 		height: 32px;
 		padding: 0 8px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		background: var(--raised);
 		border: 1px solid transparent;
 		font-size: 13px;
@@ -115,7 +115,7 @@
 	.x {
 		width: 28px;
 		height: 28px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		display: grid;
 		place-items: center;
 		color: var(--dim-2);
@@ -136,7 +136,7 @@
 		font-weight: 700;
 		color: var(--accent-text);
 		padding: 4px 8px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 	}
 	.add:hover {
 		background: var(--accent-container);
@@ -158,7 +158,7 @@
 	.btn {
 		min-height: 32px;
 		padding: 0 12px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		font-size: 13px;
 		font-weight: 700;
 		background: var(--chip);

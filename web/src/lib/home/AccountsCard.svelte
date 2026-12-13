@@ -141,7 +141,7 @@
 	.go {
 		width: 26px;
 		height: 26px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		display: inline-grid;
 		place-items: center;
 		color: var(--dim-1);
@@ -224,7 +224,7 @@
 		gap: 8px;
 		width: 100%;
 		padding: 4px 6px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		background: none;
 		border: 0;
 		text-align: left;

@@ -291,7 +291,7 @@
 	.mbar .col {
 		display: flex;
 		align-items: flex-end;
-		border-radius: 4px;
+		border-radius: var(--r-xs);
 		background: var(--track);
 		overflow: hidden;
 	}
@@ -377,7 +377,7 @@
 		display: grid;
 		gap: 1px;
 		padding: 6px 10px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: var(--raised);
 		box-shadow: var(--elev);
 		font-size: 12px;

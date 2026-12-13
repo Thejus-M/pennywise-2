@@ -107,7 +107,7 @@
 		gap: 4px;
 		height: 30px;
 		padding: 0 8px 0 11px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: var(--chip);
 		color: var(--dim-1);
 		font-size: 12px;
@@ -146,13 +146,13 @@
 		justify-self: start;
 		gap: 2px;
 		padding: 2px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: var(--chip);
 	}
 	.opts button {
 		height: 28px;
 		padding: 0 10px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		font-size: 12px;
 		font-weight: 600;
 		color: var(--dim-1);

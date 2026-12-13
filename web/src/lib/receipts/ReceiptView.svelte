@@ -186,7 +186,7 @@
 	}
 	h2 {
 		margin: 0;
-		font-size: 17px;
+		font-size: 18px;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -202,14 +202,14 @@
 		gap: 2px;
 	}
 	.big {
-		font-size: 22px;
+		font-size: 20px;
 		font-weight: 700;
 	}
 	.state {
 		font-size: 11px;
 		font-weight: 700;
 		padding: 2px 8px;
-		border-radius: 7px;
+		border-radius: var(--r-sm);
 		background: var(--chip);
 	}
 	.s-unmatched {
@@ -223,7 +223,7 @@
 	.close {
 		width: 32px;
 		height: 32px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		display: grid;
 		place-items: center;
 		color: var(--dim-1);
@@ -242,7 +242,7 @@
 	.btn {
 		min-height: 34px;
 		padding: 0 12px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		font-size: 13px;
 		font-weight: 700;
 		background: var(--chip);
@@ -282,14 +282,14 @@
 		color: var(--fg);
 		background: var(--chip);
 		border: 0;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		padding: 6px 8px;
 	}
 	.guess {
 		display: grid;
 		gap: 8px;
 		padding: 10px 12px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: var(--accent-container);
 		font-size: 13px;
 	}
@@ -302,7 +302,7 @@
 		justify-content: space-between;
 		gap: 12px;
 		padding: 8px 12px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: var(--credit-container);
 		font-size: 13px;
 		text-decoration: none;
@@ -324,12 +324,13 @@
 	.photo {
 		display: block;
 		padding: 0;
-		border-radius: 12px;
+		border-radius: var(--r-md);
 		overflow: hidden;
 		background: var(--sunken);
 		cursor: zoom-in;
 		max-height: 520px;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 	.photo img {
 		display: block;
@@ -366,7 +367,7 @@
 		min-width: 0;
 		height: 32px;
 		padding: 0 8px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		background: var(--raised);
 		border: 1px solid transparent;
 		font-size: 13px;
@@ -397,7 +398,7 @@
 	.warn {
 		margin: 0;
 		padding: 8px 12px 8px 26px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: color-mix(in srgb, var(--pending) 12%, transparent);
 		color: var(--pending);
 		font-size: 12px;

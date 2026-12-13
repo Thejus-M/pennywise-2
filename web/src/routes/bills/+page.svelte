@@ -274,7 +274,7 @@
 	.logo {
 		width: 44px;
 		height: 44px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		background: var(--raised);
 		display: grid;
 		place-items: center;
@@ -296,7 +296,7 @@
 		font-size: 12px;
 		font-weight: 700;
 		padding: 3px 10px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		color: var(--t);
 		background: color-mix(in srgb, var(--t) 16%, transparent);
 		white-space: nowrap;
@@ -329,7 +329,7 @@
 	}
 	.btn {
 		padding: 10px 16px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		font-weight: 700;
 		color: var(--accent-text);
 		background: var(--accent-container);
@@ -354,14 +354,14 @@
 	}
 	.bar {
 		height: 8px;
-		border-radius: 4px;
+		border-radius: var(--r-xs);
 		background: var(--track);
 		overflow: hidden;
 	}
 	.bar span {
 		display: block;
 		height: 100%;
-		border-radius: 4px;
+		border-radius: var(--r-xs);
 	}
 	.shared {
 		margin: 0;
@@ -410,7 +410,7 @@
 		height: 38px;
 	}
 	.big-cell {
-		font-size: 17px;
+		font-size: 18px;
 		font-weight: 700;
 	}
 	.cmp .wrap {

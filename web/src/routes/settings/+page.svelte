@@ -385,7 +385,7 @@
 		gap: 12px;
 		min-height: 52px;
 		padding: 0 10px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		text-align: left;
 		font-size: 15px;
 	}
@@ -426,7 +426,7 @@
 		min-width: 0;
 		height: 42px;
 		padding: 0 14px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		background: var(--raised);
 		border: 1px solid transparent;
 		font-size: 14px;
@@ -451,7 +451,7 @@
 	.btn {
 		min-height: 40px;
 		padding: 0 16px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		font-size: 14px;
 		font-weight: 700;
 		background: var(--chip);
@@ -477,7 +477,7 @@
 		max-height: 220px;
 		overflow: auto;
 		padding: 12px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		background: var(--sunken);
 		font-family: var(--mono);
 		font-size: 12px;
@@ -500,7 +500,7 @@
 		width: 100%;
 		min-height: 40px;
 		padding: 0 12px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: var(--raised);
 		border: 1px solid var(--sep);
 		font-family: var(--mono);

@@ -119,13 +119,13 @@
 		display: inline-flex;
 		gap: 2px;
 		padding: 2px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		background: var(--chip);
 	}
 	.seg button {
 		height: 28px;
 		padding: 0 10px;
-		border-radius: 8px;
+		border-radius: var(--r-sm);
 		font-size: 12px;
 		font-weight: 600;
 		color: var(--dim-1);
@@ -152,7 +152,7 @@
 		justify-content: space-between;
 		margin-bottom: 8px;
 		padding: 4px;
-		border-radius: 14px;
+		border-radius: var(--r-lg);
 		background: var(--surface);
 		font-weight: 650;
 	}
@@ -161,7 +161,7 @@
 		place-items: center;
 		width: 32px;
 		height: 32px;
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		font-size: 20px;
 	}
 	.stepper button:hover {
