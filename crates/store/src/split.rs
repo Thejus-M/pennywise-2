@@ -584,3 +584,276 @@ pub fn my_category(tx: &Transaction, a: &MyCategory) -> R<Value> {
     }
     Ok(json!({ "txn_id": a.txn_id }))
 }
+
+fn yes() -> bool {
+    true
+}
+
+/// One bill item as the payer assigned it (`line` counts from 0 in the bill's items).
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ItemPick {
+    pub line: usize,
+    /// The category of my part of this item; none: the payment's.
+    #[serde(default)]
+    pub category_id: Option<String>,
+    /// Who else shares it.
+    #[serde(default)]
+    pub people: Vec<String>,
+    /// Do I share it? (default yes)
+    #[serde(default = "yes")]
+    pub me: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BillAssign {
+    /// The bill, linked to the payment.
+    pub id: String,
+    pub items: Vec<ItemPick>,
+}
+
+/// `bill.assign`: category and split by bill item. The payment is the total;
+/// tax, fees and discounts spread over the items (`pennywise_core::itemize`).
+/// My part becomes one line per category; each person's part a `lent` line,
+/// with a split for paying back. The picks stay on the bill for the screen.
+pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
+    use pennywise_core::itemize::{Item, ItemizeError, itemize};
+    let row: Option<(Option<String>, String, Option<String>)> = tx
+        .query_row(
+            "SELECT txn_id, link_state, details FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+            [&a.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((txn_id, link_state, details)) = row else {
+        return Err(rejected("that bill no longer exists"));
+    };
+    let Some(txn_id) = txn_id.filter(|_| link_state == "linked") else {
+        return Err(rejected("link the bill to its payment first"));
+    };
+    crate::lock::check(tx, &txn_id)?;
+    let amount: i64 = tx.query_row(
+        "SELECT amount_minor FROM txn WHERE id = ?1",
+        [&txn_id],
+        |r| r.get(0),
+    )?;
+    if amount >= 0 {
+        return Err(rejected("only money you paid can be split by item"));
+    }
+    let details: Value = details
+        .and_then(|d| serde_json::from_str(&d).ok())
+        .unwrap_or(Value::Null);
+    let lines = details["items"].as_array().cloned().unwrap_or_default();
+    if lines.is_empty() {
+        return Err(rejected("this bill has no items"));
+    }
+    if a.items.len() > lines.len() {
+        return Err(rejected("more picks than items on the bill"));
+    }
+    // People: index 0 is me.
+    let mut names: Vec<String> = vec![String::new()];
+    let mut picks: Vec<Option<&ItemPick>> = vec![None; lines.len()];
+    for p in &a.items {
+        let slot = picks
+            .get_mut(p.line)
+            .ok_or_else(|| rejected(format!("the bill has no item {}", p.line + 1)))?;
+        if slot.is_some() {
+            return Err(rejected(format!("item {} is picked twice", p.line + 1)));
+        }
+        *slot = Some(p);
+        if let Some(c) = &p.category_id {
+            let ok: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM category WHERE id = ?1 AND archived_at IS NULL",
+                    [c],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if ok.is_none() {
+                return Err(rejected("no such category"));
+            }
+        }
+        for n in &p.people {
+            let n = clean_name(n)?;
+            if !names[1..].iter().any(|m| m.eq_ignore_ascii_case(&n)) {
+                names.push(n);
+            }
+        }
+    }
+    if names.len() > 41 {
+        return Err(rejected("split with 1 to 40 people"));
+    }
+    let mut items = Vec::with_capacity(lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        let price = line["amount"]
+            .as_f64()
+            .filter(|r| r.is_finite() && r.abs() < 1e9)
+            .map(|r| (r * 100.0).round() as i64)
+            .unwrap_or(0);
+        let (category, parties) = match picks[i] {
+            None => (None, vec![0]),
+            Some(p) => {
+                let mut parties = Vec::new();
+                if p.me {
+                    parties.push(0);
+                }
+                for n in &p.people {
+                    let n = clean_name(n)?;
+                    let k = names
+                        .iter()
+                        .position(|m| m.eq_ignore_ascii_case(&n))
+                        .unwrap_or(0);
+                    if !parties.contains(&k) {
+                        parties.push(k);
+                    }
+                }
+                if parties.is_empty() && price > 0 {
+                    return Err(rejected(format!("item {} has nobody on it", i + 1)));
+                }
+                (p.category_id.clone(), parties)
+            }
+        };
+        items.push(Item {
+            price_minor: price,
+            category,
+            parties,
+        });
+    }
+    let out = itemize(-amount, &items, names.len()).map_err(|e| match e {
+        ItemizeError::NoItems => rejected("no item on this bill has a price"),
+        _ => rejected("these picks do not add up"),
+    })?;
+
+    // What the payment is now: my part without a pick keeps it.
+    let current: Option<String> = tx
+        .query_row(
+            "SELECT category_id FROM d_txn WHERE txn_id = ?1 ORDER BY line_no LIMIT 1",
+            [&txn_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(s) = live_split(tx, &txn_id)? {
+        if any_settled(tx, &s)? {
+            return Err(rejected(
+                "someone already paid back; mark them not paid first",
+            ));
+        }
+        drop_split(tx, &s, &txn_id)?;
+        // A split with one person made the whole payment money lent.
+        tx.execute(
+            &format!("UPDATE txn_user SET flow = NULL, updated_at = {NOW_SQL} WHERE txn_id = ?1 AND flow = 'lent'"),
+            [&txn_id],
+        )?;
+    } else {
+        tx.execute(
+            &format!("UPDATE txn_alloc SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE txn_id = ?1 AND deleted_at IS NULL"),
+            [&txn_id],
+        )?;
+    }
+    let mut mine: Vec<(Option<String>, i64)> = Vec::new();
+    for (c, v) in out.mine {
+        let c = c.or_else(|| current.clone());
+        match mine.iter_mut().find(|(k, _)| *k == c) {
+            Some((_, x)) => *x += v,
+            None => mine.push((c, v)),
+        }
+    }
+    let owed: Vec<(usize, i64)> = out
+        .owed
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| **v > 0)
+        .map(|(i, v)| (i, *v))
+        .collect();
+
+    if mine.len() + owed.len() > 50 {
+        return Err(rejected("too many lines; use fewer categories or people"));
+    }
+    let alloc = |line: i64, amt: i64, cat: &Option<String>, flow: Option<&str>, note: String| {
+        tx.execute(
+            &format!(
+                "INSERT INTO txn_alloc (id, txn_id, line_no, amount_minor, category_id, flow, note, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, {NOW_SQL}, {NOW_SQL})"
+            ),
+            params![new_id(), txn_id, line, amt, cat, flow, note],
+        )
+    };
+    let mut made = Vec::new();
+    if owed.is_empty() {
+        if mine.len() == 1 {
+            crate::ledger::txn_categorise(
+                tx,
+                &crate::ledger::TxnCategorise {
+                    id: txn_id.clone(),
+                    category_id: mine[0].0.clone(),
+                    flow: None,
+                },
+            )?;
+        } else {
+            for (i, (c, v)) in mine.iter().enumerate() {
+                alloc(i as i64 + 1, -v, c, None, "From the bill".into())?;
+            }
+        }
+    } else {
+        let split_id = new_id();
+        tx.execute(
+            &format!("INSERT INTO split (id, txn_id, detail, created_at, updated_at) VALUES (?1, ?2, ?3, {NOW_SQL}, {NOW_SQL})"),
+            params![split_id, txn_id, json!({ "by_bill": a.id }).to_string()],
+        )?;
+        let mut line = 1i64;
+        for (c, v) in &mine {
+            alloc(line, -v, c, None, "My part".into())?;
+            line += 1;
+        }
+        for (k, v) in &owed {
+            let pid = person_id(tx, &names[*k])?;
+            let name: String =
+                tx.query_row("SELECT name FROM person WHERE id = ?1", [&pid], |r| {
+                    r.get(0)
+                })?;
+            let share_id = new_id();
+            tx.execute(
+                &format!(
+                    "INSERT INTO split_share (id, split_id, person_id, amount_minor, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, ?4, {NOW_SQL}, {NOW_SQL})"
+                ),
+                params![share_id, split_id, pid, v],
+            )?;
+            alloc(line, -v, &None, Some("lent"), format!("{name}'s part"))?;
+            made.push(json!({ "id": share_id, "name": name, "amount_minor": v }));
+            line += 1;
+        }
+        if line == 2 {
+            tx.execute(
+                &format!("UPDATE txn_alloc SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE txn_id = ?1 AND deleted_at IS NULL"),
+                [&txn_id],
+            )?;
+            crate::ledger::ensure_user(tx, &txn_id)?;
+            tx.execute(
+                &format!(
+                    "UPDATE txn_user SET flow = 'lent', updated_at = {NOW_SQL} WHERE txn_id = ?1"
+                ),
+                [&txn_id],
+            )?;
+        }
+    }
+    // The picks stay on the bill, so the screen shows them as set.
+    let mut details = if details.is_object() {
+        details
+    } else {
+        json!({})
+    };
+    details["assign"] = serde_json::to_value(&a.items).unwrap_or(Value::Null);
+    tx.execute(
+        &format!("UPDATE bill SET details = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
+        params![a.id, details.to_string()],
+    )?;
+    Ok(json!({
+        "txn_id": txn_id,
+        "mine": mine.iter().map(|(c, v)| json!({ "category_id": c, "amount_minor": v })).collect::<Vec<_>>(),
+        "shares": made,
+        "cost_minor": out.cost_minor,
+    }))
+}

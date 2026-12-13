@@ -63,6 +63,7 @@ pub mod category;
 pub mod display;
 pub mod flow;
 pub mod goods;
+pub mod itemize;
 pub mod matcher;
 pub mod money;
 pub mod payee;
