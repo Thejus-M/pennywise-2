@@ -18,8 +18,10 @@
 
 	const items = $derived<any[]>(receipt.items ?? []);
 	const s = $derived(slipLines(receipt));
-	// Only a bill linked to money paid out can be split or filed by item.
-	const editable = $derived(!!txn && txn.amount < 0 && receipt.state === 'linked');
+	// A bill linked to money paid out, or one still waiting for its payment
+	// (the picks wait on the bill and go onto the payment when it comes).
+	const waiting = $derived(!txn && receipt.state === 'unmatched' && items.length > 0);
+	const editable = $derived((!!txn && txn.amount < 0 && receipt.state === 'linked') || waiting);
 	const split = $derived<any>(txn?.split ?? null);
 
 	function fromSaved(): Record<number, Pick> {
@@ -79,7 +81,13 @@
 	}
 	const settled = (who: string) => !!(split?.people ?? []).find((p: any) => p.person === who)?.settled;
 	const catText = (p: Pick | undefined) =>
-		p?.category ? p.category + (p.subcategory ? ' › ' + p.subcategory : '') : txn?.category ? txn.category + (txn.subcategory ? ' › ' + txn.subcategory : '') : 'Category';
+		p?.category
+			? p.category + (p.subcategory ? ' › ' + p.subcategory : '')
+			: txn?.category
+				? txn.category + (txn.subcategory ? ' › ' + txn.subcategory : '')
+				: receipt.category?.category
+					? receipt.category.category + (receipt.category.subcategory ? ' › ' + receipt.category.subcategory : '')
+					: 'Category';
 
 	function tapItem(line: number) {
 		if (!editable || !eye || !active) return;
@@ -235,6 +243,9 @@
 						Tap a name, then tap the items they had. Tax and charges are shared the same way.
 					{/if}
 				</p>
+			{/if}
+			{#if waiting && receipt.assignPending && !dirty}
+				<p class="hint dim3">Saved. It goes onto the payment when it comes from the bank.</p>
 			{/if}
 			{#if split && Object.keys(receipt.assign ?? {}).length === 0}
 				<p class="hint dim3">This payment is split by amount. Assigning items replaces that split.</p>

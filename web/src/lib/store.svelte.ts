@@ -810,6 +810,10 @@ class Store {
 		const assign = Object.fromEntries(picks.map((p) => [p.line, { category: p.category, subcategory: p.subcategory, people: p.people, me: p.me }]));
 		return this.write(['receipt-assign', id, JSON.stringify(picks)], this.patchReceipt(id, { assign }));
 	}
+	/** The payment's category, trip and note, set on the bill (all of it, each time). */
+	planReceipt(id: string, plan: { category: string; subcategory: string; tripId: string | null; note: string }) {
+		return this.write(['receipt-plan', id, JSON.stringify(plan)], this.patchReceipt(id, { plan }));
+	}
 	unlinkReceipt(id: string) {
 		this.write(['receipt-unlink', id], this.patchReceipt(id, { state: 'unmatched', transactionId: null }));
 	}

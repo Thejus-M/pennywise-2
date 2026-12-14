@@ -562,3 +562,180 @@ fn a_bill_splits_and_files_by_item() {
     );
     v.healthy();
 }
+
+#[test]
+fn a_bill_set_before_its_payment_comes_carries_over() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    // The bill comes first: read, but no payment for it yet.
+    let id = add_bill(&mut v, None);
+    v.run(
+        "bill.read",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+                "details": { "items": [
+                    { "description": "Dal", "qty": 1, "amount": 200.0 },
+                    { "description": "Soap", "qty": 1, "amount": 100.0 },
+                    { "description": "Chips", "qty": 1, "amount": 100.0 } ] } }),
+    )
+    .unwrap();
+    assert_eq!(bill_state(&v, &id).0, "none");
+    let groceries = cat_id(&v, "groceries");
+    let (_, r) = v
+        .run(
+            "trip.add",
+            json!({ "name": "Weekend", "start_on": "2026-11-01", "end_on": "2026-11-02" }),
+        )
+        .unwrap();
+    let trip = r["id"].as_str().unwrap().to_string();
+    // Split, category, trip and note, all on the bill.
+    let (_, r) = v
+        .run(
+            "bill.assign",
+            json!({ "id": id, "items": [
+                { "line": 0, "category_id": groceries, "people": ["Asha"] },
+                { "line": 2, "people": ["Ravi"], "me": false } ] }),
+        )
+        .unwrap();
+    assert_eq!(r["pending"], json!(true));
+    let (_, r) = v
+        .run(
+            "bill.plan",
+            json!({ "id": id, "trip_id": trip, "note": "Saturday groceries" }),
+        )
+        .unwrap();
+    assert_eq!(r["pending"], json!(true));
+    // Bad picks are still refused before the payment comes.
+    assert!(
+        v.run(
+            "bill.assign",
+            json!({ "id": id, "items": [{ "line": 0, "me": false }] })
+        )
+        .is_err()
+    );
+    assert!(
+        v.run("bill.plan", json!({ "id": id, "trip_id": "nope" }))
+            .is_err()
+    );
+    // A read again keeps what was set.
+    v.run(
+        "bill.read",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+                "details": { "items": [
+                    { "description": "Dal", "qty": 1, "amount": 200.0 },
+                    { "description": "Soap", "qty": 1, "amount": 100.0 },
+                    { "description": "Chips", "qty": 1, "amount": 100.0 } ] } }),
+    )
+    .unwrap();
+    v.healthy();
+
+    // The bank sends the payment: the bill links itself and everything goes on it.
+    v.import(
+        &conn,
+        &read(
+            vec![line("2026-12-09", -402_00, KIRANA, 99_598_00, 0)],
+            99_598_00,
+            "2026-12-09",
+        ),
+    )
+    .unwrap();
+    let kirana = v.txn_id(KIRANA);
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(kirana.clone())));
+    // Dal (groceries) and soap (the payment's own category) are mine, two people owe.
+    let l = lines(&v, &kirana);
+    assert_eq!(l.len(), 4);
+    assert_eq!(
+        l.iter().filter(|x| x.2.as_deref() == Some("lent")).count(),
+        2
+    );
+    let people: i64 =
+        v.v.main
+            .query_row(
+                "SELECT count(*) FROM split_share WHERE deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(people, 2);
+    let member: String =
+        v.v.main
+            .query_row(
+                "SELECT mode FROM trip_member WHERE trip_id = ?1 AND txn_id = ?2",
+                [&trip, &kirana],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(member, "add");
+    let note: String =
+        v.v.main
+            .query_row(
+                "SELECT note FROM txn_user WHERE txn_id = ?1",
+                [&kirana],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(note, "Saturday groceries");
+    let pending: Option<i64> =
+        v.v.main
+            .query_row(
+                "SELECT json_extract(details, '$.assign_pending') FROM bill WHERE id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(pending, None);
+    v.healthy();
+
+    // Later changes on the linked bill go straight onto the payment.
+    let (_, r) = v
+        .run(
+            "bill.plan",
+            json!({ "id": id, "note": "Groceries with Asha" }),
+        )
+        .unwrap();
+    assert_eq!(r["applied"], json!(true));
+    let note: String =
+        v.v.main
+            .query_row(
+                "SELECT note FROM txn_user WHERE txn_id = ?1",
+                [&kirana],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(note, "Groceries with Asha");
+    // The plan names no trip now, so the trip lets go of the payment.
+    let gone: Option<String> =
+        v.v.main
+            .query_row(
+                "SELECT deleted_at FROM trip_member WHERE trip_id = ?1 AND txn_id = ?2",
+                [&trip, &kirana],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert!(gone.is_some());
+    v.healthy();
+}
+
+#[test]
+fn a_whole_bill_category_waits_for_the_payment() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    let shopping = cat_id(&v, "shopping");
+    v.run("bill.plan", json!({ "id": id, "category_id": shopping }))
+        .unwrap();
+    let kirana = v.txn_id(KIRANA);
+    v.run("bill.link", json!({ "id": id, "txn_id": kirana }))
+        .unwrap();
+    let c: Option<String> =
+        v.v.main
+            .query_row(
+                "SELECT category_id FROM d_txn WHERE txn_id = ?1 ORDER BY line_no LIMIT 1",
+                [&kirana],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(c, Some(shopping));
+    v.healthy();
+}

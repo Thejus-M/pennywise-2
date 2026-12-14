@@ -313,6 +313,12 @@ export function buildSnapshot(v: Views): Any {
 					return [Number(p.line) + 1, { category: c.category, subcategory: c.subcategory, people: (p.people ?? []).map(String), me: p.me !== false }];
 				})
 			),
+			// Picks kept on a bill whose payment has not come from the bank yet.
+			assignPending: d.assign_pending === true,
+			// bill.plan: the payment's category, trip and note, set on the bill.
+			plan: d.plan
+				? { ...catNames(L, d.plan.category_id), tripId: d.plan.trip_id ?? null, note: d.plan.note ?? '' }
+				: null,
 			items: (d.items ?? []).map((x: Any, i: number) => ({
 				line: i + 1,
 				name: x.description ?? '',

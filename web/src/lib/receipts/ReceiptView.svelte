@@ -9,6 +9,7 @@
 	import BillBoard from './BillBoard.svelte';
 	import { receiptCommands, receiptNotes, rowsFromItems, slipLines, type BillRow } from './bill-lines';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 
 	let { receipt, onclose }: { receipt: any; onclose?: () => void } = $props();
@@ -49,6 +50,21 @@
 	const slip = $derived(!slipLines(receipt).empty);
 	const notes = $derived(receiptNotes(receipt, slip && !editing));
 	const title = $derived(receipt.merchant || (txn ? M.transactionDisplayName(txn, store.merchantNames) : '') || 'Receipt');
+
+	// Before the bank sends the payment: category, trip and note wait on the
+	// bill and go onto the payment when the two are linked.
+	const waiting = $derived(!txn && receipt.state === 'unmatched' && receipt.readState === 'read');
+	const plan = $derived(receipt.plan ?? { category: '', subcategory: '', tripId: null, note: '' });
+	let pickingCat = $state(false);
+	let noteDraft = $state('');
+	$effect(() => {
+		noteDraft = receipt.plan?.note ?? '';
+	});
+	function setPlan(p: Partial<typeof plan>) {
+		store.planReceipt(receipt.id, { ...plan, ...p });
+	}
+	const planCat = $derived(plan.category ? plan.category + (plan.subcategory ? ' › ' + plan.subcategory : '') : '');
+	const hasItems = $derived((receipt.items ?? []).length > 0);
 
 	function remove() {
 		if (!armed) {
@@ -105,6 +121,31 @@
 		</div>
 	{/if}
 
+	{#if waiting}
+		<div class="waiting">
+			<p class="sub">The payment hasn't come from the bank yet. Split, file and add it to a trip here, and it all goes onto the payment when it comes.</p>
+			<div class="tools" role="toolbar" aria-label="What to do with the payment when it comes">
+				{#if !hasItems}
+					<button class="btn" class:set={!!planCat} aria-expanded={pickingCat} onclick={() => (pickingCat = !pickingCat)}>{planCat || 'Category'}</button>
+				{/if}
+				{#if store.trips.length}
+					<label class="trip">
+						<span>Trip</span>
+						<select value={plan.tripId ?? ''} onchange={(e) => setPlan({ tripId: e.currentTarget.value || null })} aria-label="Trip for this bill">
+							<option value="">None</option>
+							{#each store.trips as tr (tr.id)}<option value={tr.id}>✈ {tr.name}</option>{/each}
+						</select>
+					</label>
+				{/if}
+				<input class="note" bind:value={noteDraft} placeholder="Note" maxlength="1000" aria-label="Note for the payment"
+					onchange={() => { if (noteDraft.trim() !== (plan.note ?? '')) setPlan({ note: noteDraft.trim() }); }} />
+			</div>
+			{#if pickingCat}
+				<CategoryPicker amount={-1} current={plan.category} onpick={(c, sub) => { setPlan({ category: c, subcategory: sub }); pickingCat = false; }} />
+			{/if}
+		</div>
+	{/if}
+
 	{#if txn}
 		<div class="tools" role="toolbar" aria-label="What to do with the payment">
 			{#if !people}<a class="btn" href="/split/{txn.id}">Split by amount</a>{/if}
@@ -149,13 +190,9 @@
 				<BillEditor bind:rows target={Number(head.total) || null} saveLabel="Save changes" onsave={saveEdit} oncancel={() => (editing = false)} />
 			{:else if slip && txn}
 				<BillBoard {receipt} {txn} />
+			{:else if slip && waiting && hasItems}
+				<BillBoard {receipt} txn={null} />
 			{:else if slip}
-				{#if receipt.state === 'unmatched' && !linking}
-					<p class="tolink">
-						<span>To split this bill with people, link it to the payment first.</span>
-						<button class="btn" onclick={() => (linking = true)}>Link to split</button>
-					</p>
-				{/if}
 				<BillSlip {receipt} />
 			{:else}
 				<p class="sub">No items on this bill yet. Use Edit bill to type them.</p>
@@ -175,14 +212,25 @@
 </article>
 
 <style>
-	.tolink {
-		margin: 0;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px 12px;
+	.waiting {
+		display: grid;
+		gap: 8px;
+	}
+	.btn.set {
+		background: var(--accent-container);
+		color: var(--accent-text);
+	}
+	.note {
+		flex: 1 1 10em;
+		min-width: 8em;
+		min-height: 34px;
+		padding: 0 10px;
+		border-radius: var(--r-md);
+		border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
+		background: var(--raised);
+		color: inherit;
+		font: inherit;
 		font-size: 13px;
-		color: var(--dim-2);
 	}
 	.view {
 		display: grid;
