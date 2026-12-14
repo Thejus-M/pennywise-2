@@ -153,9 +153,27 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         .as_deref()
         .and_then(|d| Date::parse(d.get(..10).unwrap_or(d)));
     let total = minor(a.total).filter(|t| *t >= 0);
+    // What the user set on the bill before it was read again stays.
+    let old: Option<String> =
+        tx.query_row("SELECT details FROM bill WHERE id = ?1", [&a.id], |r| {
+            r.get(0)
+        })?;
+    let old: Value = old
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null);
     let details = a
         .details
-        .as_ref()
+        .clone()
+        .map(|mut d| {
+            if let Some(m) = d.as_object_mut() {
+                for k in KEPT {
+                    if let Some(v) = old.get(k) {
+                        m.insert(k.to_string(), v.clone());
+                    }
+                }
+            }
+            d
+        })
         .map(|d| d.to_string())
         .filter(|s| s.len() < 8_000_000);
     tx.execute(
@@ -208,6 +226,7 @@ fn link_one(
             ),
             params![id, t, how],
         )?;
+        after_link(tx, id)?;
         return Ok("linked");
     }
     let txns: Vec<core::Txn> = txns.into_iter().map(|t| t.txn).collect();
@@ -231,6 +250,9 @@ fn link_one(
         ),
         params![id, state, txn, certainty, source],
     )?;
+    if state == "linked" {
+        after_link(tx, id)?;
+    }
     Ok(state)
 }
 
@@ -366,6 +388,7 @@ pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
         ),
         params![a.id, a.txn_id],
     )?;
+    after_link(tx, &a.id)?;
     Ok(json!({ "id": a.id }))
 }
 
@@ -381,6 +404,7 @@ pub fn confirm(tx: &Transaction, a: &BillId) -> R<Value> {
         ),
         [&a.id],
     )?;
+    after_link(tx, &a.id)?;
     Ok(json!({ "id": a.id }))
 }
 
@@ -440,6 +464,196 @@ pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
         [&a.id],
     )?;
     Ok(json!({ "id": a.id }))
+}
+
+// ------------------------------------------------- set before the payment
+
+/// What the user set on a bill that a new read keeps.
+const KEPT: [&str; 3] = ["assign", "assign_pending", "plan"];
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    pub id: String,
+    /// The category of the whole payment (when its items are not picked).
+    #[serde(default)]
+    pub category_id: Option<String>,
+    #[serde(default)]
+    pub trip_id: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+fn bill_details(tx: &Transaction, id: &str) -> R<Value> {
+    let d: Option<String> =
+        tx.query_row("SELECT details FROM bill WHERE id = ?1", [id], |r| r.get(0))?;
+    Ok(d.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({})))
+}
+
+/// `bill.plan`: the category, trip and note for the bill's payment. Set before
+/// the bank sends the payment, they wait on the bill and go onto the payment
+/// when the two are linked; on a linked bill they go onto it now.
+pub fn plan(tx: &Transaction, a: &Plan) -> R<Value> {
+    let (state, txn) = live_bill(tx, &a.id)?;
+    if let Some(c) = &a.category_id {
+        let ok: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM category WHERE id = ?1 AND archived_at IS NULL",
+                [c],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if ok.is_none() {
+            return Err(rejected("no such category"));
+        }
+    }
+    if let Some(t) = &a.trip_id {
+        let ok: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM trip WHERE id = ?1 AND deleted_at IS NULL",
+                [t],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if ok.is_none() {
+            return Err(rejected("no such trip"));
+        }
+    }
+    let note = a.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    if note.is_some_and(|n| n.chars().count() > 1000) {
+        return Err(rejected("a note is up to 1000 letters"));
+    }
+    let mut d = bill_details(tx, &a.id)?;
+    let old = d.get("plan").cloned().unwrap_or(Value::Null);
+    d["plan"] = json!({ "category_id": a.category_id, "trip_id": a.trip_id, "note": note });
+    tx.execute(
+        &format!("UPDATE bill SET details = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
+        params![a.id, d.to_string()],
+    )?;
+    if state == "linked"
+        && let Some(t) = txn
+    {
+        // The old trip lets go of the payment when the plan names another.
+        if let Some(o) = old["trip_id"].as_str()
+            && Some(o) != a.trip_id.as_deref()
+        {
+            crate::trip::member(
+                tx,
+                &crate::trip::Member {
+                    trip_id: o.into(),
+                    txn_id: t.clone(),
+                    mode: "auto".into(),
+                },
+            )?;
+        }
+        put_plan(tx, &a.id, &t, true)?;
+        return Ok(json!({ "id": a.id, "applied": true }));
+    }
+    Ok(json!({ "id": a.id, "pending": true }))
+}
+
+/// The plan onto the payment. `fresh`: the user just set it, so its note
+/// replaces the payment's; after a link the note fills only an empty one.
+fn put_plan(tx: &Transaction, bill_id: &str, txn_id: &str, fresh: bool) -> R<()> {
+    let d = bill_details(tx, bill_id)?;
+    let p = &d["plan"];
+    if !p.is_object() {
+        return Ok(());
+    }
+    let picked = d["assign"].as_array().is_some_and(|a| !a.is_empty());
+    if let Some(c) = p["category_id"].as_str()
+        && !picked
+    {
+        let split: bool = tx.query_row(
+            "SELECT count(*) > 0 FROM txn_alloc WHERE txn_id = ?1 AND deleted_at IS NULL",
+            [txn_id],
+            |r| r.get(0),
+        )?;
+        // The category on the bill is the user's own pick: it wins over a guess.
+        if !split {
+            crate::ledger::txn_categorise(
+                tx,
+                &crate::ledger::TxnCategorise {
+                    id: txn_id.into(),
+                    category_id: Some(c.into()),
+                    flow: None,
+                },
+            )?;
+        }
+    }
+    if let Some(t) = p["trip_id"].as_str() {
+        crate::trip::member(
+            tx,
+            &crate::trip::Member {
+                trip_id: t.into(),
+                txn_id: txn_id.into(),
+                mode: "add".into(),
+            },
+        )?;
+    }
+    if let Some(n) = p["note"].as_str() {
+        let has: Option<String> = tx
+            .query_row(
+                "SELECT note FROM txn_user WHERE txn_id = ?1",
+                [txn_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if fresh || has.as_deref().is_none_or(str::is_empty) {
+            crate::ledger::txn_note(
+                tx,
+                &crate::ledger::TxnNote {
+                    id: txn_id.into(),
+                    note: n.into(),
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// A bill was just linked to its payment: what the user set on the bill
+/// before the payment came (split and category by item, category, trip,
+/// note) goes onto it. A pick the payment cannot take (a locked month, money
+/// in, someone already paid back) waits on the bill, and the link stands.
+fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
+    let txn_id: Option<String> = tx
+        .query_row(
+            "SELECT txn_id FROM bill WHERE id = ?1 AND link_state = 'linked'",
+            [bill_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(txn_id) = txn_id else {
+        return Ok(());
+    };
+    let d = bill_details(tx, bill_id)?;
+    if d["assign_pending"].as_bool() == Some(true)
+        && let Ok(picks) =
+            serde_json::from_value::<Vec<crate::split::ItemPick>>(d["assign"].clone())
+    {
+        tx.execute_batch("SAVEPOINT bill_plan")?;
+        match crate::split::apply(tx, bill_id, txn_id.clone(), d.clone(), &picks) {
+            Ok(_) => tx.execute_batch("RELEASE bill_plan")?,
+            Err(CmdError::Rejected(_)) => {
+                tx.execute_batch("ROLLBACK TO bill_plan; RELEASE bill_plan")?
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    tx.execute_batch("SAVEPOINT bill_plan")?;
+    match put_plan(tx, bill_id, &txn_id, false) {
+        Ok(()) => tx.execute_batch("RELEASE bill_plan")?,
+        Err(CmdError::Rejected(_)) => {
+            tx.execute_batch("ROLLBACK TO bill_plan; RELEASE bill_plan")?
+        }
+        Err(e) => return Err(e),
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------ views

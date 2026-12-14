@@ -137,6 +137,15 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 			await command('bill.assign', { id: pos[0], items });
 			return;
 		}
+		case 'receipt-plan': {
+			// The payment's category, trip and note, set on the bill (before the
+			// payment comes, they wait on the bill and go onto it when linked).
+			const p: Any = JSON.parse(pos[1] ?? '{}');
+			const cid = p.category ? categoryId(ctx, p.category, p.subcategory ?? '') : null;
+			if (p.category && !cid) throw new P2Error(400, 'invalid', `No category called ${p.category}.`);
+			await command('bill.plan', { id: pos[0], category_id: cid, trip_id: p.tripId ?? null, note: (p.note ?? '').trim() || null });
+			return;
+		}
 		case 'receipt-confirm':
 			await command('bill.confirm', { id: pos[0] });
 			return;

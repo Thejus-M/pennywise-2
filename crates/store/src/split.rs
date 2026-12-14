@@ -618,7 +618,6 @@ pub struct BillAssign {
 /// My part becomes one line per category; each person's part a `lent` line,
 /// with a split for paying back. The picks stay on the bill for the screen.
 pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
-    use pennywise_core::itemize::{Item, ItemizeError, itemize};
     let row: Option<(Option<String>, String, Option<String>)> = tx
         .query_row(
             "SELECT txn_id, link_state, details FROM bill WHERE id = ?1 AND deleted_at IS NULL",
@@ -629,32 +628,64 @@ pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
     let Some((txn_id, link_state, details)) = row else {
         return Err(rejected("that bill no longer exists"));
     };
-    let Some(txn_id) = txn_id.filter(|_| link_state == "linked") else {
-        return Err(rejected("link the bill to its payment first"));
-    };
-    crate::lock::check(tx, &txn_id)?;
-    let amount: i64 = tx.query_row(
-        "SELECT amount_minor FROM txn WHERE id = ?1",
-        [&txn_id],
-        |r| r.get(0),
-    )?;
-    if amount >= 0 {
-        return Err(rejected("only money you paid can be split by item"));
-    }
     let details: Value = details
         .and_then(|d| serde_json::from_str(&d).ok())
         .unwrap_or(Value::Null);
+    let Some(txn_id) = txn_id.filter(|_| link_state == "linked") else {
+        // No payment yet (the bank has not sent it): check the picks and keep
+        // them on the bill; linking the payment later applies them.
+        picked(tx, &details, &a.items)?;
+        keep_picks(tx, &a.id, details, &a.items, true)?;
+        return Ok(json!({ "id": a.id, "pending": true }));
+    };
+    apply(tx, &a.id, txn_id, details, &a.items)
+}
+
+/// Save the picks on the bill; `pending` until a payment takes them.
+fn keep_picks(
+    tx: &Transaction,
+    bill_id: &str,
+    details: Value,
+    picks: &[ItemPick],
+    pending: bool,
+) -> R<()> {
+    let mut details = if details.is_object() {
+        details
+    } else {
+        json!({})
+    };
+    details["assign"] = serde_json::to_value(picks).unwrap_or(Value::Null);
+    if pending {
+        details["assign_pending"] = json!(true);
+    } else if let Some(m) = details.as_object_mut() {
+        m.remove("assign_pending");
+    }
+    tx.execute(
+        &format!("UPDATE bill SET details = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
+        params![bill_id, details.to_string()],
+    )?;
+    Ok(())
+}
+
+/// The picks as itemize wants them: everyone on the bill (index 0 is me) and
+/// one item per bill line. Checks need no payment.
+fn picked(
+    tx: &Transaction,
+    details: &Value,
+    picks_in: &[ItemPick],
+) -> R<(Vec<String>, Vec<pennywise_core::itemize::Item<String>>)> {
+    use pennywise_core::itemize::Item;
     let lines = details["items"].as_array().cloned().unwrap_or_default();
     if lines.is_empty() {
         return Err(rejected("this bill has no items"));
     }
-    if a.items.len() > lines.len() {
+    if picks_in.len() > lines.len() {
         return Err(rejected("more picks than items on the bill"));
     }
     // People: index 0 is me.
     let mut names: Vec<String> = vec![String::new()];
     let mut picks: Vec<Option<&ItemPick>> = vec![None; lines.len()];
-    for p in &a.items {
+    for p in picks_in {
         let slot = picks
             .get_mut(p.line)
             .ok_or_else(|| rejected(format!("the bill has no item {}", p.line + 1)))?;
@@ -720,6 +751,28 @@ pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
             parties,
         });
     }
+    Ok((names, items))
+}
+
+/// Split and file the payment by the bill's picks (the bill is linked to it).
+pub(crate) fn apply(
+    tx: &Transaction,
+    bill_id: &str,
+    txn_id: String,
+    details: Value,
+    picks_in: &[ItemPick],
+) -> R<Value> {
+    use pennywise_core::itemize::{ItemizeError, itemize};
+    crate::lock::check(tx, &txn_id)?;
+    let amount: i64 = tx.query_row(
+        "SELECT amount_minor FROM txn WHERE id = ?1",
+        [&txn_id],
+        |r| r.get(0),
+    )?;
+    if amount >= 0 {
+        return Err(rejected("only money you paid can be split by item"));
+    }
+    let (names, items) = picked(tx, &details, picks_in)?;
     let out = itemize(-amount, &items, names.len()).map_err(|e| match e {
         ItemizeError::NoItems => rejected("no item on this bill has a price"),
         _ => rejected("these picks do not add up"),
@@ -800,7 +853,7 @@ pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
         let split_id = new_id();
         tx.execute(
             &format!("INSERT INTO split (id, txn_id, detail, created_at, updated_at) VALUES (?1, ?2, ?3, {NOW_SQL}, {NOW_SQL})"),
-            params![split_id, txn_id, json!({ "by_bill": a.id }).to_string()],
+            params![split_id, txn_id, json!({ "by_bill": bill_id }).to_string()],
         )?;
         let mut line = 1i64;
         for (c, v) in &mine {
@@ -840,16 +893,7 @@ pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
         }
     }
     // The picks stay on the bill, so the screen shows them as set.
-    let mut details = if details.is_object() {
-        details
-    } else {
-        json!({})
-    };
-    details["assign"] = serde_json::to_value(&a.items).unwrap_or(Value::Null);
-    tx.execute(
-        &format!("UPDATE bill SET details = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
-        params![a.id, details.to_string()],
-    )?;
+    keep_picks(tx, bill_id, details, picks_in, false)?;
     Ok(json!({
         "txn_id": txn_id,
         "mine": mine.iter().map(|(c, v)| json!({ "category_id": c, "amount_minor": v })).collect::<Vec<_>>(),
