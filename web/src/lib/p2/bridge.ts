@@ -8,7 +8,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { p2, P2Error, setCsrf } from './client.ts';
+import { newId, p2, P2Error, setCsrf } from './client.ts';
 import { buildSnapshot, loadViews, type Views } from './snapshot.ts';
 import { runWrite, NotYet } from './writes.ts';
 
@@ -332,7 +332,7 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	if (path === '/txdb') return write(body);
 	if (path === '/banks' && method === 'GET') return bankList();
 	if (path === '/bank-order') {
-		await p2('/commands', { body: { cmd_id: crypto.randomUUID(), name: 'setting.set', args: { key: BANK_ORDER, value: body?.ids ?? [] } } });
+		await p2('/commands', { body: { cmd_id: newId(), name: 'setting.set', args: { key: BANK_ORDER, value: body?.ids ?? [] } } });
 		invalidate();
 		return { ok: true };
 	}

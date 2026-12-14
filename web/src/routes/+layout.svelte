@@ -90,12 +90,50 @@
 	<LoginDialog />
 	<CommandPalette />
 	{#if store.wide}<KeyHelp />{/if}
+	{#if store.loading && !store.snap && !store.offline}
+		<div class="loading" role="status" aria-live="polite">
+			<span class="spinner" aria-hidden="true"></span>
+			<span>Loading your data…</span>
+		</div>
+	{/if}
 {:else if auth === 'out'}
 	<Login onlogin={start} />
 {/if}
 <Toasts />
 
 <style>
+	/* After login, until the first data arrives: the pages would be empty, so say it is coming. */
+	.loading {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		display: grid;
+		place-content: center;
+		justify-items: center;
+		gap: 12px;
+		background: var(--bg);
+		color: var(--dim-2);
+		font-size: var(--fs-caption);
+	}
+	.loading .spinner {
+		width: 22px;
+		height: 22px;
+		border-radius: 50%;
+		border: 2px solid var(--accent);
+		border-right-color: transparent;
+		animation: spin 800ms linear infinite;
+	}
+	@keyframes spin {
+		to {
+			transform: rotate(1turn);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.loading .spinner {
+			animation-duration: 2.4s;
+		}
+	}
+
 	.app.wide {
 		display: flex;
 		min-height: 100dvh;

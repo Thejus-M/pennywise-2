@@ -2,7 +2,7 @@
 	import { api } from '#lib/api.ts';
 	import { replay } from '#lib/motion.ts';
 	import { demoAvailable, demoLogin } from '#lib/p2/bridge.ts';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	let formEl = $state<HTMLFormElement>();
 	let { onlogin }: { onlogin: () => void } = $props();
 	let username = $state('');
@@ -13,21 +13,38 @@
 	async function tryDemo() {
 		busy = true;
 		error = '';
+		startSteps();
 		try {
 			if (await demoLogin()) onlogin();
 		} catch (err) {
 			error = (err as Error).message;
 		} finally {
 			busy = false;
+			stopSteps();
 		}
 	}
 	let error = $state('');
 	let busy = $state(false);
+	// Login is slow on purpose: the server stretches the password (Argon2) and then opens the
+	// encrypted vault. Say which step is likely running so a wait never looks stuck.
+	let step = $state('');
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	function startSteps() {
+		step = 'Checking your password…';
+		clearTimeout(timer);
+		timer = setTimeout(() => (step = 'Unlocking your vault. This takes a few seconds on purpose, to keep your data safe.'), 1500);
+	}
+	function stopSteps() {
+		clearTimeout(timer);
+		step = '';
+	}
+	onDestroy(() => clearTimeout(timer));
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		busy = true;
 		error = '';
+		startSteps();
 		try {
 			await api.post('/login', { username, password });
 			onlogin();
@@ -36,6 +53,7 @@
 			replay(formEl, 'shake');
 		} finally {
 			busy = false;
+			stopSteps();
 		}
 	}
 </script>
@@ -54,7 +72,10 @@
 			<input type="password" bind:value={password} autocomplete="current-password" required />
 		</label>
 		{#if error}<p class="cap debit" role="alert">{error}</p>{/if}
-		<button class="btn" disabled={busy || !password || !username}>{busy ? 'Checking…' : 'Log in'}</button>
+		<button class="btn" disabled={busy || !password || !username} aria-busy={busy}>
+			{#if busy}<span class="spinner" aria-hidden="true"></span>Logging in…{:else}Log in{/if}
+		</button>
+		<p class="cap dim2 step" role="status" aria-live="polite">{step}</p>
 		{#if demo}<button type="button" class="btn ghost" disabled={busy} onclick={tryDemo}>Try the demo</button>{/if}
 		<p class="cap dim3">The same account as Pennywise 2. The demo has made-up data only.</p>
 	</form>
@@ -108,8 +129,39 @@
 		background: none;
 		border-color: var(--chip);
 	}
+	.btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+	}
 	.btn:disabled {
 		opacity: 0.5;
+	}
+	.btn[aria-busy='true'] {
+		opacity: 1;
+	}
+	.step:empty {
+		display: none;
+	}
+	.spinner {
+		width: 12px;
+		height: 12px;
+		border-radius: 50%;
+		border: 2px solid currentColor;
+		border-right-color: transparent;
+		animation: spin 800ms linear infinite;
+		flex: none;
+	}
+	@keyframes spin {
+		to {
+			transform: rotate(1turn);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.spinner {
+			animation-duration: 2.4s;
+		}
 	}
 	p {
 		margin: 0;
