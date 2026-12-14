@@ -138,6 +138,34 @@
 		}
 	}
 	const known = $derived<string[]>((store.people ?? []).map((p: any) => p.name).filter((n: string) => !names.includes(n)));
+	// The people you split with most, to tap instead of typing.
+	const quick = $derived(known.slice(0, 8));
+	// Nobody on the bill yet: one clear button starts the split.
+	function startSplit() {
+		eye = true;
+		eyeSet = true;
+		adding = true;
+		buzz('tap');
+	}
+	function addKnown(n: string) {
+		newName = n;
+		addPerson();
+	}
+	// Put the chosen person on every item with a price, or take them off all.
+	const onAll = $derived(!!active && items.filter((it) => Number(it.amount) > 0).every((it) => on(it.line, active!)));
+	function allItems() {
+		if (!active) return;
+		const put = !onAll;
+		for (const it of items) {
+			if (!(Number(it.amount) > 0)) continue;
+			const p = draft[it.line];
+			if (!p) continue;
+			if (active === 'You') p.me = put;
+			else if (put && !p.people.includes(active)) p.people = [...p.people, active];
+			else if (!put) p.people = p.people.filter((n) => n !== active);
+		}
+		buzz('tap');
+	}
 	const listId = `bb-${Math.random().toString(36).slice(2, 8)}`;
 </script>
 
@@ -148,7 +176,12 @@
 			<span class="dim3">{items.length} item{items.length === 1 ? '' : 's'}{receipt.date ? ' · ' + M.formatDate(receipt.date) : ''}</span>
 		</div>
 		{#if open}<a class="link" href={open}>Open</a>{/if}
-		{#if editable || anyone}
+		{#if editable && !anyone && !eye}
+			<button class="split-btn" onclick={startSplit}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M17 8v6M14 11h6" /></svg>
+				Split with people
+			</button>
+		{:else if editable || anyone}
 			<button class="eye-btn" class:on={eye} aria-pressed={eye} aria-label={eye ? 'Hide who shares' : 'Show who shares'} title={eye ? 'Hide who shares' : 'Show who shares'}
 				onclick={() => { eye = !eye; eyeSet = true; if (!eye) active = null; buzz('tap'); }}>
 				{#if eye}
@@ -181,6 +214,9 @@
 							onkeydown={(e) => { if (e.key === 'Enter') addPerson(); if (e.key === 'Escape') { adding = false; newName = ''; } }}
 							onblur={addPerson} />
 						<datalist id={listId}>{#each known as n (n)}<option value={n}></option>{/each}</datalist>
+						{#each quick as n (n)}
+							<button class="badge add known" onpointerdown={(e) => e.preventDefault()} onclick={() => addKnown(n)}>+ {n}</button>
+						{/each}
 					{:else}
 						<button class="badge add" onclick={() => (adding = true)}>+ Add</button>
 					{/if}
@@ -190,8 +226,11 @@
 				<p class="hint">
 					{#if active}
 						Tap the items {active === 'You' ? 'you' : active} had.
+						<button class="link" onclick={allItems}>{onAll ? 'None' : 'All items'}</button>
 						{#if active !== 'You'}<button class="link" onclick={() => active && dropPerson(active)}>Take {active} off the bill</button>{/if}
 						<button class="link" onclick={() => (active = null)}>Done</button>
+					{:else if adding}
+						Type a name, or tap someone you split with before.
 					{:else}
 						Tap a name, then tap the items they had. Tax and charges are shared the same way.
 					{/if}
@@ -314,6 +353,33 @@
 		stroke-width: 1.8;
 		stroke-linecap: round;
 	}
+	.split-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 34px;
+		padding: 0 12px;
+		border-radius: var(--r-pill);
+		border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+		background: color-mix(in srgb, var(--accent) 14%, transparent);
+		color: var(--fg);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+		transition: transform 0.12s;
+	}
+	.split-btn:active {
+		transform: scale(0.95);
+	}
+	.split-btn svg {
+		width: 18px;
+		height: 18px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.8;
+		stroke-linecap: round;
+	}
 	.cnt {
 		font-size: 12px;
 		font-weight: 600;
@@ -384,6 +450,10 @@
 		border-style: dashed;
 		background: none;
 		color: var(--dim-2);
+	}
+	.badge.add.known {
+		border-style: solid;
+		color: var(--fg);
 	}
 	.add-in {
 		width: 9em;

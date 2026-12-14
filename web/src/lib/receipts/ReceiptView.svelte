@@ -150,6 +150,12 @@
 			{:else if slip && txn}
 				<BillBoard {receipt} {txn} />
 			{:else if slip}
+				{#if receipt.state === 'unmatched' && !linking}
+					<p class="tolink">
+						<span>To split this bill with people, link it to the payment first.</span>
+						<button class="btn" onclick={() => (linking = true)}>Link to split</button>
+					</p>
+				{/if}
 				<BillSlip {receipt} />
 			{:else}
 				<p class="sub">No items on this bill yet. Use Edit bill to type them.</p>
@@ -169,6 +175,15 @@
 </article>
 
 <style>
+	.tolink {
+		margin: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
+		font-size: 13px;
+		color: var(--dim-2);
+	}
 	.view {
 		display: grid;
 		gap: 12px;
