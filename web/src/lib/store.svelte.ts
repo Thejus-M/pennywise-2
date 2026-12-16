@@ -934,7 +934,7 @@ class Store {
 			const n = r?.hidden ?? 0;
 			this.copiesLeft = r?.left ?? [];
 			const left = this.copiesLeft.length;
-			this.toast(n || left ? `${n} copies hidden${left ? `; ${left} to pick below (both have your edits)` : ''}.` : 'No copies found.', 'credit');
+			this.toast(n || left ? `${n} copies hidden${left ? `. Pick one copy of each of the ${left} pairs below` : ''}.` : 'No copies found.', 'credit');
 		} catch (e) {
 			this.toast(`Could not fix copies: ${(e as Error).message}`, 'debit');
 		}

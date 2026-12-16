@@ -33,3 +33,7 @@ breaks one is a bug even when tests pass.
 - Commit with plain `git` as the user (repo identity). Do not set `--author`.
 - No AI attribution: no `Co-Authored-By` or similar lines in commits or PRs.
 - Commit after each finished feature, on a branch off `main`.
+
+## UI libraries
+
+Installed in `web/`: `bits-ui` (headless primitives, the Radix/Base UI port; its `Command` is the cmdk port), `svelte-sonner` (toasts), `vaul-svelte` (drawer), `@number-flow/svelte` (animated numbers). Prefer them for new dialogs, popovers, drawers, toasts, command menus and changing numbers. shadcn-svelte is not set up (it needs Tailwind; the app uses its own CSS). Magic UI, Aceternity, 21st.dev, Beautiful UI and ShitUI are React: use them as design ideas only.
