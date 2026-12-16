@@ -53,3 +53,25 @@ describe('splitter state', () => {
 		expect(S.savePayload(draft, LINES, 110)).toMatchObject({ people: [{ person: 'MEERA V', amount: 60 }] });
 	});
 });
+
+describe('clubs', () => {
+	const L = [
+		{ line: 1, description: 'Half Mandi', amount: 500 },
+		{ line: 2, description: 'Quarter Mandi', amount: 260 },
+		{ line: 3, description: 'Chicken', amount: 215 }
+	];
+	it('club, save, load, unclub', () => {
+		let d = S.load(null, L);
+		d = S.addPerson(d, 'A');
+		d = S.club(d, L, [1, 2]);
+		expect(S.rows(d, L).map((r) => r.description)).toEqual(['Half Mandi + Quarter Mandi', 'Chicken']);
+		expect(d.items.map((t) => t.line)).toEqual(['c1', 3]);
+		const p: any = S.savePayload(d, L, 975);
+		expect(p.people[0].amount).toBeCloseTo(487.5, 2);
+		const back = S.load({ detail: p.detail }, L);
+		expect(back.clubs).toEqual([{ id: 'c1', name: '', lines: [1, 2] }]);
+		expect(S.unclub(back, L, 'c1').items.map((t) => t.line)).toEqual([1, 2, 3]);
+		const b = S.breakdown(d, L, 975, 'A');
+		expect(b.total).toBeCloseTo(487.5, 2);
+	});
+});

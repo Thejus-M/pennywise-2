@@ -8,6 +8,7 @@ import {
 	parseCashewSplit,
 	personInitials,
 	splitColor,
+	splitBreakdown,
 	splitShares
 } from './maths';
 
@@ -126,5 +127,38 @@ describe('colours and initials', () => {
 		const order = ['You', 'MEERA V', 'ARJUN S', 'Sanjay', 'NIKHIL THOMAS MATHEW', 'Tharun', 'RIYA B JOHN', 'Bat', 'Kabir', 'A KIRAN DAVID', 'VIVEK A R'];
 		expect(new Set(order.map((n) => splitColor(n, order))).size).toBe(order.length);
 		expect(personInitials('ashwin k')).toBe('AK');
+	});
+});
+
+describe('clubs and breakdown', () => {
+	const items = [
+		{ line: 1, amount: 300 },
+		{ line: 2, amount: 150 },
+		{ line: 3, amount: 100 }
+	];
+	const club = { id: 'c1', name: 'Mandi', lines: [1, 2] };
+	it('a club splits as one line (even)', () => {
+		const r: any = splitShares(items, { people: ['A', 'B'], clubs: [club], items: [{ line: 'c1', people: ['You', 'A', 'B'] }, { line: 3, people: ['You'] }] }, 550);
+		expect([r.shares, r.mine]).toEqual([{ A: 150, B: 150 }, 250]);
+	});
+	it('a club in ₹ mode, and lineShares of a member line is in proportion', () => {
+		const d: any = { people: ['A'], clubs: [club], items: [{ line: 'c1', people: ['You', 'A'], mode: 'amount', values: { You: 150, A: 300 } }] };
+		const r: any = splitShares(items, d, 550);
+		expect([r.shares.A, r.mine, r.ok]).toEqual([300, 250, true]);
+		expect(lineShares(d, 2, 150).map((x: any) => [x.name, x.amount])).toEqual([['A', 100], ['You', 50]]);
+	});
+	it('no clubs: the same as before', () => {
+		const d: any = { people: ['A'], items: [{ line: 1, people: ['You', 'A'] }] };
+		expect(splitShares(items, d, 550)).toEqual(splitShares(items, { ...d, clubs: [] }, 550));
+	});
+	it('breakdown adds up to the share, extras by label', () => {
+		const d: any = { people: ['A', 'B'], items: [{ line: 1, people: ['A'] }, { line: 2, people: ['B'] }, { line: 3, people: ['You', 'A', 'B'] }] };
+		const x = [{ label: 'CGST', amount: 13.75 }, { label: 'SGST', amount: 13.75 }, { label: 'Round off', amount: 0.5 }];
+		const b: any = splitBreakdown(items, d, 578, 'A', x);
+		const sum = b.lines.reduce((s: number, l: any) => s + l.amount, 0) + b.extras.reduce((s: number, l: any) => s + l.amount, 0) + b.adjust;
+		expect(sum).toBeCloseTo(b.total, 2);
+		expect(b.total).toBe((splitShares(items, d, 578) as any).shares.A);
+		expect(b.extras.map((e: any) => e.label)).toEqual(['CGST', 'SGST', 'Round off']);
+		expect(b.extraEach).toBeCloseTo(28 / 3, 2);
 	});
 });

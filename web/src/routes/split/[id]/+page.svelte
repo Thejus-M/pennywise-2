@@ -11,7 +11,7 @@
 	import Header from '#lib/sections/Header.svelte';
 	import Sheet from '#lib/split/Sheet.svelte';
 	import ShareSheet from '#lib/split/ShareSheet.svelte';
-	import { shareModel } from '#lib/split/share.ts';
+	import { billExtras, shareModel } from '#lib/split/share.ts';
 	import * as S from '#lib/split/state.ts';
 	import { matchPersonName, parseCashewSplit, personInitials, splitColor } from '#lib/split/maths.ts';
 
@@ -32,13 +32,28 @@
 		}
 	});
 	const res = $derived<any>(t && draft.items.length ? S.work(draft, lines, paid) : null);
+	// the rows shown and ticked: the lines, each club of lines as one
+	const rws = $derived(S.rows(draft, lines));
+	let clubbing = $state(false);
+	let clubPick = $state<number[]>([]);
+	function pickLine(l: S.Row) {
+		if (l.members) return;
+		const n = l.line as number;
+		clubPick = clubPick.includes(n) ? clubPick.filter((x) => x !== n) : [...clubPick, n];
+	}
+	function doClub() {
+		draft = S.club(draft, lines, clubPick);
+		clubPick = [];
+		clubbing = false;
+	}
+	const extraLines = $derived(billExtras(receipt));
 	const order = $derived(['You', ...draft.people]);
 	const color = (n: string) => splitColor(n, order);
 	const ini = (n: string) => (n === 'You' ? 'You' : personInitials(n));
 	const saved = $derived<Record<string, any>>(Object.fromEntries((t?.split?.people ?? []).map((p: any) => [p.person, p])));
 	const totalOf = (n: string) => (n === 'You' ? (res?.mine ?? 0) : (res?.shares?.[n] ?? 0));
 	/** One person's rupees on one line (before tax and charges). */
-	function lineShare(tk: S.Tick, l: S.Line, n: string) {
+	function lineShare(tk: S.Tick, l: S.Row, n: string) {
 		if (!tk.people.includes(n)) return 0;
 		if (tk.mode === 'amount') return Number(tk.values[n]) || 0;
 		const w = (p: string) => (tk.mode === 'even' ? 1 : Math.max(0, Number(tk.values[p]) || 0));
@@ -182,7 +197,7 @@
 		return () => { window.removeEventListener('pointerdown', off); window.removeEventListener('keydown', esc); };
 	});
 	const MODES: [S.Mode, string][] = [['even', 'Even'], ['percent', '%'], ['amount', '₹'], ['shares', 'Shares']];
-	const curLine = $derived(lines[lineIx]);
+	const curLine = $derived(rws[lineIx]);
 	// Sharing uses the saved split (what friends will be asked for), not unsaved edits.
 	const sm = $derived(t?.split ? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), t.split, receipt) : null);
 	let shareWho = $state('');
@@ -243,14 +258,21 @@
 
 		<div class="grid">
 			<section class="card" aria-label="Bill lines">
+				{#if lines.length > 1}
+					<div class="clubbar">
+						<span class="hint">{clubbing ? `Tap the lines to club (${clubPick.length} picked)` : (draft.clubs?.length ? `${draft.clubs.length} club${draft.clubs.length > 1 ? 's' : ''} · split as one line` : 'Split some lines as one?')}</span>
+						{#if clubbing}<button class="btn" onclick={() => { clubbing = false; clubPick = []; }}>Cancel</button>{/if}
+						<button class="btn" disabled={clubbing && clubPick.length < 2} onclick={() => (clubbing ? doClub() : (clubbing = true))}>{clubbing ? `Club ${clubPick.length}` : 'Club items'}</button>
+					</div>
+				{/if}
 				<ul class="lines">
-					{#each lines as l, i (l.line)}
+					{#each rws as l, i (l.line)}
 						{@const tk = draft.items[i]}
 						{#if tk}
 							{@const mine = focusP ? lineShare(tk, l, focusP) : 0}
 							<li class:off={focusP && !tk.people.includes(focusP)} class:bad={res?.lineErrors?.[l.line]}>
-								<button class="line" onclick={() => openLine(i)}>
-									<span class="ln">{l.description}{#if l.qty && l.qty !== 1}<span class="q"> × {l.qty}</span>{/if}</span>
+								<button class="line" class:picked={clubbing && clubPick.includes(l.line as number)} onclick={() => (clubbing ? pickLine(l) : openLine(i))}>
+									<span class="ln">{#if clubbing && !l.members}{clubPick.includes(l.line as number) ? '☑ ' : '☐ '}{/if}{#if l.members}<span class="club">club</span> {/if}{l.description}{#if l.qty && l.qty !== 1}<span class="q"> × {l.qty}</span>{/if}</span>
 									<span class="la">{#if focusP && mine > 0}<b>{r(mine)}</b><span class="of">&nbsp;of&nbsp;</span>{/if}{r(l.amount)}</span>
 									<span class="lw">
 										{#if tk.people.length === 0 || (tk.people.length === 1 && tk.people[0] === 'You')}<span class="yours">Yours</span>
@@ -332,7 +354,8 @@
 					<button class="btn" onclick={() => setLine(lineIx, order)}>Everyone</button>
 					<button class="btn" onclick={() => setLine(lineIx, ['You'])}>Only me</button>
 					<span class="grow"></span>
-					{#if lineIx < lines.length - 1}<button class="btn" onclick={() => (lineIx += 1)}>Next</button>{/if}
+					{#if curLine?.members}<button class="btn" onclick={() => { draft = S.unclub(draft, lines, curLine.line as string); close(); }}>Unclub</button>{/if}
+					{#if lineIx < rws.length - 1}<button class="btn" onclick={() => (lineIx += 1)}>Next</button>{/if}
 					<button class="btn primary" onclick={close}>Done</button>
 				{/snippet}
 			</Sheet>
@@ -384,8 +407,13 @@
 				</label>
 				<p class="hint">Typing a total fixes it; the rest is spread over the others.</p>
 				<h3>Lines</h3>
+				{@const bd = S.breakdown(draft, lines, paid, personSel, extraLines)}
+				{@const names = Object.fromEntries(rws.map((x) => [x.line, x.description]))}
 				<ul class="mini">
-					{#each lines as l, i (l.line)}{@const v = draft.items[i] ? lineShare(draft.items[i], l, personSel) : 0}{#if v > 0}<li><span>{l.description}</span><span class="la">{r(v)}</span></li>{/if}{/each}
+					{#each bd.lines as l (l.line)}<li><span>{names[l.line] ?? 'Item'}{#if l.of > l.amount + 0.005}<span class="hint"> · of {r(l.of)}</span>{/if}</span><span class="la">{r(l.amount)}</span></li>{/each}
+					{#each bd.extras as x (x.label)}<li class="quiet"><span>{x.label}</span><span class="la">{r(x.amount)}</span></li>{/each}
+					{#if Math.abs(bd.adjust) >= 0.01}<li class="quiet"><span>Typed total / rounding</span><span class="la">{r(bd.adjust)}</span></li>{/if}
+					<li class="total"><span>Total</span><span class="la">{r(bd.total)}</span></li>
 				</ul>
 				{#snippet foot()}
 					<button class="btn danger" onclick={() => { draft = S.removePerson(draft, personSel); close(); }}>Remove</button>
@@ -564,6 +592,12 @@
 	textarea { width: 100%; height: auto; padding: 10px 12px; box-sizing: border-box; resize: vertical; font-family: var(--mono); font-size: 12px; line-height: 1.5; }
 	.tot input:focus, select:focus, textarea:focus { outline: none; box-shadow: 0 0 0 2px var(--focus); }
 	.mini { list-style: none; margin: 0; padding: 0; }
+	.mini li.quiet { padding: 6px 0; color: var(--dim-1); }
+	.mini li.total { font-weight: 700; }
+	.clubbar { display: flex; align-items: center; gap: 8px; padding: 0 8px 8px; }
+	.clubbar .hint { flex: 1; font-size: 13px; color: var(--dim-1); }
+	.club { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--track); color: var(--dim-1); }
+	.line.picked { outline: 2px solid var(--accent); outline-offset: -2px; }
 	.mini li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--sep); font-size: 13px; }
 	.map { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
 	.map li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; align-items: center; font-size: 13px; }

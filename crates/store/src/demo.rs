@@ -43,6 +43,18 @@ impl Filler<'_> {
             .ok()
     }
 
+    /// The payee the payments with this bank text were filed under.
+    fn payee_of(&self, text: &str) -> Option<String> {
+        self.db
+            .query_row(
+                "SELECT d.payee_id FROM d_txn d JOIN txn t ON t.id = d.txn_id \
+                 WHERE t.text = ?1 AND d.payee_id IS NOT NULL LIMIT 1",
+                [text],
+                |r| r.get(0),
+            )
+            .ok()
+    }
+
     fn id(v: &Value) -> String {
         v["id"].as_str().unwrap_or_default().to_string()
     }
@@ -605,17 +617,50 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
 
     more(&mut f, &more_photos, today, &bank, &card)?;
 
-    for (name, rupees, cadence, start_on, key) in [
-        ("Rent", 18_000, "monthly", 3, "housing.rent"),
-        ("Netflix", 649, "monthly", 7, "subscriptions.apps"),
-        ("Jio recharge", 299, "monthly", 12, "bills.mobile"),
-        ("Claude Pro", 1_950, "monthly", 12, "subscriptions.ai"),
+    // Each series follows its payee, so its payments are seen whatever the
+    // series is called.
+    for (name, rupees, cadence, start_on, key, text) in [
+        (
+            "Rent",
+            18_000,
+            "monthly",
+            3,
+            "housing.rent",
+            bank_text(true, "UPI/Landlord Rao/rent"),
+        ),
+        (
+            "Netflix",
+            649,
+            "monthly",
+            7,
+            "subscriptions.apps",
+            "NETFLIX.COM".to_string(),
+        ),
+        (
+            "Jio recharge",
+            299,
+            "monthly",
+            12,
+            "bills.mobile",
+            bank_text(true, "UPI/Jio prepaid recharge"),
+        ),
+        (
+            "Claude Pro",
+            1_950,
+            "monthly",
+            12,
+            "subscriptions.ai",
+            "CLAUDE.AI SUBSCRIPTION".to_string(),
+        ),
     ] {
         let first = Date::new(start.year(), start.month(), start_on).unwrap_or(start);
         let mut a = json!({"name": name, "amount_minor": -rupees * 100, "cadence": cadence,
                            "start_on": first.to_string()});
         if let Some(c) = f.cat(key) {
             a["category_id"] = json!(c);
+        }
+        if let Some(p) = f.payee_of(&text) {
+            a["payee_id"] = json!(p);
         }
         f.run("recurring.add", a)?;
     }
