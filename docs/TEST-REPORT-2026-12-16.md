@@ -59,3 +59,22 @@ Accounts used: the demo account (UI, in Chrome) and a test account `claude-test`
   The demo refuses login changes, and the browser rule does not allow typing a password on a non-local host.
 - QR bank login, OTP entry, the real SBI fetch.
 - Phone layout and gestures.
+
+## Fixes after this report (same day)
+
+Checked again on the live server, demo account, in Chrome.
+
+| # | Fix | Commit |
+|---|---|---|
+| 1 | A UPI id is never a name: no payee is made from it; the row shows "UPI payment" | 46df092 |
+| 2 | Demo card rows print the shop's name ("UBER"), not an SBI UPI line | 46df092 |
+| 3 | Split payments keep their payee (views read the first line, not line 0) | 46df092 |
+| 4 | A friend's share (flow `lent`) no longer makes a payment "to review" | 46df092 |
+| 5 | The detail panel scrolls inside itself; the list keeps its full height | 1433ed2 |
+| 6 | "Waiting for a refund" shows in the panel (`refundState` is `pending`) | 1433ed2 |
+| 7 | Demo recurring series follow their payee, so their payments are seen | 1433ed2 |
+| 8, 9 | Settings → Banks: add a bank, save the login and SBI security answers, test fetch, remove | 5fb30ac |
+| 10 | Not changed (owner's choice) | – |
+| 11 | Each payment gets a running balance worked out back from today's balance; the 90-day line shows | 5fb30ac |
+| 12 | About shows "pennywise 2 · v0.1.0" (version from `/auth/session`) | 5fb30ac |
+| 13 | Every demo bill has its own made-up photo | 46df092 |
