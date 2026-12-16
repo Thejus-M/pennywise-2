@@ -189,6 +189,7 @@
 		grid-template-columns: 260px minmax(0, 1fr) minmax(320px, 400px);
 		gap: 20px;
 		height: 100dvh;
+		grid-template-rows: minmax(0, 1fr);
 		max-width: var(--page-max);
 		margin: 0 auto;
 		padding: 16px 28px 0;
@@ -332,6 +333,11 @@
 	}
 	.detail {
 		padding: 12px 4px 24px;
+		/* A tall panel scrolls inside itself: the page never scrolls, so the
+		   list keeps its full height (the list looked cut off after an edit). */
+		min-height: 0;
+		overflow: auto;
+		overscroll-behavior: contain;
 	}
 	/* Staging: with a row open, the others step back a little. */
 	.scroll.staged :global([data-row]:not(.current)) {

@@ -33,6 +33,7 @@ export function personInitials(name) {
 // Returns {shares: {name: rupees}, mine, computed: {name: rupees incl. You}, unassigned, extras,
 // extraEach, sharing: [names], lineErrors: {line: rupees}, total, ok}.
 export function splitShares(items, detail, paid) {
+  items = clubItems(items, detail)
   var people = ((detail && detail.people) || []).filter(function (n) { return n && n !== "You" })
   var everyone = ["You"].concat(people)
   var ticks = {}
@@ -103,16 +104,19 @@ export function splitShares(items, detail, paid) {
 // line's own rupees (tax and charges not included), largest first. "You" is me. [] when the split does
 // not cover the line. Same rules as splitShares (even, percent, shares, amount).
 export function lineShares(detail, line, amount) {
-  var t = detail ? (detail.items || []).find(function (x) { return x.line === line }) : null
+  var club = clubOf(detail, line)
+  var key = club ? club.id : line
+  var t = detail ? (detail.items || []).find(function (x) { return x.line === key }) : null
   var who = t ? (t.people || []) : []
   if (!who.length) return []
   var A = Math.max(0, Number(amount) || 0)
   var mode = t.mode || (t.percents ? "percent" : "even")
   var vals = t.values || t.percents || {}
   var out = []
-  if (mode === "amount") {
+  if (mode === "amount" && !club) {
     who.forEach(function (n) { out.push({ name: n, amount: Math.max(0, Number(vals[n]) || 0) }) })
   } else {
+    // a line of a club gets the club's split in proportion (₹ values of the club are its weights)
     var w = {}, total = 0
     who.forEach(function (n) { w[n] = mode === "even" ? 1 : Math.max(0, Number(vals[n]) || 0); total += w[n] })
     if (total <= 0) return []
@@ -121,6 +125,73 @@ export function lineShares(detail, line, amount) {
   var sum = out.reduce(function (s, x) { return s + x.amount }, 0) || 1
   return out.map(function (x) { return { name: x.name, amount: Math.round(x.amount * 100) / 100, pct: Math.round(x.amount * 1000 / sum) / 10 } })
     .sort(function (a, b) { return b.amount - a.amount })
+}
+
+// ---- clubs: bill lines put together and split as one (half + quarter mandi shared by three).
+// detail.clubs = [{id: "c1", name, lines: [line, ...]}]; the club's tick in detail.items has line = its id.
+
+// The club a bill line is in (or null). A club id is its own club.
+export function clubOf(detail, line) {
+  var clubs = (detail && detail.clubs) || []
+  for (var i = 0; i < clubs.length; i++) {
+    var c = clubs[i]
+    if (c && c.id && (c.id === line || (c.lines || []).indexOf(line) >= 0)) return c
+  }
+  return null
+}
+
+// The items with each club's lines replaced by one line at the first member's place: {line: club id,
+// amount: their sum, club, members: [lines]}. No clubs: the items as they are.
+export function clubItems(items, detail) {
+  var clubs = ((detail && detail.clubs) || []).filter(function (c) { return c && c.id && (c.lines || []).length })
+  if (!clubs.length) return items || []
+  var of = {}
+  clubs.forEach(function (c) { c.lines.forEach(function (l) { if (of[l] === undefined) of[l] = c }) })
+  var out = [], at = {}
+  ;(items || []).forEach(function (it) {
+    var c = of[it.line]
+    if (!c) { out.push(it); return }
+    if (at[c.id] === undefined) { at[c.id] = out.length; out.push({ line: c.id, amount: 0, paise: 0, club: c, members: [] }) }
+    var v = out[at[c.id]]
+    v.paise += Math.round(Math.max(0, Number(it.amount) || 0) * 100)
+    v.amount = v.paise / 100
+    v.members.push(it.line)
+  })
+  return out
+}
+
+// One person's part of a split, line by line (the bill splitter's maths, for showing it).
+// `extraLines`: [{label, amount}] the bill's tax, discount (negative), charges and round off; the
+// person's equal part of the extras is shown spread over them (one "Tax & charges" row when they do
+// not add up to the extras). Returns {lines: [{line, members, amount, of}], extras: [{label, amount}],
+// extraEach, adjust (a typed total or rounding: final minus lines and extras), total}. "You" is me.
+export function splitBreakdown(items, detail, paid, name, extraLines) {
+  var r = splitShares(items, detail, paid)
+  var lines = [], sumP = 0
+  clubItems(items, detail).forEach(function (it) {
+    var parts = lineShares(detail, it.line, it.amount)
+    var a = 0
+    if (!parts.length) { if (name === "You") a = Number(it.amount) || 0 }
+    else parts.forEach(function (p) { if (p.name === name) a = p.amount })
+    if (a > 0) { lines.push({ line: it.line, members: it.members || null, amount: a, of: Number(it.amount) || 0 }); sumP += Math.round(a * 100) }
+  })
+  var eachP = r.sharing.indexOf(name) >= 0 ? Math.round(r.extras * 100 / r.sharing.length) : 0
+  var extras = []
+  var xs = (extraLines || []).filter(function (x) { return x && Math.round((Number(x.amount) || 0) * 100) !== 0 })
+  var xsP = 0
+  xs.forEach(function (x) { xsP += Math.round(Number(x.amount) * 100) })
+  if (eachP !== 0) {
+    if (xs.length && Math.abs(xsP - Math.round(r.extras * 100)) <= 5) {
+      var given = 0
+      xs.forEach(function (x, i) {
+        var p = i === xs.length - 1 ? eachP - given : Math.round(eachP * Math.round(Number(x.amount) * 100) / xsP)
+        given += p
+        extras.push({ label: x.label, amount: p / 100 })
+      })
+    } else extras.push({ label: "Tax & charges", amount: eachP / 100 })
+  }
+  var totalP = Math.round((name === "You" ? r.mine : (r.shares[name] || 0)) * 100)
+  return { lines: lines, extras: extras, extraEach: eachP / 100, adjust: (totalP - sumP - eachP) / 100, total: totalP / 100 }
 }
 
 // ---- import a split exported from Cashew's Bill Splitter (its "Summary" text)

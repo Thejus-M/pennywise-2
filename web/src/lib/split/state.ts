@@ -2,12 +2,16 @@
 // Same shape the widget saves as txn.split.detail: {people, items: [{line, people, mode, values}], overrides}.
 // "You" is me. Every function returns a new draft; nothing is changed in place.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { cashewSplitToDetail, splitShares } from './maths';
+import { cashewSplitToDetail, clubItems, splitBreakdown, splitShares } from './maths';
 
 export type Mode = 'even' | 'percent' | 'amount' | 'shares';
 export type Line = { line: number; description: string; amount: number; qty?: number | null; rate?: number | null };
-export type Tick = { line: number; people: string[]; mode: Mode; values: Record<string, number> };
-export type Draft = { people: string[]; items: Tick[]; overrides: Record<string, number> };
+/** Bill lines split as one (half + quarter mandi shared by three); its tick has line = id. */
+export type Club = { id: string; name: string; lines: number[] };
+/** What the splitter shows: a bill line, or a club of lines as one row. */
+export type Row = { line: number | string; description: string; amount: number; qty?: number | null; rate?: number | null; members?: number[]; parts?: string[] };
+export type Tick = { line: number | string; people: string[]; mode: Mode; values: Record<string, number> };
+export type Draft = { people: string[]; items: Tick[]; overrides: Record<string, number>; clubs?: Club[] };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const everyone = (d: Draft) => ['You', ...d.people];
@@ -20,17 +24,63 @@ export function billLines(receipt: any, paid: number): Line[] {
 	return [{ line: 1, description: 'Whole bill', amount: Math.abs(paid) }];
 }
 
+/** The rows: the bill's lines, each club as one line (at its first line's place). */
+export function rows(d: { clubs?: Club[] }, lines: Line[]): Row[] {
+	const byLine = Object.fromEntries(lines.map((l) => [l.line, l]));
+	return clubItems(lines, d).map((it: any) => {
+		if (!it.club) return it as Row;
+		const parts = it.members.map((m: number) => byLine[m]?.description ?? '');
+		return { line: it.line, amount: it.amount, members: it.members, parts, description: it.club.name || parts.join(' + ') };
+	});
+}
+
+/** Club two or more lines: the club is ticked for everyone who had any of them, split evenly. */
+export function club(d: Draft, lines: Line[], picked: number[], name = ''): Draft {
+	const clubs = d.clubs ?? [];
+	const inClub = new Set(clubs.flatMap((c) => c.lines));
+	const pick = lines.map((l) => l.line).filter((l) => picked.includes(l) && !inClub.has(l));
+	if (pick.length < 2) return d;
+	let n = 1;
+	while (clubs.some((c) => c.id === 'c' + n)) n++;
+	const id = 'c' + n;
+	const had = new Set(d.items.filter((t) => pick.includes(t.line as number)).flatMap((t) => t.people));
+	const next: Draft = { ...d, clubs: [...clubs, { id, name: name.trim(), lines: pick }] };
+	const tk: Tick = { line: id, people: everyone(d).filter((p) => had.has(p)), mode: 'even', values: {} };
+	return { ...next, items: rows(next, lines).map((r) => (r.line === id ? tk : d.items.find((t) => t.line === r.line)!)) };
+}
+
+/** A club back to its lines, each split evenly among the club's people. */
+export function unclub(d: Draft, lines: Line[], id: string): Draft {
+	const c = (d.clubs ?? []).find((x) => x.id === id);
+	if (!c) return d;
+	const who = d.items.find((t) => t.line === id)?.people ?? [];
+	const next: Draft = { ...d, clubs: (d.clubs ?? []).filter((x) => x.id !== id) };
+	return {
+		...next,
+		items: rows(next, lines).map(
+			(r) => (c.lines.includes(r.line as number) ? { line: r.line, people: [...who], mode: 'even' as Mode, values: {} } : d.items.find((t) => t.line === r.line)!)
+		)
+	};
+}
+
+/** One person's part, line by line, with their equal part of tax, discount and round off. */
+export function breakdown(d: Draft, lines: Line[], paid: number, name: string, extraLines: { label: string; amount: number }[] = []): any {
+	return splitBreakdown(lines.map((l) => ({ line: l.line, amount: l.amount })), d, Math.abs(paid), name, extraLines);
+}
+
 /** The draft for a payment: its saved split, with a tick row for every line (a new line: everyone). */
 export function load(split: any, lines: Line[]): Draft {
 	const saved = split?.detail ?? null;
 	const people: string[] = saved?.people ?? (split?.people ?? []).map((p: any) => p.person);
-	const byLine: Record<number, any> = {};
+	const byLine: Record<string, any> = {};
 	for (const t of saved?.items ?? []) byLine[t.line] = t;
 	const all = ['You', ...people];
+	const clubs: Club[] = (saved?.clubs ?? []).map((c: any) => ({ id: c.id, name: c.name ?? '', lines: [...c.lines] }));
 	return {
 		people: [...people],
 		overrides: { ...(saved?.overrides ?? {}) },
-		items: lines.map((l) => {
+		clubs,
+		items: rows({ clubs }, lines).map((l) => {
 			const t = byLine[l.line];
 			return t
 				? { line: l.line, people: [...(t.people ?? [])], mode: (t.mode ?? 'even') as Mode, values: { ...(t.values ?? t.percents ?? {}) } }
@@ -55,16 +105,17 @@ export function addPerson(d: Draft, name: string): Draft {
 export function removePerson(d: Draft, name: string): Draft {
 	const drop = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== name));
 	return {
+		...d,
 		people: d.people.filter((n) => n !== name),
 		overrides: drop(d.overrides),
 		items: d.items.map((t) => ({ ...t, people: t.people.filter((n) => n !== name), values: drop(t.values) }))
 	};
 }
 
-const tick = (d: Draft, line: number, f: (t: Tick) => Tick): Draft => ({ ...d, items: d.items.map((t) => (t.line === line ? f(t) : t)) });
+const tick = (d: Draft, line: number | string, f: (t: Tick) => Tick): Draft => ({ ...d, items: d.items.map((t) => (t.line === line ? f(t) : t)) });
 
 /** Tick or untick one person on one line (keeps the line's mode; a new person starts at 0 / 1 share). */
-export function toggle(d: Draft, line: number, name: string): Draft {
+export function toggle(d: Draft, line: number | string, name: string): Draft {
 	return tick(d, line, (t) => {
 		const on = t.people.includes(name);
 		const values = { ...t.values };
@@ -84,7 +135,7 @@ export function setAll(d: Draft, who: 'everyone' | 'mine'): Draft {
 }
 
 /** A new mode for a line, its fields starting from an even split of the line. */
-export function setMode(d: Draft, line: number, amount: number, mode: Mode): Draft {
+export function setMode(d: Draft, line: number | string, amount: number, mode: Mode): Draft {
 	return tick(d, line, (t) => {
 		const n = t.people.length;
 		const values: Record<string, number> = {};
@@ -101,7 +152,7 @@ export function setMode(d: Draft, line: number, amount: number, mode: Mode): Dra
 	});
 }
 
-export function setValue(d: Draft, line: number, name: string, v: number): Draft {
+export function setValue(d: Draft, line: number | string, name: string, v: number): Draft {
 	return tick(d, line, (t) => ({ ...t, values: { ...t.values, [name]: Math.max(0, Number(v) || 0) } }));
 }
 

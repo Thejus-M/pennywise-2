@@ -183,7 +183,7 @@ export function buildSnapshot(v: Views): Any {
 		if (r.refund === 'linked' || r.refund === 'suggested') {
 			t.refundOf = null;
 			t.refundState = r.refund === 'linked' ? 'linked' : 'suggested';
-		} else if (r.refund === 'pending') t.refundState = 'expected';
+		} else if (r.refund === 'pending') t.refundState = 'pending';
 		else if (r.refund === 'refunded') t.refunded = true;
 		else if (r.refund === 'rejected') t.refundNot = true;
 		if (r.dup) t.dupeOf = '';
