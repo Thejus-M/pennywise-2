@@ -375,6 +375,93 @@ pub fn hide_duplicate(tx: &Transaction, a: &TxnId) -> R<Value> {
     Ok(json!({ "id": a.id }))
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct MergeCopies {}
+
+/// The user's own work on a payment: a category or note set by hand, a
+/// split, a bill, a refund link. The copy with it is the one kept.
+fn has_work(tx: &Transaction, id: &str) -> R<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM txn_user WHERE txn_id = ?1 \
+            AND (category_id IS NOT NULL OR coalesce(note, '') <> '')) \
+         OR EXISTS (SELECT 1 FROM split WHERE txn_id = ?1 AND deleted_at IS NULL) \
+         OR EXISTS (SELECT 1 FROM bill WHERE txn_id = ?1 AND deleted_at IS NULL) \
+         OR EXISTS (SELECT 1 FROM refund_link WHERE (purchase_txn_id = ?1 OR refund_txn_id = ?1) \
+            AND deleted_at IS NULL)",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
+/// `txn.merge_copies`: one bank payment saved twice with two wordings (a
+/// later read worded it differently). Pairs: same account and amount, days
+/// within 3, a similar but not equal text, and each has exactly one such
+/// twin. The copy with the user's work stays (else the older one); the other
+/// is hidden (void, undoable). Pairs where both have work are left.
+pub fn merge_copies(tx: &Transaction, _a: &MergeCopies) -> R<Value> {
+    type Row = (String, String, String, i64, String);
+    let rows: Vec<Row> = tx
+        .prepare(
+            "SELECT id, account_id, booked_on, amount_minor, text FROM txn \
+             WHERE deleted_at IS NULL AND merged_into IS NULL AND status <> 'void' AND origin = 'import' \
+             ORDER BY account_id, amount_minor, booked_on, id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let day = |s: &str| pennywise_core::calendar::Date::parse(s);
+    let twins = |i: usize| -> Vec<usize> {
+        let a = &rows[i];
+        rows.iter()
+            .enumerate()
+            .filter(|(j, b)| {
+                *j != i
+                    && b.1 == a.1
+                    && b.3 == a.3
+                    && pennywise_core::matcher::text_key(&b.4)
+                        != pennywise_core::matcher::text_key(&a.4)
+                    && pennywise_core::matcher::similar_text(&a.4, &b.4)
+                    && match (day(&a.2), day(&b.2)) {
+                        (Some(x), Some(y)) => x.days_until(y).abs() <= 3,
+                        _ => false,
+                    }
+            })
+            .map(|(j, _)| j)
+            .collect()
+    };
+    let (mut hidden, mut left) = (0, 0);
+    let mut done = std::collections::BTreeSet::new();
+    for i in 0..rows.len() {
+        if done.contains(&i) {
+            continue;
+        }
+        let t = twins(i);
+        let [j] = t.as_slice() else { continue };
+        if twins(*j) != vec![i] {
+            continue;
+        }
+        done.insert(i);
+        done.insert(*j);
+        let (a, b) = (&rows[i].0, &rows[*j].0);
+        let (wa, wb) = (has_work(tx, a)?, has_work(tx, b)?);
+        let drop = match (wa, wb) {
+            (true, true) => {
+                left += 1;
+                continue;
+            }
+            (true, false) => b,
+            (false, true) => a,
+            (false, false) => std::cmp::max(a, b), // ids are time-ordered: keep the older
+        };
+        tx.execute(
+            &format!("UPDATE txn SET status = 'void', updated_at = {NOW_SQL} WHERE id = ?1"),
+            [drop],
+        )?;
+        hidden += 1;
+    }
+    Ok(json!({ "hidden": hidden, "left": left }))
+}
+
 // ------------------------------------------------------------------ views
 
 #[derive(Debug, Serialize)]
