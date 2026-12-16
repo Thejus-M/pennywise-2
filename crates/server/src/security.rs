@@ -84,6 +84,11 @@ fn csp() -> &'static str {
     .unwrap_or("default-src 'none'")
 }
 
+/// `PW_ORIGIN` may list several origins, comma separated; each is allowed.
+pub(crate) fn origin_allowed(list: &str, origin: &str) -> bool {
+    list.split(',').any(|o| o.trim() == origin)
+}
+
 pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let started = Instant::now();
     let method = req.method().clone();
@@ -106,11 +111,11 @@ pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Nex
     let mut res = if !state.inner.limiter.allow(ip, bucket, per_minute) {
         ApiError::rate_limited().into_response()
     } else if !is_safe(&method)
-        && req
+        && !req
             .headers()
             .get(header::ORIGIN)
             .and_then(|v| v.to_str().ok())
-            != Some(state.cfg().origin.as_str())
+            .is_some_and(|o| origin_allowed(&state.cfg().origin, o))
     {
         ApiError::forbidden("bad_origin", "request from another site refused").into_response()
     } else {
@@ -149,4 +154,25 @@ pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Nex
         "request"
     );
     res
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::origin_allowed;
+
+    #[test]
+    fn listed_origins_only() {
+        let list = "http://192.168.29.144:8640, http://localhost:8640";
+        assert!(origin_allowed(list, "http://192.168.29.144:8640"));
+        assert!(origin_allowed(list, "http://localhost:8640"));
+        assert!(!origin_allowed(list, "http://evil.example"));
+        assert!(!origin_allowed(
+            list,
+            "http://localhost:8640, http://evil.example"
+        ));
+        assert!(origin_allowed(
+            "https://pw.example.in",
+            "https://pw.example.in"
+        ));
+    }
 }
