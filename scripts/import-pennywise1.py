@@ -85,7 +85,10 @@ class P2:
         self.csrf = r.get("csrf") or self.call("/auth/session").get("csrf", "")
 
     def cmd(self, name: str, args: dict):
-        return self.call("/commands", {"cmd_id": uuid.uuid4().hex, "name": name, "args": args})
+        # An old bill's reading goes through the import route (it allows
+        # bill.read; the app's own route does not).
+        path = "/enrich/command" if name == "bill.read" else "/commands"
+        return self.call(path, {"cmd_id": uuid.uuid4().hex, "name": name, "args": args})
 
     def txns(self, account_id: str) -> list[dict]:
         out, before = [], None
@@ -177,7 +180,9 @@ def main() -> int:
     bank = BANKS[args.bank]
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     state_file = STATE_DIR / f"import-pennywise1-{args.bank}.json"
-    done = json.loads(state_file.read_text()) if state_file.exists() else {"bills": {}}
+    done = json.loads(state_file.read_text()) if state_file.exists() else {}
+    done.setdefault("bills", {})
+    done.setdefault("read", [])
 
     old = old_db()
     st = json.loads(OLD_STATE.read_text()) if OLD_STATE.exists() else {}
@@ -301,7 +306,7 @@ def main() -> int:
     if not args.no_bills:
         for rl in old.execute("SELECT * FROM receipt_links"):
             rid = rl["receipt_id"]
-            if rid in done["bills"]:
+            if rid in done["read"]:
                 continue
             nid = id_map.get(rl["transaction_id"] or "")
             if rl["state"] == "linked" and not nid:
@@ -319,6 +324,9 @@ def main() -> int:
                 photo = (OLD_DATA / rc["stored_path"]).read_bytes()
                 mime = {"png": "image/png", "webp": "image/webp"}.get(rc["stored_path"].rsplit(".", 1)[-1].lower(),
                                                                        "image/jpeg")
+            if not photo and rc["image_deleted"]:
+                report["errors"].append(f"bill {rid}: its photo was deleted in Pennywise 1; not brought")
+                continue
             if not photo or mime not in ("image/jpeg", "image/png", "image/webp") or len(photo) > PHOTO_MAX:
                 report["errors"].append(f"bill {rid}: no photo Pennywise 2 can take")
                 continue
@@ -328,14 +336,16 @@ def main() -> int:
                 report["bill_filed"] += 1
             if not args.apply:
                 continue
-            try:
-                q = "?read=0" + (f"&txn={nid}" if nid else "")
-                bid = p2.call(f"/bills{q}", raw=photo, mime=mime)["id"]
-            except RuntimeError as e:
-                report["errors"].append(f"bill {rid}: {e}")
-                continue
-            done["bills"][rid] = bid
-            state_file.write_text(json.dumps(done))
+            bid = done["bills"].get(rid)  # uploaded on an earlier run: only read it now
+            if not bid:
+                try:
+                    q = "?read=0" + (f"&txn={nid}" if nid else "")
+                    bid = p2.call(f"/bills{q}", raw=photo, mime=mime)["id"]
+                except RuntimeError as e:
+                    report["errors"].append(f"bill {rid}: {e}")
+                    continue
+                done["bills"][rid] = bid
+                state_file.write_text(json.dumps(done))
             icats = {r["line_no"]: r for r in old.execute(
                 "SELECT * FROM receipt_item_categories WHERE receipt_id = ?", (rid,))}
             whole = old.execute("SELECT * FROM receipt_categories WHERE receipt_id = ?", (rid,)).fetchone()
@@ -364,8 +374,10 @@ def main() -> int:
             }, f"bill {rid}")
             if rl["state"] != "linked":
                 do("bill.file", {"id": bid, "as": rl["state"]}, f"bill {rid}")
-        if args.apply:
-            do("bill.guess_scan", {}, "category from bills")
+            if not any(e.startswith(f"bill {rid}") for e in report["errors"]):
+                done["read"].append(rid)
+                state_file.write_text(json.dumps(done))
+        # Payments get a category from their bills when the vault next unlocks.
 
     # Report (no amounts or names: they stay on screen only as counts).
     print()
