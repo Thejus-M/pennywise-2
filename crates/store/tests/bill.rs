@@ -739,3 +739,45 @@ fn a_whole_bill_category_waits_for_the_payment() {
     assert_eq!(c, Some(shopping));
     v.healthy();
 }
+
+#[test]
+fn the_bills_item_categories_become_the_payments_guess() {
+    let mut v = bill_vault();
+    let third = v.txn_id("UPI/DR/777788889999/THIRD/YESB/t@ybl/x");
+    let kirana = v.txn_id(KIRANA);
+    let items = json!({ "items": [
+        { "description": "Dosa", "amount": 100.0, "category": { "category": "Food Out" } },
+        { "description": "Milk", "amount": 50.0, "category": { "category": "Groceries" } }
+    ] });
+    let cat = |v: &V, t: &str| -> (Option<String>, Option<String>) {
+        v.v.main
+            .query_row(
+                "SELECT c.name, d.cat_source FROM d_txn d LEFT JOIN category c ON c.id = d.category_id \
+                 WHERE d.txn_id = ?1 AND d.line_no = 0",
+                [t],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    // A payment with no category gets the category with the most money.
+    let id = add_bill(&mut v, Some(&third));
+    v.run(
+        "bill.read",
+        json!({ "id": id, "date": "2026-12-10", "total": 150.0, "details": items }),
+    )
+    .unwrap();
+    assert_eq!(
+        cat(&v, &third),
+        (Some("Food Out".into()), Some("guess".into()))
+    );
+    // A payment that has a category keeps it.
+    let before = cat(&v, &kirana);
+    let id = add_bill(&mut v, Some(&kirana));
+    v.run(
+        "bill.read",
+        json!({ "id": id, "date": "2026-12-09", "total": 402.0, "details": items }),
+    )
+    .unwrap();
+    assert_eq!(cat(&v, &kirana), before);
+    v.healthy();
+}

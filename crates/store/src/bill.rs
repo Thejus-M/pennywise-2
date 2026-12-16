@@ -184,6 +184,7 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         params![a.id, merchant, day.map(|d| d.to_string()), total, minor(a.tax_total), details],
     )?;
     if link_state == "linked" {
+        guess_from_bill(tx, &a.id)?;
         return Ok(json!({ "id": a.id, "link": "kept" }));
     }
     let Some(total) = total else {
@@ -271,6 +272,16 @@ pub fn scan(tx: &Transaction) -> R<i64> {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
+    // Bills linked before their item categories were used: guess now.
+    let done: Vec<String> = tx
+        .prepare(
+            "SELECT id FROM bill WHERE deleted_at IS NULL AND state = 'read' AND link_state = 'linked'",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in done {
+        guess_from_bill(tx, &id)?;
+    }
     let mut linked = 0;
     for (id, total, day, merchant, rejected) in waiting {
         let day = day.as_deref().and_then(Date::parse);
@@ -653,6 +664,61 @@ fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
         }
         Err(e) => return Err(e),
     }
+    guess_from_bill(tx, bill_id)?;
+    Ok(())
+}
+
+/// The reader's item categories as a guess for the linked payment: the
+/// category with the most money on the bill. A payment that already has a
+/// category (the user's own, or one split by items) is never changed; the
+/// guess waits for the user to confirm it, like the model's other guesses.
+pub(crate) fn guess_from_bill(tx: &Transaction, bill_id: &str) -> R<()> {
+    let txn_id: Option<String> = tx
+        .query_row(
+            "SELECT txn_id FROM bill WHERE id = ?1 AND link_state = 'linked' AND deleted_at IS NULL",
+            [bill_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(txn_id) = txn_id else {
+        return Ok(());
+    };
+    let split: bool = tx.query_row(
+        "SELECT count(*) > 0 FROM txn_alloc WHERE txn_id = ?1 AND deleted_at IS NULL",
+        [&txn_id],
+        |r| r.get(0),
+    )?;
+    if split {
+        return Ok(());
+    }
+    let d = bill_details(tx, bill_id)?;
+    let mut sums: Vec<((String, String), f64)> = Vec::new();
+    for it in d["items"].as_array().into_iter().flatten() {
+        let c = &it["category"];
+        let cat = c["category"].as_str().unwrap_or("").trim().to_string();
+        if cat.is_empty() {
+            continue;
+        }
+        let sub = c["subcategory"].as_str().unwrap_or("").trim().to_string();
+        let amt = it["amount"].as_f64().unwrap_or(0.0).abs();
+        match sums.iter_mut().find(|(k, _)| k.0 == cat && k.1 == sub) {
+            Some((_, v)) => *v += amt,
+            None => sums.push(((cat, sub), amt)),
+        }
+    }
+    let Some(((cat, sub), _)) = sums
+        .into_iter()
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+    else {
+        return Ok(());
+    };
+    crate::guess::save_in(
+        tx,
+        "bill",
+        &[json!({ "id": txn_id, "category": cat, "subcategory": sub })],
+    )
+    .map_err(CmdError::from)?;
     Ok(())
 }
 

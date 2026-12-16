@@ -231,19 +231,25 @@ pub fn refresh_txns(conn: &Connection, ids: &[String]) -> Result<()> {
         return Ok(());
     }
     let tx = conn.unchecked_transaction()?;
-    let ctx = load_ctx(&tx)?;
+    refresh_txns_in(&tx, ids)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// `refresh_txns` inside a transaction that is already open.
+pub(crate) fn refresh_txns_in(tx: &Transaction, ids: &[String]) -> Result<()> {
+    let ctx = load_ctx(tx)?;
     let mut months = BTreeSet::new();
     let mut accounts = BTreeSet::new();
     for id in ids {
-        rebuild_txn(&tx, &ctx, id, &mut months, &mut accounts)?;
+        rebuild_txn(tx, &ctx, id, &mut months, &mut accounts)?;
     }
     for m in &months {
-        refresh_month(&tx, m)?;
+        refresh_month(tx, m)?;
     }
     for a in &accounts {
-        refresh_balance(&tx, a)?;
+        refresh_balance(tx, a)?;
     }
-    tx.commit()?;
     Ok(())
 }
 
