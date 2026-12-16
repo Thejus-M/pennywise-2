@@ -1,4 +1,6 @@
 <script lang="ts">
+	import CopiesCard from '#lib/shell/CopiesCard.svelte';
+	let copiesOpen = $state(false);
 	import { popIn, quintOut } from '#lib/motion.ts';
 	import { flip } from 'svelte/animate';
 	// Transactions: filters | search + list | details. The list scrolls in
@@ -120,9 +122,10 @@
 			<div class="top">
 				<h1>Transactions</h1>
 				<span class="count">{store.filtered.length} of {store.transactions.length} · net <span class="num" class:debit={total < 0} class:credit={total > 0}>{total < 0 ? '-' : '+'}₹{M.formatGrouped(Math.abs(total))}</span>
-					<button class="btn small ghost" title="Payments saved twice in two wordings: keep one of each (undo works)" onclick={() => store.fixCopies()}>Fix copies</button>
+					<button class="btn small ghost" title="Payments saved twice in two wordings: keep one of each (undo works)" onclick={() => { copiesOpen = !copiesOpen; if (copiesOpen) store.fixCopies(); }}>Fix copies</button>
 					<button class="btn small ghost" title="Download the rows shown as CSV" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{exported ? 'Exported ✓' : 'Export CSV'}</span>{/key}</button></span>
 			</div>
+			{#if copiesOpen}<div class="copies card"><CopiesCard /></div>{/if}
 			<ReviewBar />
 			<label class="search">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
@@ -408,5 +411,9 @@
 		padding: 12px 12px 48px;
 		display: grid;
 		gap: 12px;
+	}
+	.copies {
+		margin: 8px 0;
+		padding: 12px 14px;
 	}
 </style>
