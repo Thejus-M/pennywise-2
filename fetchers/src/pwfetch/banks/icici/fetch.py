@@ -147,14 +147,38 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
     return len(lines), warnings
 
 
+HISTORY_DAYS = 395  # about 13 months: what ICICI's statements reach back
+
+
+def needs_statements(window_from: str | None, history: dict, cards: list[str], today: date | None = None) -> bool:
+    """Read the past statements on a full read, and on a normal fetch while
+    any card's saved history starts later than about 13 months ago."""
+    if not window_from:
+        return True
+    today = today or date.today()
+    for last4 in cards:
+        first = history.get(last4)
+        if not first or (today - date.fromisoformat(first)).days < HISTORY_DAYS:
+            return True
+    return False
+
+
+def before_saved(rows: list[dict], *days: str | None) -> list[dict]:
+    """Only rows before every given day (the page's first line, the first
+    saved day): days already saved are never sent again."""
+    cut = min((d for d in days if d), default=None)
+    return [r for r in rows if cut is None or r["date"] < cut]
+
+
 def _older_statements(ch: Channel, page, cards: list[str], first_day: dict[str, str],
-                      warnings: list[str]) -> int:
+                      warnings: list[str], history: dict | None = None) -> int:
     """Lines from past statements, only for days before the card page's
-    first line (the page already sent the rest). Returns lines sent."""
+    first line and before the first saved day. Returns lines sent."""
+    history = history or {}
     rows = statements.read_all(page, cards, lambda s, m: ch.send("progress", stage=s, msg=m))
     sent = 0
     for last4 in cards:
-        older = [r for r in rows.get(last4, []) if last4 not in first_day or r["date"] < first_day[last4]]
+        older = before_saved(rows.get(last4, []), first_day.get(last4), history.get(last4))
         if not rows.get(last4):
             warnings.append(f"ICICI card ••{last4}: older statements could not be read.")
         if not older:
@@ -165,6 +189,7 @@ def _older_statements(ch: Channel, page, cards: list[str], first_day: dict[str, 
                     status_hint="settled", ordinal=100_000 + i, raw=r["raw"])
         ch.send("window", ext_ref=ref, **{"from": older[0]["date"], "to": older[-1]["date"]}, complete=True)
         sent += len(older)
+    ch.send("progress", stage="statements", msg=f"Older statements: {sent} payments added.")
     return sent
 
 
@@ -222,10 +247,11 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                     warnings.append(f"ICICI card {i + 1}: {exc.message}")
             if not seen:
                 raise FetchError("No ICICI card could be read.")
-            if not window_from:
-                # The whole history: the card page lists only recent months;
-                # older ones come from the past statements.
-                counts["cards"] += _older_statements(ch, page, sorted(seen), first_day, warnings)
+            history = hello.get("history_from") or {}
+            if needs_statements(window_from, history, sorted(seen)):
+                # The card page lists only recent months; older ones come
+                # from the past statements, until the history is complete.
+                counts["cards"] += _older_statements(ch, page, sorted(seen), first_day, warnings, history)
         finally:
             if logged_in:
                 ch.send("progress", stage="logout", msg="Logging out of ICICI…")

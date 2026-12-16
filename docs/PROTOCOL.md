@@ -13,7 +13,7 @@ integers in minor units (`*_minor`). Dates are `YYYY-MM-DD`.
 
 | `t` | Fields | When |
 |---|---|---|
-| `hello` | `protocol`, `connector`, `credentials{...}`, `session_state` (base64, optional), `window{from,to}` | First line, always. The only place secrets travel. |
+| `hello` | `protocol`, `connector`, `credentials{...}`, `session_state` (base64, optional), `window{from,to}`, `history_from{last4: day}` (earliest saved day per account) | First line, always. The only place secrets travel. |
 | `otp` | `value` | Answer to `need_otp`. |
 | `input` | `value` | Answer to `need_input` (for example a captcha). At most 40 characters; 4,000 for `kind` `oauth`. |
 | `cancel` | — | The user pressed cancel. The process ends with `error{code:"cancelled"}`. |
