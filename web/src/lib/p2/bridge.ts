@@ -125,7 +125,10 @@ async function bankList(): Promise<Any> {
 	};
 	out.sort((a, b) => rank(a.id) - rank(b.id));
 	const job = v.job;
-	return { banks: out, running: job && !finished(job.status) ? job.connector_id : null };
+	const running = job && !finished(job.status) ? job.connector_id : null;
+	startWatcher();
+	if (running) setTimeout(() => joinJob(running), 0);
+	return { banks: out, running };
 }
 
 const finished = (s: string) => s === 'done' || s === 'failed' || s === 'cancelled';
@@ -160,8 +163,38 @@ function stageOf(job: Any): Any {
 }
 
 let polling: ReturnType<typeof setTimeout> | undefined;
+/** The bank whose job this page follows now (none: the watcher looks). */
+let following: string | null = null;
+
+/** Follow a fetch that is already running (started here, on another tab or device). */
+function joinJob(bank: string) {
+	if (following === bank) return;
+	emit('fetch-start', { bank });
+	pollJob(bank);
+}
+
+// Every open page looks for a running fetch, so the QR and Watch show on all
+// of them, not only on the page that pressed Fetch.
+let watcher: ReturnType<typeof setInterval> | undefined;
+async function lookForJob() {
+	if (following || (typeof document !== 'undefined' && document.hidden)) return;
+	try {
+		const job = (await p2('/jobs/current')).job;
+		if (job && !finished(job.status) && job.connector_id) joinJob(job.connector_id);
+	} catch {
+		/* logged out or offline: try again later */
+	}
+}
+function startWatcher() {
+	if (watcher || typeof window === 'undefined') return;
+	watcher = setInterval(lookForJob, 4000);
+	document.addEventListener('visibilitychange', () => void lookForJob());
+	void lookForJob();
+}
+
 function pollJob(bank: string) {
 	clearTimeout(polling);
+	following = bank;
 	let last = '';
 	const tick = async () => {
 		let job: Any = null;
@@ -172,6 +205,7 @@ function pollJob(bank: string) {
 			return;
 		}
 		if (!job) {
+			following = null;
 			emit('fetch-done', { bank, status: { stage: 'error', message: 'the fetch stopped' } });
 			return;
 		}
@@ -179,6 +213,7 @@ function pollJob(bank: string) {
 		status[bank] = st;
 		const key = `${st.stage}|${st.message}|${st.updated}|${st.screen}`;
 		if (finished(job.status)) {
+			following = null;
 			invalidate();
 			const added = job.result?.added ?? job.result?.new ?? null;
 			emit('fetch-done', { bank, status: st, lastRun: { outcome: job.status === 'done' ? 'done' : job.status, added, total: job.result?.total } });
