@@ -363,14 +363,51 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	throw new BridgeError(404, `not found: ${path}`);
 }
 
+/** The photo types the server keeps as they are (crates/server/src/bills.rs `sniff`). */
+const KEPT = ['image/jpeg', 'image/png', 'image/webp'];
+/** The server's limit (bills.rs MAX_PHOTO), with room to spare. */
+const MAX_BYTES = 11 * 1024 * 1024;
+/** The longest side a re-encoded photo keeps: still sharp for the reader. */
+const MAX_SIDE = 3000;
+
+/** Any image the browser can open becomes a photo the server takes: other
+ *  types (GIF, BMP, AVIF, HEIC where the browser opens it) and photos over the
+ *  size limit are drawn again as a JPEG. */
+async function asUploadable(file: File): Promise<Blob> {
+	if (KEPT.includes(file.type) && file.size <= MAX_BYTES) return file;
+	let bmp: ImageBitmap;
+	try {
+		bmp = await createImageBitmap(file);
+	} catch {
+		throw new BridgeError(
+			400,
+			/hei[cf]/i.test(file.type + file.name)
+				? 'This browser cannot open HEIC photos. Set the phone camera to JPEG ("Most compatible"), or share the photo as JPEG.'
+				: `"${file.name}" is not an image this browser can open.`
+		);
+	}
+	const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+	const canvas = new OffscreenCanvas(Math.round(bmp.width * scale), Math.round(bmp.height * scale));
+	canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+	bmp.close();
+	for (const quality of [0.9, 0.8, 0.65]) {
+		const out = await canvas.convertToBlob({ type: 'image/jpeg', quality });
+		if (out.size <= MAX_BYTES) return out;
+	}
+	throw new BridgeError(400, `"${file.name}" is too large, even made smaller.`);
+}
+
 /** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server). */
 export async function uploadBill(file: File, txnId?: string): Promise<{ file: string; scanning: boolean }> {
 	try {
-		const r = await p2(`/bills${txnId ? `?txn=${encodeURIComponent(txnId)}` : ''}`, { raw: file });
+		const raw = await asUploadable(file);
+		const r = await p2(`/bills${txnId ? `?txn=${encodeURIComponent(txnId)}` : ''}`, { raw });
 		invalidate();
 		emit('snapshot', {});
 		return { file: r.id, scanning: true };
 	} catch (e) {
+		// fetch() itself failed: the server is not running or not reachable.
+		if (e instanceof TypeError) throw new BridgeError(0, 'Could not reach pennywise. Check that the server runs, then try again.');
 		throw asBridge(e);
 	}
 }

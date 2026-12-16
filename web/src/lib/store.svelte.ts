@@ -840,12 +840,22 @@ class Store {
 	photoUrl(id: string): string {
 		return billPhoto(id);
 	}
-	async uploadReceipt(file: File, linkTo?: string): Promise<string | null> {
+	/** Several photos at once: one toast for all of them. */
+	async uploadReceipts(files: File[]) {
+		if (files.length === 1) return void (await this.uploadReceipt(files[0]));
+		const failed: string[] = [];
+		for (const f of files) if ((await this.uploadReceipt(f, undefined, true)) === null) failed.push(f.name);
+		if (failed.length === 0) this.toast(`${files.length} photos saved. Reading them now.`, 'credit');
+		else this.toast(`${failed.length} of ${files.length} photos failed: ${this.lastUploadError}`, 'debit');
+	}
+	lastUploadError = '';
+	async uploadReceipt(file: File, linkTo?: string, quiet = false): Promise<string | null> {
 		const type = file.type || 'image/jpeg';
 		try {
 			const d = await uploadBill(file.type ? file : new File([file], file.name, { type }), linkTo);
 			this.scanning = !!d.scanning;
 			this.jobLines = { ...this.jobLines, scan: [] };
+			if (quiet) return d.file ?? null;
 			// Pennywise 2 links the bill to `linkTo` as it saves it: nothing to remember here.
 			this.toast(
 				d.scanning
@@ -855,7 +865,8 @@ class Store {
 			);
 			return d.file ?? null;
 		} catch (e) {
-			this.toast(`Upload failed: ${(e as Error).message}`, 'debit');
+			this.lastUploadError = (e as Error).message;
+			if (!quiet) this.toast(`Upload failed: ${this.lastUploadError}`, 'debit');
 			return null;
 		}
 	}
