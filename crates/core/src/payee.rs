@@ -129,8 +129,12 @@ pub fn parse(text: &str) -> Option<Payee> {
             .iter()
             .skip_while(|f| !f.chars().any(|c| c.is_ascii_digit()))
             .nth(1)
-            && !name.contains('@')
         {
+            // Only a UPI id, no name: no payee (the rest of the line would
+            // give a made-up one from the bank code and the other UPI id).
+            if name.contains('@') {
+                return None;
+            }
             let k = text_key(name);
             if let Some(p) = from_words(k.split(' ')) {
                 return Some(p);
@@ -257,6 +261,10 @@ mod tests {
         );
         assert_eq!(key("SWIGGY").as_deref(), Some("SWIGGY"));
         assert_eq!(key("ATM WDL SBI MG ROAD").as_deref(), Some("ATM WDL SBI"));
+        assert_eq!(
+            key("UPI- TRANSFER TO 401 UPI/DR/412345678901/9876543210@ybl/SBIN/demo@ybl/"),
+            None
+        );
         assert_eq!(key("UPI/AMAZON PAY/x").as_deref(), Some("AMAZON PAY"));
         assert_eq!(key("12345 6789"), None);
         // A refund names the merchant it came from.

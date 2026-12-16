@@ -155,7 +155,8 @@ export function buildSnapshot(v: Views): Any {
 			amount: rupees(r.amount_minor),
 			currency: 'INR',
 			merchant: r.text,
-			counterparty: r.name || r.payee || '',
+			// No name in the narration (only a UPI id, never shown): a plain label.
+			counterparty: r.name || r.payee || (r.rail === 'upi' && /@/.test(r.text) ? 'UPI payment' : ''),
 			groupKey: r.payee ? `payee:${r.payee}` : `text:${r.text}`,
 			note: r.remark || '',
 			bank: bankOf(a),

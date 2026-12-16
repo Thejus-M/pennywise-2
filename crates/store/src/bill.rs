@@ -303,7 +303,7 @@ fn candidates(tx: &Transaction, day: Option<Date>) -> R<Vec<Cand>> {
           AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
            AND l.state = 'linked' AND l.deleted_at IS NULL) \
          FROM txn t JOIN account a ON a.id = t.account_id \
-         LEFT JOIN d_txn d ON d.txn_id = t.id AND d.line_no = 0 LEFT JOIN payee p ON p.id = d.payee_id \
+         LEFT JOIN d_txn d ON d.txn_id = t.id AND d.line_no = (SELECT min(x.line_no) FROM d_txn x WHERE x.txn_id = t.id) LEFT JOIN payee p ON p.id = d.payee_id \
          WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' AND t.amount_minor < 0 \
          AND (?1 IS NULL OR t.booked_on BETWEEN ?1 AND ?2) \
          AND (?1 IS NOT NULL OR t.booked_on >= date('now', '-30 days'))",
@@ -679,7 +679,7 @@ pub struct BillView {
 
 const BILL_SQL: &str = "SELECT b.id, b.state, b.error, b.merchant, b.bill_on, b.total_minor, b.tax_minor, b.details, \
      b.link_state, b.certainty, b.source, b.created_at, t.id, t.booked_on, t.amount_minor, t.text, \
-     (SELECT p.name FROM d_txn d JOIN payee p ON p.id = d.payee_id WHERE d.txn_id = t.id AND d.line_no = 0), b.filed_as \
+     (SELECT p.name FROM d_txn d JOIN payee p ON p.id = d.payee_id WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1), b.filed_as \
      FROM bill b LEFT JOIN txn t ON t.id = b.txn_id WHERE b.deleted_at IS NULL";
 
 fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {

@@ -286,7 +286,8 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
     let sql = "SELECT t.id, t.account_id, t.booked_on, t.amount_minor, t.text, t.status, t.origin, \
          d0.category_id, d0.flow, d0.cat_source, \
          (SELECT count(*) FROM d_txn d WHERE d.txn_id = t.id AND d.line_no > 0), u.note, \
-         EXISTS (SELECT 1 FROM d_txn d WHERE d.txn_id = t.id AND d.category_id IS NULL AND d.reviewed = 0), \
+         EXISTS (SELECT 1 FROM d_txn d WHERE d.txn_id = t.id AND d.category_id IS NULL AND d.reviewed = 0 \
+          AND coalesce(d.flow, '') <> 'lent'), \
          l.id, l.kind, l.state, l.certainty, \
          (SELECT o.account_id FROM txn o WHERE o.id = CASE WHEN l.out_txn_id = t.id THEN l.in_txn_id ELSE l.out_txn_id END), \
          (SELECT CASE WHEN f.refund_txn_id = t.id THEN f.state \
@@ -312,7 +313,7 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
          FROM txn t \
          LEFT JOIN transfer_link l ON l.deleted_at IS NULL AND l.state <> 'rejected' \
               AND (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
-         LEFT JOIN d_txn d0 ON d0.txn_id = t.id AND d0.line_no = 0 \
+         LEFT JOIN d_txn d0 ON d0.txn_id = t.id AND d0.line_no = (SELECT min(x.line_no) FROM d_txn x WHERE x.txn_id = t.id) \
          LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
          WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
          AND (?1 IS NULL OR t.booked_on BETWEEN ?1 AND ?2) \
@@ -324,7 +325,8 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
          AND (?13 IS NULL OR t.booked_on >= ?13) AND (?14 IS NULL OR t.booked_on <= ?14) \
          AND (?15 IS NULL OR abs(t.amount_minor) >= ?15) AND (?16 IS NULL OR abs(t.amount_minor) <= ?16) \
          AND (?17 = 0 OR (?17 > 0 AND t.amount_minor > 0) OR (?17 < 0 AND t.amount_minor < 0)) \
-         AND (?6 = 0 OR EXISTS (SELECT 1 FROM d_txn d WHERE d.txn_id = t.id AND d.category_id IS NULL AND d.reviewed = 0)) \
+         AND (?6 = 0 OR EXISTS (SELECT 1 FROM d_txn d WHERE d.txn_id = t.id AND d.category_id IS NULL AND d.reviewed = 0 \
+              AND coalesce(d.flow, '') <> 'lent')) \
          AND (?7 IS NULL OR (t.booked_on, t.id) < (?7, ?8)) \
          AND (?10 = 0 OR l.state = 'suggested') \
          AND (?11 = 0 OR EXISTS (SELECT 1 FROM refund_link f WHERE f.deleted_at IS NULL \
@@ -578,7 +580,7 @@ pub fn txn(conn: &Connection, id: &str) -> Result<Option<TxnDetail>> {
     let payee_tag: Option<PayeeTag> = conn
         .query_row(
             "SELECT p.id, p.name, p.category_id FROM d_txn d JOIN payee p ON p.id = d.payee_id \
-                 WHERE d.txn_id = ?1 AND d.line_no = 0",
+                 WHERE d.txn_id = ?1 ORDER BY d.line_no LIMIT 1",
             [id],
             |r| {
                 Ok(PayeeTag {
@@ -759,7 +761,8 @@ pub struct Overview {
 /// Everything the Home screen shows, in one read.
 pub fn overview(conn: &Connection, m: Month) -> Result<Overview> {
     let to_review: i64 = conn.query_row(
-        "SELECT count(DISTINCT txn_id) FROM d_txn WHERE category_id IS NULL AND reviewed = 0",
+        "SELECT count(DISTINCT txn_id) FROM d_txn WHERE category_id IS NULL AND reviewed = 0 \
+         AND coalesce(flow, '') <> 'lent'",
         [],
         |r| r.get(0),
     )?;
