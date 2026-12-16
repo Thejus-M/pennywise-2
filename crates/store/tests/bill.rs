@@ -781,3 +781,74 @@ fn the_bills_item_categories_become_the_payments_guess() {
     assert_eq!(cat(&v, &kirana), before);
     v.healthy();
 }
+
+#[test]
+fn copies_in_two_wordings_are_merged_or_listed() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line(
+                    "2026-11-12",
+                    -3816_00,
+                    "FLIPKART INTERNET PVT L -BANGALORE",
+                    96_184_00,
+                    0,
+                ),
+                line(
+                    "2026-11-12",
+                    -3816_00,
+                    "Flipkart Internet Pvt",
+                    92_368_00,
+                    1,
+                ),
+                line(
+                    "2026-11-25",
+                    -3247_00,
+                    "LE GRAND MANDI -OLDTOWNXY",
+                    89_121_00,
+                    2,
+                ),
+                line("2026-11-25", -3247_00, "Le Grand Mandi", 85_874_00, 3),
+            ],
+            85_874_00,
+            "2026-11-25",
+        ),
+    )
+    .unwrap();
+    let a = v.txn_id("FLIPKART INTERNET PVT L -BANGALORE");
+    let b = v.txn_id("Flipkart Internet Pvt");
+    let c = v.txn_id("LE GRAND MANDI -OLDTOWNXY");
+    let d = v.txn_id("Le Grand Mandi");
+    // Both Le Grand copies have a note: left for the user.
+    v.run("txn.note", json!({ "id": c, "note": "one" }))
+        .unwrap();
+    v.run("txn.note", json!({ "id": d, "note": "two" }))
+        .unwrap();
+    let (_, r) = v.run("txn.merge_copies", json!({})).unwrap();
+    assert_eq!(r["hidden"], 1);
+    assert_eq!(r["left"].as_array().unwrap().len(), 1);
+    let live = |v: &V, id: &str| -> String {
+        v.v.main
+            .query_row("SELECT status FROM txn WHERE id = ?1", [id], |x| x.get(0))
+            .unwrap()
+    };
+    // Flipkart: neither has work, the older stays.
+    assert_ne!(live(&v, &a), "void");
+    assert_eq!(live(&v, &b), "void");
+    // The user's pick.
+    assert!(
+        v.run("txn.merge_copies", json!({ "keep": c, "drop": a }))
+            .is_err()
+    );
+    v.run("txn.merge_copies", json!({ "keep": d, "drop": c }))
+        .unwrap();
+    assert_eq!(live(&v, &c), "void");
+    assert_ne!(live(&v, &d), "void");
+    v.healthy();
+}

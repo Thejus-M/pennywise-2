@@ -927,14 +927,26 @@ class Store {
 	// ---- duplicates (TR9) and merged payees (TR16) --------------------------
 
 	/** Payments saved twice in two wordings: keep one of each. */
+	copiesLeft = $state<Any[]>([]);
 	async fixCopies() {
 		try {
 			const r = await mergeCopies();
 			const n = r?.hidden ?? 0;
-			const left = r?.left ?? 0;
-			this.toast(n || left ? `${n} copies hidden${left ? `, ${left} left for you (both have your edits)` : ''}.` : 'No copies found.', 'credit');
+			this.copiesLeft = r?.left ?? [];
+			const left = this.copiesLeft.length;
+			this.toast(n || left ? `${n} copies hidden${left ? `; ${left} to pick below (both have your edits)` : ''}.` : 'No copies found.', 'credit');
 		} catch (e) {
 			this.toast(`Could not fix copies: ${(e as Error).message}`, 'debit');
+		}
+	}
+	/** The user's pick for one pair: keep `keep`, hide `drop`. */
+	async keepCopy(keep: string, drop: string) {
+		try {
+			await mergeCopies(keep, drop);
+			this.copiesLeft = this.copiesLeft.filter((p: Any) => ![p.a.id, p.b.id].includes(drop));
+			this.toast('Copy hidden. Undo brings it back.', 'credit');
+		} catch (e) {
+			this.toast(`Could not hide it: ${(e as Error).message}`, 'debit');
 		}
 	}
 

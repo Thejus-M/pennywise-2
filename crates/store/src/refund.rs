@@ -377,7 +377,13 @@ pub fn hide_duplicate(tx: &Transaction, a: &TxnId) -> R<Value> {
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-pub struct MergeCopies {}
+pub struct MergeCopies {
+    /// With `drop`: the user's pick for one pair (keep this copy, hide that one).
+    #[serde(default)]
+    pub keep: Option<String>,
+    #[serde(default)]
+    pub drop: Option<String>,
+}
 
 /// The user's own work on a payment: a category or note set by hand, a
 /// split, a bill, a refund link. The copy with it is the one kept.
@@ -399,7 +405,7 @@ fn has_work(tx: &Transaction, id: &str) -> R<bool> {
 /// within 3, a similar but not equal text, and each has exactly one such
 /// twin. The copy with the user's work stays (else the older one); the other
 /// is hidden (void, undoable). Pairs where both have work are left.
-pub fn merge_copies(tx: &Transaction, _a: &MergeCopies) -> R<Value> {
+pub fn merge_copies(tx: &Transaction, a: &MergeCopies) -> R<Value> {
     type Row = (String, String, String, i64, String);
     let rows: Vec<Row> = tx
         .prepare(
@@ -429,7 +435,41 @@ pub fn merge_copies(tx: &Transaction, _a: &MergeCopies) -> R<Value> {
             .map(|(j, _)| j)
             .collect()
     };
-    let (mut hidden, mut left) = (0, 0);
+    let void = |id: &str| -> R<()> {
+        tx.execute(
+            &format!("UPDATE txn SET status = 'void', updated_at = {NOW_SQL} WHERE id = ?1"),
+            [id],
+        )?;
+        Ok(())
+    };
+    // The user's pick for one pair.
+    if let (Some(keep), Some(drop)) = (&a.keep, &a.drop) {
+        let i = rows.iter().position(|r| &r.0 == keep);
+        let j = rows.iter().position(|r| &r.0 == drop);
+        match (i, j) {
+            (Some(i), Some(j)) if twins(i).contains(&j) => {
+                void(drop)?;
+                return Ok(json!({ "hidden": 1, "left": [] }));
+            }
+            _ => return Err(rejected("these two payments are not copies of one payment")),
+        }
+    }
+    let one = |r: &Row| -> R<Value> {
+        let (cat, note, split, bill): (Option<String>, Option<String>, bool, bool) = tx.query_row(
+            "SELECT (SELECT c.name FROM txn_user u JOIN category c ON c.id = u.category_id WHERE u.txn_id = ?1), \
+                    (SELECT note FROM txn_user WHERE txn_id = ?1), \
+                    EXISTS (SELECT 1 FROM split WHERE txn_id = ?1 AND deleted_at IS NULL), \
+                    EXISTS (SELECT 1 FROM bill WHERE txn_id = ?1 AND deleted_at IS NULL)",
+            [&r.0],
+            |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?)),
+        )?;
+        Ok(
+            json!({ "id": r.0, "account_id": r.1, "day": r.2, "amount_minor": r.3, "text": r.4,
+                   "category": cat, "note": note.filter(|n| !n.is_empty()), "split": split, "bill": bill }),
+        )
+    };
+    let mut hidden = 0;
+    let mut left: Vec<Value> = Vec::new();
     let mut done = std::collections::BTreeSet::new();
     for i in 0..rows.len() {
         if done.contains(&i) {
@@ -446,17 +486,14 @@ pub fn merge_copies(tx: &Transaction, _a: &MergeCopies) -> R<Value> {
         let (wa, wb) = (has_work(tx, a)?, has_work(tx, b)?);
         let drop = match (wa, wb) {
             (true, true) => {
-                left += 1;
+                left.push(json!({ "a": one(&rows[i])?, "b": one(&rows[*j])? }));
                 continue;
             }
             (true, false) => b,
             (false, true) => a,
             (false, false) => std::cmp::max(a, b), // ids are time-ordered: keep the older
         };
-        tx.execute(
-            &format!("UPDATE txn SET status = 'void', updated_at = {NOW_SQL} WHERE id = ?1"),
-            [drop],
-        )?;
+        void(drop)?;
         hidden += 1;
     }
     Ok(json!({ "hidden": hidden, "left": left }))
