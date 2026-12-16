@@ -11,6 +11,7 @@
 	import Header from '#lib/sections/Header.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
+	import SecurityCard from '#lib/shell/SecurityCard.svelte';
 
 	let theme = $state(getPref('theme'));
 	let size = $state(getPref('size'));
@@ -265,6 +266,8 @@
 			{/if}
 		{/if}
 	</section>
+
+	<SecurityCard i={3} />
 
 	{#if store.developer}
 		<section class="card stagger-in" style="--i: 3">
