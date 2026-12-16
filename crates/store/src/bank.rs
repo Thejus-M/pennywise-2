@@ -196,6 +196,31 @@ pub fn window_from(conn: &Connection, connector_id: &str) -> crate::Result<Optio
     )?)
 }
 
+/// The earliest saved day of each of the connector's accounts, by last 4
+/// digits: a fetcher fills older months only before these days.
+pub fn history_from(
+    conn: &Connection,
+    connector_id: &str,
+) -> crate::Result<serde_json::Map<String, serde_json::Value>> {
+    let mut st = conn.prepare(
+        "SELECT a.last4, (SELECT min(t.booked_on) FROM txn t WHERE t.account_id = a.id \
+           AND t.origin = 'import' AND t.deleted_at IS NULL) \
+         FROM connector_account ca JOIN account a ON a.id = ca.account_id \
+         WHERE ca.connector_id = ?1 AND ca.deleted_at IS NULL AND a.last4 IS NOT NULL",
+    )?;
+    let rows = st.query_map([connector_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+    })?;
+    let mut out = serde_json::Map::new();
+    for r in rows {
+        let (last4, day) = r?;
+        if let Some(d) = day {
+            out.insert(last4, serde_json::Value::String(d));
+        }
+    }
+    Ok(out)
+}
+
 // ------------------------------------------------------------------ a read
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

@@ -196,7 +196,7 @@ pub async fn start(
         ));
     }
     let cid = connector_id.clone();
-    let (bank, secret, window, profile) = db
+    let (bank, secret, window, profile, history) = db
         .with(move |v| {
             let bank = bank::connector_bank(&v.main, &cid)?.ok_or_else(ApiError::not_found)?;
             // A QR bank (and INDmoney) has no login to send: the user scans
@@ -209,6 +209,7 @@ pub async fn start(
                 json!({})
             };
             let profile = bank::profile(&v.blobs, &cid)?;
+            let history = bank::history_from(&v.main, &cid)?;
             Ok((
                 bank,
                 secret,
@@ -218,6 +219,7 @@ pub async fn start(
                     bank::window_from(&v.main, &cid)?
                 },
                 profile,
+                history,
             ))
         })
         .await?;
@@ -251,6 +253,7 @@ pub async fn start(
     let hello = json!({
         "t": "hello", "protocol": 1, "connector": bank, "credentials": secret,
         "window": { "from": window },
+        "history_from": history,
         "session_state": profile.map(|p| data_encoding::BASE64.encode(&p)),
     });
     let (tx, mut rx) = mpsc::channel::<String>(8);

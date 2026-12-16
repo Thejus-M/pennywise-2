@@ -157,3 +157,23 @@ def test_overlapping_statements_keep_one_row_each():
     a = statements.parse_csv(_STMT)
     rows = statements.merge([a, a[:1]])
     assert len(rows) == 2 and rows[0]["date"] <= rows[1]["date"]
+
+
+def test_statements_run_until_the_history_is_complete():
+    from datetime import date
+
+    from pwfetch.banks.icici.fetch import needs_statements
+
+    today = date(2026, 12, 16)
+    assert needs_statements(None, {}, ["0000"], today)
+    assert needs_statements("2026-12-10", {"0000": "2026-08-01"}, ["0000"], today)
+    assert needs_statements("2026-12-10", {}, ["0000"], today)
+    assert not needs_statements("2026-12-10", {"0000": "2025-09-01"}, ["0000"], today)
+
+
+def test_only_days_before_the_saved_ones_are_sent():
+    from pwfetch.banks.icici.fetch import before_saved
+
+    rows = [{"date": "2025-01-05"}, {"date": "2025-03-01"}, {"date": "2025-06-01"}]
+    assert [r["date"] for r in before_saved(rows, "2025-06-01", "2025-03-01")] == ["2025-01-05"]
+    assert len(before_saved(rows, None, None)) == 3
