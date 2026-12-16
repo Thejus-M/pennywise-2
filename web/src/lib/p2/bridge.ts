@@ -415,6 +415,18 @@ export async function uploadBill(file: File, txnId?: string): Promise<{ file: st
 	}
 }
 
+/** Read a bill's photo again with the local model (replaces what was read). */
+export async function rereadBill(id: string): Promise<void> {
+	try {
+		await p2(`/bills/${encodeURIComponent(id)}/read`, { body: {} });
+		invalidate();
+		emit('snapshot', {});
+	} catch (e) {
+		if (e instanceof TypeError) throw new BridgeError(0, `Could not reach pennywise at ${location.host}.`);
+		throw asBridge(e);
+	}
+}
+
 /** Where a bill's photo is (Pennywise 1 used /api/receipts/{id}/image). */
 export let billPhoto = (id: string) => `/api/v1/bills/${encodeURIComponent(id)}/photo`;
 export function setBillPhoto(f: (id: string) => string) {

@@ -3,7 +3,7 @@
 
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
-import { BridgeEvents, uploadBill, billPhoto } from '#lib/p2/bridge.ts';
+import { BridgeEvents, uploadBill, billPhoto, rereadBill } from '#lib/p2/bridge.ts';
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import { cacheGet, cacheSet } from '#lib/cache.ts';
@@ -839,6 +839,29 @@ class Store {
 	/** Where a receipt's photo is shown from. */
 	photoUrl(id: string): string {
 		return billPhoto(id);
+	}
+	/** Read a bill's photo again (the model's new reading replaces the old one). */
+	async rereadReceipt(id: string) {
+		try {
+			await rereadBill(id);
+			this.scanning = true;
+			this.jobLines = { ...this.jobLines, scan: [] };
+			this.toast('Reading the photo again.', 'credit');
+			// A read takes minutes: check every 10 s until the bill is read or failed.
+			const started = Date.now();
+			const tick = setInterval(async () => {
+				await this.refresh(true);
+				const r = (this.snap?.receipts ?? []).find((x: Any) => x.id === id);
+				if (r?.scanning && Date.now() - started < 50 * 60_000) return;
+				clearInterval(tick);
+				this.scanning = false;
+				const ok = r?.readState === 'read';
+				this.toast(ok ? 'Bill read again.' : 'Reading it again failed.', ok ? 'credit' : 'debit');
+			}, 10_000);
+		} catch (e) {
+			if ((e as { status?: number }).status === 0) this.offline = true;
+			this.toast(`Could not read it again: ${(e as Error).message}`, 'debit');
+		}
 	}
 	/** Several photos at once: one toast for all of them. */
 	async uploadReceipts(files: File[]) {
