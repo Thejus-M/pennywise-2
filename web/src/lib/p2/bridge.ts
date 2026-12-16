@@ -410,7 +410,7 @@ export async function uploadBill(file: File, txnId?: string): Promise<{ file: st
 		return { file: r.id, scanning: true };
 	} catch (e) {
 		// fetch() itself failed: the server is not running or not reachable.
-		if (e instanceof TypeError) throw new BridgeError(0, 'Could not reach pennywise. Check that the server runs, then try again.');
+		if (e instanceof TypeError) throw new BridgeError(0, `Could not reach pennywise at ${location.host}. Check the address and that the server runs, then try again.`);
 		throw asBridge(e);
 	}
 }
