@@ -13,6 +13,20 @@
 	import Icon from '#lib/ui/Icon.svelte';
 
 	let { receipt, onclose }: { receipt: any; onclose?: () => void } = $props();
+	// Read again: a second click within 4 s confirms, because the new reading
+	// replaces what was read and any edits made by hand.
+	let rereadArmed = $state(false);
+	let rereadTimer: ReturnType<typeof setTimeout>;
+	function readAgain() {
+		if (!rereadArmed) {
+			rereadArmed = true;
+			clearTimeout(rereadTimer);
+			rereadTimer = setTimeout(() => (rereadArmed = false), 4000);
+			return;
+		}
+		rereadArmed = false;
+		store.rereadReceipt(receipt.id);
+	}
 
 	let zoom = $state(false);
 	let editing = $state(false);
@@ -104,6 +118,7 @@
 				<button class="btn primary" onclick={() => (linking = true)}>Link to a payment</button>
 			{/if}
 			<button class="btn" onclick={startEdit}>Edit bill</button>
+			{#if receipt.imageSaved !== false}<button class="btn" onclick={readAgain}>{rereadArmed ? 'Click again: your edits are replaced' : 'Read again'}</button>{/if}
 			{#if receipt.state !== 'cash'}<button class="btn" onclick={() => store.receiptCash(receipt.id)}>Paid in cash</button>{/if}
 			{#if receipt.state !== 'ignored'}<button class="btn" onclick={() => store.receiptIgnore(receipt.id)}>Not a bill</button>{/if}
 			<span class="spacer"></span>
