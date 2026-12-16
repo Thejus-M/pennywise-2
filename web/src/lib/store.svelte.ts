@@ -473,9 +473,10 @@ class Store {
 
 	private fetchQueue: string[] = [];
 
-	async startFetch(bank: string) {
+	/** `full`: read every statement the bank keeps, not only the new days. */
+	async startFetch(bank: string, full = false) {
 		try {
-			await api.post(`/fetch/${bank}`);
+			await api.post(`/fetch/${bank}${full ? '/full' : ''}`);
 			this.running = bank;
 		} catch (e) {
 			this.toast((e as Error).message, 'debit');

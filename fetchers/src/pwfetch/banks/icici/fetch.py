@@ -19,7 +19,7 @@ from playwright.sync_api import Error as PlaywrightError
 from ...protocol import Channel, minor
 from ...qr import QrSender
 from ..guard import FetchError, install_page_guards, launch_with_install
-from . import config, login, popups, reader
+from . import config, login, popups, reader, statements
 
 _DESKTOP_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -105,7 +105,8 @@ def _pills(page) -> int:
         return 0
 
 
-def _read_one(ch: Channel, page, window_from: str | None, seen: set[str]) -> tuple[int, list[str]]:
+def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
+              first_day: dict[str, str] | None = None) -> tuple[int, list[str]]:
     card = reader.card_details(reader._text(page))
     last4 = card.get("last4")
     if not last4:
@@ -121,6 +122,8 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str]) -> tup
         # The first fetch: every row the page still lists.
         txns, _complete = reader.load_all_transactions(page, max_clicks=1000, max_age_days=10**6)
     lines, warnings = card_lines(txns, window_from)
+    if first_day is not None and lines:
+        first_day[last4] = lines[0]["date"]
 
     ref = f"icici:card:{last4}"
     ch.send("account", ext_ref=ref, kind="credit_card", last4=last4, name=f"ICICI card ••{last4}", currency="INR")
@@ -142,6 +145,27 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str]) -> tup
     if lines:
         ch.send("window", ext_ref=ref, **{"from": lines[0]["date"], "to": lines[-1]["date"]}, complete=_complete)
     return len(lines), warnings
+
+
+def _older_statements(ch: Channel, page, cards: list[str], first_day: dict[str, str],
+                      warnings: list[str]) -> int:
+    """Lines from past statements, only for days before the card page's
+    first line (the page already sent the rest). Returns lines sent."""
+    rows = statements.read_all(page, cards, lambda s, m: ch.send("progress", stage=s, msg=m))
+    sent = 0
+    for last4 in cards:
+        older = [r for r in rows.get(last4, []) if last4 not in first_day or r["date"] < first_day[last4]]
+        if not rows.get(last4):
+            warnings.append(f"ICICI card ••{last4}: older statements could not be read.")
+        if not older:
+            continue
+        ref = f"icici:card:{last4}"
+        for i, r in enumerate(older):
+            ch.send("line", ext_ref=ref, posted_on=r["date"], text=r["text"], amount_minor=minor(r["amount"]),
+                    status_hint="settled", ordinal=100_000 + i, raw=r["raw"])
+        ch.send("window", ext_ref=ref, **{"from": older[0]["date"], "to": older[-1]["date"]}, complete=True)
+        sent += len(older)
+    return sent
 
 
 def _log_out(page) -> None:
@@ -183,12 +207,13 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
             login.qr_login(page, qr, ch.poll, status)
             _open_card_page(ch, page)
             seen: set[str] = set()
+            first_day: dict[str, str] = {}
             n = _pills(page)
             for i in range(max(n, 1)):
                 try:
                     if n > 1:
                         _show_card(page, i)
-                    got, notes = _read_one(ch, page, window_from, seen)
+                    got, notes = _read_one(ch, page, window_from, seen, first_day)
                     counts["cards"] += got
                     warnings.extend(notes)
                 except FetchError as exc:
@@ -197,6 +222,10 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                     warnings.append(f"ICICI card {i + 1}: {exc.message}")
             if not seen:
                 raise FetchError("No ICICI card could be read.")
+            if not window_from:
+                # The whole history: the card page lists only recent months;
+                # older ones come from the past statements.
+                counts["cards"] += _older_statements(ch, page, sorted(seen), first_day, warnings)
         finally:
             if logged_in:
                 ch.send("progress", stage="logout", msg="Logging out of ICICI…")

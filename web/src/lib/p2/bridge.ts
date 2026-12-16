@@ -343,10 +343,10 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 		if (x[1] === 'otp') return p2('/jobs/current/answer', { body: { value: String(body?.code ?? '') } });
 		return p2('/jobs/current/cancel', { body: {} });
 	}
-	if ((x = m(/^\/fetch\/([^/]+)$/))) {
+	if ((x = m(/^\/fetch\/([^/]+?)(\/full)?$/))) {
 		const id = decodeURIComponent(x[1]);
 		if (id.startsWith('inst:')) throw new BridgeError(400, 'This bank has no login in Pennywise 2 yet, so it cannot fetch.');
-		await p2(`/banks/${encodeURIComponent(id)}/fetch`, { body: {} });
+		await p2(`/banks/${encodeURIComponent(id)}/fetch${x[2] ? '?full=true' : ''}`, { body: {} });
 		status[id] = { stage: 'running', message: 'Starting', updated: new Date().toISOString() };
 		emit('fetch-start', { bank: id });
 		pollJob(id);
