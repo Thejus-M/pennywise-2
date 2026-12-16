@@ -233,6 +233,7 @@ pub async fn session(
         "unlocked": state.inner.registry.is_open(&a.session.vault_id),
         "csrf": a.session.csrf,
         "totp": totp,
+        "version": env!("CARGO_PKG_VERSION"),
     })))
 }
 

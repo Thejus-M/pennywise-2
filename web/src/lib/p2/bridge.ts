@@ -327,7 +327,10 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 		invalidate();
 		return { ok: true };
 	}
-	if (path === '/about') return { developer: false, modules: {}, reader: true, server: 'pennywise-2' };
+	if (path === '/about') {
+		const s = await p2('/auth/session').catch(() => null);
+		return { developer: false, modules: {}, reader: true, server: 'pennywise-2', version: s?.version ? `2 · v${s.version}` : '2' };
+	}
 	if (path === '/developer') return { developer: false, modules: {} };
 	if (path === '/txdb') return write(body);
 	if (path === '/banks' && method === 'GET') return bankList();

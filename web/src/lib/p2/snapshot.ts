@@ -222,6 +222,22 @@ export function buildSnapshot(v: Views): Any {
 		});
 	}
 
+	// Running balance after each payment, worked out back from today's balance
+	// (newest first), so the 90-day balance line has its points. Marked as
+	// worked out, not read from a statement.
+	{
+		const left = new Map<string, number>();
+		for (const b of balances) left.set(b.accountId, Math.round(b.balance * 100));
+		const order = [...transactions].sort((a: Any, b: Any) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+		for (const t of order) {
+			const now = left.get(t.accountId);
+			if (now === undefined || t.status === 'pending') continue;
+			t.balance = now / 100;
+			t.balanceDerived = true;
+			left.set(t.accountId, now - Math.round(t.amount * 100));
+		}
+	}
+
 	const bills: Record<string, Any> = {};
 	const cardOverviews: Any[] = [];
 	for (const c of v.cards.cards ?? []) {

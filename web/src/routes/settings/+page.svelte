@@ -1,7 +1,5 @@
 <script lang="ts">
-	import { slide } from 'svelte/transition';
-	import { glide, quintOut, buzz, hapticsOn } from '#lib/motion.ts';
-	import Icon from '#lib/ui/Icon.svelte';
+	import { glide, buzz, hapticsOn } from '#lib/motion.ts';
 	// Settings: look, banks (fetcher folder, login fields, install), about and
 	// the hidden developer switch (7 taps on the version). ROADMAP §3–4.
 	import { onMount } from 'svelte';
@@ -10,8 +8,8 @@
 	import { getPref, setPref, setThemeAnimated } from '#lib/prefs.ts';
 	import Header from '#lib/sections/Header.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
-	import BankMark from '#lib/ui/BankMark.svelte';
 	import SecurityCard from '#lib/shell/SecurityCard.svelte';
+	import BanksCard from '#lib/shell/BanksCard.svelte';
 
 	let theme = $state(getPref('theme'));
 	let size = $state(getPref('size'));
@@ -24,9 +22,6 @@
 		}
 	};
 	let about = $state<any>(null);
-	let dirs = $state<Record<string, string>>({});
-	let values = $state<Record<string, Record<string, string>>>({});
-	let openBank = $state<string | null>(null);
 
 	// BC8: the calendar feed of due dates.
 	let cal = $state<{ enabled: boolean; token: string | null; amounts: boolean } | null>(null);
@@ -50,50 +45,8 @@
 	onMount(async () => {
 		api.get<any>('/calendar').then((c) => (cal = c)).catch(() => null);
 		await store.loadBanks();
-		for (const b of store.banks) dirs[b.id] = b.dir ?? defaultDir(b.id);
 		about = await api.get('/about').catch(() => null);
 	});
-
-	function defaultDir(id: string) {
-		return `~/Work/${id}-statement-fetcher`;
-	}
-
-	async function saveDir(id: string) {
-		try {
-			await api.post(`/banks/${id}`, { dir: dirs[id] });
-			store.toast('Bank saved.', 'credit');
-			await store.loadBanks();
-		} catch (e) {
-			store.toast((e as Error).message, 'debit');
-		}
-	}
-	async function removeBank(id: string) {
-		await api.del(`/banks/${id}`).catch((e) => store.toast((e as Error).message, 'debit'));
-		await store.loadBanks();
-	}
-	async function saveEnv(id: string) {
-		const v = Object.fromEntries(Object.entries(values[id] ?? {}).filter(([, x]) => x !== undefined));
-		try {
-			await api.post(`/banks/${id}/env`, { values: v });
-			values[id] = {};
-			store.toast('Login settings saved.', 'credit');
-			await store.loadBanks();
-		} catch (e) {
-			store.toast((e as Error).message, 'debit');
-		}
-	}
-	async function install(id: string) {
-		try {
-			store.jobLines = { ...store.jobLines, [`install:${id}`]: [] };
-			await api.post(`/banks/${id}/install`);
-			await store.loadBanks();
-		} catch (e) {
-			store.toast((e as Error).message, 'debit');
-		}
-	}
-	function setValue(id: string, key: string, v: string) {
-		values[id] = { ...(values[id] ?? {}), [key]: v };
-	}
 
 	// ---- developer gesture ---------------------------------------------------
 	let taps = 0;
@@ -170,74 +123,7 @@
 		</div>
 	</section>
 
-	<section class="card stagger-in" style="--i: 1">
-		<h2>Banks</h2>
-		<p class="cap dim1">pennywise runs the bank fetchers on this PC. Logins stay in each fetcher's <code>.env</code> file (mode 600) and are never sent back to this page.</p>
-		<ul class="banks">
-			{#each store.banks as b (b.id)}
-				{@const job = store.jobLines[`install:${b.id}`] ?? []}
-				<li>
-					<button class="bank-head" aria-expanded={openBank === b.id} onclick={() => (openBank = openBank === b.id ? null : b.id)}>
-						<BankMark bank={b.txdb} size={16} />
-						<span class="b">{b.label}</span>
-						<span class="cap state" class:credit={b.installed} class:dim2={!b.installed}>
-							{!b.configured ? 'not set up' : !b.dirOk ? 'folder not found' : !b.installed ? 'not installed' : b.login === 'qr' ? 'ready · QR login' : 'ready · OTP login'}
-						</span>
-						<span class="dim2"><Icon name={openBank === b.id ? 'down' : 'right'} size={16} /></span>
-					</button>
-					{#if openBank === b.id}
-						<div class="bank-body" transition:slide={{ duration: 280, easing: quintOut }}>
-							<label class="field">
-								<span class="label">Fetcher folder</span>
-								<span class="row-input">
-									<input bind:value={dirs[b.id]} spellcheck="false" />
-									<button class="btn" onclick={() => saveDir(b.id)}>{b.configured ? 'Save' : 'Add bank'}</button>
-								</span>
-								<span class="cap dim3">The folder that holds <code>src/main.py</code>, for example {defaultDir(b.id)}.</span>
-							</label>
-
-							{#if b.configured}
-								{#if b.env.length > 0}
-									<div class="field">
-										<span class="label">Login</span>
-										{#each b.env as f (f.key)}
-											<label class="env">
-												<span class="cap">{f.label}{f.required ? '' : ''}</span>
-												<input
-													type={f.secret ? 'password' : 'text'}
-													placeholder={f.saved ? (f.secret ? '•••• saved' : '') : f.required ? 'required' : 'optional'}
-													value={values[b.id]?.[f.key] ?? (f.secret ? '' : (f.value ?? ''))}
-													oninput={(e) => setValue(b.id, f.key, (e.currentTarget as HTMLInputElement).value)}
-													autocomplete="off"
-													spellcheck="false"
-												/>
-											</label>
-										{/each}
-										<button class="btn primary" disabled={!values[b.id] || Object.keys(values[b.id]).length === 0} onclick={() => saveEnv(b.id)}>Save login</button>
-									</div>
-								{:else}
-									<p class="cap dim1">{b.label} logs in with a QR scan in its app. Nothing to type here.</p>
-								{/if}
-
-								<div class="field">
-									<span class="label">Install</span>
-									<p class="cap dim1">Creates <code>.venv</code> with uv, installs the requirements and the Playwright Chromium.</p>
-									<span class="buttons">
-										<button class="btn" disabled={b.installing} onclick={() => install(b.id)}>{b.installing ? 'Installing…' : b.installed ? 'Reinstall' : 'Install'}</button>
-										{#if b.installed}<button class="btn" disabled={!!store.running} onclick={() => store.startFetch(b.id)}>Test fetch</button>{/if}
-										<button class="btn quiet" onclick={() => removeBank(b.id)}>Remove from pennywise</button>
-									</span>
-									{#if job.length > 0}
-										<pre class="log" aria-live="polite">{job.slice(-40).join('\n')}</pre>
-									{/if}
-								</div>
-							{/if}
-						</div>
-					{/if}
-				</li>
-			{/each}
-		</ul>
-	</section>
+	<BanksCard i={1} />
 
 	<section class="card stagger-in" style="--i: 2">
 		<h2>Calendar feed</h2>
@@ -342,28 +228,28 @@
 		display: grid;
 		gap: 12px;
 	}
-	h2 {
+	.cards :global(h2) {
 		margin: 0;
 		font-size: var(--t-md);
 		font-weight: 700;
 	}
-	section > p {
+	.cards :global(section > p) {
 		margin: 0;
 		font-size: 14px;
 		color: var(--dim-2);
 	}
-	.line {
+	.cards :global(.line) {
 		display: flex;
 		align-items: center;
 		gap: 12px;
 		flex-wrap: wrap;
 	}
-	.k {
+	.cards :global(.k) {
 		width: 90px;
 		font-size: 14px;
 		color: var(--dim-1);
 	}
-	.wrap {
+	.cards :global(.wrap) {
 		display: flex;
 		gap: 6px;
 		flex-wrap: wrap;
@@ -374,57 +260,13 @@
 		color: var(--fg);
 		overflow-wrap: anywhere;
 	}
-	.banks {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		gap: 4px;
-	}
-	.bank-head {
-		width: 100%;
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		min-height: 52px;
-		padding: 0 10px;
-		border-radius: var(--r-lg);
-		text-align: left;
-		font-size: 15px;
-	}
-	.bank-head:hover {
-		background: var(--fill-hover);
-	}
-	.state {
-		flex: 1;
-		text-align: right;
-		font-size: 13px;
-	}
-	.bank-body {
-		display: grid;
-		gap: 16px;
-		padding: 8px 10px 16px 42px;
-	}
-	.field {
-		display: grid;
-		gap: 6px;
-	}
-	.field p {
-		margin: 0;
-		font-size: 13px;
-		color: var(--dim-2);
-	}
-	.label {
+	.cards :global(.label) {
 		font-size: 12px;
 		font-weight: 700;
 		letter-spacing: 0.04em;
 		color: var(--dim-3);
 	}
-	.row-input {
-		display: flex;
-		gap: 8px;
-	}
-	input {
+	.cards :global(input) {
 		flex: 1;
 		min-width: 0;
 		height: 42px;
@@ -434,24 +276,18 @@
 		border: 1px solid transparent;
 		font-size: 14px;
 	}
-	input:focus {
+	.cards :global(input:focus) {
 		border-color: var(--accent);
 	}
-	input::placeholder {
+	.cards :global(input::placeholder) {
 		color: var(--dim-4);
 	}
-	.env {
-		display: grid;
-		gap: 4px;
-		font-size: 13px;
-		color: var(--dim-1);
-	}
-	.buttons {
+	.cards :global(.buttons) {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 8px;
 	}
-	.btn {
+	.cards :global(.btn) {
 		min-height: 40px;
 		padding: 0 16px;
 		border-radius: var(--r-lg);
@@ -461,30 +297,18 @@
 		white-space: nowrap;
 		justify-self: start;
 	}
-	.btn:hover:not(:disabled) {
+	.cards :global(.btn:hover:not(:disabled)) {
 		background: var(--chip-hover);
 	}
-	.btn:disabled {
+	.cards :global(.btn:disabled) {
 		opacity: 0.45;
 	}
-	.btn.primary {
+	.cards :global(.btn.primary) {
 		color: var(--accent-text);
 		background: var(--accent-container);
 	}
-	.btn.quiet {
+	.cards :global(.btn.quiet) {
 		background: none;
-		color: var(--dim-1);
-	}
-	.log {
-		margin: 0;
-		max-height: 220px;
-		overflow: auto;
-		padding: 12px;
-		border-radius: var(--r-lg);
-		background: var(--sunken);
-		font-family: var(--mono);
-		font-size: 12px;
-		white-space: pre-wrap;
 		color: var(--dim-1);
 	}
 	.version {
@@ -494,12 +318,7 @@
 		user-select: none;
 		-webkit-user-select: none;
 	}
-	@media (max-width: 639px) {
-		.bank-body {
-			padding-left: 10px;
-		}
-	}
-	.feed {
+	.cards :global(.feed) {
 		width: 100%;
 		min-height: 40px;
 		padding: 0 12px;

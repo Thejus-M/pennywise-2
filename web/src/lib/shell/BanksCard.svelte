@@ -1,0 +1,241 @@
+<script lang="ts">
+	// Settings → Banks for Pennywise 2: add a bank, save or change its login
+	// (kept encrypted in your vault), test a fetch, remove it. Talks to
+	// /api/v1/banks directly (crates/server/src/api.rs bank_*).
+	import { onMount } from 'svelte';
+	import { p2 } from '#lib/p2/client.ts';
+	import { invalidate } from '#lib/p2/bridge.ts';
+	import { store } from '#lib/store.svelte.ts';
+	import BankMark from '#lib/ui/BankMark.svelte';
+
+	let { i = 1 }: { i?: number } = $props();
+
+	const NAMES: Record<string, string> = { sbi: 'SBI', hdfc: 'HDFC', icici: 'ICICI', axis: 'Axis', indmoney: 'INDmoney' };
+	const QR = ['hdfc', 'icici'];
+	const needsLogin = (b: string) => !QR.includes(b) && b !== 'indmoney';
+	// SBI's ten security questions (crates/server/src/api.rs SBI_QUESTIONS).
+	const QUESTIONS: [string, string][] = [
+		['pet', "Your pet's name"],
+		['car', 'Your first car'],
+		['teacher', 'Your favourite teacher'],
+		['friend', 'Your best friend'],
+		['hospital', 'The hospital you were born in'],
+		['book', 'Your favourite book'],
+		['school', 'Your first school'],
+		['vacation', 'Your favourite holiday place'],
+		['restaurant', 'Your favourite restaurant'],
+		['maiden', "Your mother's maiden name"]
+	];
+
+	let banks = $state<any[]>([]);
+	let open = $state<string | null>(null);
+	let adding = $state(false);
+	let newBank = $state('sbi');
+	let label = $state('');
+	let user = $state('');
+	let pass = $state('');
+	let answers = $state<Record<string, string>>({});
+	let busy = $state(false);
+	const fail = (e: unknown) => store.toast((e as Error).message, 'debit');
+
+	async function load() {
+		banks = (await p2('/views/banks').catch(() => ({ banks: [] }))).banks ?? [];
+	}
+	onMount(load);
+	function reset() {
+		label = user = pass = '';
+		answers = {};
+	}
+	async function changed() {
+		invalidate();
+		await load();
+		await store.loadBanks();
+	}
+
+	async function add() {
+		busy = true;
+		try {
+			const body: any = { bank: newBank };
+			if (label.trim()) body.label = label.trim();
+			if (needsLogin(newBank)) {
+				body.username = user;
+				body.password = pass;
+				if (newBank === 'sbi') body.answers = { ...answers };
+			}
+			await p2('/banks', { body });
+			reset();
+			adding = false;
+			await changed();
+			store.toast(`${NAMES[newBank]} added.`, 'credit');
+		} catch (e) {
+			fail(e);
+		} finally {
+			busy = false;
+		}
+	}
+	async function saveLogin(b: any) {
+		busy = true;
+		try {
+			const body: any = { username: user, password: pass };
+			if (b.bank === 'sbi' && Object.keys(answers).length) body.answers = { ...answers };
+			await p2(`/banks/${b.id}/login`, { body });
+			reset();
+			await changed();
+			store.toast('Login saved.', 'credit');
+		} catch (e) {
+			fail(e);
+		} finally {
+			busy = false;
+		}
+	}
+	let removing = $state<string | null>(null);
+	async function remove(b: any) {
+		try {
+			await p2(`/banks/${b.id}/remove`, { body: {} });
+			removing = null;
+			open = null;
+			await changed();
+			store.toast(`${b.label || NAMES[b.bank]} removed. Its accounts and payments stay.`, 'credit');
+		} catch (e) {
+			fail(e);
+		}
+	}
+	const stateText = (b: any) =>
+		!needsLogin(b.bank) ? (b.bank === 'indmoney' ? 'ready · signs in on its page' : 'ready · QR login') : b.has_login ? 'ready · OTP login' : 'login needed';
+</script>
+
+<section class="card stagger-in" style="--i: {i}">
+	<h2>Banks</h2>
+	<p class="cap dim1">pennywise fetches from your bank's own website, on this PC, only when you press Fetch. A login is kept encrypted in your vault and is never sent back to this page.</p>
+	<ul class="banks">
+		{#each banks as b (b.id)}
+			<li>
+				<button class="bank-head" aria-expanded={open === b.id} onclick={() => ((open = open === b.id ? null : b.id), reset())}>
+					<BankMark bank={NAMES[b.bank] ?? b.bank} size={16} />
+					<span class="b">{b.label || NAMES[b.bank]}</span>
+					<span class="cap state" class:credit={!needsLogin(b.bank) || b.has_login} class:dim2={needsLogin(b.bank) && !b.has_login}>{stateText(b)}</span>
+				</button>
+				{#if open === b.id}
+					<div class="bank-body">
+						{#if needsLogin(b.bank)}
+							<form class="stack" onsubmit={(e) => (e.preventDefault(), saveLogin(b))}>
+								<span class="label">{b.has_login ? 'Change the login' : 'Login'}</span>
+								<input bind:value={user} placeholder="User id" autocomplete="off" spellcheck="false" />
+								<input type="password" bind:value={pass} placeholder="Password" autocomplete="new-password" />
+								{#if b.bank === 'sbi'}
+									{@render sbiAnswers(b.answers_saved ?? [])}
+								{/if}
+								<button class="btn primary" disabled={busy || !user || !pass}>Save login</button>
+							</form>
+						{:else}
+							<p class="cap dim1">{NAMES[b.bank]} logs in with a QR scan in its app when you fetch. Nothing to type here.</p>
+						{/if}
+						<span class="buttons">
+							<button class="btn" disabled={!!store.running || (needsLogin(b.bank) && !b.has_login)} onclick={() => store.startFetch(b.id)}>Test fetch</button>
+							<button class="btn quiet" onclick={() => (removing = removing === b.id ? null : b.id)}>Remove</button>
+						</span>
+						{#if removing === b.id}
+							<p class="cap">Remove {b.label || NAMES[b.bank]} and forget its login? Its accounts and payments stay.</p>
+							<button class="btn danger" onclick={() => remove(b)}>Remove the bank</button>
+						{/if}
+					</div>
+				{/if}
+			</li>
+		{/each}
+	</ul>
+	{#if banks.length === 0 && !adding}<p class="cap dim2">No bank yet.</p>{/if}
+
+	{#if adding}
+		<form class="stack" onsubmit={(e) => (e.preventDefault(), add())}>
+			<span class="label">Add a bank</span>
+			<select bind:value={newBank}>
+				{#each Object.entries(NAMES) as [k, n] (k)}<option value={k}>{n}</option>{/each}
+			</select>
+			<input bind:value={label} placeholder="Name it (optional), e.g. SBI salary" />
+			{#if needsLogin(newBank)}
+				<input bind:value={user} placeholder="User id" autocomplete="off" spellcheck="false" />
+				<input type="password" bind:value={pass} placeholder="Password" autocomplete="new-password" />
+				{#if newBank === 'sbi'}{@render sbiAnswers([])}{/if}
+			{:else}
+				<p class="cap dim1">{NAMES[newBank]} needs no saved login: {newBank === 'indmoney' ? 'you sign in on its page' : 'you scan a QR code in its app'} when you fetch.</p>
+			{/if}
+			<span class="buttons">
+				<button class="btn primary" disabled={busy || (needsLogin(newBank) && (!user || !pass))}>Add bank</button>
+				<button class="btn quiet" type="button" onclick={() => ((adding = false), reset())}>Cancel</button>
+			</span>
+		</form>
+	{:else}
+		<button class="btn" onclick={() => ((adding = true), reset())}>Add a bank</button>
+	{/if}
+</section>
+
+{#snippet sbiAnswers(saved: string[])}
+	<details>
+		<summary class="cap">SBI security answers (optional){saved.length ? ` · ${saved.length} saved` : ''}</summary>
+		<p class="cap dim3">SBI sometimes asks one of the 3 questions you picked. Fill in yours so the fetch can answer. Leave the others empty.</p>
+		{#each QUESTIONS as [k, q] (k)}
+			<label class="ans">
+				<span class="cap">{q}{saved.includes(k) ? ' · saved' : ''}</span>
+				<input type="password" autocomplete="off" value={answers[k] ?? ''} oninput={(e) => (answers[k] = (e.currentTarget as HTMLInputElement).value)} />
+			</label>
+		{/each}
+	</details>
+{/snippet}
+
+<style>
+	.banks {
+		list-style: none;
+		padding: 0;
+		margin: 8px 0;
+		display: grid;
+		gap: 6px;
+	}
+	.bank-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		min-height: 44px;
+		background: none;
+		border: 0;
+		text-align: left;
+	}
+	.b {
+		font-weight: 700;
+	}
+	.state {
+		margin-left: auto;
+	}
+	.bank-body {
+		padding: 0 0 12px 24px;
+		display: grid;
+		gap: 8px;
+	}
+	.stack {
+		display: grid;
+		gap: 8px;
+		margin: 8px 0;
+	}
+	.stack input,
+	.stack select,
+	.ans input {
+		min-height: 44px;
+		width: 100%;
+	}
+	.label {
+		font-weight: 700;
+	}
+	.buttons {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+	.ans {
+		display: grid;
+		gap: 4px;
+		margin-top: 6px;
+	}
+	.danger {
+		color: var(--debit, #c33);
+	}
+</style>
