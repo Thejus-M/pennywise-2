@@ -58,7 +58,7 @@
 	});
 	async function add(e: Event) {
 		const files = [...((e.currentTarget as HTMLInputElement).files ?? [])];
-		for (const f of files) await store.uploadReceipt(f);
+		await store.uploadReceipts(files);
 		if (fileEl) fileEl.value = '';
 	}
 	const scanLines = $derived(store.jobLines['scan'] ?? []);

@@ -346,7 +346,7 @@
 							<span class="dim3">No bill linked.</span>
 							{#if !split}<a class="split-ic inline" href="/split/{t.id}" title="Split with friends (import from Cashew inside)" aria-label="Split with friends"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><circle cx="17" cy="9" r="2.5" /><path d="M3.5 19c.6-3 2.8-5 5.5-5s4.9 2 5.5 5M15 14.2c2.6-.3 4.8 1.4 5.5 4.8" /></svg></a>{/if}
 							<button class="link" onclick={() => (billMode = 'link')}>Link a receipt</button>
-							<label class="link">Add photo<input type="file" accept="image/jpeg,image/png,image/webp" hidden onchange={onPick} /></label>
+							<label class="link">Add photo<input type="file" accept="image/*" hidden onchange={onPick} /></label>
 						</p>
 					{/if}
 				</div>
