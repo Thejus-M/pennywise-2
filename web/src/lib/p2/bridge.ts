@@ -135,6 +135,11 @@ const status: Record<string, Any> = {};
 const statusOf = (id: string) => status[id] ?? null;
 
 function toStatus(job: Any): Any {
+	// The live view of the bank's page: a new number means a new picture.
+	return { ...stageOf(job), screen: job.screen_seq ?? 0 };
+}
+
+function stageOf(job: Any): Any {
 	const msg = job.error || (job.progress ?? []).at(-1) || '';
 	const updated = new Date().toISOString();
 	switch (job.status) {
@@ -172,7 +177,7 @@ function pollJob(bank: string) {
 		}
 		const st = toStatus(job);
 		status[bank] = st;
-		const key = `${st.stage}|${st.message}|${st.updated}`;
+		const key = `${st.stage}|${st.message}|${st.updated}|${st.screen}`;
 		if (finished(job.status)) {
 			invalidate();
 			const added = job.result?.added ?? job.result?.new ?? null;

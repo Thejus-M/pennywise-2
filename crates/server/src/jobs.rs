@@ -358,9 +358,15 @@ async fn read_lines(
         let m: Value = serde_json::from_str(&buf)
             .map_err(|_| "the fetcher sent a line that is not JSON".to_string())?;
         let t = m.get("t").and_then(Value::as_str).unwrap_or("");
-        if !matches!(t, "qr" | "hello" | "screen") {
+        let login_wait = t == "progress"
+            && m.get("stage").and_then(Value::as_str) == Some("login")
+            && m.get("msg")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.to_lowercase().contains("scan"));
+        if !matches!(t, "qr" | "hello" | "screen") && !login_wait {
             // A QR is on screen only until the fetcher says anything else
-            // (the scan worked, or it gave up).
+            // (the scan worked, or it gave up). "Scan the QR code…" is the
+            // fetcher still waiting for the scan: the QR stays.
             job.set(|v| {
                 if v.status == "qr" {
                     v.status = "running";

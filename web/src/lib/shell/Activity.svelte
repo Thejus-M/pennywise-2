@@ -12,6 +12,7 @@
 	const errorBank = $derived(!store.running ? store.banks.find((b) => store.fetchStatus[b.id]?.stage === 'error') : undefined);
 	let dismissed = $state('');
 	const errorKey = $derived(errorBank ? errorBank.id + (store.fetchStatus[errorBank.id]?.updated ?? '') : '');
+	let watching = $state(false);
 </script>
 
 {#if !runBank && !(errorBank && errorKey !== dismissed) && store.snap && (store.partial || store.offline || (store.refreshing && store.cachedAt))}
@@ -30,8 +31,13 @@
 		<BankMark bank={runBank.txdb} size={14} />
 		<span class="msg" class:debit={status?.stage === 'error'}><b>{runBank.label}</b> {status?.message || 'starting…'}</span>
 		<span class="progress" aria-hidden="true"></span>
+		{#if status?.screen}<button class="btn" onclick={() => (watching = !watching)}>{watching ? 'Hide' : 'Watch'}</button>{/if}
 		<button class="btn" onclick={() => store.cancelFetch()}>Cancel</button>
 	</div>
+	{#if watching && status?.screen}
+		<!-- What the fetcher's browser shows now (only while a fetch runs). -->
+		<img class="live" src="/api/v1/jobs/current/screen?n={status.screen}" alt="The bank's page, as the fetch sees it" />
+	{/if}
 {:else if errorBank && errorKey !== dismissed}
 	<div class="bar error" role="alert">
 		<BankMark bank={errorBank.txdb} size={14} />
@@ -149,5 +155,12 @@
 		padding: 0 8px;
 		min-height: 36px;
 		color: var(--dim-1);
+	}
+	.live {
+		display: block;
+		width: min(560px, 92vw);
+		margin: 6px auto 0;
+		border-radius: 10px;
+		border: 1px solid var(--line, #333);
 	}
 </style>
