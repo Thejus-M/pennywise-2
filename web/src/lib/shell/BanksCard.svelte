@@ -132,6 +132,7 @@
 						{/if}
 						<span class="buttons">
 							<button class="btn" disabled={!!store.running || (needsLogin(b.bank) && !b.has_login)} onclick={() => store.startFetch(b.id)}>Test fetch</button>
+							<button class="btn" title="Reads every statement the bank keeps. Slow: run it once." disabled={!!store.running || (needsLogin(b.bank) && !b.has_login)} onclick={() => store.startFetch(b.id, true)}>Fetch all history</button>
 							<button class="btn quiet" onclick={() => (removing = removing === b.id ? null : b.id)}>Remove</button>
 						</span>
 						{#if removing === b.id}

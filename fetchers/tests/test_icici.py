@@ -125,3 +125,35 @@ def test_cancel_during_the_wait(page, tmp_path):
 
     with pytest.raises(Stop):
         login.qr_login(page, QrSender(lambda *a, **k: None, 30), tick, lambda s, m: None)
+
+
+# ---------------------------------------------------------------- past statements
+# Made-up statement: same layout as ICICI's CSV, no real data.
+
+_STMT = """Customer Name,TEST USER
+Card Number,XXXX XXXX XXXX 0000
+,
+Date,Sr.No.,Transaction Details,Reward Point Header,Intl.Amount,Amount(in Rs),BillingAmountSign
+,0000XXXXXXXX0000,,,,,
+05/01/2025,11111111,DEMO CAFE KOCHI IN,2,,"1,250.00",
+07/01/2025,22222222,PAYMENT RECEIVED THANK YOU,0,,"3,000.00",CR
+bad line
+"""
+
+
+def test_statement_csv_rows():
+    from pwfetch.banks.icici import statements
+
+    rows = statements.parse_csv(_STMT)
+    assert [(r["date"], r["text"], r["amount"]) for r in rows] == [
+        ("2025-01-05", "DEMO CAFE KOCHI IN", -1250.0),
+        ("2025-01-07", "PAYMENT RECEIVED THANK YOU", 3000.0),
+    ]
+
+
+def test_overlapping_statements_keep_one_row_each():
+    from pwfetch.banks.icici import statements
+
+    a = statements.parse_csv(_STMT)
+    rows = statements.merge([a, a[:1]])
+    assert len(rows) == 2 and rows[0]["date"] <= rows[1]["date"]
