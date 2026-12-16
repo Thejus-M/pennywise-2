@@ -147,20 +147,10 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
     return len(lines), warnings
 
 
-HISTORY_DAYS = 395  # about 13 months: what ICICI's statements reach back
-
-
-def needs_statements(window_from: str | None, history: dict, cards: list[str], today: date | None = None) -> bool:
-    """Read the past statements on a full read, and on a normal fetch while
-    any card's saved history starts later than about 13 months ago."""
-    if not window_from:
-        return True
-    today = today or date.today()
-    for last4 in cards:
-        first = history.get(last4)
-        if not first or (today - date.fromisoformat(first)).days < HISTORY_DAYS:
-            return True
-    return False
+def needs_statements(window_from: str | None) -> bool:
+    """Past statements only on a full read ("Fetch all history", or the
+    first fetch). A normal fetch reads only the days after the last saved one."""
+    return not window_from
 
 
 def before_saved(rows: list[dict], *days: str | None) -> list[dict]:
@@ -248,9 +238,9 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
             if not seen:
                 raise FetchError("No ICICI card could be read.")
             history = hello.get("history_from") or {}
-            if needs_statements(window_from, history, sorted(seen)):
-                # The card page lists only recent months; older ones come
-                # from the past statements, until the history is complete.
+            if needs_statements(window_from):
+                # Full read only: the card page lists only recent months;
+                # older ones come from the past statements.
                 counts["cards"] += _older_statements(ch, page, sorted(seen), first_day, warnings, history)
         finally:
             if logged_in:

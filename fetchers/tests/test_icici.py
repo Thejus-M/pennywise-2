@@ -159,16 +159,11 @@ def test_overlapping_statements_keep_one_row_each():
     assert len(rows) == 2 and rows[0]["date"] <= rows[1]["date"]
 
 
-def test_statements_run_until_the_history_is_complete():
-    from datetime import date
-
+def test_statements_only_on_a_full_read():
     from pwfetch.banks.icici.fetch import needs_statements
 
-    today = date(2026, 12, 16)
-    assert needs_statements(None, {}, ["0000"], today)
-    assert needs_statements("2026-12-10", {"0000": "2026-08-01"}, ["0000"], today)
-    assert needs_statements("2026-12-10", {}, ["0000"], today)
-    assert not needs_statements("2026-12-10", {"0000": "2025-09-01"}, ["0000"], today)
+    assert needs_statements(None)
+    assert not needs_statements("2026-12-10")
 
 
 def test_only_days_before_the_saved_ones_are_sent():
