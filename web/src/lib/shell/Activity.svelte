@@ -18,7 +18,7 @@
 	<div class="line" role="status" aria-live="polite" transition:rise={{ y: 10, scale: 0.96, duration: 260 }}>
 		<span class="pulse" class:still={store.offline}></span>
 		{#if store.offline}
-			Offline · showing saved data from {ago(store.cachedAt, store.now)}
+			Can't reach pennywise at {location.host} · showing data saved {ago(store.cachedAt, store.now)}. Changes and photo uploads do not work until it is back.
 		{:else if store.partial}
 			Showing the last 60 days · loading the rest…
 		{:else}

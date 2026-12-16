@@ -865,6 +865,8 @@ class Store {
 			);
 			return d.file ?? null;
 		} catch (e) {
+			// The server could not be reached (status 0): say so on the page too.
+			if ((e as { status?: number }).status === 0) this.offline = true;
 			this.lastUploadError = (e as Error).message;
 			if (!quiet) this.toast(`Upload failed: ${this.lastUploadError}`, 'debit');
 			return null;
