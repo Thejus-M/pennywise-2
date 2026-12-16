@@ -205,7 +205,7 @@ export function buildSnapshot(v: Views): Any {
 	const lastFetched: Record<string, string> = {};
 	const locks: Record<string, string> = {};
 	for (const a of accountList) {
-		if (a.last4) accountNames[a.last4] = a.name;
+		if (a.last4) accountNames[a.last4] = bareName(a.name, a.last4);
 		const bank = bankOf(a);
 		if (a.last_txn_on && (!lastFetched[bank] || a.updated_at > lastFetched[bank])) lastFetched[bank] = a.updated_at;
 		if (a.lock?.up_to) locks[a.id] = a.lock.up_to;
@@ -425,7 +425,7 @@ export function buildSnapshot(v: Views): Any {
 			id: s.id,
 			title: s.name,
 			name: s.name,
-			account: acc ? `${acc.name}${acc.last4 ? ' ••' + acc.last4 : ''}` : '',
+			account: acc ? `${bareName(acc.name, acc.last4)}${acc.last4 ? ' ••' + acc.last4 : ''}` : '',
 			amount: Math.abs(rupees(s.amount_minor)),
 			cadence: s.cadence,
 			every,
@@ -514,4 +514,11 @@ function goodsOf(v: Views): Any[] {
 			shopNames
 		};
 	});
+}
+
+/** An account name without the last 4 digits at its end (the label adds them once). */
+function bareName(name: string | null | undefined, last4: string | null | undefined): string {
+	const n = String(name ?? '');
+	if (!last4) return n;
+	return n.replace(new RegExp(`\\s*(?:••|\\*+|x+|X+)?\\s*${last4}\\s*$`), '').trim();
 }

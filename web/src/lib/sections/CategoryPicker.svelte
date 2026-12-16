@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CatIcon from '#lib/ui/CatIcon.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	// The widget's ring-tile category picker: main step, then sub step.
 	// Every category: the ones for the amount's sign first (money out: expense, money in: income), then the
@@ -27,7 +28,7 @@
 			<div class="grid four">
 				{#each cs as c, i (c.name)}
 					<button type="button" in:popIn={{ delay: staggerDelay(i, 14, 12), duration: 200, scale: 0.94 }} class="tile" class:current={c.name === current} title={c.name} onclick={() => (c.subcategories?.length ? (main = c) : onpick(c.name, ''))}>
-						<span class="ring ico" style="--c: {c.color || 'var(--accent)'}">{icon(c)}</span>
+						<span class="ring ico" style="--c: {c.color || 'var(--accent)'}"><CatIcon glyph={icon(c)} size={20} /></span>
 						<span class="name cap">{c.name}</span>
 					</button>
 				{/each}
@@ -46,7 +47,7 @@
 		<div class="grid three" in:rise={{ x: 14, y: 0, duration: 220 }}>
 			{#each main.subcategories as s (s)}
 				<button type="button" class="tile" title={s} onclick={() => onpick(main.name, s)}>
-					<span class="ring ico" style="--c: {main.color || 'var(--accent)'}">{subIcon(main, s)}</span>
+					<span class="ring ico" style="--c: {main.color || 'var(--accent)'}"><CatIcon glyph={subIcon(main, s)} size={20} /></span>
 					<span class="name cap">{s}</span>
 				</button>
 			{/each}

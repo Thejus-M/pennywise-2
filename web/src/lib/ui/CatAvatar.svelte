@@ -2,6 +2,7 @@
 	// Cashew-style category circle: a tint of the category colour with the
 	// glyph in the full colour. No category: a neutral circle with an arrow.
 	import { store, M } from '#lib/store.svelte.ts';
+	import CatIcon from './CatIcon.svelte';
 
 	let {
 		category = '',
@@ -25,10 +26,10 @@
 	title={category ? `${category}${sub ? ' › ' + sub : ''}` : ''}
 	aria-hidden="true"
 >
-	<span class="ico">{subIcon || icon}</span>
+	<span class="ico"><CatIcon glyph={subIcon || icon} size={Math.round(size * 0.5)} /></span>
 	{#if subIcon && badge && size >= 32}
 		<!-- The category itself, as a small circle at the bottom right. -->
-		<span class="badge ico">{icon}</span>
+		<span class="badge ico"><CatIcon glyph={icon} size={Math.round(size * 0.28)} /></span>
 	{/if}
 </span>
 

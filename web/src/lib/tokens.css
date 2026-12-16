@@ -826,14 +826,3 @@ p {
 		scale: 0.995;
 	}
 }
-
-/* Category glyphs are colour emoji: draw them as one-colour shapes in the
-   theme's colour for the category, so they match the theme (dark or light). */
-.ico {
-	font-variant-emoji: text;
-}
-.ico,
-.ico * {
-	-webkit-text-fill-color: transparent;
-	text-shadow: 0 0 0 currentColor;
-}
