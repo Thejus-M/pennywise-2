@@ -9,12 +9,12 @@
 	<span class="buttons"><button class="btn" onclick={() => store.fixCopies()}>Fix copies</button></span>
 	{#each store.copiesLeft as p (p.a.id)}
 		<div class="pair">
-		<p class="cap dim1">Both copies have your edits. Keep one:</p>
+		<p class="cap dim1">Both copies have your edits. Check they are one payment, then keep one:</p>
 		{#each [[p.a, p.b], [p.b, p.a]] as [me, other] (me.id)}
 			<div class="copy">
 			<div class="what">
 				<b>{me.text}</b>
-				<span class="cap dim1">{me.day} · ₹{(Math.abs(me.amount_minor) / 100).toLocaleString('en-IN')}{me.category ? ` · ${me.category}` : ''}{me.note ? ` · note: ${me.note}` : ''}{me.split ? ' · split' : ''}{me.bill ? ' · bill' : ''}</span>
+				<span class="cap dim1">{me.account ? `${me.account} · ` : ''}{me.day} · ₹{(Math.abs(me.amount_minor) / 100).toLocaleString('en-IN')}{me.category ? ` · ${me.category}` : ''}{me.note ? ` · note: ${me.note}` : ''}{me.split ? ' · split' : ''}{me.bill ? ' · bill' : ''}</span>
 			</div>
 			<button class="btn" onclick={() => store.keepCopy(me.id, other.id)}>Keep this</button>
 			</div>

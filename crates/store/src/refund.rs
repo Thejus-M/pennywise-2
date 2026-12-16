@@ -455,17 +455,18 @@ pub fn merge_copies(tx: &Transaction, a: &MergeCopies) -> R<Value> {
         }
     }
     let one = |r: &Row| -> R<Value> {
-        let (cat, note, split, bill): (Option<String>, Option<String>, bool, bool) = tx.query_row(
+        let (cat, note, split, bill, acct): (Option<String>, Option<String>, bool, bool, Option<String>) = tx.query_row(
             "SELECT (SELECT c.name FROM txn_user u JOIN category c ON c.id = u.category_id WHERE u.txn_id = ?1), \
                     (SELECT note FROM txn_user WHERE txn_id = ?1), \
                     EXISTS (SELECT 1 FROM split WHERE txn_id = ?1 AND deleted_at IS NULL), \
-                    EXISTS (SELECT 1 FROM bill WHERE txn_id = ?1 AND deleted_at IS NULL)",
-            [&r.0],
-            |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?)),
+                    EXISTS (SELECT 1 FROM bill WHERE txn_id = ?1 AND deleted_at IS NULL), \
+                    (SELECT name FROM account WHERE id = ?2)",
+            params![&r.0, &r.1],
+            |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?, x.get(4)?)),
         )?;
         Ok(
             json!({ "id": r.0, "account_id": r.1, "day": r.2, "amount_minor": r.3, "text": r.4,
-                   "category": cat, "note": note.filter(|n| !n.is_empty()), "split": split, "bill": bill }),
+                   "category": cat, "account": acct, "note": note.filter(|n| !n.is_empty()), "split": split, "bill": bill }),
         )
     };
     let mut hidden = 0;

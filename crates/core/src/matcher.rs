@@ -171,8 +171,17 @@ fn similar_one(
 /// at least half of the shorter one's words are in the other.
 pub fn similar_text(a: &str, b: &str) -> bool {
     let (ka, kb) = (text_key(a), text_key(b));
-    let wa: Vec<&str> = ka.split(' ').filter(|w| !w.is_empty()).collect();
-    let wb: Vec<&str> = kb.split(' ').filter(|w| !w.is_empty()).collect();
+    // Payment-channel words name the rail, not the shop: "UPI-Ramesh K" and
+    // "UPI-Lunco Ventures" are different payees.
+    const CHANNEL: &[&str] = &[
+        "UPI", "NEFT", "IMPS", "RTGS", "POS", "ATM", "ECOM", "ACH", "NACH", "BIL", "MMT", "IB",
+        "INF", "CMS", "BY", "TO", "FROM", "TRANSFER", "TRF", "DR", "CR", "PAYMENT", "INB", "VPS",
+        "VIN",
+    ];
+    let keep =
+        |w: &&str| !w.is_empty() && !CHANNEL.contains(w) && !w.chars().all(|c| c.is_ascii_digit());
+    let wa: Vec<&str> = ka.split(' ').filter(keep).collect();
+    let wb: Vec<&str> = kb.split(' ').filter(keep).collect();
     if wa.is_empty() || wb.is_empty() {
         return false;
     }
@@ -220,6 +229,10 @@ mod tests {
             got,
             vec![Decision::Link("a".into()), Decision::Link("b".into())]
         );
+        assert!(!similar_text(
+            "UPI-Ramesh K",
+            "UPI-Lunco Ventures PrivLimited"
+        ));
         // Another shop with the same amount stays a new payment.
         let got = plan(
             &[e("s", "SWIGGY BANGALORE", -20000)],
