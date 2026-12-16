@@ -8,7 +8,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { p2, P2Error, setCsrf } from './client.ts';
+import { p2, P2Error, setCsrf, newId } from './client.ts';
 import { buildSnapshot, loadViews, type Views } from './snapshot.ts';
 import { runWrite, NotYet } from './writes.ts';
 
@@ -375,7 +375,7 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	if (path === '/txdb') return write(body);
 	if (path === '/banks' && method === 'GET') return bankList();
 	if (path === '/bank-order') {
-		await p2('/commands', { body: { cmd_id: crypto.randomUUID(), name: 'setting.set', args: { key: BANK_ORDER, value: body?.ids ?? [] } } });
+		await p2('/commands', { body: { cmd_id: newId(), name: 'setting.set', args: { key: BANK_ORDER, value: body?.ids ?? [] } } });
 		invalidate();
 		return { ok: true };
 	}
@@ -456,8 +456,9 @@ export async function uploadBill(file: File, txnId?: string): Promise<{ file: st
 }
 
 /** Hide the second copy of payments saved twice in two wordings. */
-export async function mergeCopies(): Promise<{ hidden: number; left: number }> {
-	const r = await p2('/commands', { body: { cmd_id: crypto.randomUUID().replace(/-/g, ''), name: 'txn.merge_copies', args: {} } });
+export async function mergeCopies(keep?: string, drop?: string): Promise<{ hidden: number; left: Any[] }> {
+	const args = keep && drop ? { keep, drop } : {};
+	const r = await p2('/commands', { body: { cmd_id: newId(), name: 'txn.merge_copies', args } });
 	invalidate();
 	emit('snapshot', {});
 	return r?.result ?? r;
