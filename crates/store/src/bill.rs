@@ -272,16 +272,7 @@ pub fn scan(tx: &Transaction) -> R<i64> {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    // Bills linked before their item categories were used: guess now.
-    let done: Vec<String> = tx
-        .prepare(
-            "SELECT id FROM bill WHERE deleted_at IS NULL AND state = 'read' AND link_state = 'linked'",
-        )?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for id in done {
-        guess_from_bill(tx, &id)?;
-    }
+    guess_scan(tx)?;
     let mut linked = 0;
     for (id, total, day, merchant, rejected) in waiting {
         let day = day.as_deref().and_then(Date::parse);
@@ -666,6 +657,21 @@ fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
     }
     guess_from_bill(tx, bill_id)?;
     Ok(())
+}
+
+/// `bill.guess_scan` (also at unlock and after each import): every linked
+/// bill gives its payment a category guess, if the payment has none.
+pub fn guess_scan(tx: &Transaction) -> R<Value> {
+    let done: Vec<String> = tx
+        .prepare(
+            "SELECT id FROM bill WHERE deleted_at IS NULL AND state = 'read' AND link_state = 'linked'",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in &done {
+        guess_from_bill(tx, id)?;
+    }
+    Ok(json!({ "bills": done.len() }))
 }
 
 /// The reader's item categories as a guess for the linked payment: the

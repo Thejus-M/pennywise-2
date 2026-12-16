@@ -191,6 +191,10 @@ pub(crate) fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
     if let Err(e) = UserDb::server_cmd(&mut vault, "transfer.scan", &serde_json::json!({})) {
         tracing::warn!(error = ?e, "transfer scan at unlock failed");
     }
+    // Linked bills give their payments a category guess (bills linked earlier too).
+    if let Err(e) = UserDb::server_cmd(&mut vault, "bill.guess_scan", &serde_json::json!({})) {
+        tracing::warn!(error = ?e, "bill category scan at unlock failed");
+    }
     tracing::info!(
         open_ms = t_open,
         seed_ms = t_seed,
