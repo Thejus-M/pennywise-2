@@ -579,7 +579,8 @@ fn refresh_month(tx: &Transaction, month: &str) -> Result<()> {
            count(DISTINCT txn_id), \
            sum(CASE WHEN flow = 'expense' AND category_id IS NULL THEN 1 ELSE 0 END), \
            sum(CASE WHEN flow IS NULL THEN 1 ELSE 0 END), \
-           count(DISTINCT CASE WHEN category_id IS NULL AND reviewed = 0 THEN txn_id END) \
+           count(DISTINCT CASE WHEN category_id IS NULL AND reviewed = 0 \
+             AND coalesce(flow, '') <> 'lent' THEN txn_id END) \
          FROM d_txn WHERE month = ?1 GROUP BY month",
         [month],
     )?;

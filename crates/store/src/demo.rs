@@ -13,6 +13,8 @@ use crate::db::Db;
 struct Filler<'a> {
     db: &'a mut Db,
     n: u32,
+    /// The credit card: its rows print the shop's name, not a UPI line.
+    card: String,
 }
 
 impl Filler<'_> {
@@ -112,7 +114,11 @@ impl Filler<'_> {
         cat: Option<&str>,
         rail: &str,
     ) -> crate::Result<String> {
-        let text = bank_text(out, text);
+        let text = if acc == self.card {
+            card_text(text)
+        } else {
+            bank_text(out, text)
+        };
         let mut a = json!({
             "account_id": acc,
             "booked_on": day.to_string(),
@@ -138,6 +144,14 @@ fn bank_text(out: bool, text: &str) -> String {
     let (name, remark) = rest.split_once('/').unwrap_or((rest, ""));
     let (way, dc) = if out { ("TO", "DR") } else { ("FROM", "CR") };
     format!("UPI- TRANSFER {way} 40123456789 UPI/{dc}/412345678901/{name}/SBIN/demo@ybl/{remark}")
+}
+
+/// A card row: the shop's name as a card statement prints it ("SWIGGY").
+fn card_text(text: &str) -> String {
+    match text.strip_prefix("UPI/") {
+        Some(rest) => rest.split('/').next().unwrap_or(rest).to_uppercase(),
+        None => text.to_string(),
+    }
 }
 
 /// How much of an item a bill line is, from its printed name: "Atta 5kg" is
@@ -169,6 +183,15 @@ fn pack(name: &str) -> (f64, &'static str) {
 const CAFE_JPG: &[u8] = include_bytes!("../demo/demo-cafe.jpg");
 const GROCER_JPG: &[u8] = include_bytes!("../demo/demo-grocer.jpg");
 const DINNER_JPG: &[u8] = include_bytes!("../demo/demo-dinner.jpg");
+/// One photo for each of the other demo bills, so a bill never shows another shop's photo.
+const MORE_JPG: [&[u8]; 6] = [
+    include_bytes!("../demo/demo-basket.jpg"),
+    include_bytes!("../demo/demo-raintree.jpg"),
+    include_bytes!("../demo/demo-pharmacy.jpg"),
+    include_bytes!("../demo/demo-homestay.jpg"),
+    include_bytes!("../demo/demo-chai.jpg"),
+    include_bytes!("../demo/demo-books.jpg"),
+];
 
 /// Fill a new, seeded vault with demo data ending on `today`.
 pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
@@ -177,9 +200,14 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         crate::bill::put_photo(&v.blobs, GROCER_JPG, "image/jpeg")?,
         crate::bill::put_photo(&v.blobs, DINNER_JPG, "image/jpeg")?,
     ];
+    let more_photos = MORE_JPG
+        .iter()
+        .map(|b| crate::bill::put_photo(&v.blobs, b, "image/jpeg"))
+        .collect::<crate::Result<Vec<_>>>()?;
     let mut f = Filler {
         db: &mut v.main,
         n: 0,
+        card: String::new(),
     };
     let day = |n: i64| today.add_days(-n).unwrap_or(today);
     let start = day(95);
@@ -196,6 +224,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
     )?);
 
     f.run("account.update", json!({"id": card, "network": "rupay"}))?;
+    f.card = card.clone();
 
     let rainy = Filler::id(&f.run(
         "account.create",
@@ -574,7 +603,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         )
     })?;
 
-    more(&mut f, &photos, today, &bank, &card)?;
+    more(&mut f, &more_photos, today, &bank, &card)?;
 
     for (name, rupees, cadence, start_on, key) in [
         ("Rent", 18_000, "monthly", 3, "housing.rent"),
@@ -681,7 +710,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
 /// bill photos, so the trips, split and bills screens all have plenty to show.
 fn more(
     f: &mut Filler,
-    photos: &[String; 3],
+    more_photos: &[String],
     today: Date,
     bank: &str,
     card: &str,
@@ -860,7 +889,7 @@ fn more(
     )?;
     let bills = [
         (
-            &photos[1],
+            &more_photos[0],
             &basket,
             "Nature's Basket",
             day(13),
@@ -879,7 +908,7 @@ fn more(
             ("Groceries", "Provisions"),
         ),
         (
-            &photos[2],
+            &more_photos[1],
             &lunch,
             "Raintree Restaurant",
             day(43),
@@ -894,7 +923,7 @@ fn more(
             ("Travel", "Travel Food"),
         ),
         (
-            &photos[1],
+            &more_photos[2],
             &pharmacy,
             "Apollo Pharmacy",
             day(19),
@@ -909,7 +938,7 @@ fn more(
             ("Health", "Medicine"),
         ),
         (
-            &photos[2],
+            &more_photos[3],
             &stay,
             "Misty Hills Homestay",
             day(44),
@@ -933,7 +962,7 @@ fn more(
     // A bill paid in cash: filed, so it waits for no payment.
     let chai = Filler::id(&f.run(
         "bill.add",
-        json!({"blob_id": photos[0], "mime": "image/jpeg"}),
+        json!({"blob_id": more_photos[4], "mime": "image/jpeg"}),
     )?);
     f.read_bill(
         &chai,
@@ -949,7 +978,7 @@ fn more(
     // A bill read but with no payment found yet: it waits in "to link".
     let books = Filler::id(&f.run(
         "bill.add",
-        json!({"blob_id": photos[0], "mime": "image/jpeg"}),
+        json!({"blob_id": more_photos[5], "mime": "image/jpeg"}),
     )?);
     f.read_bill(
         &books,

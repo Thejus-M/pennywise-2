@@ -115,7 +115,8 @@ pub fn note(bank: &str, text: &str) -> String {
 /// The widget's `display_counterparty` name.
 fn display_name(bank: &str, text: &str) -> Option<String> {
     if let Some((n, _)) = parsed(bank, text) {
-        return Some(n);
+        // A UPI id where the name should be ("9876543210@ybl"): never shown.
+        return (!n.contains('@')).then_some(n);
     }
     if bank != "HDFC" {
         return None;
@@ -205,8 +206,17 @@ mod tests {
             shown("AXIS", "UPI/P2M/512345678901/SWIGGY/YESB/food order/"),
             s("SWIGGY", "food order")
         );
+        // A UPI id in the name field is never shown as the name.
+        assert_eq!(
+            shown(
+                "SBI",
+                "UPI- TRANSFER TO 40123456789 UPI/DR/412345678901/9876543210@ybl/SBIN/x@ybl/"
+            )
+            .name,
+            None
+        );
         // An SBI card row is shown as the bank prints it.
-        assert_eq!(shown("SBI", "UPI-Tobox Ventures PrivLimited").name, None);
+        assert_eq!(shown("SBI", "UPI-Lunco Ventures PrivLimited").name, None);
     }
 
     #[test]
