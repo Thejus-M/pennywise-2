@@ -2,8 +2,9 @@
 //!
 //! Environment:
 //! - `PW_DATA` data folder (default `data`)
-//! - `PW_BIND` listen address (default `127.0.0.1:8640`)
-//! - `PW_ORIGIN` the exact browser origin, e.g. `https://pw.example.in` (required)
+//! - `PW_BIND` listen address (default `127.0.0.1:8640`); a comma list listens on each
+//! - `PW_ORIGIN` the exact browser origin, e.g. `https://pw.example.in` (required);
+//!   a comma list allows each (e.g. the LAN address and `http://localhost:8640`)
 //! - `PW_INSECURE_COOKIES=1` plain-HTTP development only (no `Secure` cookie)
 //! - `PW_TRUSTED_PROXY` the proxy address whose `X-Forwarded-For` is trusted
 //! - `PW_IDLE_LOCK_MINUTES` (default 30)
@@ -177,10 +178,16 @@ async fn main() -> std::process::ExitCode {
             sandbox,
         ),
     };
-    let bind: SocketAddr = env("PW_BIND")
+    let binds: Vec<SocketAddr> = env("PW_BIND")
         .unwrap_or_else(|| "127.0.0.1:8640".into())
-        .parse()
-        .expect("PW_BIND must be an address like 127.0.0.1:8640");
+        .split(',')
+        .map(|b| {
+            b.trim()
+                .parse()
+                .expect("PW_BIND must be addresses like 127.0.0.1:8640")
+        })
+        .collect();
+    let bind = binds[0];
     let state = match AppState::open(cfg) {
         Ok(s) => s,
         Err(e) => {
@@ -207,6 +214,17 @@ async fn main() -> std::process::ExitCode {
         .expect("cannot bind PW_BIND");
     tracing::info!(%bind, "listening");
     let app = router(state.clone());
+    // More addresses (PW_BIND as a list): the same app on each.
+    for extra in binds.iter().skip(1).copied() {
+        let l = tokio::net::TcpListener::bind(extra)
+            .await
+            .expect("cannot bind PW_BIND");
+        tracing::info!(bind = %extra, "listening");
+        let app = app.clone();
+        tokio::spawn(async move {
+            let _ = axum::serve(l, app.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+    }
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
     };

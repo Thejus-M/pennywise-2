@@ -191,7 +191,16 @@ export function splitBreakdown(items, detail, paid, name, extraLines) {
     } else extras.push({ label: "Tax & charges", amount: eachP / 100 })
   }
   var totalP = Math.round((name === "You" ? r.mine : (r.shares[name] || 0)) * 100)
-  return { lines: lines, extras: extras, extraEach: eachP / 100, adjust: (totalP - sumP - eachP) / 100, total: totalP / 100 }
+  var adjP = totalP - sumP - eachP
+  // a few paise of rounding (the total is worked out over everyone) go into the last extra row; only a
+  // typed total, or a bigger gap, is shown as its own row
+  var typed = ((detail && detail.overrides) || {})[name]
+  if (adjP !== 0 && Math.abs(adjP) < 5 && (typed === undefined || typed === null || typed === "") && extras.length) {
+    var last = extras[extras.length - 1]
+    last.amount = Math.round(last.amount * 100 + adjP) / 100
+    adjP = 0
+  }
+  return { lines: lines, extras: extras, extraEach: eachP / 100, adjust: adjP / 100, total: totalP / 100 }
 }
 
 // ---- import a split exported from Cashew's Bill Splitter (its "Summary" text)
