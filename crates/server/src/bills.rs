@@ -23,8 +23,10 @@ use tokio::process::Command;
 
 /// The largest photo accepted (a phone camera JPEG is 2-6 MB).
 pub const MAX_PHOTO: usize = 12 * 1024 * 1024;
-/// The longest one read may take (the vision model on a CPU).
-const READ_LIMIT: Duration = Duration::from_secs(15 * 60);
+/// The longest one read may take (the vision model on a CPU). One model call
+/// may run 30 minutes (pwread's READ_TIMEOUT), and a read is the bill, at most
+/// one re-read and the category calls, so 15 minutes stopped slow reads.
+const READ_LIMIT: Duration = Duration::from_secs(45 * 60);
 
 /// Bills waiting or being read, by bill id. The model's text is kept in
 /// memory only while the bill is read, for the bill's own vault, and dropped

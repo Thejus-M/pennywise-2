@@ -724,23 +724,30 @@ pub fn of_txn(conn: &Connection, txn_id: &str) -> crate::Result<Vec<BillView>> {
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-/// The spending categories, as the reader's prompt lists them
-/// (`[{name, type, subcategories}]`).
+/// The categories the reader's prompt lists (`[{name, type, subcategories}]`):
+/// spending first, then money in (a refund or cashback bill), as the old
+/// reader had them.
 pub fn reader_categories(conn: &Connection) -> crate::Result<Value> {
     let mut st = conn.prepare(
         "SELECT p.name, (SELECT json_group_array(c.name) FROM category c WHERE c.parent_id = p.id \
-         AND c.archived_at IS NULL AND c.deleted_at IS NULL) FROM category p \
+         AND c.archived_at IS NULL AND c.deleted_at IS NULL), p.flow_default FROM category p \
          WHERE p.parent_id IS NULL AND p.archived_at IS NULL AND p.deleted_at IS NULL \
-         AND p.flow_default = 'expense' ORDER BY p.sort, p.name",
+         AND p.flow_default IN ('expense', 'income') ORDER BY p.flow_default, p.sort, p.name",
     )?;
     let rows = st
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Value::Array(
         rows.into_iter()
-            .map(|(name, subs)| {
+            .map(|(name, subs, kind)| {
                 let subs: Value = serde_json::from_str(&subs).unwrap_or(json!([]));
-                json!({ "name": name, "type": "expense", "subcategories": subs })
+                json!({ "name": name, "type": kind, "subcategories": subs })
             })
             .collect(),
     ))

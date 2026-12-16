@@ -21,7 +21,8 @@ pub fn candidates(conn: &Connection, limit: usize) -> crate::Result<Vec<Value>> 
           (SELECT json_object('merchant', b.merchant, 'time', json_extract(b.details, '$.time'), \
             'items', (SELECT json_group_array(json_extract(i.value, '$.description')) \
                       FROM json_each(coalesce(json_extract(b.details, '$.items'), '[]')) i)) \
-           FROM bill b WHERE b.txn_id = d.txn_id AND b.link_state = 'linked' AND b.deleted_at IS NULL LIMIT 1) \
+           FROM bill b WHERE b.txn_id = d.txn_id AND b.link_state = 'linked' AND b.deleted_at IS NULL LIMIT 1), \
+          (SELECT coalesce(a.institution, a.name) FROM account a WHERE a.id = t.account_id) \
          FROM d_txn d JOIN txn t ON t.id = d.txn_id \
          LEFT JOIN txn_user u ON u.txn_id = d.txn_id \
          LEFT JOIN payee p ON p.id = d.payee_id \
@@ -36,10 +37,16 @@ pub fn candidates(conn: &Connection, limit: usize) -> crate::Result<Vec<Value>> 
     let rows = st
         .query_map([limit as i64], |r| {
             let bill: Option<String> = r.get(6)?;
+            let text: String = r.get(2)?;
+            let inst: Option<String> = r.get(7)?;
+            // The payer's own UPI remark, read from the narration the way a row shows it.
+            let bank = pennywise_core::display::bank_code(inst.as_deref().unwrap_or(""));
+            let remark = pennywise_core::display::shown(bank, &text).remark;
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "amount_minor": r.get::<_, i64>(1)?,
-                "text": r.get::<_, String>(2)?,
+                "text": text,
+                "remark": (!remark.is_empty()).then_some(remark),
                 "rail": r.get::<_, String>(3)?,
                 "note": r.get::<_, Option<String>>(4)?,
                 "payee": r.get::<_, Option<String>>(5)?,
