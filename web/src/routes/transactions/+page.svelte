@@ -120,6 +120,7 @@
 			<div class="top">
 				<h1>Transactions</h1>
 				<span class="count">{store.filtered.length} of {store.transactions.length} · net <span class="num" class:debit={total < 0} class:credit={total > 0}>{total < 0 ? '-' : '+'}₹{M.formatGrouped(Math.abs(total))}</span>
+					<button class="btn small ghost" title="Payments saved twice in two wordings: keep one of each (undo works)" onclick={() => store.fixCopies()}>Fix copies</button>
 					<button class="btn small ghost" title="Download the rows shown as CSV" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{exported ? 'Exported ✓' : 'Export CSV'}</span>{/key}</button></span>
 			</div>
 			<ReviewBar />

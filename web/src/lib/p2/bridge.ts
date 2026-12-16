@@ -455,6 +455,14 @@ export async function uploadBill(file: File, txnId?: string): Promise<{ file: st
 	}
 }
 
+/** Hide the second copy of payments saved twice in two wordings. */
+export async function mergeCopies(): Promise<{ hidden: number; left: number }> {
+	const r = await p2('/commands', { body: { cmd_id: crypto.randomUUID().replace(/-/g, ''), name: 'txn.merge_copies', args: {} } });
+	invalidate();
+	emit('snapshot', {});
+	return r?.result ?? r;
+}
+
 /** Read a bill's photo again with the local model (replaces what was read). */
 export async function rereadBill(id: string): Promise<void> {
 	try {

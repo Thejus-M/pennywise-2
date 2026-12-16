@@ -115,7 +115,15 @@ pub fn plan(existing: &[Existing], lines: &[Line]) -> Vec<Decision> {
             })
             .collect();
         out[i] = match candidates.as_slice() {
-            [] => Decision::New,
+            [] => {
+                let d = similar_one(existing, &taken, l);
+                if let Decision::Link(id) = &d
+                    && let Some(e) = existing.iter().find(|e| &e.id == id)
+                {
+                    taken.insert(e.id.as_str());
+                }
+                d
+            }
             [one] => {
                 taken.insert(one.id.as_str());
                 Decision::Link(one.id.clone())
@@ -130,9 +138,104 @@ pub fn plan(existing: &[Existing], lines: &[Line]) -> Vec<Decision> {
     out
 }
 
+/// Pass 3: the same payment with another text (a full read can word it
+/// differently: "FLIPKART INTERNET PVT L -BANGALORE" vs "Flipkart Internet
+/// Pvt"). Links only when exactly one unclaimed payment has the same amount,
+/// a day within the slack and a similar text; two or more: held.
+fn similar_one(
+    existing: &[Existing],
+    taken: &std::collections::BTreeSet<&str>,
+    l: &Line,
+) -> Decision {
+    let many: Vec<&Existing> = existing
+        .iter()
+        .filter(|e| {
+            !taken.contains(e.id.as_str())
+                && e.amount_minor == l.amount_minor
+                && e.day.days_until(l.day).abs() <= SLACK_DAYS
+                && similar_text(&e.text, &l.text)
+        })
+        .collect();
+    match many.as_slice() {
+        [] => Decision::New,
+        [one] => Decision::Link(one.id.clone()),
+        _ => {
+            let mut ids: Vec<String> = many.iter().map(|e| e.id.clone()).collect();
+            ids.sort();
+            Decision::Hold(ids)
+        }
+    }
+}
+
+/// Two narrations name the same shop: the same first word (3+ letters), or
+/// at least half of the shorter one's words are in the other.
+pub fn similar_text(a: &str, b: &str) -> bool {
+    let (ka, kb) = (text_key(a), text_key(b));
+    let wa: Vec<&str> = ka.split(' ').filter(|w| !w.is_empty()).collect();
+    let wb: Vec<&str> = kb.split(' ').filter(|w| !w.is_empty()).collect();
+    if wa.is_empty() || wb.is_empty() {
+        return false;
+    }
+    if wa[0] == wb[0] && wa[0].chars().count() >= 3 {
+        return true;
+    }
+    let (short, long) = if wa.len() <= wb.len() {
+        (&wa, &wb)
+    } else {
+        (&wb, &wa)
+    };
+    let shared = short.iter().filter(|w| long.contains(w)).count();
+    shared * 2 >= short.len() && shared > 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_shop_in_other_words_links() {
+        let e = |id: &str, t: &str, a: i64| Existing {
+            id: id.into(),
+            day: d("2026-11-12"),
+            amount_minor: a,
+            text: t.into(),
+        };
+        let l = |t: &str, a: i64| Line {
+            day: d("2026-11-12"),
+            amount_minor: a,
+            text: t.into(),
+        };
+        let saved = [
+            e("a", "Flipkart Internet Pvt Ltd Bangalore", 381600),
+            e("b", "LE GRAND MANDI", -324700),
+        ];
+        let got = plan(
+            &saved,
+            &[
+                l("FLIPKART INTERNET PVT L -BANGALORE", 381600),
+                l("LE GRAND MANDI -OLDTOWNXY", -324700),
+            ],
+        );
+        assert_eq!(
+            got,
+            vec![Decision::Link("a".into()), Decision::Link("b".into())]
+        );
+        // Another shop with the same amount stays a new payment.
+        let got = plan(
+            &[e("s", "SWIGGY BANGALORE", -20000)],
+            &[l("ZOMATO GURGAON", -20000)],
+        );
+        assert_eq!(got, vec![Decision::New]);
+        // Two that fit: the user decides.
+        let two = [
+            e("x", "AMAZON PAY IN GROCERY", -10000),
+            e("y", "AMAZON PAY IN UTILITY", -10000),
+        ];
+        assert_eq!(
+            plan(&two, &[l("AMAZON PAY INDIA", -10000)]),
+            vec![Decision::Hold(vec!["x".into(), "y".into()])]
+        );
+    }
     use proptest::prelude::*;
 
     fn d(s: &str) -> Date {

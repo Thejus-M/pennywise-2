@@ -200,6 +200,8 @@ pub enum Command {
     TxnNotDuplicate(refund::TxnId),
     #[serde(rename = "txn.hide_duplicate")]
     TxnHideDuplicate(refund::TxnId),
+    #[serde(rename = "txn.merge_copies")]
+    TxnMergeCopies(refund::MergeCopies),
 }
 
 /// Commands the web app may send. Payments and their accounts come from the
@@ -280,6 +282,7 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "refund.expect",
     "txn.not_duplicate",
     "txn.hide_duplicate",
+    "txn.merge_copies",
 ];
 
 /// Commands an import (the enrich API) may send: they change details of a
@@ -438,6 +441,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::TxnNotDuplicate(a) => {
             command::execute(db, meta, |tx| refund::not_duplicate(tx, &a))
         }
+        Command::TxnMergeCopies(a) => command::execute(db, meta, |tx| refund::merge_copies(tx, &a)),
         Command::TxnHideDuplicate(a) => {
             command::execute(db, meta, |tx| refund::hide_duplicate(tx, &a))
         }

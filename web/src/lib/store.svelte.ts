@@ -3,7 +3,7 @@
 
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
-import { BridgeEvents, uploadBill, billPhoto, rereadBill } from '#lib/p2/bridge.ts';
+import { BridgeEvents, uploadBill, billPhoto, rereadBill, mergeCopies } from '#lib/p2/bridge.ts';
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import { cacheGet, cacheSet } from '#lib/cache.ts';
@@ -925,6 +925,18 @@ class Store {
 	}
 
 	// ---- duplicates (TR9) and merged payees (TR16) --------------------------
+
+	/** Payments saved twice in two wordings: keep one of each. */
+	async fixCopies() {
+		try {
+			const r = await mergeCopies();
+			const n = r?.hidden ?? 0;
+			const left = r?.left ?? 0;
+			this.toast(n || left ? `${n} copies hidden${left ? `, ${left} left for you (both have your edits)` : ''}.` : 'No copies found.', 'credit');
+		} catch (e) {
+			this.toast(`Could not fix copies: ${(e as Error).message}`, 'debit');
+		}
+	}
 
 	dupes: string[][] = $derived(this.snap?.dupes ?? []);
 	notDuplicate(a: string, b: string) {
