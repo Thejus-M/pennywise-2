@@ -126,6 +126,12 @@
 	<BanksCard i={1} />
 
 	<section class="card stagger-in" style="--i: 2">
+		<h2>Payments saved twice</h2>
+		<p class="cap dim1">A bank can word one payment two ways, so it was saved twice. This keeps one of each: the copy with your category, note, split or bill. Undo brings a copy back.</p>
+		<span class="buttons"><button class="btn" onclick={() => store.fixCopies()}>Fix copies</button></span>
+	</section>
+
+	<section class="card stagger-in" style="--i: 2">
 		<h2>Calendar feed</h2>
 		<p class="cap dim1">Card due dates as a calendar your phone or desktop calendar can subscribe to, with a reminder the day before. A secret link guards it.</p>
 		{#if cal}
