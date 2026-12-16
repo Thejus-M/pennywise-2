@@ -60,3 +60,18 @@ export function iconGlyph(iconOrKey: string | null | undefined): string {
 	if (BY_ICON[s]) return BY_ICON[s];
 	return BY_KEY[s.split('.')[0]] ?? '';
 }
+
+const GLYPH_ICON: Record<string, string> = {
+	'💼': 'work', '🏪': 'store', '📈': 'chart', '🏠': 'house', '🎁': 'gift', '➕': 'plus', '↩': 'back',
+	'🧾': 'receipt', '💡': 'bulb', '🛒': 'cart', '🍽': 'food', '🚌': 'bus', '🚗': 'car', '💊': 'pill',
+	'🛡': 'shield', '🧴': 'bottle', '🏋': 'gym', '🔁': 'repeat', '🛍': 'bag', '🎬': 'film', '✈': 'plane',
+	'🎓': 'cap', '👪': 'family', '🏦': 'bank', '🧮': 'calc', '•': 'dot', '⇄': 'swap', '📊': 'chart',
+	'👥': 'people', '±': 'pm', '🌙': 'moon', '☕': 'coffee', '🚲': 'bike', '📱': 'phone', '📶': 'wifi',
+	'⚡': 'bolt', '❤': 'heart', '📘': 'book', '↓': 'down', '↑': 'up'
+};
+
+/** The line icon for a glyph ("" when there is none: show the glyph itself). */
+export function glyphIcon(glyph: string | null | undefined): string {
+	const g = String(glyph ?? '').replace(/️/g, '').trim();
+	return GLYPH_ICON[g] ?? '';
+}
