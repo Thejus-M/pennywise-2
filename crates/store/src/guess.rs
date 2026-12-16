@@ -124,6 +124,29 @@ fn resolve(conn: &Connection, txn_id: &str, cat: &str, sub: &str) -> crate::Resu
         )
         .optional()?;
     let Some(parent) = parent else {
+        // The model's main name may differ from the user's ("Eating out" vs
+        // "Food Out"): a subcategory with the same name, on the same side, will do.
+        if sub.is_empty() {
+            return Ok(None);
+        }
+        // Exact name first; else a subcategory whose whole name ends the
+        // model's ("Food delivery" -> "Delivery"), only when just one does.
+        for q in [
+            "lower(c.name) = lower(?1)",
+            "length(c.name) >= 4 AND (lower(?1) = lower(c.name) OR lower(?1) LIKE '% ' || lower(c.name))",
+        ] {
+            let ids: Vec<String> = conn
+                .prepare(&format!(
+                    "SELECT c.id FROM category c JOIN category p ON p.id = c.parent_id \
+                     WHERE c.archived_at IS NULL AND c.deleted_at IS NULL AND p.archived_at IS NULL \
+                     AND p.deleted_at IS NULL AND p.flow_default = ?2 AND {q}"
+                ))?
+                .query_map(params![sub, side], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            if ids.len() == 1 {
+                return Ok(ids.into_iter().next());
+            }
+        }
         return Ok(None);
     };
     if sub.is_empty() {
@@ -143,6 +166,18 @@ fn resolve(conn: &Connection, txn_id: &str, cat: &str, sub: &str) -> crate::Resu
 /// Keep one batch of answers (`[{id, category, subcategory}]`). Returns how many
 /// usable guesses were kept.
 pub fn save(conn: &Connection, model: &str, results: &[Value]) -> crate::Result<usize> {
+    let tx = conn.unchecked_transaction()?;
+    let n = save_in(&tx, model, results)?;
+    tx.commit()?;
+    Ok(n)
+}
+
+/// `save` inside a transaction that is already open.
+pub(crate) fn save_in(
+    conn: &rusqlite::Transaction,
+    model: &str,
+    results: &[Value],
+) -> crate::Result<usize> {
     let model: String = model.chars().take(64).collect();
     let model = if model.is_empty() {
         "local".to_string()
@@ -185,7 +220,7 @@ pub fn save(conn: &Connection, model: &str, results: &[Value]) -> crate::Result<
         )?;
         touched.push(id.to_string());
     }
-    crate::derive::refresh_txns(conn, &touched)?;
+    crate::derive::refresh_txns_in(conn, &touched)?;
     Ok(kept)
 }
 
