@@ -82,72 +82,74 @@ def widget_rows(bank: str) -> tuple[list[dict], sqlite3.Connection]:
 
 
 def receipts_for(conn: sqlite3.Connection, txn_id: str) -> list[dict]:
-    out = []
-    for rc in conn.execute(
+    return [receipt(conn, rc) for rc in conn.execute(
         "SELECT r.* FROM receipts r JOIN receipt_links l ON l.receipt_id = r.id "
         "WHERE l.state = 'linked' AND l.transaction_id = ? ORDER BY r.id",
         (txn_id,),
-    ):
-        rc = dict(rc)
-        img = conn.execute("SELECT data FROM receipt_images WHERE receipt_id = ?", (rc["id"],)).fetchone()
-        photo = bytes(img[0]) if img else None
-        if photo is None and rc.get("stored_path"):
-            p = os.path.join(WIDGET, "data", rc["stored_path"])
-            if os.path.isfile(p):
-                photo = open(p, "rb").read()
-        manual = photo is None
-        if manual:
-            photo = blank_png()   # a bill typed by hand in the widget: the store needs an image
-        cat = conn.execute("SELECT category, subcategory FROM receipt_categories WHERE receipt_id = ?",
-                           (rc["id"],)).fetchone()
-        icats = {r[0]: {"category": r[1], "subcategory": r[2]} for r in conn.execute(
-            "SELECT line_no, category, subcategory FROM receipt_item_categories WHERE receipt_id = ?",
-            (rc["id"],))}
-        iphotos = {r[0]: base64.b64encode(bytes(r[1])).decode() for r in conn.execute(
-            "SELECT line_no, png FROM receipt_item_photos WHERE receipt_id = ?", (rc["id"],))}
-        items = []
-        for it in conn.execute("SELECT * FROM receipt_items WHERE receipt_id = ? ORDER BY line_no", (rc["id"],)):
-            it = dict(it)
-            items.append({
-                "description": it["description"],
-                "qty": (it["qty_e4"] / 10000) if it["qty_e4"] is not None else None,
-                "unit": it["unit"],
-                "rate": rp(it["rate_paise"]),
-                "amount": rp(it["amount_paise"]),
-                "original": rp(it["original_paise"]),
-                "gst_rate": (it["gst_rate_e2"] / 100) if it["gst_rate_e2"] is not None else None,
-                "hsn": it["hsn"],
-                **({"category": icats[it["line_no"]]} if it["line_no"] in icats else {}),
-                **({"photo_png_b64": iphotos[it["line_no"]]} if it["line_no"] in iphotos else {}),
-            })
-        taxes = [{"rate": t["rate_e2"] / 100, "taxable": rp(t["taxable_paise"]), "cgst": rp(t["cgst_paise"]),
-                  "sgst": rp(t["sgst_paise"]), "igst": rp(t["igst_paise"]), "cess": rp(t["cess_paise"])}
-                 for t in conn.execute("SELECT * FROM receipt_taxes WHERE receipt_id = ?", (rc["id"],))]
-        fees = [{"label": f["label"], "amount": rp(f["amount_paise"]), "original": rp(f["original_paise"]),
-                 "waived": bool(f["waived"])}
-                for f in conn.execute("SELECT * FROM receipt_fees WHERE receipt_id = ? ORDER BY line_no", (rc["id"],))]
-        out.append({
-            "old_id": rc["id"],
-            "photo": photo,
-            "read": {
-                "merchant": rc["merchant"],
-                "date": rc["date"],
-                "total": rp(rc["total_paise"]),
-                "tax_total": rp(rc["tax_paise"]),
-                "details": {
-                    "source": "widget",
-                    "manual": manual,
-                    "items": items, "taxes": taxes, "fees": fees,
-                    "category": dict(cat) if cat else None,
-                    "gstin": rc["gstin"], "invoice_no": rc["invoice_no"], "time": rc["time"],
-                    "subtotal": rp(rc["subtotal_paise"]), "discount": rp(rc["discount_paise"]),
-                    "round_off": rp(rc["round_off_paise"]), "payment": rc["payment_method"] or rc["payment_hint"],
-                    "platform": rc["platform"], "order_id": rc["order_id"],
-                    "saved": rp(rc["saved_paise"]), "delivery_date": rc["delivery_date"],
-                },
-            },
+    ).fetchall()]
+
+
+def receipt(conn: sqlite3.Connection, rc) -> dict:
+    """One widget bill: its photo and its reading as `bill.read` takes it."""
+    rc = dict(rc)
+    img = conn.execute("SELECT data FROM receipt_images WHERE receipt_id = ?", (rc["id"],)).fetchone()
+    photo = bytes(img[0]) if img else None
+    if photo is None and rc.get("stored_path"):
+        p = os.path.join(WIDGET, "data", rc["stored_path"])
+        if os.path.isfile(p):
+            photo = open(p, "rb").read()
+    manual = photo is None
+    if manual:
+        photo = blank_png()   # a bill typed by hand in the widget: the store needs an image
+    cat = conn.execute("SELECT category, subcategory FROM receipt_categories WHERE receipt_id = ?",
+                       (rc["id"],)).fetchone()
+    icats = {r[0]: {"category": r[1], "subcategory": r[2]} for r in conn.execute(
+        "SELECT line_no, category, subcategory FROM receipt_item_categories WHERE receipt_id = ?",
+        (rc["id"],))}
+    iphotos = {r[0]: base64.b64encode(bytes(r[1])).decode() for r in conn.execute(
+        "SELECT line_no, png FROM receipt_item_photos WHERE receipt_id = ?", (rc["id"],))}
+    items = []
+    for it in conn.execute("SELECT * FROM receipt_items WHERE receipt_id = ? ORDER BY line_no", (rc["id"],)):
+        it = dict(it)
+        items.append({
+            "description": it["description"],
+            "qty": (it["qty_e4"] / 10000) if it["qty_e4"] is not None else None,
+            "unit": it["unit"],
+            "rate": rp(it["rate_paise"]),
+            "amount": rp(it["amount_paise"]),
+            "original": rp(it["original_paise"]),
+            "gst_rate": (it["gst_rate_e2"] / 100) if it["gst_rate_e2"] is not None else None,
+            "hsn": it["hsn"],
+            **({"category": icats[it["line_no"]]} if it["line_no"] in icats else {}),
+            **({"photo_png_b64": iphotos[it["line_no"]]} if it["line_no"] in iphotos else {}),
         })
-    return out
+    taxes = [{"rate": t["rate_e2"] / 100, "taxable": rp(t["taxable_paise"]), "cgst": rp(t["cgst_paise"]),
+              "sgst": rp(t["sgst_paise"]), "igst": rp(t["igst_paise"]), "cess": rp(t["cess_paise"])}
+             for t in conn.execute("SELECT * FROM receipt_taxes WHERE receipt_id = ?", (rc["id"],))]
+    fees = [{"label": f["label"], "amount": rp(f["amount_paise"]), "original": rp(f["original_paise"]),
+             "waived": bool(f["waived"])}
+            for f in conn.execute("SELECT * FROM receipt_fees WHERE receipt_id = ? ORDER BY line_no", (rc["id"],))]
+    return {
+        "old_id": rc["id"],
+        "photo": photo,
+        "read": {
+            "merchant": rc["merchant"],
+            "date": rc["date"],
+            "total": rp(rc["total_paise"]),
+            "tax_total": rp(rc["tax_paise"]),
+            "details": {
+                "source": "widget",
+                "manual": manual,
+                "items": items, "taxes": taxes, "fees": fees,
+                "category": dict(cat) if cat else None,
+                "gstin": rc["gstin"], "invoice_no": rc["invoice_no"], "time": rc["time"],
+                "subtotal": rp(rc["subtotal_paise"]), "discount": rp(rc["discount_paise"]),
+                "round_off": rp(rc["round_off_paise"]), "payment": rc["payment_method"] or rc["payment_hint"],
+                "platform": rc["platform"], "order_id": rc["order_id"],
+                "saved": rp(rc["saved_paise"]), "delivery_date": rc["delivery_date"],
+            },
+        },
+    }
 
 
 def blank_png() -> bytes:
@@ -260,8 +262,8 @@ class Api:
             r = self.call("POST", "/api/v1/auth/login", body)
         self.csrf = r.get("csrf", "")
 
-    def cmd(self, name: str, args: dict):
-        r = self.call("POST", "/api/v1/enrich/command",
+    def cmd(self, name: str, args: dict, path: str = "/api/v1/enrich/command"):
+        r = self.call("POST", path,
                       {"cmd_id": "imp-" + secrets.token_hex(8), "name": name, "args": args})
         return r.get("result") or {}
 

@@ -17,3 +17,6 @@ item photos, bill category). It can never add a payment.
   Pennywise stays. Transfers and refunds keep Pennywise's own logic.
 - Running it again changes nothing new.
 - The widget database is opened read only.
+
+Receipts with no payment in the widget: `scripts/import-receipts.py` (dry run;
+`--apply` writes). Run it again after their payments came, to set the old split parts.
