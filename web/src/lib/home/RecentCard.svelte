@@ -6,6 +6,7 @@
 	import { press, replay, glide } from '#lib/motion.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
+	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 
 	let { count = 12 }: { count?: number } = $props();
@@ -49,11 +50,12 @@
 			<tbody>
 				{#each rows as t (t.id)}
 					{@const leg = !!(t.transferId || t.transferSelf)}
+					{@const network = M.cardNetwork(t, store.cardOverviews)}
 					<tr class="click" class:arrive={store.fresh.has(t.id)} onclick={() => open(t.id)}>
 						<td class="sub">{M.formatDate(t.date)}</td>
 						<td class="grow"><span class="nm"><CatAvatar category={leg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={leg} size={22} /><span class="text">{M.transactionDisplayName(t, store.merchantNames)}</span></span></td>
 						<td class="sub cat">{leg ? 'Transfer' : t.category || '–'}</td>
-						<td class="sub"><span class="acct"><BankMark bank={t.bank} size={10} />••{t.last4}</span></td>
+						<td class="sub"><span class="acct">{#if network}<NetworkMark {network} size={10} />{/if}<BankMark bank={t.bank} size={10} />••{t.last4}</span></td>
 						<td class="r num b" class:debit={!leg && t.amount < 0} class:credit={!leg && t.amount > 0}>{M.formatAmount(t)}</td>
 						<td class="r">
 							<button class="tick hit" class:on={t.tracked} disabled={store.cashewTracks} title={store.cashewTracks ? (t.tracked ? 'In Cashew' : 'Not in Cashew yet') : t.tracked ? 'Reviewed. Click to undo.' : 'Mark reviewed'} aria-label={t.tracked ? 'Reviewed' : 'Mark reviewed'} aria-pressed={t.tracked} onclick={(e) => tick(e, t)}>

@@ -16,12 +16,18 @@
 	</svg>
 {:else if n === 'VISA'}
 	<span class="visa" aria-label="Visa">VISA</span>
+{:else if n === 'AMEX' || n === 'DINERS'}
+	<span class="word">{n}</span>
 {/if}
 
 <style>
 	svg {
 		display: block;
 		flex: none;
+	}
+	.word {
+		font-weight: 700;
+		font-size: var(--fs-caption);
 	}
 	.visa {
 		font-weight: 700;

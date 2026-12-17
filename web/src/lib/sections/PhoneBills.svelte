@@ -4,6 +4,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { tidy, billView } from '#lib/bills.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
+	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
 	const r = (n: number) => '₹' + M.formatGrouped(Math.round(n));
 	const tone = (t: string) => (t === 'debit' ? 'var(--debit)' : t === 'credit' ? 'var(--credit)' : t === 'pending' ? 'var(--pending)' : 'var(--fg)');
@@ -21,7 +22,7 @@
 				<li>
 					<a href="/bills">
 						<span class="logo"><BankMark bank={c.bank} size={14} /></span>
-						<span class="info"><b>{c.bank} ••{c.last4}</b><span class="sub"><Money text={tidy(v.line2)} /></span></span>
+						<span class="info"><b class="cardname">{#if c.network}<NetworkMark network={c.network} size={12} />{/if}{c.bank} ••{c.last4}</b><span class="sub"><Money text={tidy(v.line2)} /></span></span>
 						<span class="right">
 							<span class="num amt" style="color: {tone(v.bill.tone)}">{v.bill.text}</span>
 							<span class="pill" style="--t: {tone(v.pillTone)}">{v.pill.toLowerCase()}</span>
@@ -68,6 +69,11 @@
 		display: grid;
 		place-items: center;
 		flex: none;
+	}
+	.cardname {
+		display: flex;
+		align-items: center;
+		gap: 6px;
 	}
 	.info {
 		flex: 1;

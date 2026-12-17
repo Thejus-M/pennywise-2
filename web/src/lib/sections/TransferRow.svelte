@@ -3,6 +3,7 @@
 	// counted as spending or income. FEATURES §11.
 	import { store, M } from '#lib/store.svelte.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
+	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
 	let { x }: { x: any } = $props();
 	const meta = $derived(M.transferMeta(M.transferKind(x)) ?? { tag: '', pips: 0, tone: 'accent', certainty: '' });
@@ -13,6 +14,11 @@
 	const legs = $derived([x.out, x.in].filter((l: any) => l && !l.ghost));
 	const tagText = (t: string) => t.charAt(0) + t.slice(1).toLowerCase();
 </script>
+
+{#snippet net(t: any)}
+	{@const network = t && !t.ghost ? M.cardNetwork(t, store.cardOverviews) : ''}
+	{#if network}<NetworkMark {network} size={10} />{/if}
+{/snippet}
 
 <div class="wrap">
 	<div
@@ -46,9 +52,9 @@
 			</span>
 			<span class="r meta">
 				<span class="route">
-					<span class="leg" class:ghost={x.out?.ghost}><BankMark bank={x.out?.bank} size={10} />{pill(x.out)}</span>
+					<span class="leg" class:ghost={x.out?.ghost}>{@render net(x.out)}<BankMark bank={x.out?.bank} size={10} />{pill(x.out)}</span>
 					<span class="arrow">→</span>
-					<span class="leg" class:ghost={x.in?.ghost}><BankMark bank={x.in?.bank} size={10} />{pill(x.in)}</span>
+					<span class="leg" class:ghost={x.in?.ghost}>{@render net(x.in)}<BankMark bank={x.in?.bank} size={10} />{pill(x.in)}</span>
 				</span>
 				{#if fee > 0}<span class="tag" title="Bank charge, counted as spending">+<span class="num">₹{M.formatGrouped(fee)}</span> fee</span>{/if}
 				{#if meta.tag}<span class="tag" class:amber={meta.tone === 'amber'} title={meta.certainty}>{tagText(meta.tag)}</span>{/if}

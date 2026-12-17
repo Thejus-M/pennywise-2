@@ -466,6 +466,7 @@ async fn read_lines(
                 kind: get_str(&m, "kind")?,
                 last4: m.get("last4").and_then(Value::as_str).map(str::to_string),
                 name: get_str(&m, "name")?,
+                network: m.get("network").and_then(Value::as_str).map(str::to_string),
             }),
             "line" => read.lines.push(ReadLine {
                 ext_ref: get_str(&m, "ext_ref")?,

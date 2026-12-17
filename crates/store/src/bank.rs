@@ -229,6 +229,9 @@ pub struct ReadAccount {
     pub kind: String,
     pub last4: Option<String>,
     pub name: String,
+    /// The card network the bank's page shows ("visa", "rupay", ...).
+    #[serde(default)]
+    pub network: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -338,6 +341,24 @@ fn account_for(
     Ok((id, true))
 }
 
+/// Keep the card network the bank showed, on new and known cards alike. A page
+/// without one (or with one we have no mark for) leaves the saved one.
+fn keep_network(tx: &Transaction, account_id: &str, a: &ReadAccount) -> R<()> {
+    let Some(n) = a.network.as_deref().map(|n| n.trim().to_lowercase()) else {
+        return Ok(());
+    };
+    if a.kind == "credit_card" && crate::ledger::NETWORKS.contains(&n.as_str()) {
+        tx.execute(
+            &format!(
+                "UPDATE account SET network = ?2, updated_at = {NOW_SQL} \
+                 WHERE id = ?1 AND network IS NOT ?2"
+            ),
+            params![account_id, n],
+        )?;
+    }
+    Ok(())
+}
+
 /// `import.commit`: one fetch into the ledger.
 pub fn import_commit(
     tx: &Transaction,
@@ -375,6 +396,7 @@ pub fn import_commit(
     let mut per_account: BTreeMap<String, i64> = BTreeMap::new();
     for a in &read.accounts {
         let (account_id, is_new) = account_for(tx, connector_id, a, read)?;
+        keep_network(tx, &account_id, a)?;
         let mut lines: Vec<&ReadLine> = read
             .lines
             .iter()
