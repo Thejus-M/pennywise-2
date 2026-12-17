@@ -2,7 +2,7 @@
 // Same shape the widget saves as txn.split.detail: {people, items: [{line, people, mode, values}], overrides}.
 // "You" is me. Every function returns a new draft; nothing is changed in place.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { cashewSplitToDetail, clubItems, splitBreakdown, splitShares } from './maths';
+import { cashewSplitToDetail, clubItems, clubOf, splitBreakdown, splitShares } from './maths.ts';
 
 export type Mode = 'even' | 'percent' | 'amount' | 'shares';
 export type Line = { line: number; description: string; amount: number; qty?: number | null; rate?: number | null };
@@ -68,6 +68,42 @@ export function breakdown(d: Draft, lines: Line[], paid: number, name: string, e
 	return splitBreakdown(lines.map((l) => ({ line: l.line, amount: l.amount })), d, Math.abs(paid), name, extraLines);
 }
 
+/**
+ * Who had which item of a split payment, for the screens. The saved detail when it names everyone who
+ * has a part. Else (split on the bill board, or a person renamed since) it is worked out from the
+ * bill's picks, with the saved amounts as fixed totals when the equal tax share gives other amounts;
+ * `derived` marks it. Null when there is nothing to show by item.
+ */
+export function itemDetail(saved: any, people: { person: string; share: number }[], assign: Record<string, any> | null, lines: Line[], paid: number): any {
+	const low = (s: string) => s.toLowerCase();
+	if (Array.isArray(saved?.items) && saved.items.length) {
+		const named = new Set((saved.people ?? []).map(low));
+		if (people.every((p) => named.has(low(p.person)))) return saved;
+	}
+	const names = people.map((p) => p.person);
+	const onBill = new Set(Object.values(assign ?? {}).flatMap((a: any) => a.people ?? []).map(low));
+	if (!names.every((n) => onBill.has(low(n)))) return null;
+	const items = lines.map((l) => {
+		const a = assign?.[l.line];
+		const who = a ? [...(a.me === false ? [] : ['You']), ...names.filter((n) => (a.people ?? []).some((x: string) => low(x) === low(n)))] : ['You'];
+		return { line: l.line, people: who, mode: 'even' as Mode, values: {} };
+	});
+	return { people: names, items, overrides: fixedTotals({ people: names, items, overrides: {} }, people, lines, paid), clubs: [], derived: true };
+}
+
+/** The saved amounts as typed totals, only when the items alone give other amounts. */
+function fixedTotals(d: Draft, people: { person: string; share: number }[], lines: Line[], paid: number): Record<string, number> {
+	const r = work(d, lines, paid);
+	return people.every((p) => Math.abs((r.shares[p.person] ?? 0) - p.share) < 0.015) ? {} : Object.fromEntries(people.map((p) => [p.person, p.share]));
+}
+
+/** Who had a bill line (a club gives its people to each of its lines); null when the detail does not say. */
+export function whoHad(detail: any, line: number): string[] | null {
+	const key = clubOf(detail, line)?.id ?? line;
+	const t = (detail?.items ?? []).find((x: any) => x.line === key);
+	return t ? [...(t.people ?? [])] : null;
+}
+
 /** The draft for a payment: its saved split, with a tick row for every line (a new line: everyone). */
 export function load(split: any, lines: Line[]): Draft {
 	const saved = split?.detail ?? null;
@@ -76,7 +112,7 @@ export function load(split: any, lines: Line[]): Draft {
 	for (const t of saved?.items ?? []) byLine[t.line] = t;
 	const all = ['You', ...people];
 	const clubs: Club[] = (saved?.clubs ?? []).map((c: any) => ({ id: c.id, name: c.name ?? '', lines: [...c.lines] }));
-	return {
+	const draft: Draft = {
 		people: [...people],
 		overrides: { ...(saved?.overrides ?? {}) },
 		clubs,
@@ -87,6 +123,9 @@ export function load(split: any, lines: Line[]): Draft {
 				: { line: l.line, people: [...all], mode: 'even' as Mode, values: {} };
 		})
 	};
+	// Split by amount only: start from the amounts that are saved.
+	if (!saved && split?.people?.length) draft.overrides = fixedTotals(draft, split.people, lines, split.paid);
+	return draft;
 }
 
 /** Someone joins: they are ticked on every line everyone shared until now. */

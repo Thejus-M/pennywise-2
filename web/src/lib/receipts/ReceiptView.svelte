@@ -163,7 +163,7 @@
 
 	{#if txn}
 		<div class="tools" role="toolbar" aria-label="What to do with the payment">
-			{#if !people}<a class="btn" href="/split/{txn.id}">Split by amount</a>{/if}
+			{#if txn.amount < 0}<a class="btn" href="/split/{txn.id}">{people ? 'Edit split' : 'Split by amount'}</a>{/if}
 			{#if store.trips.length}
 				<label class="trip">
 					<span>Trip</span>
@@ -324,6 +324,10 @@
 		font-size: 13px;
 		font-weight: 700;
 		background: var(--chip);
+	}
+	a.btn {
+		display: inline-flex;
+		align-items: center;
 	}
 	.btn:hover {
 		background: var(--chip-hover);

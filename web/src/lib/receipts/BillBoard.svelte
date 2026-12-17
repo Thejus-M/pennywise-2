@@ -9,6 +9,7 @@
 	import { slipLines } from './bill-lines.ts';
 	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
+	import { whoHad } from '#lib/split/state.ts';
 	import { buzz, popIn } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
 
@@ -24,17 +25,27 @@
 	const editable = $derived((!!txn && txn.amount < 0 && receipt.state === 'linked') || waiting);
 	const split = $derived<any>(txn?.split ?? null);
 
+	// Split in the splitter (or brought with its items): that says who had what, not the bill's picks.
+	const exact = $derived(!!split?.detail && !split.detail.derived);
+
 	function fromSaved(): Record<number, Pick> {
 		const out: Record<number, Pick> = {};
 		for (const it of receipt.items ?? []) {
+			// No longer split: the people once picked on the bill are history.
 			const a = receipt.assign?.[it.line];
+			const had = exact ? whoHad(split.detail, it.line) : null;
+			if (!receipt.assignFresh && (exact || (txn && !split))) {
+				const c = a ?? it;
+				out[it.line] = { category: c.category ?? '', subcategory: c.subcategory ?? '', people: (had ?? []).filter((n) => n !== 'You'), me: !had?.length || had.includes('You') };
+				continue;
+			}
 			out[it.line] = a
 				? { category: a.category ?? '', subcategory: a.subcategory ?? '', people: [...(a.people ?? [])], me: a.me !== false }
 				: { category: it.category ?? '', subcategory: it.subcategory ?? '', people: [], me: true };
 		}
 		return out;
 	}
-	const savedKey = $derived(JSON.stringify([receipt.id, receipt.assign ?? null, items.map((i) => [i.line, i.category, i.subcategory])]));
+	const savedKey = $derived(JSON.stringify([receipt.id, receipt.assign ?? null, exact ? split.detail : !split, items.map((i) => [i.line, i.category, i.subcategory])]));
 	let draft = $state<Record<number, Pick>>({});
 	let extra = $state<string[]>([]);
 	$effect(() => {
@@ -247,8 +258,8 @@
 			{#if waiting && receipt.assignPending && !dirty}
 				<p class="hint dim3">Saved. It goes onto the payment when it comes from the bank.</p>
 			{/if}
-			{#if split && Object.keys(receipt.assign ?? {}).length === 0}
-				<p class="hint dim3">This payment is split by amount. Assigning items replaces that split.</p>
+			{#if split && editable && (exact || Object.keys(receipt.assign ?? {}).length === 0)}
+				<p class="hint dim3">{exact ? 'A change here shares tax by item price, so the amounts can change a little. To keep control of each amount, use Edit split.' : 'This payment is split by amount. Assigning items replaces that split.'}</p>
 			{/if}
 		</div>
 	{/if}

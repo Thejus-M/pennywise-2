@@ -298,7 +298,7 @@
 					{#if split}
 						<div class="sect-head">
 							<span class="lbl">{receipt ? 'Paying back' : 'Split · ' + (split.people.length + 1)}</span>
-							<span class="acts"><button class="link" onclick={() => (sharing = true)}>Share</button>{#if !receipt}<a class="link" href="/split/{t.id}">Edit split</a>{/if}</span>
+							<span class="acts"><button class="link" onclick={() => (sharing = true)}>Share</button><a class="link" href="/split/{t.id}">Edit split</a></span>
 						</div>
 						<p class="split-line">mine <b class="num">{rs(split.myShare)}</b> of {rs(split.paid)}{#if split.owed > 0.005} · <span class="owed">{rs(split.owed)} owed</span>{:else} · all paid back ✓{/if}</p>
 						{#if true}

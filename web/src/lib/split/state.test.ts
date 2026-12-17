@@ -75,3 +75,40 @@ describe('clubs', () => {
 		expect(b.total).toBeCloseTo(487.5, 2);
 	});
 });
+
+describe('who had what on a saved split', () => {
+	const L = [
+		{ line: 1, description: 'Half', amount: 300 },
+		{ line: 2, description: 'Quarter', amount: 300 },
+		{ line: 3, description: 'Tea', amount: 400 }
+	];
+	const people = [{ person: 'A', share: 310 }, { person: 'B', share: 310 }];
+	const saved = { people: ['A', 'B'], clubs: [{ id: 'c1', name: '', lines: [1, 2] }], items: [{ line: 'c1', people: ['A', 'B'] }, { line: 3, people: ['You'] }], overrides: {} };
+
+	it('uses the saved detail; a club gives its people to each of its lines', () => {
+		const d = S.itemDetail(saved, people, null, L, 1030);
+		expect(d).toBe(saved);
+		expect([1, 2, 3].map((l) => S.whoHad(d, l))).toEqual([['A', 'B'], ['A', 'B'], ['You']]);
+		expect(S.whoHad(null, 1)).toBeNull();
+	});
+	it('does not use a detail that misses someone with a part', () => {
+		expect(S.itemDetail(saved, [...people, { person: 'C', share: 1 }], null, L, 1030)).toBeNull();
+		expect(S.itemDetail({ by_bill: 'x' }, people, {}, L, 1030)).toBeNull();
+	});
+	it('works it out from the picks on the bill, and keeps the saved amounts', () => {
+		const assign = { 1: { people: ['a', 'B'], me: false }, 2: { people: ['A', 'B'], me: false } };
+		const d = S.itemDetail({ by_bill: 'x' }, people, assign, L, 1030);
+		expect(d.derived).toBe(true);
+		expect(d.items.map((t: any) => t.people)).toEqual([['A', 'B'], ['A', 'B'], ['You']]);
+		expect(d.overrides).toEqual({}); // 300 each and a third of 30: the same as saved
+		const byPrice = [{ person: 'A', share: 309 }, { person: 'B', share: 309 }];
+		const e = S.itemDetail({ by_bill: 'x' }, byPrice, assign, L, 1030);
+		expect(e.overrides).toEqual({ A: 309, B: 309 });
+		const draft = S.load({ people: byPrice, paid: 1030, detail: e }, L);
+		expect(S.work(draft, L, 1030).mine).toBe(412);
+	});
+	it('a split by amount only opens with the saved amounts', () => {
+		const draft = S.load({ people: [{ person: 'A', share: 100 }], paid: 1000, detail: null }, L);
+		expect(S.work(draft, L, 1000).shares).toEqual({ A: 100 });
+	});
+});

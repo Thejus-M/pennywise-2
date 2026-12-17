@@ -139,6 +139,64 @@ fn drop_split(tx: &Transaction, split_id: &str, txn_id: &str) -> R<()> {
     Ok(())
 }
 
+/// My part of a split payment, one line per category: (category, paise).
+fn my_parts(tx: &Transaction, txn_id: &str) -> R<Vec<(Option<String>, i64)>> {
+    let mut st = tx.prepare_cached(
+        "SELECT category_id, -amount_minor FROM txn_alloc \
+         WHERE txn_id = ?1 AND deleted_at IS NULL AND flow IS NULL AND note = 'My part' \
+          AND amount_minor < 0 ORDER BY line_no",
+    )?;
+    Ok(st
+        .query_map([txn_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?)
+}
+
+/// `mine` over the same categories in the same proportion; adds up exactly.
+fn spread(mine: i64, over: &[(Option<String>, i64)]) -> Vec<(Option<String>, i64)> {
+    let total: i128 = over.iter().map(|(_, v)| i128::from(*v)).sum();
+    let (mut sum, mut given) = (0i128, 0i64);
+    let mut out = Vec::new();
+    for (c, v) in over {
+        sum += i128::from(*v);
+        let upto = (i128::from(mine) * sum / total.max(1)) as i64;
+        if upto > given {
+            out.push((c.clone(), upto - given));
+        }
+        given = upto;
+    }
+    out
+}
+
+fn detail_text(d: &Value) -> R<String> {
+    let s = d.to_string();
+    if s.len() > 20_000 {
+        return Err(rejected("the split is too large"));
+    }
+    Ok(s)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplitDetail {
+    pub txn_id: String,
+    pub detail: Value,
+}
+
+/// `split.detail`: who had which item of a payment that is split already. No
+/// amount, category or paid-back mark changes.
+pub fn set_detail(tx: &Transaction, a: &SplitDetail) -> R<Value> {
+    crate::lock::check(tx, &a.txn_id)?;
+    let s = live_split(tx, &a.txn_id)?.ok_or_else(|| rejected("this payment is not split"))?;
+    if !a.detail.is_object() {
+        return Err(rejected("the split's items are not readable"));
+    }
+    tx.execute(
+        &format!("UPDATE split SET detail = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
+        params![s, detail_text(&a.detail)?],
+    )?;
+    Ok(json!({ "id": s }))
+}
+
 /// `split.set`: split money out with people; replaces an earlier split.
 pub fn set(tx: &Transaction, a: &SplitSet) -> R<Value> {
     crate::lock::check(tx, &a.txn_id)?;
@@ -179,12 +237,14 @@ pub fn set(tx: &Transaction, a: &SplitSet) -> R<Value> {
         )));
     }
     let old = live_split(tx, &a.txn_id)?;
+    let mut my_lines: Vec<(Option<String>, i64)> = Vec::new();
     if let Some(s) = &old {
         if any_settled(tx, s)? {
             return Err(rejected(
                 "someone already paid back; mark them not paid first",
             ));
         }
+        my_lines = my_parts(tx, &a.txn_id)?;
         drop_split(tx, s, &a.txn_id)?;
     } else {
         let lines: i64 = tx.query_row(
@@ -207,10 +267,7 @@ pub fn set(tx: &Transaction, a: &SplitSet) -> R<Value> {
         )
         .optional()?
         .flatten();
-    let detail = a.detail.as_ref().map(|d| d.to_string());
-    if detail.as_ref().is_some_and(|d| d.len() > 20_000) {
-        return Err(rejected("the split is too large"));
-    }
+    let detail = a.detail.as_ref().map(detail_text).transpose()?;
     let split_id = new_id();
     tx.execute(
         &format!("INSERT INTO split (id, txn_id, detail, created_at, updated_at) VALUES (?1, ?2, ?3, {NOW_SQL}, {NOW_SQL})"),
@@ -230,8 +287,11 @@ pub fn set(tx: &Transaction, a: &SplitSet) -> R<Value> {
             params![new_id(), a.txn_id, line, amt, cat, flow, note],
         )
     };
-    if mine > 0 {
-        alloc(line, -mine, &cat, None, Some("My part".into()))?;
+    if my_lines.is_empty() {
+        my_lines.push((cat, 1));
+    }
+    for (c, v) in spread(mine, &my_lines) {
+        alloc(line, -v, &c, None, Some("My part".into()))?;
         line += 1;
     }
     let mut made = Vec::new();
@@ -486,6 +546,8 @@ pub struct OpenShare {
     pub paid_minor: i64,
     pub amount_minor: i64,
     pub settled_at: Option<String>,
+    /// The splitter's state of the whole payment: who had which item.
+    pub detail: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -506,7 +568,7 @@ pub fn people(conn: &Connection) -> crate::Result<Vec<PersonView>> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<std::result::Result<_, _>>()?;
     let mut sh = conn.prepare(
-        "SELECT s.id, t.id, t.booked_on, coalesce(p.name, t.text), -t.amount_minor, s.amount_minor, s.settled_at \
+        "SELECT s.id, t.id, t.booked_on, coalesce(p.name, t.text), -t.amount_minor, s.amount_minor, s.settled_at, x.detail \
          FROM split_share s JOIN split x ON x.id = s.split_id AND x.deleted_at IS NULL \
          JOIN txn t ON t.id = x.txn_id \
          LEFT JOIN d_txn d ON d.txn_id = t.id AND d.line_no = (SELECT min(line_no) FROM d_txn WHERE txn_id = t.id) \
@@ -526,6 +588,9 @@ pub fn people(conn: &Connection) -> crate::Result<Vec<PersonView>> {
                     paid_minor: r.get(4)?,
                     amount_minor: r.get(5)?,
                     settled_at: r.get(6)?,
+                    detail: r
+                        .get::<_, Option<String>>(7)?
+                        .and_then(|d| serde_json::from_str(&d).ok()),
                 })
             })?
             .collect::<std::result::Result<_, _>>()?;

@@ -43,6 +43,9 @@ import uuid
 from datetime import date
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools/import"))
+import common  # noqa: E402
+
 OLD_DB = Path.home() / "Work/omarchy-transactions/data/transactions.db"
 OLD_DATA = OLD_DB.parent
 OLD_STATE = Path.home() / ".local/state/omarchy/transactions-cashew.json"
@@ -108,6 +111,13 @@ def old_db() -> sqlite3.Connection:
     c = sqlite3.connect(OLD_DB.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
     c.row_factory = sqlite3.Row
     return c
+
+
+def old_split_detail(c, split) -> dict | None:
+    """Who had which item, with the bill's lines counted as Pennywise 2 counts them."""
+    r = c.execute("SELECT receipt_id FROM receipt_links WHERE state = 'linked' AND transaction_id = ?",
+                  (split["transaction_id"],)).fetchone()
+    return common.split_detail(split["detail"], common.line_nos(c, r[0] if r else None))
 
 
 def table(c, name: str) -> bool:
@@ -279,7 +289,8 @@ def main() -> int:
         if not detail.get("split"):
             report["split"] += 1
             do("split.set", {"txn_id": nid, "shares": [{"name": p["person"], "amount_minor": p["share_paise"]}
-                                                       for p in people]}, f"split {s['transaction_id']}")
+                                                       for p in people],
+                             "detail": old_split_detail(old, s)}, f"split {s['transaction_id']}")
             if args.apply:
                 detail = p2.call(f"/views/txns/{nid}")
         shares = {x["name"].lower(): x for x in (detail.get("split") or {}).get("shares", [])}

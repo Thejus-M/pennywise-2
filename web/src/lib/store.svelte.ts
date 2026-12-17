@@ -809,7 +809,7 @@ class Store {
 	/** Category and people per bill item (bill.assign). picks: one per line, 1-based. */
 	assignReceipt(id: string, picks: { line: number; category: string; subcategory: string; people: string[]; me: boolean }[]) {
 		const assign = Object.fromEntries(picks.map((p) => [p.line, { category: p.category, subcategory: p.subcategory, people: p.people, me: p.me }]));
-		return this.write(['receipt-assign', id, JSON.stringify(picks)], this.patchReceipt(id, { assign }));
+		return this.write(['receipt-assign', id, JSON.stringify(picks)], this.patchReceipt(id, { assign, assignFresh: true }));
 	}
 	/** The payment's category, trip and note, set on the bill (all of it, each time). */
 	planReceipt(id: string, plan: { category: string; subcategory: string; tripId: string | null; note: string }) {

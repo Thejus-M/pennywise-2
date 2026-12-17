@@ -10,7 +10,8 @@ spec = importlib.util.spec_from_file_location("imp", Path(__file__).with_name("i
 imp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(imp)
 
-WANT = {"shares": [{"name": "Asha", "amount_minor": 5000}], "note": "",
+DETAIL = {"people": ["Asha"], "items": [{"line": 1, "people": ["You", "Asha"]}]}
+WANT = {"detail": DETAIL, "shares": [{"name": "Asha", "amount_minor": 5000}], "note": "",
         "picks": [{"line": 0, "me": True, "people": ["Asha"]}]}
 LINKED = {"link_state": "linked", "txn": {"id": "t1"}, "details": {}}
 
@@ -53,7 +54,7 @@ def test_a_linked_bill_gets_the_old_parts():
     for now in (None, split()):
         api = Api(now)
         assert imp.put_split(api, "b1", WANT, LINKED) == "exact"
-        assert api.sent == [("split.set", {"txn_id": "t1", "shares": WANT["shares"]})]
+        assert api.sent == [("split.set", {"txn_id": "t1", "shares": WANT["shares"], "detail": DETAIL})]
 
 
 def test_a_split_the_user_made_or_settled_stays():
