@@ -232,6 +232,9 @@ pub struct ReadAccount {
     /// The card network the bank's page shows ("visa", "rupay", ...).
     #[serde(default)]
     pub network: Option<String>,
+    /// The bank itself said there is no payment in the period read.
+    #[serde(default)]
+    pub quiet: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -393,6 +396,7 @@ pub fn import_commit(
     )?;
 
     let (mut added, mut matched, mut held) = (0i64, 0i64, 0i64);
+    let mut skipped: Vec<String> = Vec::new();
     let mut per_account: BTreeMap<String, i64> = BTreeMap::new();
     for a in &read.accounts {
         let (account_id, is_new) = account_for(tx, connector_id, a, read)?;
@@ -406,17 +410,22 @@ pub fn import_commit(
             (x.posted_on.as_str(), x.ordinal).cmp(&(y.posted_on.as_str(), y.ordinal))
         });
 
-        if lines.is_empty() && !is_new {
+        if lines.is_empty() && !is_new && !a.quiet {
             let has: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM txn WHERE account_id = ?1 AND origin = 'import' AND deleted_at IS NULL)",
                 [&account_id],
                 |r| r.get(0),
             )?;
             if has {
-                return Err(rejected(format!(
-                    "{} showed no lines at all, though it has payments; nothing was saved. Fetch again.",
-                    a.name
-                )));
+                // A page that came up blank. The other accounts still count.
+                if read.lines.is_empty() {
+                    return Err(rejected(format!(
+                        "{} showed no lines at all, though it has payments; nothing was saved. Fetch again.",
+                        a.name
+                    )));
+                }
+                skipped.push(a.name.clone());
+                continue;
             }
         }
 
@@ -522,7 +531,7 @@ pub fn import_commit(
     let refunds = crate::refund::scan(tx)?;
     let bills = crate::bill::scan(tx)?;
     Ok(
-        json!({ "run_id": run_id, "lines": read.lines.len(), "added": added, "matched": matched, "held": held,
+        json!({ "run_id": run_id, "lines": read.lines.len(), "added": added, "matched": matched, "held": held, "skipped": skipped,
                 "transfers": transfers, "refunds": refunds, "bills": bills }),
     )
 }

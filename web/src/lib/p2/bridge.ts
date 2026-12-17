@@ -216,7 +216,7 @@ function pollJob(bank: string) {
 			following = null;
 			invalidate();
 			const added = job.result?.added ?? job.result?.new ?? null;
-			emit('fetch-done', { bank, status: st, lastRun: { outcome: job.status === 'done' ? 'done' : job.status, added, total: job.result?.total } });
+			emit('fetch-done', { bank, status: st, warnings: job.warnings ?? [], lastRun: { outcome: job.status === 'done' ? 'done' : job.status, added, total: job.result?.total } });
 			emit('snapshot', {});
 			return;
 		}

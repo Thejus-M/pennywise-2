@@ -51,6 +51,7 @@ fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
             last4: Some("1234".into()),
             name: "SBI savings ••1234".into(),
             network: None,
+            quiet: false,
         }],
         lines,
         balances: vec![ReadBalance {
@@ -420,4 +421,47 @@ fn a_card_keeps_the_network_the_bank_shows() {
         assert_eq!(network(&v).as_deref(), Some(kept));
     }
     v.healthy();
+}
+
+#[test]
+fn a_card_with_no_new_payments_never_stops_the_other_accounts() {
+    const CARD: &str = "hdfc:card:9001";
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "hdfc", "label": "HDFC" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let both = |lines: Vec<ReadLine>, card: bool, quiet: bool| {
+        let mut r = read(lines, 900_00, "2026-12-17");
+        r.accounts.push(ReadAccount {
+            ext_ref: CARD.into(),
+            kind: "credit_card".into(),
+            last4: Some("9001".into()),
+            name: "HDFC card ••9001".into(),
+            network: None,
+            quiet,
+        });
+        if card {
+            let mut l = line("2026-11-30", -50_00, "CARD SHOP", 0, 0);
+            l.ext_ref = CARD.into();
+            l.balance_minor = None;
+            r.lines.push(l);
+        }
+        r
+    };
+    let a = line("2026-12-01", -10_00, "SHOP A", 990_00, 0);
+    v.import(&conn, &both(vec![a.clone()], true, false))
+        .unwrap();
+    // The bill day passed: the card's list is empty, and the bank says so.
+    let b = line("2026-12-15", -90_00, "SHOP B", 900_00, 1);
+    let (_, r) = v
+        .import(&conn, &both(vec![a.clone(), b.clone()], false, true))
+        .unwrap();
+    assert_eq!((&r["added"], &r["skipped"]), (&json!(1), &json!([])));
+    // A blank card page without that word: skipped and named, the rest is saved.
+    let c = line("2026-12-16", -1_00, "SHOP C", 899_00, 2);
+    let (_, r) = v.import(&conn, &both(vec![a, b, c], false, false)).unwrap();
+    assert_eq!(r["added"], json!(1));
+    assert_eq!(r["skipped"], json!(["HDFC card ••9001"]));
+    assert_eq!(v.txns(), 4);
 }

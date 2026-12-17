@@ -523,6 +523,8 @@ class Store {
 				n === null ? `${label} fetch finished` : (n > 0 ? `${label}: ${n} new transactions` : `${label}: no new transactions`) + total,
 				'credit'
 			);
+			// Something the bank did not show (a card that did not open): say it, never hide it.
+			for (const w of d.warnings ?? []) this.toast(w, 'debit');
 		} else {
 			this.showOutcome(false);
 			this.toast(`${label} fetch failed${d.status?.message ? ': ' + d.status.message : ''}`, 'debit');

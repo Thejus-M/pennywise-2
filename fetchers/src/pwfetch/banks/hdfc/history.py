@@ -9,6 +9,7 @@ saved to disk. Only in-app clicks: HDFC logs out on page.goto() and reload.
 """
 from __future__ import annotations
 
+import calendar
 import re
 from collections import Counter
 from datetime import date
@@ -34,12 +35,28 @@ _ROWS_JS = """() => [...document.querySelectorAll('bb-card-statement-table .bb-s
   })"""
 
 
-def month_plan(years: list[str], today: date) -> list[tuple[int, int]]:
-    """(year, month) to read: years newest first, each Dec back to Jan, no future month."""
+def last_bill_day(billing_cycle: str, today: date) -> date | None:
+    """The day the last bill closed, from "Billing cycle : 12th of every month".
+    Payments up to it are on past statements, not in the unbilled list."""
+    m = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)\b", billing_cycle or "")
+    if not m or not 1 <= int(m.group(1)) <= 31:
+        return None
+    y, mo = today.year, today.month
+    for _ in range(2):
+        d = date(y, mo, min(int(m.group(1)), calendar.monthrange(y, mo)[1]))
+        if d <= today:
+            return d
+        y, mo = (y, mo - 1) if mo > 1 else (y - 1, 12)
+    return None
+
+
+def month_plan(years: list[str], today: date, since: date | None = None) -> list[tuple[int, int]]:
+    """(year, month) to read: years newest first, each Dec back to Jan, no
+    future month, and none before the month of `since`."""
     out = []
     for y in sorted({int(y) for y in years if y.strip().isdigit()}, reverse=True):
         for m in range(12, 0, -1):
-            if (y, m) <= (today.year, today.month):
+            if (y, m) <= (today.year, today.month) and (since is None or (y, m) >= (since.year, since.month)):
                 out.append((y, m))
     return out
 
@@ -90,14 +107,15 @@ def _show_month(page: Page, year: int, month: int) -> str:
     return "unknown"
 
 
-def card_months(page: Page, say: Callable[[str], None], poll: Callable[[], None]) -> tuple[list[dict], bool]:
-    """Raw rows of every past month of the open card, newest first; True when
-    every month was read."""
+def card_months(page: Page, say: Callable[[str], None], poll: Callable[[], None],
+                since: date | None = None) -> tuple[list[dict], bool]:
+    """Raw rows of every past month of the open card (back to the month of
+    `since`), newest first; True when every month was read."""
     if not navigate.open_past_statements_tab(page):
         return [], False
     page.locator(YEAR_SELECT).first.wait_for(state="visible", timeout=30000)
     years = [y.strip() for y in page.locator(f"{YEAR_SELECT} option").all_inner_texts()]
-    plan = month_plan(years, date.today())
+    plan = month_plan(years, date.today(), since)
     raws: list[dict] = []
     complete = bool(plan)
     prev: frozenset = frozenset()

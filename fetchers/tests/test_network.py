@@ -56,6 +56,7 @@ def test_hdfc_sends_the_network(monkeypatch):
             monkeypatch.setattr(mod, n, lambda *a, **k: None)
     monkeypatch.setattr(fetch.fetch_creditcard, "fetch_creditcard_overview", lambda *a, **k: {})
     monkeypatch.setattr(fetch.fetch_creditcard, "fetch_creditcard_rows", lambda *a, **k: [])
+    monkeypatch.setattr(fetch.history, "card_months", lambda *a, **k: ([], True))
     ch = _Ch()
     fetch._card(ch, None, {"name": "MASTERCARD TEST", "last4": "1234"}, 0, 1, "2026-12-01")
     assert _account(ch.sent)["network"] == "mastercard"

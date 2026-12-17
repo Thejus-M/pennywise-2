@@ -481,6 +481,7 @@ async fn read_lines(
                 last4: m.get("last4").and_then(Value::as_str).map(str::to_string),
                 name: get_str(&m, "name")?,
                 network: m.get("network").and_then(Value::as_str).map(str::to_string),
+                quiet: m.get("quiet").and_then(Value::as_bool).unwrap_or(false),
             }),
             "line" => read.lines.push(ReadLine {
                 ext_ref: get_str(&m, "ext_ref")?,
@@ -601,6 +602,12 @@ async fn commit(state: &AppState, db: &UserDb, job: &Job, read: Read, profile: O
             }
             job.set(|v| {
                 v.status = "done";
+                for n in o.result["skipped"].as_array().into_iter().flatten() {
+                    let n = n.as_str().unwrap_or_default();
+                    v.warnings.push(format!(
+                        "{n} showed no lines, so it was not updated this time. Fetch again."
+                    ));
+                }
                 v.result = Some(o.result);
             });
             // New payments: let the local model categorise what rules left open.

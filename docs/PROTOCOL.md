@@ -33,7 +33,7 @@ lines it already has.
 | `qr` | `png_b64`, `expires_at` | Show a login QR code to scan with the bank's app. Sent again each time the code changes. Nothing is answered. |
 | `screen` | `jpeg_b64` | A live picture of the bank's page (at most one a second, JPEG). The daemon keeps only the latest, in memory, for the owner's fetch panel; never on disk or in a log. |
 | `need_input` | `kind` (`captcha`, `text`, `oauth`), `png_b64`, `prompt?`, `url?` | Ask the user to type something. |
-| `account` | `ext_ref`, `kind`, `last4`, `name`, `currency`, `network?` (`visa`, `mastercard`, `rupay`, `amex`, `diners`; cards only, `""` when the page does not show it) | An account the bank shows. The user maps `ext_ref` to their own account once. |
+| `account` | `ext_ref`, `kind`, `last4`, `name`, `currency`, `network?` (`visa`, `mastercard`, `rupay`, `amex`, `diners`; cards only, `""` when the page does not show it), `quiet?` (the bank itself said there is no payment in the period read; without it an account that has payments and sends no line is not updated) | An account the bank shows. The user maps `ext_ref` to their own account once. |
 | `line` | `ext_ref`, `posted_on`, `value_on?`, `text`, `amount_minor`, `balance_minor?`, `ref?`, `status_hint` (`pending`/`settled`), `ordinal`, `raw` | One bank line, exactly as shown. |
 | `card_cycle` | `ext_ref`, `period_from`, `period_to`, `statement_minor`, `min_due_minor`, `due_on` | One card statement. |
 | `card_state` | `ext_ref`, `as_of`, `outstanding`, `unbilled`, `unsettled`, `credits`, `available`, `limit`, `status_text` | Card page figures (minor units). |
