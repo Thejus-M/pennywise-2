@@ -120,6 +120,10 @@ pub fn connector_bank(conn: &Connection, id: &str) -> crate::Result<Option<Strin
         .optional()?)
 }
 
+/// The key in a bank's saved login for "take the OTP from this PC's
+/// clipboard" (true when it is not there).
+pub const OTP_CLIPBOARD: &str = "otp_clipboard";
+
 /// Save a bank login (a JSON object) in `blobs.db`, replacing the old one.
 pub fn set_secret(blobs: &Connection, connector_id: &str, secret: &Value) -> crate::Result<()> {
     blobs.execute(
@@ -186,11 +190,14 @@ pub fn secret(blobs: &Connection, connector_id: &str) -> crate::Result<Option<Va
 
 /// Where the next read starts: the earliest of the connector's accounts' last
 /// saved day. None before the first fetch (read everything the bank shows).
+/// Axis cards are left out: the fetch does not read them, so an old card must
+/// not make it read the savings account from far back.
 pub fn window_from(conn: &Connection, connector_id: &str) -> crate::Result<Option<String>> {
     Ok(conn.query_row(
         "SELECT min(last) FROM (SELECT (SELECT max(t.booked_on) FROM txn t \
            WHERE t.account_id = ca.account_id AND t.origin = 'import' AND t.deleted_at IS NULL) AS last \
-         FROM connector_account ca WHERE ca.connector_id = ?1 AND ca.deleted_at IS NULL)",
+         FROM connector_account ca WHERE ca.connector_id = ?1 AND ca.deleted_at IS NULL \
+           AND ca.ext_ref NOT LIKE 'axis:card:%')",
         [connector_id],
         |r| r.get(0),
     )?)
@@ -281,8 +288,20 @@ fn account_for(
             |r| r.get(0),
         )
         .optional()?;
-    if let Some(id) = known {
-        return Ok((id, false));
+    // A card the bank only listed so far (no payment yet): its first payments
+    // set the opening balance, as they do for a new account.
+    let listed_only = match &known {
+        Some(id) if is_read_card(&a.ext_ref) => tx.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM txn WHERE account_id = ?1 AND deleted_at IS NULL)",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )?,
+        _ => false,
+    };
+    if let Some(id) = &known
+        && !(listed_only && read.lines.iter().any(|l| l.ext_ref == a.ext_ref))
+    {
+        return Ok((id.clone(), false));
     }
     let kind: Kind = a
         .kind
@@ -309,6 +328,15 @@ fn account_for(
         Some(d) => d,
         None => tx.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?,
     };
+    if let Some(id) = known {
+        tx.execute(
+            &format!(
+                "UPDATE account SET opening_minor = ?2, opening_date = ?3, updated_at = {NOW_SQL} WHERE id = ?1"
+            ),
+            params![id, opening, opening_date],
+        )?;
+        return Ok((id, false));
+    }
     let last4 = a
         .last4
         .clone()
@@ -342,6 +370,41 @@ fn account_for(
         params![new_id(), connector_id, a.ext_ref, id],
     )?;
     Ok((id, true))
+}
+
+/// A card whose payments come from the owner's own read of the card page
+/// (`card-lines`), apart from the bank's fetch.
+fn is_read_card(ext_ref: &str) -> bool {
+    ext_ref.starts_with("axis:card:")
+}
+
+/// Payments from before the opening date came in (an older statement): move
+/// the opening back before them, so that the balance after it stays the same.
+fn rewind_opening(tx: &Transaction, account_id: &str) -> R<()> {
+    let (opening, date): (i64, String) = tx.query_row(
+        "SELECT opening_minor, opening_date FROM account WHERE id = ?1",
+        [account_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (sum, oldest): (i64, Option<String>) = tx.query_row(
+        "SELECT coalesce(sum(amount_minor), 0), min(booked_on) FROM txn \
+         WHERE account_id = ?1 AND status <> 'void' AND deleted_at IS NULL AND booked_on <= ?2",
+        params![account_id, date],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if let Some(before) = oldest
+        .map(|d| day(&d))
+        .transpose()?
+        .and_then(|d| d.add_days(-1))
+    {
+        tx.execute(
+            &format!(
+                "UPDATE account SET opening_minor = ?2, opening_date = ?3, updated_at = {NOW_SQL} WHERE id = ?1"
+            ),
+            params![account_id, opening - sum, before.to_string()],
+        )?;
+    }
+    Ok(())
 }
 
 /// Keep the card network the bank showed, on new and known cards alike. A page
@@ -510,6 +573,9 @@ pub fn import_commit(
             )?;
         }
 
+        if is_read_card(&a.ext_ref) && !lines.is_empty() {
+            rewind_opening(tx, &account_id)?;
+        }
         if let Some(b) = read.balances.iter().find(|b| b.ext_ref == a.ext_ref) {
             tx.execute(
                 &format!(
@@ -573,12 +639,15 @@ pub fn connectors(main: &Connection, blobs: &Connection) -> crate::Result<Vec<Co
     let mut out = Vec::new();
     for (id, bank, label) in rows {
         let mut st = main.prepare(
-            "SELECT ca.ext_ref, a.id, a.name FROM connector_account ca JOIN account a ON a.id = ca.account_id \
+            "SELECT ca.ext_ref, a.id, a.name, (SELECT max(t.booked_on) FROM txn t WHERE t.account_id = a.id \
+               AND t.origin = 'import' AND t.status <> 'void' AND t.deleted_at IS NULL) \
+             FROM connector_account ca JOIN account a ON a.id = ca.account_id \
              WHERE ca.connector_id = ?1 AND ca.deleted_at IS NULL ORDER BY a.sort",
         )?;
         let accounts = st
             .query_map([&id], |r| {
-                Ok(json!({ "ext_ref": r.get::<_, String>(0)?, "account_id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)? }))
+                Ok(json!({ "ext_ref": r.get::<_, String>(0)?, "account_id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
+                    "last_on": r.get::<_, Option<String>>(3)? }))
             })?
             .collect::<Result<_, _>>()?;
         let last_run = main

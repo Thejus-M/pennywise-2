@@ -3,7 +3,7 @@
 
 use crate::error::ApiResult;
 use crate::state::AppState;
-use crate::tenancy::{CommandReq, UserDb};
+use crate::tenancy::{Authed, CommandReq, UserDb};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -217,6 +217,8 @@ pub struct BankLogin {
     password: Option<String>,
     /// SBI's security answers by question id; "" forgets one.
     answers: Option<serde_json::Map<String, Value>>,
+    /// Take the OTP from this PC's clipboard (a new bank; default on).
+    otp_clipboard: Option<bool>,
 }
 
 /// SBI's ten security questions (fetchers/src/pwfetch/banks/sbi/secq.py).
@@ -301,6 +303,9 @@ pub async fn bank_add(db: UserDb, Json(b): Json<BankLogin>) -> ApiResult<Json<Va
                 .collect();
             s["answers"] = Value::Object(kept);
         }
+        if let Some(on) = b.otp_clipboard {
+            s[pennywise_store::bank::OTP_CLIPBOARD] = json!(on);
+        }
         s
     } else {
         no_login(&b, &bank)?
@@ -334,13 +339,54 @@ pub async fn bank_login(
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BankOptions {
+    otp_clipboard: bool,
+}
+
+/// What Pennywise does for this bank, apart from its login.
+pub async fn bank_options(
+    db: UserDb,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let bank = db.bank_of(id.clone()).await?;
+    if !pennywise_store::bank::needs_login(&bank) {
+        return Err(crate::error::ApiError::invalid("this bank sends no OTP"));
+    }
+    let o: BankOptions = serde_json::from_value(body)
+        .map_err(|_| crate::error::ApiError::invalid("otp_clipboard: true or false"))?;
+    let on = db.bank_otp_clipboard(id, Some(o.otp_clipboard)).await?;
+    Ok(Json(json!({ "otp_clipboard": on })))
+}
+
+/// Axis card payments the owner read from their own screen.
+pub async fn bank_card_lines(
+    State(st): State<AppState>,
+    db: UserDb,
+    Path(id): Path<String>,
+    body: axum::body::Body,
+) -> ApiResult<Json<Value>> {
+    let bytes = axum::body::to_bytes(body, 2 * 1024 * 1024)
+        .await
+        .map_err(|_| crate::error::ApiError::invalid("the list is larger than 2 MB"))?;
+    db.bank_of(id.clone()).await?;
+    let lines = serde_json::from_slice(&bytes)
+        .map_err(|_| crate::error::ApiError::invalid("send cmd_id, last4 and lines"))?;
+    Ok(Json(
+        crate::jobs::save_card_lines(&st, db, id, lines).await?,
+    ))
+}
+
 /// Remove a bank and forget its login. Its accounts and payments stay.
 pub async fn bank_remove(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     db.bank_remove(id).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
-pub async fn banks(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
+pub async fn banks(State(st): State<AppState>, who: Authed, db: UserDb) -> ApiResult<Json<Value>> {
+    let clipboard = is_admin(&who) && !st.cfg().clipboard.is_empty();
     let job = crate::jobs::current(&st, &db);
     let mut banks =
         serde_json::to_value(db.banks().await?).map_err(|_| crate::error::ApiError::internal())?;
@@ -350,8 +396,21 @@ pub async fn banks(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Val
         {
             b["answers_saved"] = json!(db.bank_answer_ids(id.to_string()).await?);
         }
+        // Only the owner of this PC is offered its clipboard.
+        if clipboard
+            && pennywise_store::bank::needs_login(b["bank"].as_str().unwrap_or_default())
+            && let Some(id) = b["id"].as_str()
+        {
+            b["otp_clipboard"] = json!(db.bank_otp_clipboard(id.to_string(), None).await?);
+        }
     }
-    Ok(Json(json!({ "banks": banks, "job": job })))
+    Ok(Json(
+        json!({ "banks": banks, "job": job, "clipboard": clipboard }),
+    ))
+}
+
+fn is_admin(who: &Authed) -> bool {
+    who.session.role == pennywise_store::system::Role::Admin
 }
 
 #[derive(Deserialize)]
@@ -361,11 +420,12 @@ pub struct FetchQuery {
 
 pub async fn bank_fetch(
     State(st): State<AppState>,
+    who: Authed,
     db: UserDb,
     Path(id): Path<String>,
     Query(q): Query<FetchQuery>,
 ) -> ApiResult<Json<Value>> {
-    let job = crate::jobs::start(&st, db, id, q.full.unwrap_or(false)).await?;
+    let job = crate::jobs::start(&st, db, id, q.full.unwrap_or(false), is_admin(&who)).await?;
     Ok(Json(json!({ "job": job })))
 }
 

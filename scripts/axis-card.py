@@ -1,39 +1,40 @@
 #!/usr/bin/env python3
-"""Axis credit card: take pictures of the payments while you scroll them.
+"""Axis credit card: you scroll its payments in your own browser, this reads
+them from pictures of that window and saves them after you say yes.
 
-    uv run --no-project scripts/axis-card.py
+    uv run --no-project scripts/axis-card.py --user <your Pennywise user>
+    ... --all            every past statement too
+    ... --from <folder>  read pictures taken before
 
-You log in and scroll in your own browser; this only takes pictures of that
-window. It does not read the payments yet (the reader is made from the first
-pictures). They are kept in data/axis-samples/, which git ignores.
+The pictures stay on this PC (data/axis-samples/) and are deleted after a save.
 """
 import argparse
-import shutil
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "import"))
 
+import axis_card  # noqa: E402
 import card_capture  # noqa: E402
+from axis_sync import get_bank  # noqa: E402
+from common import Api  # noqa: E402
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Pictures of the Axis card page, while you scroll it.")
+    p = argparse.ArgumentParser(description="Axis credit card payments, read while you scroll them.")
+    p.add_argument("--url", default="http://127.0.0.1:8640", help="your Pennywise server")
+    p.add_argument("--user", required=True, help="your Pennywise user name")
+    p.add_argument("--all", action="store_true", help="every past statement, not only back to the last saved payment")
+    p.add_argument("--from", dest="old", type=Path, help="a folder of pictures of the unbilled list")
     p.add_argument("--title", default=card_capture.TITLE, help="words of the card page's window title (a pattern)")
     p.add_argument("--no-open", action="store_true", help="the Axis page is already open")
+    p.add_argument("--keep", action="store_true", help="keep the pictures after the save")
     a = p.parse_args()
-    for tool in ("grim", "hyprctl"):
-        if not shutil.which(tool):
-            raise SystemExit(f"{tool} is not installed.")
-    c = card_capture.capture(a.title, open_login=not a.no_open)
-    if c.files:
-        print(f"Done: {len(c.files)} pictures in {c.files[0].parent}")
-        return
-    print("No picture was taken: the card page was never the window in front.")
-    for t in sorted(c.titles):
-        print("  Axis window seen:", t)
-    if c.titles:
-        print("If one of these is the card page, run this again with --no-open --title \"<words from it>\"")
+    if a.old and not a.old.is_dir():
+        raise SystemExit(f"No such folder: {a.old}")
+    api = Api(a.url)
+    api.login(a.user)
+    axis_card.read_card(api, get_bank(api), a.all, a.title, a.keep, a.old and a.old.resolve(), a.no_open)
 
 
 if __name__ == "__main__":

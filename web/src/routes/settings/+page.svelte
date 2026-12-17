@@ -271,7 +271,7 @@
 		letter-spacing: 0.04em;
 		color: var(--dim-3);
 	}
-	.cards :global(input) {
+	.cards :global(input:not([type='checkbox'])) {
 		flex: 1;
 		min-width: 0;
 		height: 42px;

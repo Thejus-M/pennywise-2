@@ -153,7 +153,8 @@ function askOf(job: Any): Ask {
 		kind,
 		digits: Math.min(Math.max(Number(need.digits) || 6, 4), 8),
 		picture: need.png_b64 ? `data:image/png;base64,${need.png_b64}` : '',
-		url: need.url ?? ''
+		url: need.url ?? '',
+		clipboard: !!need.clipboard
 	};
 }
 

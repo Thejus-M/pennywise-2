@@ -8,6 +8,8 @@ export interface Ask {
 	/** The CAPTCHA as a data: URL. */
 	picture: string;
 	url: string;
+	/** The server sends a code copied on its PC by itself (`otp`). */
+	clipboard: boolean;
 }
 
 /** The one-time code in a typed or pasted text: "123456", "123 456" or a whole

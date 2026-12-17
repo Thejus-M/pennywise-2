@@ -66,7 +66,7 @@ password, and `hello.credentials` is `{}`.
 | `sbi` | user id, password, CAPTCHA, OTP | `sbi:savings:<last4>`, `sbi:card:<last4>` |
 | `hdfc` | QR code (HDFC app) | `hdfc:savings:<last4>`, `hdfc:card:<last4>` (one per card) |
 | `icici` | QR code (ICICI app) | `icici:card:<last4>` (one per card; no savings account is read) |
-| `axis` | Customer ID + password, then the login OTP (`need_otp`); a security question Axis asks for a new browser comes as `need_input` kind `text` | `axis:savings:<last4>`, `axis:card:<last4>` (the card is listed; its payments are not read) |
+| `axis` | Customer ID + password, then the login OTP (`need_otp`); a security question Axis asks for a new browser comes as `need_input` kind `text` | `axis:savings:<last4>`, `axis:card:<last4>` (the card is listed; its payments come from `scripts/axis-card.py`: the owner scrolls the page, pictures of it are read on this PC and sent to `POST /api/v1/banks/{id}/card-lines`) |
 
 HDFC card lines are the Unbilled > Settled table only; Unsettled lines are not
 sent (they change before they settle). The card's balance is minus its Total

@@ -87,6 +87,7 @@
 							onblur={() => (focused = false)}
 						/>
 					</div>
+					{#if ask.clipboard}<p class="hint">Or copy the code on the Pennywise PC: it fills in by itself.</p>{/if}
 				{:else}
 					<label class="lead" for="bank-answer">
 						{ask.kind === 'captcha' ? `Type the letters and numbers ${runBank.label} shows.` : ask.kind === 'oauth' ? 'Sign in on the page below, then paste the full address it ends on.' : `${runBank.label} asks a question.`}

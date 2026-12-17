@@ -28,6 +28,9 @@
 	];
 
 	let banks = $state<any[]>([]);
+	// This server may take an OTP from its own PC's clipboard (admin only).
+	let canPaste = $state(false);
+	let paste = $state(true);
 	let open = $state<string | null>(null);
 	let adding = $state(false);
 	let newBank = $state('sbi');
@@ -39,12 +42,25 @@
 	const fail = (e: unknown) => store.toast((e as Error).message, 'debit');
 
 	async function load() {
-		banks = (await p2('/views/banks').catch(() => ({ banks: [] }))).banks ?? [];
+		const v = await p2('/views/banks').catch(() => ({ banks: [] }));
+		banks = v.banks ?? [];
+		canPaste = !!v.clipboard;
 	}
 	onMount(load);
 	function reset() {
 		label = user = pass = '';
 		answers = {};
+		paste = true;
+	}
+	async function setPaste(b: any, box: HTMLInputElement) {
+		const on = box.checked;
+		try {
+			await p2(`/banks/${b.id}/options`, { body: { otp_clipboard: on } });
+			b.otp_clipboard = on;
+		} catch (e) {
+			box.checked = !on;
+			fail(e);
+		}
 	}
 	async function changed() {
 		invalidate();
@@ -61,6 +77,7 @@
 				body.username = user;
 				body.password = pass;
 				if (newBank === 'sbi') body.answers = { ...answers };
+				if (canPaste) body.otp_clipboard = paste;
 			}
 			await p2('/banks', { body });
 			reset();
@@ -127,6 +144,9 @@
 								{/if}
 								<button class="btn primary" disabled={busy || !user || !pass}>Save login</button>
 							</form>
+							{#if canPaste}
+								{@render pasteBox(b.otp_clipboard !== false, (el) => setPaste(b, el))}
+							{/if}
 						{:else}
 							<p class="cap dim1">{NAMES[b.bank]} logs in with a QR scan in its app when you fetch. Nothing to type here.</p>
 						{/if}
@@ -157,6 +177,7 @@
 				<input bind:value={user} placeholder="User id" autocomplete="off" spellcheck="false" />
 				<input type="password" bind:value={pass} placeholder="Password" autocomplete="new-password" />
 				{#if newBank === 'sbi'}{@render sbiAnswers([])}{/if}
+				{#if canPaste}{@render pasteBox(paste, (el) => (paste = el.checked))}{/if}
 			{:else}
 				<p class="cap dim1">{NAMES[newBank]} needs no saved login: {newBank === 'indmoney' ? 'you sign in on its page' : 'you scan a QR code in its app'} when you fetch.</p>
 			{/if}
@@ -169,6 +190,16 @@
 		<button class="btn" onclick={() => ((adding = true), reset())}>Add a bank</button>
 	{/if}
 </section>
+
+{#snippet pasteBox(on: boolean, set: (el: HTMLInputElement) => void)}
+	<label class="check">
+		<input type="checkbox" checked={on} onchange={(e) => set(e.currentTarget)} />
+		<span>
+			Paste the OTP from this PC's clipboard
+			<small class="dim2">When the bank asks for a code and one of the right length is copied here, it is sent by itself.</small>
+		</span>
+	</label>
+{/snippet}
 
 {#snippet sbiAnswers(saved: string[])}
 	<details>
@@ -235,6 +266,27 @@
 		display: grid;
 		gap: 4px;
 		margin-top: 6px;
+	}
+	.check {
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+		min-height: 44px;
+		padding: 4px 0;
+	}
+	.stack .check input,
+	.check input {
+		flex: none;
+		width: 20px;
+		height: 20px;
+		min-height: 0;
+		padding: 0;
+		margin: 1px 0 0;
+		accent-color: var(--accent);
+	}
+	.check small {
+		display: block;
+		font-size: 13px;
 	}
 	.danger {
 		color: var(--debit, #c33);

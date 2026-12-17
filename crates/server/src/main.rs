@@ -10,7 +10,7 @@
 //! - `PW_IDLE_LOCK_MINUTES` (default 30)
 //! - `PW_DEMO=1` a shared demo login with made-up data, rebuilt at each start
 //! - `PW_PROBE_DIR` a folder for the fetcher's control-label probe (off when unset)
-//! - `PW_OTP_CLIPBOARD=1` send a new OTP found on the host's Wayland clipboard (owner's own desktop)
+//! - `PW_OTP_CLIPBOARD=0` never take a bank's OTP from this PC's Wayland clipboard (an admin's banks do, unless the box in Settings is off)
 //! - `PW_SANDBOX=0` run the bank fetcher and the bill reader without bubblewrap
 //!   (default: inside it whenever `/usr/bin/bwrap` exists)
 
@@ -172,6 +172,13 @@ async fn main() -> std::process::ExitCode {
         ),
         // PW_READER_DIR: the readers/ uv project (default: ./readers).
         demo: env("PW_DEMO").as_deref() == Some("1"),
+        clipboard: if env("PW_OTP_CLIPBOARD").as_deref() == Some("0") {
+            Vec::new()
+        } else {
+            ["wl-paste", "--no-newline", "--type", "text/plain"]
+                .map(String::from)
+                .to_vec()
+        },
         reader: helper(
             &env("PW_READER_DIR").unwrap_or_else(|| "readers".into()),
             "pwread.run",
