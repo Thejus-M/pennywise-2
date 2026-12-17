@@ -216,6 +216,17 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, on_term)
     folder = None
+
+    def clean():
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def last(t, **fields):
+        # The server kills this process when it has the last message, so the
+        # pictures go first.
+        clean()
+        ch.send(t, **fields)
+
     try:
         hello = ch.read(30) or {}
         join_desktop()
@@ -233,22 +244,20 @@ def main() -> int:
         watch(ch, reading, card_capture.Capture(folder), axiscard.read_picture)
         out = send(ch, reading, hello, date.today())
         notify(f"All {reading.count} card payments were read. You can log out of Axis.")
-        ch.send("end", ok=True, **out)
+        last("end", ok=True, **out)
         return 0
     except Cancelled:
-        ch.send("error", code="cancelled", msg="The card was skipped.")
+        last("error", code="cancelled", msg="The card was skipped.")
         return 130
     except Stop as e:
         notify(str(e))
-        ch.send("error", code="fetch", msg=str(e))
+        last("error", code="fetch", msg=str(e))
         return 1
     except Exception as e:  # noqa: BLE001 - never a trace with page text
-        ch.send("error", code="internal", msg=f"The card step stopped: {type(e).__name__}")
+        last("error", code="internal", msg=f"The card step stopped: {type(e).__name__}")
         return 1
     finally:
-        if folder:
-            shutil.rmtree(folder, ignore_errors=True)
-        # A picture still being read must not hold the process.
+        clean()
         sys.stderr.flush()
 
 
