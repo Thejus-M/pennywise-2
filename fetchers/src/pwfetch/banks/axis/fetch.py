@@ -72,8 +72,16 @@ def _read_statement(ch: Channel, page, window_from: str | None) -> tuple[list[tr
             rows = []
         else:
             expected = transactions.expected_count(page)
-            rows = transactions.collect_all(page, on_page=lambda: (ch.poll(), popups.dismiss(page)))
-            transactions.check_complete(rows, expected)
+            for last_try in (False, True):
+                rows = transactions.collect_all(
+                    page, on_page=lambda: (ch.poll(), popups.dismiss(page)), expected=expected)
+                try:
+                    transactions.check_complete(rows, expected)
+                    break
+                except FetchError:
+                    if last_try:
+                        raise
+                    ch.send("progress", stage="savings", msg="Some Axis rows were missing; reading them again…")
         if i and not rows:
             break  # an empty older window: nothing further back
         read.append(rows)

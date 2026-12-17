@@ -19,6 +19,7 @@ from ..guard import FetchError, fail
 
 TABLE_ROWS = "mat-row:not(:has(.mat-column-expandedDetail))"
 NEXT_PAGE_BUTTON = "button.mat-paginator-navigation-next"
+PREVIOUS_PAGE_BUTTON = "button.mat-paginator-navigation-previous"
 PAGE_LABEL = ".mat-paginator-range-label"
 FOUND_TEXT = "em:has-text('We have found')"
 MAX_PAGES = 200
@@ -104,40 +105,82 @@ def _page_position(page: Page) -> tuple[int, int] | None:
     return (int(match.group(1)), int(match.group(2))) if match else None
 
 
-def collect_all(page: Page, on_page=None) -> list[Txn]:
-    """Reads every page, waiting for each page change to actually show new
-    rows (a slow page would otherwise be read twice and the next one
-    skipped). Returns the rows oldest first."""
-    out: list[Txn] = []
+def _settle(page: Page, expected: int | None, timeout_ms: int = 15000) -> None:
+    """Waits until the rows and the page label stop changing. Axis draws the
+    rows one by one and the label after them; a read that starts too early
+    sees a few rows and no label. A missing label is waited for while the
+    header promises more rows than are drawn."""
+    before, same, waited = None, 0, 0
+    while waited < timeout_ms:
+        rows = page.locator(TABLE_ROWS).count()
+        now = (rows, _page_position(page), page.locator(TABLE_ROWS).all_inner_texts())
+        same = same + 1 if now == before else 0
+        before = now
+        if same >= 2 and rows and (now[1] is not None or expected is None or rows >= expected):
+            return
+        page.wait_for_timeout(250)
+        waited += 250
+
+
+def _turn(page: Page, button: str, position: tuple[int, int], wanted: int, expected: int | None) -> tuple[int, int]:
+    """One page forward or back; returns only when the new rows are drawn."""
+    turn = page.locator(button).first
+    if not turn.count() or turn.is_disabled():
+        fail(page, config.OUTPUT_DIR, "pagination",
+             f"The button to page {wanted} is missing on page {position[0]} of {position[1]}")
+    first_row = page.locator(TABLE_ROWS).first.inner_text()
+    turn.click()
+    try:
+        page.wait_for_function(
+            """([sel, labelSel, before, wanted]) => {
+                const label = document.querySelector(labelSel);
+                const row = document.querySelector(sel);
+                const m = label && label.innerText.match(/(\\d+)\\s*\\/\\s*(\\d+)/);
+                return m && Number(m[1]) === wanted && row && row.innerText !== before;
+            }""",
+            arg=["mat-row", PAGE_LABEL, first_row, wanted], timeout=20000)
+    except PlaywrightTimeoutError:
+        fail(page, config.OUTPUT_DIR, "pagination", f"Page {wanted} of {position[1]} didn't load")
+    _settle(page, expected)
+    return _page_position(page) or (wanted, position[1])
+
+
+def collect_all(page: Page, on_page=None, expected: int | None = None) -> list[Txn]:
+    """Reads every page and returns the rows oldest first. Axis can open the
+    statement on any page (its last one, with the newest rows), so this goes
+    back to page 1 first."""
+    _settle(page, expected)
     position = _page_position(page)
-    for _ in range(MAX_PAGES):
+    if position is None:
+        rows = parse_rows(page)
+        if expected is not None and len(rows) < expected:
+            raise FetchError(f"Axis showed {len(rows)} of {expected} statement rows and no page buttons; "
+                             "nothing was saved. Fetch again.")
+        return oldest_first(rows)
+    if position[1] > MAX_PAGES:
+        raise FetchError(f"The Axis statement has {position[1]} pages, more than {MAX_PAGES}; nothing was saved.")
+    while position[0] > 1:
         if on_page:
             on_page()
+        position = _turn(page, PREVIOUS_PAGE_BUTTON, position, position[0] - 1, expected)
+    out = parse_rows(page)
+    while position[0] < position[1]:
+        if on_page:
+            on_page()
+        position = _turn(page, NEXT_PAGE_BUTTON, position, position[0] + 1, expected)
         out.extend(parse_rows(page))
-        if position is None or position[0] >= position[1]:
-            break
-        next_button = page.locator(NEXT_PAGE_BUTTON).first
-        if not next_button.count() or next_button.is_disabled():
-            fail(page, config.OUTPUT_DIR, "pagination",
-                 f"Next page button missing on page {position[0]} of {position[1]}")
-        first_row = page.locator(TABLE_ROWS).first.inner_text()
-        next_button.click()
-        wanted = position[0] + 1
-        try:
-            page.wait_for_function(
-                """([sel, labelSel, before, wanted]) => {
-                    const label = document.querySelector(labelSel);
-                    const row = document.querySelector(sel);
-                    const m = label && label.innerText.match(/(\\d+)\\s*\\/\\s*(\\d+)/);
-                    return m && Number(m[1]) === wanted && row && row.innerText !== before;
-                }""",
-                arg=["mat-row", PAGE_LABEL, first_row, wanted], timeout=20000)
-        except PlaywrightTimeoutError:
-            fail(page, config.OUTPUT_DIR, "pagination", f"Page {wanted} of {position[1]} didn't load")
-        position = _page_position(page)
-    else:
-        raise FetchError(f"Stopped after {MAX_PAGES} pages; the statement may be incomplete.")
-    return out
+    return oldest_first(out)
+
+
+def _adds_up(txns: list[Txn]) -> bool:
+    return all(abs(a.balance + b.amount - b.balance) <= 0.005 for a, b in zip(txns, txns[1:]))
+
+
+def oldest_first(txns: list[Txn]) -> list[Txn]:
+    """The rows as they are, or turned round when only then every balance
+    follows from the one before (a statement listed newest first)."""
+    turned = txns[::-1]
+    return turned if not _adds_up(txns) and _adds_up(turned) else txns
 
 
 def check_complete(txns: list[Txn], expected: int | None) -> None:
