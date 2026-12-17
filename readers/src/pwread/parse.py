@@ -311,6 +311,15 @@ def _llm_candidates(data: dict) -> tuple[dict, dict]:
     return candidates, ({"llm": [rows]} if rows else {})
 
 
+def _drop_totals(data: dict) -> dict:
+    """The printed total line is not an item, also when the model lists it as
+    one. Goes first, so every later step (and each item's line number) sees the
+    real items only. A bill with nothing but a total keeps it."""
+    items = data.get("items") or []
+    keep = [i for i in items if not (isinstance(i, dict) and F.is_summary_line(i.get("description")))]
+    return {**data, "items": keep} if keep and len(keep) < len(items) else data
+
+
 def _discount_in_items(data: dict) -> dict:
     """An online order often shows each item at its price after the discount (a struck MRP
     beside it, a free gift at 0) while its summary still prints the item total BEFORE the
@@ -390,7 +399,7 @@ def _payment_hint(data: dict) -> str | None:
 
 def _build_llm_parse(page: Page, kind: str, model: str, quick_text: str, data: dict,
                      app: dict | None) -> Parse:
-    merged = _discount_in_items(_combine(app, data))
+    merged = _discount_in_items(_drop_totals(_combine(app, data)))
     candidates, items_by_layout = _llm_candidates(merged)
     anchor = app["total"] if app and app["ok"] and app.get("total") else _anchor_in_text(quick_text)
     parse = referee(candidates, items_by_layout, anchor=anchor, tax_mode=merged.get("tax_mode"))

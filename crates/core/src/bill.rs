@@ -280,3 +280,171 @@ mod tests {
         assert_eq!(score(&b, &t("a", "2026-12-09", -1_000_00, "")), 0);
     }
 }
+
+/// Printed lines that add up the items and are no item themselves. Kept the
+/// same as `SUMMARY_LINES` in the reader (readers/src/pwread/fields.py).
+const SUMMARY_LINES: &[&str] = &[
+    "total",
+    "total amount",
+    "total amt",
+    "total value",
+    "total bill",
+    "total payable",
+    "item total",
+    "items total",
+    "item total amount",
+    "item total amt",
+    "sub total",
+    "subtotal",
+    "sub total amount",
+    "subtotal amount",
+    "grand total",
+    "grand total amount",
+    "g total",
+    "gross total",
+    "gross amount",
+    "net total",
+    "net amount",
+    "net amt",
+    "net payable",
+    "net amount payable",
+    "net value",
+    "bill total",
+    "bill amount",
+    "amount payable",
+    "amount due",
+    "to pay",
+    "taxable value",
+    "taxable amount",
+    "total qty",
+    "total quantity",
+    "total items",
+    "total savings",
+];
+
+/// "Item Total Amount", "Sub-Total: Rs 120.00": a total that a reader took for
+/// an item. The whole text must be one of the known wordings, so a product
+/// such as "Colgate Total" is never one.
+pub fn is_summary_line(description: &str) -> bool {
+    let text = description.to_lowercase();
+    let mut words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    while words
+        .last()
+        .is_some_and(|w| matches!(*w, "rs" | "inr" | "₹") || w.chars().all(|c| c.is_ascii_digit()))
+    {
+        words.pop();
+    }
+    SUMMARY_LINES.contains(&words.join(" ").as_str())
+}
+
+/// One item of a bill, for [`category_order`].
+#[derive(Debug, Clone, Default)]
+pub struct ItemCategory {
+    pub description: String,
+    pub amount: f64,
+    pub category: String,
+    pub subcategory: String,
+}
+
+/// The categories a bill offers its payment, best first: the main category
+/// with the most money on it, under that its largest subcategory, then the
+/// smaller ones, and last the category of the whole bill.
+pub fn category_order(
+    items: &[ItemCategory],
+    whole: Option<(&str, &str)>,
+) -> Vec<(String, String)> {
+    // (category, money, [(subcategory, money)]), in the order they are printed.
+    type Main<'a> = (&'a str, f64, Vec<(&'a str, f64)>);
+    let mut mains: Vec<Main> = Vec::new();
+    for i in items {
+        let (cat, sub, amt) = (i.category.trim(), i.subcategory.trim(), i.amount.abs());
+        if cat.is_empty() || is_summary_line(&i.description) {
+            continue;
+        }
+        let at = mains.iter().position(|m| m.0 == cat).unwrap_or_else(|| {
+            mains.push((cat, 0.0, Vec::new()));
+            mains.len() - 1
+        });
+        mains[at].1 += amt;
+        match mains[at].2.iter_mut().find(|s| s.0 == sub) {
+            Some(s) => s.1 += amt,
+            None => mains[at].2.push((sub, amt)),
+        }
+    }
+    mains.sort_by(|a, b| b.1.total_cmp(&a.1)); // stable: a tie keeps the printed order
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (cat, _, mut subs) in mains {
+        subs.sort_by(|a, b| b.1.total_cmp(&a.1));
+        out.push((cat.into(), subs.first().map_or("", |s| s.0).into()));
+    }
+    if let Some((cat, sub)) = whole
+        && !cat.trim().is_empty()
+    {
+        out.push((cat.trim().into(), sub.trim().into()));
+    }
+    out
+}
+
+#[cfg(test)]
+mod category_tests {
+    use super::*;
+
+    #[test]
+    fn totals_are_not_items_and_products_are() {
+        for t in [
+            "Item Total Amount",
+            "ITEM TOTAL",
+            "Sub-Total: Rs. 120.00",
+            "Grand Total",
+            "Net Amt",
+            "TOTAL QTY 4",
+            "Amount payable ₹",
+            "total",
+        ] {
+            assert!(is_summary_line(t), "{t}");
+        }
+        for t in [
+            "Colgate Total 120g",
+            "Total Energies engine oil",
+            "Net bag",
+            "Gross weight rice",
+            "",
+            "Milk 500",
+        ] {
+            assert!(!is_summary_line(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn the_most_money_comes_first_and_the_whole_bill_last() {
+        let i = |d: &str, a: f64, c: &str, s: &str| ItemCategory {
+            description: d.into(),
+            amount: a,
+            category: c.into(),
+            subcategory: s.into(),
+        };
+        let items = [
+            i("Soap", 60.0, "Care", "Bath"),
+            i("Rice", 40.0, "Groceries", "Staples"),
+            i("Chips", 45.0, "Groceries", "Snacks"),
+            i("Item total", 145.0, "Care", "Bath"),
+        ];
+        let p = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(
+            category_order(&items, Some(("Shopping", ""))),
+            [
+                p("Groceries", "Snacks"),
+                p("Care", "Bath"),
+                p("Shopping", "")
+            ]
+        );
+        assert_eq!(
+            category_order(&[i("Rice", 40.0, "", "")], Some(("Groceries", "Staples"))),
+            [p("Groceries", "Staples")]
+        );
+        assert!(category_order(&[], None).is_empty());
+    }
+}
