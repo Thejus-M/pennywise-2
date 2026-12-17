@@ -122,20 +122,30 @@ def set_date_range(page: Page, start: date, end: date) -> tuple[date, date]:
     return start, end
 
 
-def submit(page: Page) -> str:
-    """Clicks GO and waits for the statement: either the "We have found N
-    records" header with rows, or an explicit no-records message. Returns
-    "rows" or "empty"."""
+def submit(page: Page, start: date | None = None, end: date | None = None) -> str:
+    """Clicks GO and waits for the statement of these dates: either the "We
+    have found N records from … to …" header with rows, or an explicit
+    no-records message. Returns "rows" or "empty". The statement asked for
+    before stays on the page for a moment, so a header with other dates does
+    not count."""
+    header = """() => [...document.querySelectorAll('em')].map(e => e.innerText.replace(/\\s+/g, ' '))
+        .find(t => /We have found/i.test(t)) || ''"""
+    before = page.evaluate(header)
+    days = [f"{d:%d %b %Y}" for d in (start, end) if d]
     _step(page, "GO button", lambda: page.locator(GO_BUTTON).click(timeout=10000))
     try:
-        page.wait_for_function(
-            """([found, rows]) => {
-                const f = [...document.querySelectorAll('em')].some(e => /We have found/i.test(e.innerText));
-                const empty = /no (records|transactions) (were )?found/i.test(document.body.innerText);
-                return (f && document.querySelector(rows)) || empty;
+        got = page.wait_for_function(
+            """([rows, days]) => {
+                const f = [...document.querySelectorAll('em')].map(e => e.innerText.replace(/\\s+/g, ' ').replace(/Sept /g, 'Sep '))
+                    .find(t => /We have found/i.test(t));
+                if (f && days.every(d => f.includes(d)) && document.querySelector(rows)) return 'rows';
+                return /no (records|transactions) (were )?found/i.test(document.body.innerText) ? 'empty' : '';
             }""",
-            arg=["em", TABLE_ROWS], timeout=45000)
+            arg=[TABLE_ROWS, days], timeout=45000)
+        return got.json_value()
     except PlaywrightTimeoutError:
         popups.dismiss(page)
+        # A new header whose dates are written another way is still the answer.
+        if page.evaluate(header) not in ("", before) and page.locator(TABLE_ROWS).count():
+            return "rows"
         fail(page, config.OUTPUT_DIR, "statement", "The statement didn't load after GO")
-    return "rows" if page.locator(FOUND_TEXT).count() else "empty"
