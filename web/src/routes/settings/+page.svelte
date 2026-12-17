@@ -127,7 +127,7 @@
 	<BanksCard i={1} />
 
 	<section class="card stagger-in" style="--i: 2">
-		<CopiesCard />
+		<CopiesCard transfers />
 	</section>
 
 	<section class="card stagger-in" style="--i: 2">

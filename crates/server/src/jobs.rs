@@ -704,6 +704,8 @@ async fn commit(state: &AppState, db: &UserDb, job: &Job, read: Read, profile: O
         (v.id, v.connector_id)
     };
     let started = chrono_like_now();
+    let mut read = read;
+    read.notes = job.view().warnings; // kept: a message on the screen goes away
     let got = Arc::new((read, profile));
     let until = tokio::time::Instant::now() + SAVE_WAIT;
     let mut told = false;
@@ -932,6 +934,7 @@ fn card_read(b: CardLines) -> ApiResult<Read> {
     }
     let ext_ref = format!("axis:card:{}", b.last4);
     let read = Read {
+        notes: Vec::new(),
         lines: b
             .lines
             .into_iter()

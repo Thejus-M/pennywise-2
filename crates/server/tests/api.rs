@@ -88,7 +88,7 @@ fn fake_card(dir: &std::path::Path) -> String {
         &path,
         r#"read -r hello
 case "$hello" in *password*|*credentials*) echo '{"t":"error","code":"fetch","msg":"got a login"}'; exit 1;; esac
-saved=$(printf %s "$hello" | sed 's/.*"1234":\([a-z]*\).*/\1/')
+saved=$(printf %s "$hello" | sed -n 's/.*"1234":\([a-z]*\).*/\1/p')
 echo '{"t":"progress","stage":"card","msg":"saved '"$saved"'"}'
 read -r next
 case "$next" in *cancel*) echo '{"t":"error","code":"cancelled","msg":"The card was skipped."}'; exit 1;; esac

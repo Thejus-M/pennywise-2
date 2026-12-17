@@ -1,6 +1,7 @@
 // Spot checks that the copied widget maths behaves as in the widget
 // (cases from the widget's tests/test_model_js.py and test_dates_js.py).
 import { describe, expect, it } from 'vitest';
+import { sameRef } from '../p2/snapshot.ts';
 import * as M from './widget.js';
 
 describe('money', () => {
@@ -36,5 +37,11 @@ describe('transfers', () => {
 		expect(groups).toHaveLength(1);
 		expect(groups[0].rows).toHaveLength(1);
 		expect(groups[0].total).toBe(0);
+	});
+	it('says "same reference" only when both bank texts carry it', () => {
+		expect(sameRef('UPI/CR/111122223333/ASHA', 'UPI-ASHA-111122223333-UPI')).toBe(true);
+		expect(sameRef('UPI/CR/444455556666/ASHA', 'IMPS P2A OUT')).toBe(false);
+		expect(M.transferKind({ isTransfer: true, matchedBy: 'amount' })).toBe('amount');
+		expect(M.transferKind({ isTransfer: true, matchedBy: 'ref' })).toBe('ref');
 	});
 });

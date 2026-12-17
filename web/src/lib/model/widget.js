@@ -967,14 +967,16 @@ var _TRANSFER_META = {
   card:    { glyph: "󰿯", tag: "CARD BILL", pips: 2, tone: "accent", certainty: "sure" },
   self:    { glyph: "󰓢", tag: "OWN NAME", pips: 2, tone: "accent", certainty: "fairly sure" },
   missing: { glyph: "󰋗", tag: "ONE SIDE MISSING", pips: 1, tone: "amber", certainty: "a guess" },
+  amount:  { glyph: "󰌷", tag: "SAME AMOUNT", pips: 2, tone: "dim", certainty: "sure" },
   lone:    { glyph: "󰌷", tag: "ONE LEG SHOWN", pips: 0, tone: "dim", certainty: "" }
 }
 
-// "ref" | "card" | "self" | "missing" | "lone" | "" for a collapsed entry or a transaction.
+// "ref" | "card" | "self" | "amount" | "missing" | "lone" | "" for a collapsed entry or a transaction.
 function transferKind(x) {
   if (!x) return ""
   if (x.isTransfer) {
     if (x.oneSided) return "missing"
+    if (x.matchedBy === "amount" || x.matchedBy === "suggested") return "amount"
     return x.matchedBy === "card" ? "card" : (x.matchedBy === "self" ? "self" : "ref")
   }
   if (x.transferId) return "lone"

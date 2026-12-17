@@ -122,6 +122,7 @@
 			<div class="top">
 				<h1>Transactions</h1>
 				<span class="count">{store.filtered.length} of {store.transactions.length} · net <span class="num" class:debit={total < 0} class:credit={total > 0}>{total < 0 ? '-' : '+'}₹{M.formatGrouped(Math.abs(total))}</span>
+					<button class="btn small ghost" title="Find moves between your own accounts (undo works)" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</button>
 					<button class="btn small ghost" title="Payments saved twice in two wordings: keep one of each (undo works)" onclick={() => { copiesOpen = !copiesOpen; if (copiesOpen) store.fixCopies(); }}>Fix copies</button>
 					<button class="btn small ghost" title="Download the rows shown as CSV" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{exported ? 'Exported ✓' : 'Export CSV'}</span>{/key}</button></span>
 			</div>
@@ -182,7 +183,7 @@
 		<h1 class="ptitle">Transactions</h1>
 		<ReviewBar />
 		<FilterBar bind:searchEl showCount={false} />
-		<p class="phone-count">{store.filtered.length} of {store.transactions.length} rows <button class="link" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{exported ? 'Exported ✓' : 'Export CSV'}</span>{/key}</button></p>
+		<p class="phone-count">{store.filtered.length} of {store.transactions.length} rows <button class="link" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</button> <button class="link" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{exported ? 'Exported ✓' : 'Export CSV'}</span>{/key}</button></p>
 		<TxnList rows={store.rows} />
 	</main>
 {/if}

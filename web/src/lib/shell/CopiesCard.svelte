@@ -1,7 +1,9 @@
 <script lang="ts">
 	// Payments saved twice in two wordings: fix them, and pick one copy of each
-	// pair where both copies have the user's edits. Used in Settings and Transactions.
+	// pair where both copies have the user's edits. Used in Settings and
+	// Transactions; Settings also has "Find transfers" here.
 	import { store } from '#lib/store.svelte.ts';
+	let { transfers = false }: { transfers?: boolean } = $props();
 </script>
 
 	<h2 class="title">Payments saved twice</h2>
@@ -21,8 +23,16 @@
 		{/each}
 		</div>
 	{/each}
+	{#if transfers}
+		<h2 class="title second">Transfers</h2>
+		<p class="cap dim1">Money that moves between your own accounts is not spending. Every fetch looks for it. This looks at all your payments again.</p>
+		<span class="buttons"><button class="cbtn" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</button></span>
+	{/if}
 
 <style>
+	.second {
+		margin-top: 18px;
+	}
 	.title {
 		margin: 0 0 4px;
 		font-size: 15px;

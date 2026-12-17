@@ -105,6 +105,13 @@ function catNames(L: Lookups, id: string | null | undefined): { category: string
 
 const catBy = (src: string | null | undefined) => (src === 'txn' ? 'txn' : src === 'payee' || src === 'rule' ? 'payee' : src || '');
 
+/** Both bank texts carry the same 12-digit UPI/IMPS reference. */
+export const sameRef = (a: string, b: string) => {
+	const refs = (s: string) => s.match(/(?<!\d)\d{12}(?!\d)/g) ?? [];
+	const inB = new Set(refs(b));
+	return refs(a).some((x) => inB.has(x));
+};
+
 export function buildSnapshot(v: Views): Any {
 	const L = lookups(v);
 	const accountList: Any[] = (v.accounts.accounts ?? []).filter((a: Any) => !a.archived || true);
@@ -130,7 +137,7 @@ export function buildSnapshot(v: Views): Any {
 			linkId,
 			kind: out.transfer.kind,
 			state: out.transfer.state,
-			matchedBy: out.transfer.state === 'suggested' ? 'suggested' : 'amount',
+			matchedBy: sameRef(out.text, inn.text) ? 'ref' : out.transfer.state === 'suggested' ? 'suggested' : 'amount',
 			certainty: out.transfer.certainty,
 			isNew: out.transfer.state === 'suggested',
 			outBank: bankOf(L.accounts.get(out.account_id)),
@@ -181,6 +188,8 @@ export function buildSnapshot(v: Views): Any {
 		};
 		const pair = pairOf.get(r.id);
 		if (pair) t.transferId = pair;
+		// Moved, but the other account is not in Pennywise.
+		else if (r.transfer?.state === 'linked' && !r.transfer.peer_account_id) t.transferSelf = true;
 		if (r.refund === 'linked' || r.refund === 'suggested') {
 			t.refundOf = null;
 			t.refundState = r.refund === 'linked' ? 'linked' : 'suggested';

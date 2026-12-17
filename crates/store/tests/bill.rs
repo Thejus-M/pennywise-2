@@ -74,6 +74,7 @@ fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
             as_of: as_of.into(),
             amount_minor: balance,
         }],
+        notes: Vec::new(),
     }
 }
 
@@ -867,6 +868,29 @@ fn copies_in_two_wordings_are_merged_or_listed() {
     .unwrap();
     let a = v.txn_id("FLIPKART INTERNET PVT L -BANGALORE");
     let b = v.txn_id("Flipkart Internet Pvt");
+    // Listed in one and the same read, they are both real.
+    let (_, r) = v.run("txn.merge_copies", json!({})).unwrap();
+    assert_eq!(r["hidden"], 0);
+    // An older version saved the second wording in a later read (its bank
+    // shows no balance).
+    for t in ["Flipkart Internet Pvt", "Le Grand Mandi"] {
+        v.v.main
+            .execute(
+                "INSERT INTO import_run (id, connector_id, started_at, lines, added, matched, held, created_at, updated_at) \
+                 SELECT 'r-' || ?1, connector_id, started_at, 0, 0, 0, 0, created_at, updated_at FROM import_run LIMIT 1",
+                [t],
+            )
+            .unwrap();
+        v.v.main
+            .execute(
+                "UPDATE observation SET run_id = 'r-' || ?1 WHERE text = ?1",
+                [t],
+            )
+            .unwrap();
+    }
+    v.v.main
+        .execute("UPDATE observation SET balance_minor = NULL", [])
+        .unwrap();
     let c = v.txn_id("LE GRAND MANDI -OLDTOWNXY");
     let d = v.txn_id("Le Grand Mandi");
     // Both Le Grand copies have a note: left for the user.

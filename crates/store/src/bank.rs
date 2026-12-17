@@ -269,6 +269,9 @@ pub struct Read {
     pub accounts: Vec<ReadAccount>,
     pub lines: Vec<ReadLine>,
     pub balances: Vec<ReadBalance>,
+    /// What could not be read, in words for the user.
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 fn day(s: &str) -> R<Date> {
@@ -462,6 +465,7 @@ pub fn import_commit(
 
     let (mut added, mut matched, mut held) = (0i64, 0i64, 0i64);
     let mut skipped: Vec<String> = Vec::new();
+    let mut oldest_new: Option<String> = None;
     let mut per_account: BTreeMap<String, i64> = BTreeMap::new();
     for a in &read.accounts {
         let (account_id, is_new) = account_for(tx, connector_id, a, read)?;
@@ -501,6 +505,7 @@ pub fn import_commit(
                     day: day(&l.posted_on)?,
                     amount_minor: l.amount_minor,
                     text: l.text.clone(),
+                    balance: l.balance_minor,
                 })
             })
             .collect::<R<_>>()?;
@@ -508,7 +513,9 @@ pub fn import_commit(
         let mut existing = Vec::new();
         if let Some(from) = from {
             let mut st = tx.prepare(
-                "SELECT id, booked_on, amount_minor, text FROM txn WHERE account_id = ?1 AND origin = 'import' \
+                "SELECT id, booked_on, amount_minor, text, \
+                 (SELECT group_concat(balance_minor) FROM observation o WHERE o.txn_id = txn.id \
+                  AND o.deleted_at IS NULL) FROM txn WHERE account_id = ?1 AND origin = 'import' \
                  AND status <> 'void' AND deleted_at IS NULL AND booked_on >= ?2",
             )?;
             let rows = st.query_map(params![account_id, from.to_string()], |r| {
@@ -517,15 +524,21 @@ pub fn import_commit(
                     r.get::<_, String>(1)?,
                     r.get::<_, i64>(2)?,
                     r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
                 ))
             })?;
             for row in rows {
-                let (id, d, amount_minor, text) = row?;
+                let (id, d, amount_minor, text, balances) = row?;
                 existing.push(Existing {
                     id,
                     day: day(&d)?,
                     amount_minor,
                     text,
+                    balances: balances
+                        .unwrap_or_default()
+                        .split(',')
+                        .filter_map(|b| b.parse().ok())
+                        .collect(),
                 });
             }
         }
@@ -538,6 +551,12 @@ pub fn import_commit(
                 }
                 Decision::New => {
                     added += 1;
+                    if oldest_new
+                        .as_deref()
+                        .is_none_or(|d| l.posted_on.as_str() < d)
+                    {
+                        oldest_new = Some(l.posted_on.clone());
+                    }
                     *per_account.entry(a.name.clone()).or_default() += 1;
                     let id = new_id();
                     tx.execute(
@@ -593,14 +612,23 @@ pub fn import_commit(
         &format!("UPDATE import_run SET added = ?2, matched = ?3, held = ?4, updated_at = {NOW_SQL} WHERE id = ?1"),
         params![run_id, added, matched, held],
     )?;
-    // New payments may be transfers: link the sure ones, suggest the rest.
+    if !read.notes.is_empty() {
+        tx.execute(
+            "UPDATE import_run SET notes = ?2 WHERE id = ?1",
+            params![run_id, json!(read.notes).to_string()],
+        )?;
+    }
     crate::payee::scan(tx)?;
-    let transfers = crate::transfer::scan(tx)?;
+    // A bank line an older version saved twice: hide the proven copy first, so
+    // that it is not left beside its own transfer.
+    let copies = crate::refund::merge_proven(tx)?;
+    // New payments may be transfers: link the sure ones, suggest the rest.
+    let transfers = crate::transfer::scan(tx, oldest_new.as_deref())?;
     let refunds = crate::refund::scan(tx)?;
     let bills = crate::bill::scan(tx)?;
     Ok(
         json!({ "run_id": run_id, "lines": read.lines.len(), "added": added, "matched": matched, "held": held, "skipped": skipped,
-                "transfers": transfers, "refunds": refunds, "bills": bills }),
+                "copies": copies, "transfers": transfers, "refunds": refunds, "bills": bills }),
     )
 }
 
@@ -642,24 +670,33 @@ pub fn connectors(main: &Connection, blobs: &Connection) -> crate::Result<Vec<Co
     for (id, bank, label) in rows {
         let mut st = main.prepare(
             "SELECT ca.ext_ref, a.id, a.name, (SELECT max(t.booked_on) FROM txn t WHERE t.account_id = a.id \
-               AND t.origin = 'import' AND t.status <> 'void' AND t.deleted_at IS NULL) \
+               AND t.origin = 'import' AND t.status <> 'void' AND t.deleted_at IS NULL), \
+               (SELECT min(t.booked_on) FROM txn t WHERE t.account_id = a.id \
+               AND t.origin = 'import' AND t.status <> 'void' AND t.deleted_at IS NULL), \
+               (SELECT o.balance_minor = o.amount_minor FROM observation o JOIN txn t ON t.id = o.txn_id \
+                WHERE o.account_id = a.id AND o.deleted_at IS NULL AND o.balance_minor IS NOT NULL \
+                AND t.status <> 'void' AND t.deleted_at IS NULL \
+                ORDER BY o.posted_on, o.run_id DESC, o.ordinal LIMIT 1) \
              FROM connector_account ca JOIN account a ON a.id = ca.account_id \
              WHERE ca.connector_id = ?1 AND ca.deleted_at IS NULL ORDER BY a.sort",
         )?;
         let accounts = st
             .query_map([&id], |r| {
                 Ok(json!({ "ext_ref": r.get::<_, String>(0)?, "account_id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
-                    "last_on": r.get::<_, Option<String>>(3)? }))
+                    "last_on": r.get::<_, Option<String>>(3)?, "first_on": r.get::<_, Option<String>>(4)?,
+                    // The first balance is the first payment: nothing came before it.
+                    "from_start": r.get::<_, Option<bool>>(5)?.unwrap_or(false) }))
             })?
             .collect::<Result<_, _>>()?;
         let last_run = main
             .query_row(
-                "SELECT started_at, lines, added, matched, held FROM import_run \
+                "SELECT started_at, lines, added, matched, held, notes FROM import_run \
                  WHERE connector_id = ?1 AND deleted_at IS NULL ORDER BY started_at DESC LIMIT 1",
                 [&id],
                 |r| {
                     Ok(json!({ "at": r.get::<_, String>(0)?, "lines": r.get::<_, i64>(1)?,
-                        "added": r.get::<_, i64>(2)?, "matched": r.get::<_, i64>(3)?, "held": r.get::<_, i64>(4)? }))
+                        "added": r.get::<_, i64>(2)?, "matched": r.get::<_, i64>(3)?, "held": r.get::<_, i64>(4)?,
+                        "notes": r.get::<_, Option<String>>(5)?.and_then(|n| serde_json::from_str::<Value>(&n).ok()) }))
                 },
             )
             .optional()?;
