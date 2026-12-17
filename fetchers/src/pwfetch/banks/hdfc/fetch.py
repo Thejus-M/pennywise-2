@@ -19,7 +19,7 @@ from ...protocol import Channel, minor
 from ...qr import QrSender
 from ..guard import ActionNeeded, FetchError
 from . import history, savings_history, browser, config, fetch_creditcard, fetch_savings, login, navigate, popups
-from .parse_rows import normalize_row, parse_balance, parse_date
+from .parse_rows import normalize_row, parse_balance
 
 
 def _rows(raws: list[dict], account_type: str, last4: str) -> list[dict]:
@@ -40,29 +40,7 @@ def _rows(raws: list[dict], account_type: str, last4: str) -> list[dict]:
     return out
 
 
-def _merge_savings(recent: list[dict], older: list[dict]) -> list[dict]:
-    """All rows once, newest first. The running balance tells two same-day,
-    same-amount payments apart."""
-    def key(r: dict) -> tuple:
-        return tuple(r.get(f, "") for f in ("date_text", "description_text", "amount_text",
-                                            "dr_cr_text", "closing_balance_text"))
-    seen, out = set(), []
-    for r in recent + older:
-        if key(r) not in seen:
-            seen.add(key(r))
-            out.append(r)
-    out.sort(key=lambda r: _iso(r.get("date_text", "")), reverse=True)
-    return out
-
-
-def _iso(text: str) -> str:
-    try:
-        return parse_date(text)
-    except ValueError:
-        return ""
-
-
-def _savings(ch: Channel, page, window_from: str | None) -> int:
+def _savings(ch: Channel, page, window_from: str | None) -> tuple[int, list[str]]:
     ch.send("progress", stage="savings", msg="Reading the HDFC savings account…")
     popups.ensure_logged_in_still(page, "login")
     navigate.goto_savings(page)
@@ -75,13 +53,14 @@ def _savings(ch: Channel, page, window_from: str | None) -> int:
     balance = fetch_savings.fetch_savings_balance(page)
     raws = fetch_savings.fetch_savings_rows(page, last4=last4, cutoff_date=window_from)
     probe.snap(page, "hdfc", "savings-list")
+    rows = _rows(raws, "checking", last4)
+    warnings: list[str] = []
     if not window_from:
         # First fetch (or "read all history again"): every financial year
-        # the statement page shows. Later fetches read only what is new.
-        older = savings_history.read_older(
-            page, last4, None, lambda m: ch.send("progress", stage="savings", msg=m), ch.poll)
-        raws = _merge_savings(raws, older)
-    rows = _rows(raws, "checking", last4)
+        # HDFC has a statement file for. Later fetches read only what is new.
+        older, warnings = savings_history.read_years(
+            page, lambda m: ch.send("progress", stage="savings", msg=m), ch.poll)
+        rows = savings_history.add_recent(older, rows)
 
     ref = f"hdfc:savings:{last4}"
     ch.send("account", ext_ref=ref, kind="savings", last4=last4, name=f"HDFC savings ••{last4}", currency="INR")
@@ -94,7 +73,7 @@ def _savings(ch: Channel, page, window_from: str | None) -> int:
         ch.send("balance", ext_ref=ref, as_of=rows[-1]["date"], amount_minor=minor(balance))
     if rows:
         ch.send("window", ext_ref=ref, **{"from": rows[0]["date"], "to": rows[-1]["date"]}, complete=True)
-    return len(rows)
+    return len(rows), warnings
 
 
 def _card(ch: Channel, page, tile: dict, index: int, total: int, window_from: str | None) -> tuple[int, str]:
@@ -188,7 +167,8 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                 login.abandon_session(page)
                 raise
             logged_in = True
-            counts["savings"] = _savings(ch, page, window_from)
+            counts["savings"], notes = _savings(ch, page, window_from)
+            warnings.extend(notes)
 
             ch.send("progress", stage="card", msg="Reading your HDFC credit cards…")
             popups.ensure_logged_in_still(page, "savings")

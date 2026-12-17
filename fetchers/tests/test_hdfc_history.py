@@ -29,23 +29,6 @@ def test_merge_drops_rows_already_read_counted_per_day():
     assert out == past[1:]
 
 
-def test_financial_years_newest_first_current_one_ends_yesterday():
-    from pwfetch.banks.hdfc.savings_history import fy_ranges
-    r = fy_ranges(date(2026, 12, 11), years=3)
-    assert r[0] == (date(2026, 4, 1), date(2026, 12, 10))
-    assert r[1] == (date(2025, 4, 1), date(2026, 3, 31))
-    assert r[2][0] == date(2024, 4, 1)
-
-
-def test_savings_merge_keeps_each_row_once_newest_first():
-    from pwfetch.banks.hdfc.fetch import _merge_savings
-    a = {"date_text": "05 Dec 2026", "description_text": "A", "amount_text": "1.00", "dr_cr_text": "Dr", "closing_balance_text": "9.00"}
-    a2 = {**a, "closing_balance_text": "8.00"}  # same day and amount, another payment
-    old = {"date_text": "01 Jan 2025", "description_text": "B", "amount_text": "2.00", "dr_cr_text": "Cr", "closing_balance_text": "1.00"}
-    out = _merge_savings([a, a2], [old, a])
-    assert out == [a, a2, old]
-
-
 def test_sbi_calendar_day_labels_parse():
     from pwfetch.banks.sbi.card import _parse_cell
     assert _parse_cell("December 12, 2021") == date(2021, 12, 12)
