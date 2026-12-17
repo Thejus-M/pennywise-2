@@ -128,7 +128,7 @@ export function buildSnapshot(v: Views): Any {
 	for (const [linkId, rows] of byLink) {
 		const out = rows.find((r) => r.amount_minor < 0);
 		const inn = rows.find((r) => r.amount_minor > 0);
-		if (!out || !inn) continue;
+		if (!out || !inn || out.transfer.state !== 'linked') continue; // a suggestion is not a transfer yet
 		const pid = `${out.id}>${inn.id}`;
 		pairOf.set(out.id, pid);
 		pairOf.set(inn.id, pid);
@@ -137,9 +137,10 @@ export function buildSnapshot(v: Views): Any {
 			linkId,
 			kind: out.transfer.kind,
 			state: out.transfer.state,
-			matchedBy: sameRef(out.text, inn.text) ? 'ref' : out.transfer.state === 'suggested' ? 'suggested' : 'amount',
+			// The widget's words: same reference, card bill, own name.
+			matchedBy: sameRef(out.text, inn.text) ? 'ref' : out.transfer.kind === 'card_bill' ? 'card' : out.transfer.source === 'user' ? 'user' : 'self',
 			certainty: out.transfer.certainty,
-			isNew: out.transfer.state === 'suggested',
+			isNew: false,
 			outBank: bankOf(L.accounts.get(out.account_id)),
 			inBank: bankOf(L.accounts.get(inn.account_id))
 		});

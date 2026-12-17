@@ -465,7 +465,6 @@ pub fn import_commit(
 
     let (mut added, mut matched, mut held) = (0i64, 0i64, 0i64);
     let mut skipped: Vec<String> = Vec::new();
-    let mut oldest_new: Option<String> = None;
     let mut per_account: BTreeMap<String, i64> = BTreeMap::new();
     for a in &read.accounts {
         let (account_id, is_new) = account_for(tx, connector_id, a, read)?;
@@ -551,12 +550,6 @@ pub fn import_commit(
                 }
                 Decision::New => {
                     added += 1;
-                    if oldest_new
-                        .as_deref()
-                        .is_none_or(|d| l.posted_on.as_str() < d)
-                    {
-                        oldest_new = Some(l.posted_on.clone());
-                    }
                     *per_account.entry(a.name.clone()).or_default() += 1;
                     let id = new_id();
                     tx.execute(
@@ -623,7 +616,7 @@ pub fn import_commit(
     // that it is not left beside its own transfer.
     let copies = crate::refund::merge_proven(tx)?;
     // New payments may be transfers: link the sure ones, suggest the rest.
-    let transfers = crate::transfer::scan(tx, oldest_new.as_deref())?;
+    let transfers = crate::transfer::scan(tx)?;
     let refunds = crate::refund::scan(tx)?;
     let bills = crate::bill::scan(tx)?;
     Ok(

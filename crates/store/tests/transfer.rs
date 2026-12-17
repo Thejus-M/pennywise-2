@@ -140,7 +140,7 @@ impl V {
 
 /// SBI sends 5,000 to the second account (sure), pays an SBI card bill (sure),
 /// tops up UPI Lite (sure), pays CRED (a guess), and buys tea (spending).
-/// Then 10,000 goes out and 9,990 comes in (a fee transfer, a guess).
+/// Then 10,000 goes out and 9,990 comes in (amounts alone: nothing).
 fn transfer_vault() -> (V, String) {
     let mut v = vault();
     let (_, r) = v
@@ -179,14 +179,12 @@ fn sure_transfers_are_linked_and_not_spending() {
     assert_eq!(v.link_of("SBI CARD PAYMENT 7001").unwrap().1, "card_bill");
     assert_eq!(v.link_of("UPI LITE TOPUP").unwrap().1, "upi_lite");
     assert_eq!(v.link_of("UPI/CRED CLUB/x").unwrap().2, "suggested");
-    assert_eq!(v.link_of("NEFT OUT").unwrap().1, "fee_only");
-    assert_eq!(v.link_of("NEFT OUT").unwrap().2, "suggested");
+    assert!(v.link_of("NEFT OUT").is_none());
     assert!(v.link_of("TEA").is_none());
-    // Spending: tea, plus the two guesses until the user confirms them.
+    // Spending: tea, the guess until the user confirms it, and the NEFT.
     assert_eq!(v.month().expense_minor, 10_00 + 1_000_00 + 10_000_00);
-    assert_eq!(v.month().income_minor, 0);
     let o = views::overview(&v.v.main, views::parse_month("2026-12").unwrap()).unwrap();
-    assert_eq!(o.transfers_suggested, 2);
+    assert_eq!(o.transfers_suggested, 1);
     // A linked payment gets the transfer category, so it needs no review.
     let row = views::txn(&v.v.main, &v.txn_id("IMPS FROM SELF"))
         .unwrap()
@@ -199,10 +197,9 @@ fn sure_transfers_are_linked_and_not_spending() {
 #[test]
 fn confirm_reject_and_undo() {
     let (mut v, _) = transfer_vault();
-    let (fee_id, _, _) = v.link_of("NEFT OUT").unwrap();
-    let (c, _) = v.run("transfer.confirm", json!({ "id": fee_id })).unwrap();
-    // Only the 10 rupee fee is spending now.
-    assert_eq!(v.month().expense_minor, 10_00 + 1_000_00 + 10_00);
+    let (cred, _, _) = v.link_of("UPI/CRED CLUB/x").unwrap();
+    let (c, _) = v.run("transfer.confirm", json!({ "id": cred })).unwrap();
+    assert_eq!(v.month().expense_minor, 10_00 + 10_000_00);
     v.healthy();
     v.run("undo", json!({ "target": c })).unwrap();
     assert_eq!(v.month().expense_minor, 10_00 + 1_000_00 + 10_000_00);
@@ -249,12 +246,15 @@ fn user_links_and_kind_rules() {
         ),
         Err(CmdError::Rejected(_))
     ));
-    let (fee_id, _, _) = v.link_of("NEFT OUT").unwrap();
     v.run(
-        "transfer.set_kind",
-        json!({ "id": fee_id, "kind": "fee_only" }),
+        "transfer.link",
+        json!({ "out_txn_id": neft_out, "in_txn_id": neft_in, "kind": "fee_only" }),
     )
     .unwrap();
+    // Only the 10 rupee fee is spending now, and a scan keeps the user's link.
+    assert_eq!(v.month().expense_minor, 10_00 + 1_000_00 + 10_00);
+    let (_, r) = v.run("transfer.scan", json!({ "all": true })).unwrap();
+    assert_eq!((&r["linked"], &r["removed"]), (&json!(0), &json!(0)), "{r}");
     assert_eq!(v.link_of("NEFT OUT").unwrap().2, "linked");
     v.healthy();
 }
@@ -292,10 +292,10 @@ fn the_users_category_wins_over_a_transfer() {
                 r.get(0)
             })
             .unwrap();
-    let neft = v.txn_id("NEFT OUT");
-    v.run("txn.categorise", json!({ "id": neft, "category_id": own }))
+    let cred = v.txn_id("UPI/CRED CLUB/x");
+    v.run("txn.categorise", json!({ "id": cred, "category_id": own }))
         .unwrap();
-    assert_eq!(v.link_of("NEFT OUT").unwrap().2, "linked");
+    assert_eq!(v.link_of("UPI/CRED CLUB/x").unwrap().2, "linked");
     v.healthy();
 }
 
@@ -509,14 +509,6 @@ fn a_payment_in_a_transfer_category_finds_its_other_side() {
     assert_eq!(r["linked"], 2, "{r}");
     let (_, r) = v.run("transfer.scan", json!({ "all": true })).unwrap();
     assert_eq!(r["linked"], 0, "{r}");
-    // The one-sided link alone (as the user's own name makes it) is enough.
-    let dep = v.txn_id("DEP TFR");
-    v.v.main
-        .execute(
-            "UPDATE txn_user SET category_id = NULL WHERE txn_id = ?1",
-            [&dep],
-        )
-        .unwrap();
     // The other bank is read: its old payment is far more than 120 days back.
     let (_, r) = v
         .import(
@@ -547,5 +539,126 @@ fn a_payment_in_a_transfer_category_finds_its_other_side() {
             )
             .unwrap();
     assert_eq!(links, 2, "the one-sided links were replaced");
+    v.healthy();
+}
+
+/// The user's real case: one card bill paid twice on one day (two references),
+/// the bank side already under "Electricity". Both are transfers, neither is
+/// spending, nothing hides one as a "copy", and "not a transfer" holds.
+#[test]
+fn a_bill_paid_twice_is_two_transfers_whatever_its_category() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let pay = |r: &str| format!("UPI- TRANSFER TO 1 UPI/DR/{r}/Axis Bank/UTIB/billpay.ax/NO R");
+    let (p1, p2) = (pay("111111111111"), pay("222222222222"));
+    let mut bank = read(
+        vec![
+            line("2026-12-01", -6_591_00, &p1, 23_000_00, 0),
+            line("2026-12-01", -6_591_00, &p2, 16_409_00, 1),
+            line("2026-12-02", -10_00, "TEA", 16_399_00, 2),
+        ],
+        16_399_00,
+        "2026-12-02",
+    );
+    v.import(&conn, &bank).unwrap();
+    let elec: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM category WHERE name = 'Electricity' AND deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    for p in [&p1, &p2] {
+        let id = v.txn_id(p);
+        v.run("txn.categorise", json!({ "id": id, "category_id": elec }))
+            .unwrap();
+    }
+    assert_eq!(v.month().expense_minor, 2 * 6_591_00 + 10_00);
+    // The card is read later.
+    let card = |text: &str, ord: i64| ReadLine {
+        ext_ref: "icici:card:4999".into(),
+        posted_on: "2026-12-01".into(),
+        text: text.into(),
+        amount_minor: 6_591_00,
+        balance_minor: None,
+        ordinal: ord,
+    };
+    bank.accounts.push(ReadAccount {
+        ext_ref: "icici:card:4999".into(),
+        kind: "credit_card".into(),
+        last4: Some("4999".into()),
+        name: "ICICI card ••4999".into(),
+        network: None,
+        quiet: false,
+    });
+    bank.lines.push(card("BBPS Payment received", 0));
+    bank.lines.push(card("BBPS Payment received", 1));
+    let (_, r) = v.import(&conn, &bank).unwrap();
+    assert_eq!(r["copies"], 0, "{r}");
+    assert_eq!(r["transfers"]["linked"], 2, "{r}");
+    for p in [&p1, &p2] {
+        let (_, kind, st) = v.link_of(p).unwrap();
+        assert_eq!((kind.as_str(), st.as_str()), ("card_bill", "linked"));
+    }
+    assert_eq!(v.month().expense_minor, 10_00, "only the tea");
+    let (_, r) = v.run("txn.merge_copies", json!({})).unwrap();
+    assert_eq!(r["hidden"], 0, "{r}");
+    v.healthy();
+    // A scan with nothing new changes nothing.
+    let (_, r) = v.run("transfer.scan", json!({ "all": true })).unwrap();
+    assert_eq!(
+        (&r["linked"], &r["removed"], &r["copies"]),
+        (&json!(0), &json!(0), &json!(0))
+    );
+    // "Not a transfer": the category counts again, also after a new fetch.
+    let (link, _, _) = v.link_of(&p1).unwrap();
+    v.run("transfer.reject", json!({ "id": link })).unwrap();
+    v.import(&conn, &bank).unwrap();
+    assert_eq!(v.link_of(&p1).unwrap().2, "rejected");
+    assert_eq!(v.month().expense_minor, 6_591_00 + 10_00);
+    v.healthy();
+}
+
+/// Guesses of an older version go, a reversal nets to zero, and undo works.
+#[test]
+fn old_guesses_go_and_undo_brings_them_back() {
+    let (mut v, conn) = transfer_vault();
+    let (out, inn) = (v.txn_id("NEFT OUT"), v.txn_id("NEFT IN"));
+    v.v.main
+        .execute(
+            "INSERT INTO transfer_link (id, out_txn_id, in_txn_id, kind, fee_minor, certainty, state, source, created_at, updated_at) \
+             VALUES ('old', ?1, ?2, 'fee_only', 1000, 1, 'suggested', 'auto', '2026-12-08T00:00:00Z', '2026-12-08T00:00:00Z')",
+            [&out, &inn],
+        )
+        .unwrap();
+    let (c, r) = v.run("transfer.scan", json!({})).unwrap();
+    assert_eq!(r["removed"], 1, "{r}");
+    assert!(v.link_of("NEFT OUT").is_none());
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(v.link_of("NEFT OUT").unwrap().0, "old");
+
+    let before = v.month();
+    let failed = "UPI-RAVI-R@OK-HDFC0000001-100000000011-X";
+    let back = "REV-UPI-501-R@OK-100000000011-X";
+    let mut more = read(
+        vec![
+            on(HDFC, "2026-12-08", -100_00, failed, 14_890_00, 0),
+            on(HDFC, "2026-12-08", 100_00, back, 14_990_00, 1),
+        ],
+        73_750_00,
+        "2026-12-08",
+    );
+    more.balances.clear();
+    v.import(&conn, &more).unwrap();
+    assert_eq!(v.link_of(failed).unwrap().2, "linked");
+    let now = v.month();
+    assert_eq!(
+        (now.expense_minor, now.income_minor),
+        (before.expense_minor, before.income_minor)
+    );
     v.healthy();
 }

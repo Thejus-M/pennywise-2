@@ -1,17 +1,20 @@
 //! Transfers: money that only moves, so it is never income or spending
 //! (build step 5, `docs/FEATURES.md`).
 //!
-//! [`detect`] looks at payments that have no transfer decision yet and finds:
+//! [`detect`] gives the same answer as the Omarchy widget
+//! (`txdb/transfers.py`), over all payments: a shared UPI reference, a card
+//! bill, the user's own name, a failed payment and its reversal. A category
+//! does not hide a payment from these rules. Then, for payments nobody decided
+//! about:
 //!
-//! - **own**: money out of one of the user's accounts and the same amount into
-//!   another, within [`WINDOW_DAYS`];
-//! - **fee_only**: the same, but the money in is a little less (a bank fee);
-//!   only the fee is spending;
+//! - the narration says "self" or names the other account, and one equal
+//!   payment fits;
+//! - a payment the user put in "Between my accounts" or "Credit card bill";
 //! - **upi_lite**: a top-up of the UPI Lite wallet;
-//! - **card_bill**: a credit card bill paid from a bank account.
+//! - **card_bill** by its text alone, with the card not in the data.
 //!
-//! Each finding has a certainty from 1 to 3. The store links 3 at once and
-//! shows 1 and 2 to the user as suggestions.
+//! An equal amount alone is never a transfer. Each finding has a certainty: the
+//! store links 3 at once and shows 2 (a card app such as CRED) as a suggestion.
 
 use crate::calendar::Date;
 use crate::matcher::text_key;
@@ -42,10 +45,11 @@ pub struct Tx {
     pub bank: Option<String>,
     /// The account is a credit card.
     pub credit: bool,
-    /// Known to be a move already, with the other side still missing: the user
-    /// put it in "Between my accounts" or "Credit card bill", or an earlier scan
-    /// read the user's own name on it.
+    /// The user put it in "Between my accounts" or "Credit card bill".
     pub marked: Option<Kind>,
+    /// The user decided about it in another way (a category, a flow, lines):
+    /// only the widget's rules look at it.
+    pub decided: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,11 +60,6 @@ pub struct Found {
     /// For `fee_only`: what the bank kept (positive).
     pub fee_minor: Option<i64>,
     pub certainty: u8,
-}
-
-/// The largest fee that still reads as a transfer: 1 % of the amount, at most ₹50.
-fn max_fee(amount: i64) -> i64 {
-    (amount / 100).min(50_00)
 }
 
 /// The narration says the money goes to or comes from the user's own
@@ -95,9 +94,9 @@ fn card_bill(key: &str) -> Option<u8> {
         "CARDS PAYMENT",
     ];
     const LIKELY: &[&str] = &[
+        // Paid to CRED, not a shop "PAID VIA CRED" or a "@yescred" id.
         "CRED CLUB",
         "CREDCLUB",
-        "CRED ",
         "CREDIT CARD",
         "BILLDESK CARD",
         "CARD BILL",
@@ -110,7 +109,7 @@ fn card_bill(key: &str) -> Option<u8> {
     ];
     if SURE.iter().any(|s| key.contains(s)) {
         Some(3)
-    } else if LIKELY.iter().any(|s| key.contains(s)) || key.ends_with(" CRED") {
+    } else if LIKELY.iter().any(|s| key.contains(s)) {
         Some(2)
     } else {
         None
@@ -185,6 +184,13 @@ fn ref_fee_ok(out_minor: i64, in_minor: i64) -> bool {
     in_minor >= 100_000 && fee > 0 && fee <= (in_minor / 100).clamp(2_500, 10_000)
 }
 
+fn is_reversal(text: &str) -> bool {
+    let t = text.trim_start().as_bytes();
+    t.len() > 3
+        && t[..3].eq_ignore_ascii_case(b"REV")
+        && (t[3] == b'-' || t[3].is_ascii_whitespace())
+}
+
 fn has_card_words(text: &str) -> bool {
     let k = text_key(text);
     let padded = format!(" {k} ");
@@ -193,11 +199,36 @@ fn has_card_words(text: &str) -> bool {
         .any(|w| padded.contains(&format!(" {w} ")))
 }
 
-/// Letters only, so "ARJUN M" and "ARJUNM" are one name.
+/// Letters only, so "ARJUN M", "ARJUNM" and "arjunm7" are one name. Only UPI,
+/// NEFT and IMPS rows name a person.
 fn norm_name(text: &str) -> Option<String> {
-    let p = crate::payee::parse(text)?;
-    let n: String = p.key.chars().filter(char::is_ascii_alphabetic).collect();
-    (!n.is_empty()).then_some(n)
+    let up = text.trim().to_uppercase();
+    if !["UPI", "NEFT", "IMPS"].iter().any(|w| up.contains(w)) {
+        return None; // a deposit of one's own ("MOB-TD/926.../NAME") is not a move
+    }
+    let letters = |n: &str| {
+        let n: String = n
+            .chars()
+            .map(|c| if c == '0' { 'O' } else { c })
+            .filter(char::is_ascii_alphabetic)
+            .collect();
+        (!n.is_empty()).then_some(n)
+    };
+    // UPI/DR/<ref>/<name>/... : the field after the reference.
+    let mut fields = up.split('/');
+    if fields.any(|f| f.len() >= 6 && f.bytes().all(|b| b.is_ascii_digit())) {
+        let name = fields.next()?;
+        return if name.contains('@') {
+            None
+        } else {
+            letters(name)
+        };
+    }
+    // UPI-<name>-<vpa>-<ifsc>-<ref>-<remark>
+    if let Some(rest) = up.strip_prefix("UPI-") {
+        return letters(rest.split('-').next()?);
+    }
+    letters(&crate::payee::parse(text)?.key)
 }
 
 /// Equal, or one a bank's cut of the other (a prefix of 7 letters or more).
@@ -229,7 +260,13 @@ fn sure(out: &mut Vec<Found>, used: &mut HashSet<String>, o: &Tx, i: Option<&Tx>
     out.push(Found {
         out_id: o.id.clone(),
         in_id: i.map(|i| i.id.clone()),
-        kind: if fee.is_some() { Kind::FeeOnly } else { kind },
+        kind: if fee.is_some() {
+            Kind::FeeOnly
+        } else if i.is_some_and(|i| i.credit) {
+            Kind::CardBill
+        } else {
+            kind
+        },
         fee_minor: fee,
         certainty: 3,
     });
@@ -250,18 +287,19 @@ fn detect_sure(txns: &[Tx], out: &mut Vec<Found>, used: &mut HashSet<String>) {
         let ([o], [i]) = (outs.as_slice(), ins.as_slice()) else {
             continue;
         };
+        // A failed payment and the bank's "REV-UPI-..." that gives it back: a
+        // move from the account to itself, not a refund.
+        if o.account_id == i.account_id && i.amount_minor == -o.amount_minor && is_reversal(&i.text)
+        {
+            sure(out, used, o, Some(i), Kind::Own);
+            continue;
+        }
         if o.account_id == i.account_id
             || (i.amount_minor != -o.amount_minor && !ref_fee_ok(o.amount_minor, i.amount_minor))
         {
             continue;
         }
-        sure(
-            out,
-            used,
-            o,
-            Some(i),
-            if i.credit { Kind::CardBill } else { Kind::Own },
-        );
+        sure(out, used, o, Some(i), Kind::Own);
         ref_pairs.push((o, i));
     }
 
@@ -399,69 +437,41 @@ pub fn detect(txns: &[Tx]) -> Vec<Found> {
     let mut used = HashSet::new();
     detect_sure(txns, &mut out, &mut used);
 
-    // Pairs between two of the user's own accounts. A pair is sure when it is the
-    // only money in that fits that money out, and the only money out that fits it.
-    let outs: Vec<&Tx> = txns.iter().filter(|t| t.amount_minor < 0).collect();
-    let ins: Vec<&Tx> = txns.iter().filter(|t| t.amount_minor > 0).collect();
-    let fits = |o: &Tx, i: &Tx, exact: bool| {
-        o.account_id != i.account_id
+    // The narration or the user says it is a move: exactly one equal payment in
+    // another account must fit, and fit only this one.
+    let open = |t: &&Tx| !t.decided || t.marked.is_some();
+    let outs: Vec<&Tx> = txns
+        .iter()
+        .filter(|t| t.amount_minor < 0)
+        .filter(open)
+        .collect();
+    let ins: Vec<&Tx> = txns
+        .iter()
+        .filter(|t| t.amount_minor > 0)
+        .filter(open)
+        .collect();
+    let fits = |o: &Tx, i: &Tx| {
+        i.amount_minor == -o.amount_minor
+            && o.account_id != i.account_id
             && o.day.days_until(i.day).abs() <= WINDOW_DAYS
-            && if exact {
-                i.amount_minor == -o.amount_minor
-            } else {
-                let fee = -o.amount_minor - i.amount_minor;
-                fee > 0 && fee <= max_fee(-o.amount_minor)
-            }
     };
-    for exact in [true, false] {
-        for o in &outs {
-            if used.contains(&o.id) {
-                continue;
-            }
-            let cands: Vec<&&Tx> = ins
-                .iter()
-                .filter(|i| !used.contains(&i.id) && fits(o, i, exact))
-                .collect();
-            let [i] = cands.as_slice() else {
-                if exact && cands.len() > 1 {
-                    // More than one could be it: the closest day, as a suggestion.
-                    if let Some(i) = cands.iter().min_by_key(|i| o.day.days_until(i.day).abs()) {
-                        used.insert(o.id.clone());
-                        used.insert(i.id.clone());
-                        out.push(Found {
-                            out_id: o.id.clone(),
-                            in_id: Some(i.id.clone()),
-                            kind: Kind::Own,
-                            fee_minor: None,
-                            certainty: 1,
-                        });
-                    }
-                }
-                continue;
-            };
-            let rivals = outs
-                .iter()
-                .filter(|o2| o2.id != o.id && !used.contains(&o2.id) && fits(o2, i, exact))
-                .count();
-            // An amount alone is never sure: a payment to a friend and an
-            // unrelated credit can match. The narration must say so.
-            let own = says_own(&text_key(&o.text), i.last4.as_deref())
-                || says_own(&text_key(&i.text), o.last4.as_deref())
-                || o.marked.is_some()
-                || i.marked.is_some();
-            used.insert(o.id.clone());
-            used.insert(i.id.clone());
-            out.push(Found {
-                out_id: o.id.clone(),
-                in_id: Some(i.id.clone()),
-                kind: if exact { Kind::Own } else { Kind::FeeOnly },
-                fee_minor: (!exact).then(|| -o.amount_minor - i.amount_minor),
-                certainty: match (exact, rivals, own) {
-                    (true, 0, true) => 3,
-                    (true, 0, false) | (true, _, true) | (false, _, true) => 2,
-                    _ => 1,
-                },
-            });
+    for o in &outs {
+        if used.contains(&o.id) {
+            continue;
+        }
+        let mut cands = ins.iter().filter(|i| !used.contains(&i.id) && fits(o, i));
+        let (Some(i), None) = (cands.next(), cands.next()) else {
+            continue;
+        };
+        let rivals = outs
+            .iter()
+            .any(|o2| o2.id != o.id && !used.contains(&o2.id) && fits(o2, i));
+        let own = o.marked.is_some()
+            || i.marked.is_some()
+            || says_own(&text_key(&o.text), i.last4.as_deref())
+            || says_own(&text_key(&i.text), o.last4.as_deref());
+        if own && !rivals {
+            sure(&mut out, &mut used, o, Some(i), Kind::Own);
         }
     }
 
@@ -476,7 +486,7 @@ pub fn detect(txns: &[Tx]) -> Vec<Found> {
 
     // One-sided: UPI Lite top-ups and card bills paid from a bank account.
     for o in outs {
-        if used.contains(&o.id) {
+        if used.contains(&o.id) || o.credit {
             continue;
         }
         let key = text_key(&o.text);
@@ -515,6 +525,7 @@ mod tests {
             bank: None,
             credit: false,
             marked: None,
+            decided: false,
         }
     }
 
@@ -531,10 +542,10 @@ mod tests {
             (f.len(), f[0].certainty, f[0].in_id.as_deref()),
             (1, 3, Some("i"))
         );
-        // Two that could be it: only a suggestion.
+        // Two that could be it: none is picked, the marked one keeps one side.
         let o2 = t("o2", "hdfc", "2026-11-29", -5_000_00, "IMPS P2A 99");
         let f = detect(&[o, o2, i.clone()]);
-        assert!(f.len() == 1 && f[0].certainty < 3, "{f:?}");
+        assert!(f.len() == 1 && f[0].in_id.is_none(), "{f:?}");
         // No other side: a transfer with one side.
         let f = detect(&[i]);
         assert_eq!(
@@ -557,12 +568,18 @@ mod tests {
     }
 
     #[test]
-    fn amount_alone_is_only_a_suggestion() {
+    fn amount_alone_is_never_a_transfer() {
         let f = detect(&[
             t("o", "sbi", "2026-12-01", -5_000_00, "UPI/RAVI/OKAXIS"),
             t("i", "hdfc", "2026-12-01", 5_000_00, "NEFT ACME"),
         ]);
-        assert_eq!((f[0].kind, f[0].certainty), (Kind::Own, 2));
+        assert!(f.is_empty(), "{f:?}");
+        // Nor with a small difference.
+        let f = detect(&[
+            t("o", "sbi", "2026-12-01", -10_000_00, "NEFT"),
+            t("i", "hdfc", "2026-12-01", 9_990_00, "NEFT"),
+        ]);
+        assert!(f.is_empty(), "{f:?}");
         // The other account's last four digits make it sure.
         let mut i = t("i", "hdfc", "2026-12-01", 5_000_00, "NEFT ACME");
         i.last4 = Some("5678".into());
@@ -595,31 +612,99 @@ mod tests {
     }
 
     #[test]
-    fn two_candidates_is_only_a_suggestion() {
+    fn a_decided_payment_is_only_for_the_sure_rules() {
+        let dec = |mut x: Tx| {
+            x.decided = true;
+            x
+        };
+        // The same bill paid twice, one of the two in the wrong category.
+        let card = |id: &str| {
+            tb(
+                id,
+                "card",
+                "icici",
+                true,
+                "2026-11-30",
+                100_00,
+                "BBPS Payment received",
+            )
+        };
+        let pay = |id: &str, r: &str| {
+            let t = format!("UPI- TRANSFER TO 1 UPI/DR/{r}/Axis Bank/UTIB/billpay.ax/NO R");
+            tb(id, "a", "sbi", false, "2026-11-30", -100_00, &t)
+        };
         let f = detect(&[
-            t("o", "sbi", "2026-12-02", -500_00, "X"),
-            t("i1", "hdfc", "2026-12-01", 500_00, "Y"),
-            t("i2", "axis", "2026-12-04", 500_00, "Z"),
+            pay("o1", "111111111111"),
+            dec(pay("o2", "222222222222")),
+            card("i1"),
+            card("i2"),
         ]);
-        assert_eq!(f.len(), 1);
-        assert_eq!((f[0].certainty, f[0].in_id.as_deref()), (1, Some("i1")));
+        let mut got: Vec<_> = f
+            .iter()
+            .map(|x| (x.out_id.as_str(), x.in_id.as_deref(), x.kind, x.certainty))
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("o1", Some("i1"), Kind::CardBill, 3),
+                ("o2", Some("i2"), Kind::CardBill, 3)
+            ]
+        );
+        // The text rules leave it to the user.
+        assert!(
+            detect(&[dec(t(
+                "a",
+                "sbi",
+                "2026-12-01",
+                -50_00,
+                "CREDIT CARD PAYMENT"
+            ))])
+            .is_empty()
+        );
     }
 
     #[test]
-    fn fee_only_counts_the_fee() {
-        let f = detect(&[
-            t("o", "sbi", "2026-12-01", -10_000_00, "NEFT"),
-            t("i", "hdfc", "2026-12-01", 9_990_00, "NEFT"),
-        ]);
-        assert_eq!((f[0].kind, f[0].fee_minor), (Kind::FeeOnly, Some(10_00)));
-        // A gap larger than the fee limit is two unrelated payments.
-        assert!(
-            detect(&[
-                t("o", "sbi", "2026-12-01", -10_000_00, "NEFT"),
-                t("i", "hdfc", "2026-12-01", 9_000_00, "NEFT"),
-            ])
-            .is_empty()
+    fn a_failed_payment_and_its_reversal_net_to_zero() {
+        let o = t(
+            "o",
+            "hdfc",
+            "2026-03-02",
+            -100_00,
+            "UPI-RAVI-R@OK-HDFC0000001-100000000011-X",
         );
+        let i = t(
+            "i",
+            "hdfc",
+            "2026-03-02",
+            100_00,
+            "REV-UPI-501-R@OK-100000000011-X",
+        );
+        let f = detect(&[o.clone(), i]);
+        assert_eq!((f.len(), f[0].in_id.as_deref()), (1, Some("i")));
+        // Money back from the same person is not a reversal.
+        let i = t(
+            "i",
+            "hdfc",
+            "2026-03-02",
+            100_00,
+            "UPI-RAVI-R@OK-HDFC0000001-100000000011-X",
+        );
+        assert!(detect(&[o, i]).is_empty());
+    }
+
+    #[test]
+    fn names_are_letters_only() {
+        for x in [
+            "UPI- TRANSFER TO 40123 UPI/DR/400000000021/arjunm7/HDFC/arj-/UPI",
+            "UPI-ARJUN M-ARJ@OK-SBIN0001000-200000000031-X",
+            "UPI/P2A/200000000031/ARJUN M/HDFC BANK/x",
+        ] {
+            assert_eq!(norm_name(x).as_deref(), Some("ARJUNM"), "{x}");
+        }
+        assert_eq!(norm_name("UPI/DR/400000000021/a@ok/HDFC"), None);
+        assert_eq!(norm_name("ATM CASH ARJUN"), None);
+        assert_eq!(norm_name("MOB-TD/900000000000009/ARJUN M"), None);
     }
 
     #[test]
@@ -629,6 +714,13 @@ mod tests {
             t("b", "sbi", "2026-12-01", -8_240_00, "SBI CARD PAYMENT 7001"),
             t("c", "sbi", "2026-12-01", -1_000_00, "UPI/CRED CLUB/xyz"),
             t("d", "sbi", "2026-12-01", -60_00, "DELHI METRO RAIL"),
+            t(
+                "e",
+                "sbi",
+                "2026-12-01",
+                -90_00,
+                "UPI-FUELS-Q@YBL-YESB0-1-PAID VIA CRED",
+            ),
         ]);
         let k: Vec<(&str, Kind, u8)> = f
             .iter()
