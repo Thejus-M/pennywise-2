@@ -16,6 +16,7 @@ from pathlib import Path
 
 from playwright.sync_api import Error as PlaywrightError
 
+from ...network import card_network
 from ...protocol import Channel, minor
 from ...qr import QrSender
 from ..guard import FetchError, install_page_guards, launch_with_install
@@ -126,7 +127,10 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
         first_day[last4] = lines[0]["date"]
 
     ref = f"icici:card:{last4}"
-    ch.send("account", ext_ref=ref, kind="credit_card", last4=last4, name=f"ICICI card ••{last4}", currency="INR")
+    # The page can cut the card's name short; its number (first four shown) still tells.
+    number = card.get("number", "")
+    ch.send("account", ext_ref=ref, kind="credit_card", last4=last4, name=f"ICICI card ••{last4}", currency="INR",
+            network=card_network(card.get("cardName"), number if number.endswith(last4) else ""))
 
     def fig(key: str) -> int | None:
         v = money(card.get(key))

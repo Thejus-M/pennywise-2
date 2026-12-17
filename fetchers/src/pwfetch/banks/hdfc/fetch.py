@@ -12,6 +12,7 @@ from contextlib import suppress
 from datetime import date
 from pathlib import Path
 
+from ...network import card_network
 from ...protocol import Channel, minor
 from ...qr import QrSender
 from ..guard import ActionNeeded, FetchError
@@ -120,7 +121,8 @@ def _card(ch: Channel, page, tile: dict, index: int, total: int, window_from: st
         return minor(v) if v is not None else None
 
     ref = f"hdfc:card:{last4}"
-    ch.send("account", ext_ref=ref, kind="credit_card", last4=last4, name=f"HDFC card ••{last4}", currency="INR")
+    ch.send("account", ext_ref=ref, kind="credit_card", last4=last4, name=f"HDFC card ••{last4}", currency="INR",
+            network=card_network(tile.get("name")))
     outstanding = fig("total_outstanding")
     ch.send("card_state", ext_ref=ref, as_of=date.today().isoformat(), outstanding=outstanding,
             unbilled=fig("unbilled_amount"), unsettled=fig("unsettled_amount"),

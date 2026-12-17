@@ -4,10 +4,12 @@
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { store, M } from '#lib/store.svelte.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
+	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	let { t, checked, onchange }: { t: any; checked: boolean; onchange: (on: boolean) => void } = $props();
 	const name = $derived(M.transactionDisplayName(t, store.merchantNames));
 	const account = $derived(M.accountChipText(t, store.cardOverviews, store.accountNames));
+	const network = $derived(M.cardNetwork(t, store.cardOverviews));
 	const note = $derived(store.txnNotes[t.id] || '');
 	const cost = $derived(Math.max(0, (t.split ? t.split.myShare : -t.amount) - (t.refundedAmount || 0)));
 </script>
@@ -16,7 +18,7 @@
 	<CatAvatar category={t.category} sub={t.subcategory} amount={t.amount} />
 	<span class="mid">
 		<span class="nm">{name}</span>
-		<span class="meta"><BankMark bank={t.bank} size={10} /> {account} · {t.category || 'Uncategorized'}{t.subcategory ? ' · ' + t.subcategory : ''}</span>
+		<span class="meta">{#if network}<NetworkMark {network} size={10} />{/if}<BankMark bank={t.bank} size={10} /> {account} · {t.category || 'Uncategorized'}{t.subcategory ? ' · ' + t.subcategory : ''}</span>
 		{#if note}<span class="note">{note}</span>{/if}
 	</span>
 	<span class="right">

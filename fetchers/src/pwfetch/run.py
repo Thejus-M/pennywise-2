@@ -23,6 +23,7 @@ import traceback
 from contextlib import suppress
 from pathlib import Path
 
+from .network import card_network
 from .protocol import PROTOCOL, Cancelled, Channel, minor
 
 VERSION = "0.2.0"
@@ -97,7 +98,7 @@ def _card(ch: Channel, context, page, full: bool = False) -> int:
         raise RuntimeError("the card page showed no payments, so the card was skipped this time")
     ref = f"sbi:card:{read.last4}"
     ch.send("account", ext_ref=ref, kind="credit_card", last4=read.last4,
-            name=f"SBI card ••{read.last4}", currency="INR")
+            name=f"SBI card ••{read.last4}", currency="INR", network=card_network(read.network))
 
     def fig(key: str) -> int | None:
         v = card.money_value(read.overview.get(key) or "")

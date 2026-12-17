@@ -50,6 +50,7 @@ fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
             kind: "savings".into(),
             last4: Some("1234".into()),
             name: "SBI savings ••1234".into(),
+            network: None,
         }],
         lines,
         balances: vec![ReadBalance {
@@ -388,4 +389,35 @@ fn migration_17_widens_the_banks_and_keeps_every_row() {
     )
     .unwrap();
     assert_eq!(migrate::version(&old).unwrap(), 16);
+}
+
+#[test]
+fn a_card_keeps_the_network_the_bank_shows() {
+    let mut v = vault();
+    let conn = v.run("bank.add", json!({ "bank": "sbi" })).unwrap().1["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut r = read(
+        vec![line("2026-12-01", -100_00, "TEST SHOP", -100_00, 0)],
+        -100_00,
+        "2026-12-01",
+    );
+    r.accounts[0].kind = "credit_card".into();
+    let network = |v: &V| views::accounts(&v.v.main).unwrap()[0].network.clone();
+    v.import(&conn, &r).unwrap();
+    assert_eq!(network(&v), None);
+    // A card saved before gets its network from the next fetch.
+    for (sent, kept) in [
+        (Some("RUPAY"), "rupay"),
+        (None, "rupay"),
+        (Some(""), "rupay"),
+        (Some("other"), "rupay"),
+        (Some("visa"), "visa"),
+    ] {
+        r.accounts[0].network = sent.map(str::to_string);
+        v.import(&conn, &r).unwrap();
+        assert_eq!(network(&v).as_deref(), Some(kept));
+    }
+    v.healthy();
 }

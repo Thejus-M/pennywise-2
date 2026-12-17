@@ -4,6 +4,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
+	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
 	let { receipt, onpick, oncancel }: { receipt: any; onpick: (txnId: string) => void; oncancel: () => void } = $props();
 	let q = $state('');
@@ -36,12 +37,13 @@
 	{/if}
 	<ul>
 		{#each list as c (c.t.id)}
+			{@const network = M.cardNetwork(c.t, store.cardOverviews)}
 			<li>
 				<button class:exact={c.diff < 0.5} onclick={() => onpick(c.t.id)}>
 					<CatAvatar category={c.t.category} amount={c.t.amount} size={26} />
 					<span class="info">
 						<span class="name">{M.transactionDisplayName(c.t, store.merchantNames)}</span>
-						<span class="sub"><BankMark bank={c.t.bank} size={10} /> {M.formatDate(c.t.date)} · ••{c.t.last4}{c.diff < 0.5 ? ' · same amount' : ''}</span>
+						<span class="sub">{#if network}<NetworkMark {network} size={10} />{/if}<BankMark bank={c.t.bank} size={10} /> {M.formatDate(c.t.date)} · ••{c.t.last4}{c.diff < 0.5 ? ' · same amount' : ''}</span>
 					</span>
 					<span class="num amt">{M.formatAmount(c.t)}</span>
 				</button>

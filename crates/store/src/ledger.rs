@@ -387,6 +387,9 @@ pub struct AccountUpdate {
     pub network: Option<String>,
 }
 
+/// The card networks the app has a mark for.
+pub const NETWORKS: [&str; 5] = ["visa", "mastercard", "rupay", "amex", "diners"];
+
 pub fn account_update(tx: &Transaction, a: &AccountUpdate) -> R<Value> {
     let kind = account(tx, &a.id, false)?;
     let current: String = tx.query_row(
@@ -412,8 +415,7 @@ pub fn account_update(tx: &Transaction, a: &AccountUpdate) -> R<Value> {
     }
     if let Some(n) = &a.network {
         let n = n.trim().to_lowercase();
-        if !n.is_empty() && !["visa", "mastercard", "rupay", "amex", "diners"].contains(&n.as_str())
-        {
+        if !n.is_empty() && !NETWORKS.contains(&n.as_str()) {
             return Err(rejected("network: visa, mastercard, rupay, amex or diners"));
         }
         sets.push(("network", if n.is_empty() { V::Null } else { V::Text(n) }));

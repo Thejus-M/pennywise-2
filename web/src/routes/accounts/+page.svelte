@@ -6,6 +6,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { ago, freshnessText as stateText } from '#lib/insights.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
+	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import Header from '#lib/sections/Header.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import AccountLock from '#lib/ui/AccountLock.svelte';
@@ -77,17 +78,17 @@
 						{@const st = store.fetchStatus[b.id]}
 						{@const f = store.freshOf(b)}
 						{@const lines = [
-							...accountsOf(b.txdb).map((a: any) => ({ id: a.accountId, label: 'Savings ••' + a.last4, amount: rupees(a.balance), word: '', tone: '', lockable: true })),
+							...accountsOf(b.txdb).map((a: any) => ({ id: a.accountId, label: 'Savings ••' + a.last4, amount: rupees(a.balance), word: '', tone: '', network: '', lockable: true })),
 							...cardsOf(b.txdb).map((c: any) => {
 								const p = M.billParts(c);
-								return { lockable: false, id: c.accountId, label: 'Card ••' + c.last4, amount: p.inCredit ? whole(Math.abs(p.payNow)) : p.payNow > 0 ? whole(p.payNow) : '', word: p.inCredit ? 'credit' : p.payNow > 0 ? 'due' : 'no dues', tone: p.inCredit ? 'credit' : p.payNow > 0 ? 'debit' : '' };
+								return { lockable: false, network: c.network, id: c.accountId, label: 'Card ••' + c.last4, amount: p.inCredit ? whole(Math.abs(p.payNow)) : p.payNow > 0 ? whole(p.payNow) : '', word: p.inCredit ? 'credit' : p.payNow > 0 ? 'due' : 'no dues', tone: p.inCredit ? 'credit' : p.payNow > 0 ? 'debit' : '' };
 							})
 						]}
 					<tbody animate:flip={{ duration: 360, easing: springOut }}>
-						{#each lines.length ? lines : [{ id: b.id, label: b.configured ? 'No accounts read yet' : 'Not set up', amount: '', word: '', tone: '', lockable: false }] as l, i (l.id)}
+						{#each lines.length ? lines : [{ id: b.id, label: b.configured ? 'No accounts read yet' : 'Not set up', amount: '', word: '', tone: '', network: '', lockable: false }] as l, i (l.id)}
 							<tr class:first={i === 0}>
 								<td>{#if i === 0}<span class="bk">{#if arranging}{@render arrows(b)}{/if}<BankMark bank={b.txdb} size={14} /><b>{b.label}</b><span class="sub">{b.login === 'qr' ? 'QR' : 'OTP'}</span></span>{/if}</td>
-								<td class="sub">{l.label}{#if l.lockable}<AccountLock accountId={l.id} />{/if}</td>
+								<td class="sub">{#if l.network}<span class="net"><NetworkMark network={l.network} size={12} /></span>{/if}{l.label}{#if l.lockable}<AccountLock accountId={l.id} />{/if}</td>
 								<td class="r" class:debit={l.tone === 'debit'} class:credit={l.tone === 'credit'}>{#if l.amount}<span class="num">{l.amount}</span>{/if}{#if l.word}<span class="sub gap">{l.word}</span>{/if}</td>
 								<td>{#if l.lockable}<Sparkline accountId={l.id} />{/if}</td>
 								<td>{#if i === 0}<span class="st {f}"><span class="dot"></span>{store.running === b.id ? 'fetching now' : ago(store.lastFetched[b.txdb], store.now)}</span>{/if}</td>
@@ -153,7 +154,7 @@
 					{#each cardsOf(b.txdb) as c (c.last4)}
 						{@const p = M.billParts(c)}
 						<li>
-							<span>Card ••{c.last4}</span>
+							<span>{#if c.network}<span class="net"><NetworkMark network={c.network} size={12} /></span>{/if}Card ••{c.last4}</span>
 							<span class:debit={p.payNow > 0 && !p.inCredit} class:credit={p.inCredit}>
 								{#if p.inCredit}<span class="num">{whole(Math.abs(p.payNow))}</span> in credit{:else if p.payNow > 0}<span class="num">{whole(p.payNow)}</span> due{:else}no dues{/if}
 							</span>
@@ -167,6 +168,11 @@
 </main>
 
 <style>
+	.net {
+		display: inline-block;
+		vertical-align: middle;
+		margin-right: 6px;
+	}
 	.page {
 		width: min(100%, 560px);
 		margin: 0 auto;

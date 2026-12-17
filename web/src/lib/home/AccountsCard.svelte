@@ -7,13 +7,14 @@
 	import { ago, freshnessText } from '#lib/insights.ts';
 	import { press, quintOut } from '#lib/motion.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
+	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
 	const r = (n: number) => '₹' + M.formatGrouped(Math.round(n));
 	const shown = $derived(store.banks.filter((b: any) => b.configured));
 	const rowsOf = (b: any) => [
 		...store.balances
 			.filter((x: any) => x.bank === b.txdb && x.accountType !== 'credit')
-			.map((x: any) => ({ id: x.accountId, kind: 'Savings', last4: x.last4, value: r(x.balance), tone: '' })),
+			.map((x: any) => ({ id: x.accountId, kind: 'Savings', last4: x.last4, network: '', value: r(x.balance), tone: '' })),
 		...store.cardList
 			.filter((c: any) => c.bank === b.txdb)
 			.map((c: any) => {
@@ -22,6 +23,7 @@
 					id: c.accountId,
 					kind: 'Card',
 					last4: c.last4,
+					network: c.network,
 					value: p.inCredit ? r(Math.abs(p.payNow)) : p.payNow > 0 ? r(p.payNow) : 'no dues',
 					tone: p.inCredit ? 'credit' : p.payNow > 0 ? 'debit' : ''
 				};
@@ -52,13 +54,13 @@
 				{#each shown as b (b.id)}
 					{@const f = store.freshOf(b)}
 					{@const rows = rowsOf(b)}
-					{#each rows.length ? rows : [{ id: b.id, kind: '–', last4: '', value: '–', tone: '' }] as a, i (a.id)}
+					{#each rows.length ? rows : [{ id: b.id, kind: '–', last4: '', network: '', value: '–', tone: '' }] as a, i (a.id)}
 						<tr>
 							<td>{#if i === 0}<span class="bank"><BankMark bank={b.txdb} size={12} />{b.label}</span>{/if}</td>
 							<td class="sub">
 								{#if a.last4}
 									<button class="acc" aria-expanded={openAcc === a.id} title="Show the last three transactions" onclick={() => (openAcc = openAcc === a.id ? null : a.id)}>
-										{a.kind} <span class="nw">••{a.last4}<span class="chev" class:on={openAcc === a.id}>›</span></span>
+										{#if a.network}<span class="net"><NetworkMark network={a.network} size={11} /></span>{/if}{a.kind} <span class="nw">••{a.last4}<span class="chev" class:on={openAcc === a.id}>›</span></span>
 									</button>
 								{:else}{a.kind}{/if}
 							</td>
@@ -108,6 +110,11 @@
 </section>
 
 <style>
+	.net {
+		display: inline-block;
+		vertical-align: middle;
+		margin-right: 6px;
+	}
 	.bank {
 		display: inline-flex;
 		align-items: center;

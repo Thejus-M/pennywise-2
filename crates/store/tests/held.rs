@@ -50,6 +50,7 @@ fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
             kind: "savings".into(),
             last4: Some("1234".into()),
             name: "SBI savings ••1234".into(),
+            network: None,
         }],
         lines,
         balances: vec![ReadBalance {
