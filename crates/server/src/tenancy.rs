@@ -31,7 +31,6 @@ use std::time::{Duration, Instant};
 pub(crate) struct Entry {
     vault: Mutex<Option<Vault>>,
     last_used: Mutex<Instant>,
-    lease_until: Mutex<Option<Instant>>,
 }
 
 impl Entry {
@@ -47,13 +46,6 @@ impl Entry {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .elapsed()
-    }
-
-    fn leased(&self) -> bool {
-        self.lease_until
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some_and(|t| t > Instant::now())
     }
 
     /// Close the vault (checkpoint and close; the SQLCipher key is wiped on close).
@@ -82,17 +74,31 @@ impl Registry {
         self.map.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Keep a vault that was just opened. When this vault is open already (a
+    /// login on another device, a script), the new copy takes the place of the
+    /// old one in the same entry, so work that holds the entry (a bank fetch,
+    /// the bill reader) goes on. The map stays locked for the swap, so no lock
+    /// can come between and leave an entry without its vault.
     pub(crate) fn insert(&self, vault: Vault) {
-        let entry = Arc::new(Entry {
-            vault: Mutex::new(None),
-            last_used: Mutex::new(Instant::now()),
-            lease_until: Mutex::new(None),
-        });
-        let id = vault.id.clone();
-        *entry.vault.lock().unwrap_or_else(PoisonError::into_inner) = Some(vault);
-        let old = self.lock_map().insert(id, entry);
-        if let Some(old) = old {
-            old.close();
+        let old = {
+            let mut map = self.lock_map();
+            let entry = map.entry(vault.id.clone()).or_insert_with(|| {
+                Arc::new(Entry {
+                    vault: Mutex::new(None),
+                    last_used: Mutex::new(Instant::now()),
+                })
+            });
+            entry.touch();
+            entry
+                .vault
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .replace(vault)
+        };
+        if let Some(old) = old
+            && let Err(e) = old.close()
+        {
+            tracing::error!(error = %e, "vault close failed");
         }
     }
 
@@ -119,25 +125,14 @@ impl Registry {
         }
     }
 
-    /// Hold a vault open for a running job, at most `for_` long (max 2 hours).
-    #[allow(dead_code)] // the job runner (Phase 3) is the first caller
-    pub(crate) fn lease(&self, vault_id: &str, for_: Duration) -> bool {
-        match self.get(vault_id) {
-            Some(e) => {
-                *e.lease_until.lock().unwrap_or_else(PoisonError::into_inner) =
-                    Some(Instant::now() + for_.min(Duration::from_secs(2 * 3600)));
-                true
-            }
-            None => false,
-        }
-    }
-
-    pub(crate) fn sweep(&self, idle: Duration) -> usize {
+    /// Lock the vaults nobody used for `idle`, except the ones `busy` with a
+    /// bank fetch (which has its own time limit).
+    pub(crate) fn sweep(&self, idle: Duration, busy: impl Fn(&str) -> bool) -> usize {
         let stale: Vec<Arc<Entry>> = {
             let mut map = self.lock_map();
             let ids: Vec<String> = map
                 .iter()
-                .filter(|(_, e)| e.idle_for() >= idle && !e.leased())
+                .filter(|(id, e)| e.idle_for() >= idle && !busy(id))
                 .map(|(k, _)| k.clone())
                 .collect();
             ids.iter().filter_map(|k| map.remove(k)).collect()
@@ -346,6 +341,16 @@ fn check_cmd_id(id: &str) -> ApiResult<()> {
 }
 
 impl UserDb {
+    /// The same user's vault as it is open now, also after a lock and a new
+    /// unlock. None while it is locked. Only for work the user started.
+    pub(crate) fn reopened(&self) -> Option<UserDb> {
+        Some(UserDb {
+            entry: self.state.inner.registry.get(&self.vault_id)?,
+            vault_id: self.vault_id.clone(),
+            state: self.state.clone(),
+        })
+    }
+
     pub(crate) async fn with<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Vault) -> ApiResult<T> + Send + 'static,

@@ -133,7 +133,9 @@ impl AppState {
 
     /// Lock vaults idle for at least `idle` (the sweeper uses the configured time).
     pub fn sweep_idle_after(&self, idle: Duration) -> usize {
-        self.inner.registry.sweep(idle)
+        self.inner
+            .registry
+            .sweep(idle, |vault| crate::jobs::running(self, vault))
     }
 
     /// Lock every open vault (shutdown, tests that simulate a restart).
