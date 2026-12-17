@@ -534,11 +534,14 @@ class Store {
 		if (next && stage !== 'cancelled') this.startFetch(next);
 	}
 
-	async sendOtp(code: string) {
+	/** The answer to what the bank asks. False when it was not taken. */
+	async sendOtp(code: string): Promise<boolean> {
 		try {
 			await api.post('/fetch/otp', { code });
+			return true;
 		} catch (e) {
 			this.toast((e as Error).message, 'debit');
+			return false;
 		}
 	}
 

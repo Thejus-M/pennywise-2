@@ -8,6 +8,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import type { Ask } from '#lib/shell/ask.ts';
 import { p2, P2Error, setCsrf, newId } from './client.ts';
 import { buildSnapshot, loadViews, type Views } from './snapshot.ts';
 import { runWrite, NotYet } from './writes.ts';
@@ -142,13 +143,27 @@ function toStatus(job: Any): Any {
 	return { ...stageOf(job), screen: job.screen_seq ?? 0 };
 }
 
+/** What the bank asks for now. `n` is new for each question, so the same
+ *  question asked again (a wrong code) is still seen as a new one. */
+function askOf(job: Any): Ask {
+	const need = job.need ?? {};
+	const kind: Ask['kind'] = job.status === 'need_otp' ? 'otp' : need.kind === 'captcha' ? 'captcha' : need.kind === 'oauth' ? 'oauth' : 'text';
+	return {
+		n: job.asks ?? 0,
+		kind,
+		digits: Math.min(Math.max(Number(need.digits) || 6, 4), 8),
+		picture: need.png_b64 ? `data:image/png;base64,${need.png_b64}` : '',
+		url: need.url ?? ''
+	};
+}
+
 function stageOf(job: Any): Any {
 	const msg = job.error || (job.progress ?? []).at(-1) || '';
 	const updated = new Date().toISOString();
 	switch (job.status) {
 		case 'need_otp':
 		case 'need_input':
-			return { stage: 'otp-needed', message: job.need?.hint || msg || 'Waiting for the code', updated };
+			return { stage: 'otp-needed', message: job.need?.hint || job.need?.prompt || msg || 'Waiting for the code', updated, ask: askOf(job) };
 		case 'qr':
 			return { stage: 'qr-ready', message: msg, updated: String(job.need?.expires_at ?? updated), qr: job.need?.png_b64 ? `data:image/png;base64,${job.need.png_b64}` : '' };
 		case 'done':
@@ -211,7 +226,7 @@ function pollJob(bank: string) {
 		}
 		const st = toStatus(job);
 		status[bank] = st;
-		const key = `${st.stage}|${st.message}|${st.updated}|${st.screen}`;
+		const key = `${st.stage}|${st.message}|${st.updated}|${st.screen}|${st.ask?.n ?? ''}`;
 		if (finished(job.status)) {
 			following = null;
 			invalidate();
