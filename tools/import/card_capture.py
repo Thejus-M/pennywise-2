@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -53,6 +54,8 @@ class Capture:
         self.folder, self.title, self.window, self.shoot = folder, title, window, shoot
         self.files: list[Path] = []
         self.titles: set[str] = set()
+        # More pictures of a page that was not read whole: number on from there.
+        self.start = len(list(folder.glob("*.png")))
         self.stop = threading.Event()
         self._last = ""
 
@@ -71,7 +74,7 @@ class Capture:
         if digest == self._last:
             return False
         self._last = digest
-        path = self.folder / f"{len(self.files) + 1:03d}.png"
+        path = self.folder / f"{self.start + len(self.files) + 1:03d}.png"
         path.touch(mode=0o600)
         path.write_bytes(png)
         self.files.append(path)
@@ -95,22 +98,32 @@ def new_folder() -> Path:
     return folder
 
 
-def capture(title: str = TITLE, open_login: bool = True) -> Capture:
-    if open_login:
-        subprocess.Popen(["xdg-open", LOGIN_URL], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
-    print("1. Log in to Axis in your browser and open the credit card's payments.")
-    input("2. Press Enter here when the payments are on the screen. ")
-    c = Capture(new_folder(), title)
+def need_tools() -> None:
+    for tool in ("grim", "hyprctl", "tesseract"):
+        if not shutil.which(tool):
+            raise SystemExit(f"{tool} is not installed.")
+
+
+def open_login() -> None:
+    subprocess.Popen(["xdg-open", LOGIN_URL], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
+def scroll(folder: Path, title: str = TITLE) -> Capture:
+    """Take pictures into `folder` while the owner scrolls; Enter ends it."""
+    c = Capture(folder, title)
     worker = threading.Thread(target=c.run, daemon=True)
     worker.start()
-    print("3. Go to the browser. Scroll slowly from top to bottom, about half a screen at a time.\n"
-          "   Then open one past month and scroll it too.")
+    print("   Go to the browser. Scroll slowly from top to bottom, about half a screen at a time.")
     try:
-        input("4. Come back here and press Enter to stop.\n")
+        input("   Then come back here and press Enter.\n")
     finally:
         c.stop.set()
         worker.join(timeout=20)
     if not c.files:
-        c.folder.rmdir()
+        print("No new picture was taken: the Axis card page was not the window in front.")
+        for t in sorted(c.titles):
+            print("  Axis window seen:", t)
+        if c.titles:
+            print("If one of these is the card page, run again with --title \"<words from it>\"")
     return c

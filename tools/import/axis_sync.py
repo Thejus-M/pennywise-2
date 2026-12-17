@@ -1,12 +1,13 @@
 """Start the Axis fetch on your Pennywise server and follow it to its end.
 Used by scripts/axis-all.py (whole history) and scripts/axis-update.py (new
-payments only). Passwords and codes are asked for here and never saved."""
+payments only), then read the credit card (axis_card.py). Passwords and codes are asked for here and never saved."""
 from __future__ import annotations
 
 import argparse
 import getpass
 import time
 
+import axis_card
 from common import Api
 
 END = ("done", "failed", "cancelled")
@@ -53,14 +54,31 @@ def follow(api: Api, ask=ask, pause: float = 1.5) -> dict:
         time.sleep(pause)
 
 
+def get_bank(api: Api) -> dict:
+    return pick_bank(api.call("GET", "/api/v1/views/banks").get("banks") or [])
+
+
 def main(full: bool) -> None:
     p = argparse.ArgumentParser(description="Fetch Axis: " + ("every payment Axis keeps." if full else "only what is new."))
     p.add_argument("--url", default="http://127.0.0.1:8640", help="your Pennywise server")
     p.add_argument("--user", required=True, help="your Pennywise user name")
+    p.add_argument("--card", choices=("ask", "yes", "no", "only"), default="ask",
+                   help="read the credit card too (you scroll its page); only: skip the savings account")
+    p.add_argument("--keep", action="store_true", help="keep the card pictures after the save")
     a = p.parse_args()
     api = Api(a.url)
     api.login(a.user)
-    bank = pick_bank(api.call("GET", "/api/v1/views/banks").get("banks") or [])
+    if a.card != "only":
+        savings(api, full)
+    if a.card == "ask":
+        a.card = "yes" if input("Read the credit card too? You scroll its page in your browser. (yes/no) "
+                                ).strip().lower() in ("y", "yes") else "no"
+    if a.card != "no":
+        axis_card.read_card(api, get_bank(api), full, keep=a.keep)
+
+
+def savings(api: Api, full: bool) -> None:
+    bank = get_bank(api)
     api.call("POST", f"/api/v1/banks/{bank['id']}/fetch" + ("?full=true" if full else ""), {})
     try:
         job = follow(api)

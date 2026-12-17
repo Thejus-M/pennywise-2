@@ -337,7 +337,7 @@ pub struct CommandReq {
     pub args: Value,
 }
 
-fn check_cmd_id(id: &str) -> ApiResult<()> {
+pub(crate) fn check_cmd_id(id: &str) -> ApiResult<()> {
     let ok = (8..=64).contains(&id.len())
         && id
             .chars()
@@ -486,7 +486,28 @@ impl UserDb {
                 }
             }
             secret["answers"] = Value::Object(answers);
+            if let Some(kept) =
+                bank::secret(&v.blobs, &id)?.and_then(|old| old.get(bank::OTP_CLIPBOARD).cloned())
+            {
+                secret[bank::OTP_CLIPBOARD] = kept;
+            }
             Ok(bank::set_secret(&v.blobs, &id, &secret)?)
+        })
+        .await
+    }
+
+    /// Take the OTP from this PC's clipboard (on unless it was turned off).
+    pub async fn bank_otp_clipboard(&self, id: String, set: Option<bool>) -> ApiResult<bool> {
+        self.with(move |v| {
+            bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
+            let mut s = bank::secret(&v.blobs, &id)?.unwrap_or_else(|| serde_json::json!({}));
+            if let Some(on) = set {
+                s[bank::OTP_CLIPBOARD] = Value::Bool(on);
+                bank::set_secret(&v.blobs, &id, &s)?;
+            }
+            Ok(s.get(bank::OTP_CLIPBOARD)
+                .and_then(Value::as_bool)
+                .unwrap_or(true))
         })
         .await
     }

@@ -16,12 +16,12 @@ use crate::tenancy::UserDb;
 use pennywise_store::bank::{self, Read, ReadAccount, ReadBalance, ReadLine};
 use pennywise_store::command::CmdMeta;
 use pennywise_store::settings;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -86,12 +86,50 @@ pub struct Job {
     input: mpsc::Sender<String>,
     /// The user was disabled: do not save what the fetch read.
     abandoned: AtomicBool,
+    /// The command that reads this PC's clipboard, when this fetch may take the
+    /// OTP from it, and what the clipboard held before the fetch began.
+    clipboard: Option<Vec<String>>,
+    clip_before: OnceLock<String>,
+    /// The one-time codes sent in this fetch (in memory only).
+    sent: Mutex<HashSet<String>>,
 }
 
 impl Job {
     fn set(&self, f: impl FnOnce(&mut JobView)) {
         let mut g = self.view.lock().unwrap_or_else(PoisonError::into_inner);
         f(&mut g);
+    }
+    /// Claim the open question, so that it gets one answer only (typed in two
+    /// places, or typed and copied). `asks`: only that question.
+    fn take_question(&self, asks: Option<u64>, note: &str) -> bool {
+        let mut taken = false;
+        self.set(|v| {
+            if matches!(v.status, "need_otp" | "need_input") && asks.is_none_or(|n| n == v.asks) {
+                taken = true;
+                v.status = "running";
+                v.need = None;
+                if !note.is_empty() {
+                    v.progress.push(note.into());
+                }
+            }
+        });
+        taken
+    }
+    fn was_sent(&self, code: &str) -> bool {
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(code)
+    }
+    async fn send_code(&self, code: String) {
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(code.clone());
+        let _ = self
+            .input
+            .send(json!({ "t": "otp", "value": code }).to_string())
+            .await;
     }
     pub fn view(&self) -> JobView {
         self.view
@@ -174,14 +212,17 @@ pub async fn answer(state: &AppState, db: &UserDb, value: String) -> ApiResult<J
     if value.is_empty() || value.len() > max {
         return Err(ApiError::invalid(format!("answer: 1-{max} characters")));
     }
-    job.set(|v| {
-        v.status = "running";
-        v.need = None;
-    });
-    let _ = job
-        .input
-        .send(json!({ "t": kind, "value": value }).to_string())
-        .await;
+    if !job.take_question(Some(view.asks), "") {
+        return Err(ApiError::invalid("the fetch is not waiting for an answer"));
+    }
+    if kind == "otp" {
+        job.send_code(value).await;
+    } else {
+        let _ = job
+            .input
+            .send(json!({ "t": kind, "value": value }).to_string())
+            .await;
+    }
     Ok(job.view())
 }
 
@@ -196,11 +237,13 @@ pub async fn cancel(state: &AppState, db: &UserDb) -> ApiResult<JobView> {
 /// Start a fetch for one of the user's banks.
 /// `full`: read all the history the bank shows again (no window), not only
 /// what is new. Saved payments are matched, never added twice.
+/// `admin`: the owner of this PC; only their fetch may read its clipboard.
 pub async fn start(
     state: &AppState,
     db: UserDb,
     connector_id: String,
     full: bool,
+    admin: bool,
 ) -> ApiResult<JobView> {
     if let Some(j) = state.inner.jobs.get(db.vault_id())
         && !j.view().finished()
@@ -212,7 +255,7 @@ pub async fn start(
         ));
     }
     let cid = connector_id.clone();
-    let (bank, secret, window, profile, history) = db
+    let (bank, mut secret, window, profile, history) = db
         .with(move |v| {
             let bank = bank::connector_bank(&v.main, &cid)?.ok_or_else(ApiError::not_found)?;
             // A QR bank (and INDmoney) has no login to send: the user scans
@@ -239,6 +282,14 @@ pub async fn start(
             ))
         })
         .await?;
+    // Pennywise's own choice, not a part of the login.
+    let wanted = secret
+        .as_object_mut()
+        .and_then(|s| s.remove(bank::OTP_CLIPBOARD))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let clipboard_cmd = Some(state.cfg().clipboard.clone())
+        .filter(|c| admin && wanted && !c.is_empty() && bank::needs_login(&bank));
     let argv = &state.cfg().fetcher;
     let Some((prog, args)) = argv.split_first() else {
         return Err(ApiError::invalid("bank fetch is not set up on this server"));
@@ -289,7 +340,17 @@ pub async fn start(
         screen: Mutex::new(None),
         input: tx,
         abandoned: AtomicBool::new(false),
+        clipboard: clipboard_cmd,
+        clip_before: OnceLock::new(),
+        sent: Mutex::new(HashSet::new()),
     });
+    if let Some(argv) = job.clipboard.clone() {
+        let job = job.clone();
+        tokio::spawn(async move {
+            let before = clipboard(&argv).await;
+            let _ = job.clip_before.set(before);
+        });
+    }
     state
         .inner
         .jobs
@@ -448,16 +509,19 @@ async fn read_lines(
                 });
             }
             "need_otp" => {
+                let mut asks = 0;
                 job.set(|v| {
                     v.status = "need_otp";
                     v.asks += 1;
-                    v.need = Some(
-                        json!({ "kind": "otp", "digits": m.get("digits"), "hint": m.get("hint") }),
-                    );
+                    asks = v.asks;
+                    v.need = Some(json!({
+                        "kind": "otp", "digits": m.get("digits"), "hint": m.get("hint"),
+                        "clipboard": job.clipboard.is_some(),
+                    }));
                 });
-                if std::env::var("PW_OTP_CLIPBOARD").as_deref() == Ok("1") {
+                if let Some(argv) = job.clipboard.clone() {
                     let digits = m.get("digits").and_then(Value::as_u64).unwrap_or(6) as usize;
-                    tokio::spawn(otp_from_clipboard(job.clone(), digits));
+                    tokio::spawn(otp_from_clipboard(job.clone(), argv, asks, digits));
                 }
             }
             "need_input" => {
@@ -645,10 +709,13 @@ fn chrono_like_now() -> String {
     )
 }
 
-/// The host's clipboard as text ("" when it cannot be read).
-async fn clipboard() -> String {
-    let out = Command::new("wl-paste")
-        .args(["--no-newline", "--type", "text/plain"])
+/// The host's clipboard as text without its spaces ("" when it cannot be read).
+async fn clipboard(argv: &[String]) -> String {
+    let Some((prog, args)) = argv.split_first() else {
+        return String::new();
+    };
+    let out = Command::new(prog)
+        .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
@@ -661,32 +728,160 @@ async fn clipboard() -> String {
     }
 }
 
-/// `PW_OTP_CLIPBOARD=1` (the owner's own server, on the owner's desktop): while
-/// the bank waits for an OTP, a new code of exactly `digits` digits on the
-/// Wayland clipboard (put there by an SMS-to-clipboard tool) is sent as the
-/// answer. Only a value that changed after the OTP was asked counts. The code
+/// While the bank waits for an OTP, a code of exactly `digits` digits copied
+/// on this PC after the fetch began (by hand or by an SMS-to-clipboard tool) is
+/// sent as the answer. A code that was sent before is not sent again. The code
 /// is never logged.
-async fn otp_from_clipboard(job: Arc<Job>, digits: usize) {
-    let asked = job.view().need.clone();
-    let baseline = clipboard().await;
+async fn otp_from_clipboard(job: Arc<Job>, argv: Vec<String>, asks: u64, digits: usize) {
     for _ in 0..600 {
-        tokio::time::sleep(Duration::from_secs(1)).await;
         let v = job.view();
-        if v.status != "need_otp" || v.need != asked {
+        if v.status != "need_otp" || v.asks != asks {
             return;
         }
-        let clip = clipboard().await;
-        if clip != baseline && clip.len() == digits && clip.bytes().all(|b| b.is_ascii_digit()) {
-            job.set(|v| {
-                v.status = "running";
-                v.need = None;
-                v.progress.push("OTP taken from the clipboard.".into());
-            });
-            let _ = job
-                .input
-                .send(json!({ "t": "otp", "value": clip }).to_string())
-                .await;
+        let clip = clipboard(&argv).await;
+        let copied_after = job.clip_before.get().is_some_and(|before| *before != clip);
+        if copied_after
+            && clip.len() == digits
+            && clip.bytes().all(|b| b.is_ascii_digit())
+            && !job.was_sent(&clip)
+        {
+            if job.take_question(Some(asks), "OTP taken from the clipboard.") {
+                job.send_code(clip).await;
+            }
             return;
         }
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
+}
+
+/// One payment of an Axis card, as the owner's script read it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardLine {
+    posted_on: String,
+    text: String,
+    amount_minor: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardLines {
+    cmd_id: String,
+    last4: String,
+    lines: Vec<CardLine>,
+    /// What is owed on the card and the day it is true, when known.
+    #[serde(default)]
+    owed: Option<CardOwed>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardOwed {
+    minor: i64,
+    on: String,
+}
+
+const MAX_CARD_LINES: usize = 5000;
+const MAX_CARD_MINOR: i64 = 1_000_000_000_000;
+
+fn card_read(b: CardLines) -> ApiResult<Read> {
+    let bad = |m: &str| Err(ApiError::invalid(m));
+    if b.last4.len() != 4 || !b.last4.bytes().all(|c| c.is_ascii_digit()) {
+        return bad("last4: the card's last 4 digits");
+    }
+    if b.lines.is_empty() || b.lines.len() > MAX_CARD_LINES {
+        return bad("lines: 1-5000 payments");
+    }
+    let today = pennywise_core::calendar::Date::parse(&chrono_like_now()[..10]);
+    // The owner's day can be one ahead of UTC.
+    let latest = today.and_then(|d| d.add_days(1));
+    let day_ok = |s: &str| {
+        pennywise_core::calendar::Date::parse(s)
+            .is_some_and(|d| s >= "2000-01-01" && latest.is_none_or(|l| d <= l))
+    };
+    let ext_ref = format!("axis:card:{}", b.last4);
+    let mut read = Read::default();
+    for (i, l) in b.lines.into_iter().enumerate() {
+        let text = l.text.trim().to_string();
+        if !day_ok(&l.posted_on) {
+            return bad("posted_on: a day as YYYY-MM-DD, not in the future");
+        }
+        if text.is_empty() || text.chars().count() > 200 || text.chars().any(char::is_control) {
+            return bad("text: 1-200 characters");
+        }
+        if l.amount_minor == 0 || l.amount_minor.unsigned_abs() > MAX_CARD_MINOR as u64 {
+            return bad("amount_minor: not zero, and a possible amount");
+        }
+        read.lines.push(ReadLine {
+            ext_ref: ext_ref.clone(),
+            posted_on: l.posted_on,
+            text,
+            amount_minor: l.amount_minor,
+            balance_minor: None,
+            ordinal: i as i64,
+        });
+    }
+    if let Some(o) = b.owed {
+        if !day_ok(&o.on) || o.minor.unsigned_abs() > MAX_CARD_MINOR as u64 {
+            return bad("owed: a possible amount and its day");
+        }
+        read.balances.push(ReadBalance {
+            ext_ref: ext_ref.clone(),
+            as_of: o.on,
+            amount_minor: -o.minor,
+        });
+    }
+    read.accounts.push(ReadAccount {
+        ext_ref,
+        kind: "credit_card".into(),
+        name: format!("Axis card ••{}", b.last4),
+        last4: Some(b.last4),
+        network: None,
+        quiet: false,
+    });
+    Ok(read)
+}
+
+/// Save Axis card payments the owner read from their own screen
+/// (scripts/axis-card.py). The card's site refuses automated browsers, so no
+/// fetch reads it. Payments saved before are matched, never added twice.
+pub async fn save_card_lines(
+    state: &AppState,
+    db: UserDb,
+    connector_id: String,
+    body: CardLines,
+) -> ApiResult<Value> {
+    // Another user's bank id is 404 whatever the body holds.
+    if db.bank_of(connector_id.clone()).await? != "axis" {
+        return Err(ApiError::invalid("only an Axis bank takes card payments"));
+    }
+    if running(state, db.vault_id()) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "busy",
+            "a fetch is running: wait for its end",
+        ));
+    }
+    crate::tenancy::check_cmd_id(&body.cmd_id)?;
+    let cmd_id = format!("card-{}", body.cmd_id);
+    let read = card_read(body)?;
+    let started = chrono_like_now();
+    let (o, seq) = db
+        .with(move |v| {
+            let args = json!({ "connector_id": connector_id });
+            let meta = CmdMeta {
+                cmd_id: &cmd_id,
+                name: "import.commit",
+                args: &args,
+                client: "card",
+            };
+            let o = bank::commit(&mut v.main, &meta, &connector_id, &started, &read)?;
+            Ok((o, settings::last_seq(&v.main)?))
+        })
+        .await?;
+    if o.seq.is_some() {
+        state.notify(db.vault_id(), seq);
+    }
+    crate::guess::kick(state.clone(), db);
+    Ok(o.result)
 }

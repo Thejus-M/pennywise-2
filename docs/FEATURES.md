@@ -37,7 +37,7 @@ against it) · **Later** · **Next**.
 | QR login (HDFC, ICICI), QR redrawn live, "open on PC to scan" note on the phone | Missing (protocol has `qr`) |
 | CAPTCHA OCR (SBI) | Done (vendored) |
 | After a fetch: result notification, receipt auto-link | Part: result in the sheet only |
-| SMS OTP auto-fill from the clipboard (`sms-otp-clip`) | Dropped on the server (no clipboard) |
+| SMS OTP auto-fill from the clipboard (`sms-otp-clip`) | Done: the server's own PC, admin only, a box for each bank in Settings (default on); `PW_OTP_CLIPBOARD=0` turns it off |
 
 ### 1.2 Credit cards and bills
 | Old feature | 2.0 |

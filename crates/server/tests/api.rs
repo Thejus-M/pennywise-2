@@ -65,6 +65,7 @@ echo '{"t":"hello","protocol":1,"connector":"sbi","version":"test"}'
 echo '{"t":"progress","stage":"login","msg":"Logging in"}'
 echo '{"t":"need_otp","digits":6,"channel":"sms","hint":"otp"}'
 read -r otp
+case "$otp" in *111111*) echo '{"t":"need_otp","digits":6,"channel":"sms","hint":"again"}'; read -r otp;; esac
 case "$otp" in *123456*) ;; *) echo '{"t":"error","code":"fetch","msg":"wrong otp"}'; exit 1;; esac
 case "$hello" in *anu-bank-pass*) ;; *) echo '{"t":"error","code":"fetch","msg":"wrong login"}'; exit 1;; esac
 case "$hello" in *'"session_state":null'*|*'"session_state":"cHJvZmlsZQ=="'*) ;; *) echo '{"t":"error","code":"fetch","msg":"profile lost"}'; exit 1;; esac
@@ -119,6 +120,8 @@ fn setup(auth_per_minute: u32) -> T {
         fetcher: vec!["sh".into(), fake_fetcher(dir.path())],
         reader: vec!["sh".into(), fake_reader(dir.path())],
         demo: true,
+        // The test's own "clipboard": a file.
+        clipboard: vec!["cat".into(), dir.path().join("clip").display().to_string()],
     })
     .unwrap();
     T {
@@ -1663,4 +1666,171 @@ async fn a_fetch_that_ends_while_locked_saves_after_the_unlock() {
         .call("GET", "/api/v1/views/txns?month=2026-04", &boss, None)
         .await;
     assert_eq!(r.raw.matches("QR-LINE").count(), 1, "{}", r.raw);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admins_otp_comes_from_the_clipboard_unless_it_is_off() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let clip = |s: &str| std::fs::write(t.dir.path().join("clip"), s).unwrap();
+    let login = json!({"username": "boss", "password": "anu-bank-pass"});
+    let r = t
+        .call("POST", "/api/v1/banks", &boss, Some(login.clone()))
+        .await;
+    let bank = r.body["id"].as_str().unwrap().to_string();
+    let on = |r: &Res| r.body["banks"][0]["otp_clipboard"].clone();
+    let r = t.call("GET", "/api/v1/views/banks", &boss, None).await;
+    assert_eq!(on(&r), json!(true), "on by default: {}", r.raw);
+
+    let fetch = format!("/api/v1/banks/{bank}/fetch");
+    // A code from before the fetch is never sent, nor one of another length.
+    clip("654321");
+    t.call("POST", &fetch, &boss, Some(json!({}))).await;
+    let job = t.wait_job(&boss, "need_otp").await;
+    assert_eq!(job["need"]["clipboard"], json!(true));
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    clip("1234567");
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    assert_eq!(t.wait_job(&boss, "need_otp").await["asks"], json!(1));
+    // A wrong one is sent once; the bank asks again; the right one ends it.
+    clip("111111\n");
+    for _ in 0..80 {
+        if t.wait_job(&boss, "need_otp").await["asks"] == json!(2) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    assert_eq!(t.wait_job(&boss, "need_otp").await["asks"], json!(2));
+    clip("123456 ");
+    let job = t.wait_job(&boss, "done").await;
+    assert!(!job.to_string().contains("123456"), "{job}");
+
+    // Off: kept over a new password, and the clipboard is left alone.
+    let options = format!("/api/v1/banks/{bank}/options");
+    let off = json!({"otp_clipboard": false});
+    let r = t.call("POST", &options, &boss, Some(off.clone())).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    t.call(
+        "POST",
+        &format!("/api/v1/banks/{bank}/login"),
+        &boss,
+        Some(login),
+    )
+    .await;
+    let r = t.call("GET", "/api/v1/views/banks", &boss, None).await;
+    assert_eq!(on(&r), json!(false), "{}", r.raw);
+    clip("");
+    t.call("POST", &fetch, &boss, Some(json!({}))).await;
+    let job = t.wait_job(&boss, "need_otp").await;
+    assert_eq!(job["need"]["clipboard"], json!(false));
+    clip("123456");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(t.wait_job(&boss, "need_otp").await["asks"], json!(1));
+    t.call(
+        "POST",
+        "/api/v1/jobs/current/answer",
+        &boss,
+        Some(json!({"value": "123456"})),
+    )
+    .await;
+    t.wait_job(&boss, "done").await;
+
+    // Another user is not offered it, and their fetch does not read it.
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/banks",
+            &anu,
+            Some(json!({"username": "anu", "password": "anu-bank-pass"})),
+        )
+        .await;
+    let hers = r.body["id"].as_str().unwrap().to_string();
+    let r = t.call("GET", "/api/v1/views/banks", &anu, None).await;
+    assert_eq!(on(&r), Value::Null, "{}", r.raw);
+    let r = t.call("POST", &options, &anu, Some(off)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    t.call(
+        "POST",
+        &format!("/api/v1/banks/{hers}/fetch"),
+        &anu,
+        Some(json!({})),
+    )
+    .await;
+    let job = t.wait_job(&anu, "need_otp").await;
+    assert_eq!(job["need"]["clipboard"], json!(false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn card_lines_are_for_axis_checked_and_saved_once() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let mut ids = Vec::new();
+    for bank in ["axis", "sbi"] {
+        let r = t
+            .call(
+                "POST",
+                "/api/v1/banks",
+                &boss,
+                Some(json!({"bank": bank, "username": "boss", "password": "anu-bank-pass"})),
+            )
+            .await;
+        ids.push(r.body["id"].as_str().unwrap().to_string());
+    }
+    let path = |i: usize| format!("/api/v1/banks/{}/card-lines", ids[i]);
+    let good = |id: &str| {
+        json!({"cmd_id": id, "last4": "1234", "owed": {"minor": 10000, "on": "2026-04-05"},
+               "lines": [{"posted_on": "2026-04-02", "text": "TEA", "amount_minor": -12500},
+                         {"posted_on": "2026-04-03", "text": "BACK", "amount_minor": 2500}]})
+    };
+    for (id, added) in [
+        ("card-run-0001", 2),
+        ("card-run-0001", 2),
+        ("card-run-0002", 0),
+    ] {
+        let r = t.call("POST", &path(0), &boss, Some(good(id))).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        assert_eq!(r.body["added"], json!(added), "{id}: {}", r.raw);
+    }
+    let r = t
+        .call("GET", "/api/v1/views/txns?month=2026-04", &boss, None)
+        .await;
+    assert_eq!(r.body["txns"].as_array().unwrap().len(), 2, "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/banks", &boss, None).await;
+    assert!(r.raw.contains("\"last_on\":\"2026-04-03\""), "{}", r.raw);
+
+    let r = t
+        .call("POST", &path(1), &boss, Some(good("card-run-0003")))
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::BAD_REQUEST,
+        "not an Axis bank: {}",
+        r.raw
+    );
+    for (key, value) in [
+        ("last4", json!("12a4")),
+        ("lines", json!([])),
+        (
+            "lines",
+            json!([{"posted_on": "2999-01-01", "text": "X", "amount_minor": 1}]),
+        ),
+        (
+            "lines",
+            json!([{"posted_on": "2026-04-02", "text": " ", "amount_minor": 1}]),
+        ),
+        (
+            "lines",
+            json!([{"posted_on": "2026-04-02", "text": "X", "amount_minor": 0}]),
+        ),
+        ("cmd_id", json!("x")),
+        ("extra", json!(1)),
+    ] {
+        let mut b = good("card-run-0004");
+        b[key] = value;
+        let r = t.call("POST", &path(0), &boss, Some(b)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{key}: {}", r.raw);
+    }
 }

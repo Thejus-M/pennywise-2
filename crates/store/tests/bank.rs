@@ -465,3 +465,75 @@ fn a_card_with_no_new_payments_never_stops_the_other_accounts() {
     assert_eq!(r["skipped"], json!(["HDFC card ••9001"]));
     assert_eq!(v.txns(), 4);
 }
+
+/// Payments of an Axis card come apart from the fetch that lists the card.
+#[test]
+fn axis_card_payments_set_the_opening_and_older_ones_keep_what_is_owed() {
+    const CARD: &str = "axis:card:1234";
+    let mut v = vault();
+    let conn = v.run("bank.add", json!({ "bank": "axis" })).unwrap().1["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let card = |lines: &[(&str, i64, &str)], owed: Option<i64>| Read {
+        accounts: vec![ReadAccount {
+            ext_ref: CARD.into(),
+            kind: "credit_card".into(),
+            last4: Some("1234".into()),
+            name: "Axis card ••1234".into(),
+            network: None,
+            quiet: lines.is_empty(),
+        }],
+        lines: lines
+            .iter()
+            .enumerate()
+            .map(|(i, (d, a, t))| ReadLine {
+                ext_ref: CARD.into(),
+                posted_on: (*d).into(),
+                text: (*t).into(),
+                amount_minor: *a,
+                balance_minor: None,
+                ordinal: i as i64,
+            })
+            .collect(),
+        balances: owed
+            .map(|o| ReadBalance {
+                ext_ref: CARD.into(),
+                as_of: "2026-12-17".into(),
+                amount_minor: -o,
+            })
+            .into_iter()
+            .collect(),
+    };
+    let state = |v: &V| {
+        let a = &views::accounts(&v.v.main).unwrap()[0];
+        (a.balance_minor, a.opening_date.clone())
+    };
+    // The fetch lists the card: no payment, opening 0 today.
+    v.import(&conn, &card(&[], None)).unwrap();
+    // Two equal payments on one day stay two; 500 was owed from before.
+    let now = [
+        ("2026-12-12", -45_00, "TEA"),
+        ("2026-12-12", -45_00, "TEA"),
+        ("2026-12-13", 10_00, "BACK"),
+    ];
+    let r = v.import(&conn, &card(&now, Some(580_00))).unwrap().1;
+    assert_eq!(r["added"], json!(3));
+    assert_eq!(state(&v), (-580_00, "2026-12-11".into()));
+    // The same again adds nothing.
+    let r = v.import(&conn, &card(&now, None)).unwrap().1;
+    assert_eq!((&r["added"], &r["matched"]), (&json!(0), &json!(3)));
+    // An older statement: what is owed now stays, the opening moves back.
+    let old = [
+        ("2026-11-02", -300_00, "OLD SHOP"),
+        ("2026-12-10", 100_00, "PAID"),
+    ];
+    let r = v.import(&conn, &card(&old, None)).unwrap().1;
+    assert_eq!(r["added"], json!(2));
+    assert_eq!(state(&v), (-580_00, "2026-11-01".into()));
+    // A listing between never changes it, and the card sets no fetch window.
+    v.import(&conn, &card(&[], None)).unwrap();
+    assert_eq!(state(&v), (-580_00, "2026-11-01".into()));
+    assert_eq!(bank::window_from(&v.v.main, &conn).unwrap(), None);
+    v.healthy();
+}

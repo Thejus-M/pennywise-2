@@ -32,6 +32,9 @@ pub struct Config {
     pub fetcher: Vec<String>,
     /// The bill reader's argv (readers/, pwread); empty: no bill reading.
     pub reader: Vec<String>,
+    /// The argv that prints this PC's clipboard (an admin's fetch may take a
+    /// bank's OTP from it); empty: never read.
+    pub clipboard: Vec<String>,
     /// R14: a shared demo login with made-up data, rebuilt at each start.
     pub demo: bool,
 }
