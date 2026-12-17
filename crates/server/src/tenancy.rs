@@ -486,28 +486,33 @@ impl UserDb {
                 }
             }
             secret["answers"] = Value::Object(answers);
-            if let Some(kept) =
-                bank::secret(&v.blobs, &id)?.and_then(|old| old.get(bank::OTP_CLIPBOARD).cloned())
-            {
-                secret[bank::OTP_CLIPBOARD] = kept;
+            let old = bank::secret(&v.blobs, &id)?;
+            for k in [bank::OTP_CLIPBOARD, bank::CARD_FETCH] {
+                if let Some(kept) = old.as_ref().and_then(|o| o.get(k)) {
+                    secret[k] = kept.clone();
+                }
             }
             Ok(bank::set_secret(&v.blobs, &id, &secret)?)
         })
         .await
     }
 
-    /// Take the OTP from this PC's clipboard (on unless it was turned off).
-    pub async fn bank_otp_clipboard(&self, id: String, set: Option<bool>) -> ApiResult<bool> {
+    /// One of a bank's own choices (`bank::OTP_CLIPBOARD`, `bank::CARD_FETCH`):
+    /// on unless it was turned off.
+    pub async fn bank_flag(
+        &self,
+        id: String,
+        key: &'static str,
+        set: Option<bool>,
+    ) -> ApiResult<bool> {
         self.with(move |v| {
             bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
             let mut s = bank::secret(&v.blobs, &id)?.unwrap_or_else(|| serde_json::json!({}));
             if let Some(on) = set {
-                s[bank::OTP_CLIPBOARD] = Value::Bool(on);
+                s[key] = Value::Bool(on);
                 bank::set_secret(&v.blobs, &id, &s)?;
             }
-            Ok(s.get(bank::OTP_CLIPBOARD)
-                .and_then(Value::as_bool)
-                .unwrap_or(true))
+            Ok(s.get(key).and_then(Value::as_bool).unwrap_or(true))
         })
         .await
     }

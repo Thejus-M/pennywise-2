@@ -9,7 +9,8 @@
 	const status = $derived(store.running ? store.fetchStatus[store.running] : null);
 	const needsOtp = $derived(status?.stage === 'otp-needed');
 	const qrStamp = $derived(status?.stage === 'qr-ready' ? status.updated || '1' : '');
-	const open = $derived(!!runBank && (needsOtp || !!qrStamp));
+	const cardStep = $derived(status?.stage === 'card-step');
+	const open = $derived(!!runBank && (needsOtp || !!qrStamp || cardStep));
 
 	let dialog = $state<HTMLDialogElement>();
 	$effect(() => {
@@ -60,9 +61,16 @@
 	{#if runBank}
 		<header>
 			<BankMark bank={runBank.txdb} size={20} />
-			<h2 id="login-title">{runBank.label} login</h2>
+			<h2 id="login-title">{runBank.label} {cardStep ? 'credit card' : 'login'}</h2>
 		</header>
-		{#if ask}
+		{#if cardStep}
+			<p class="lead">Next is the credit card. Use the browser on the Pennywise PC:</p>
+			<ol class="steps">
+				<li>Log in to {runBank.label}.</li>
+				<li>Open your credit card, then <b>Unbilled Transactions</b>.</li>
+				<li>Scroll slowly to the end. Pennywise reads along and saves by itself.</li>
+			</ol>
+		{:else if ask}
 			<form onsubmit={(e) => { e.preventDefault(); send(); }}>
 				{#if ask.kind === 'otp'}
 					<label class="lead" for="bank-answer">Type the code {runBank.label} sent to your phone.</label>
@@ -126,7 +134,7 @@
 			<p class="hint">On the phone itself? Open pennywise on the PC to scan.</p>
 		{/if}
 		<p class="status" role="status">{ask && sent ? (ask.kind === 'otp' ? 'Checking the code…' : 'Checking…') : status?.message}</p>
-		<footer><button class="btn" onclick={() => store.cancelFetch()}>Cancel fetch</button></footer>
+		<footer><button class="btn" onclick={() => store.cancelFetch()}>{cardStep ? 'Skip card' : 'Cancel fetch'}</button></footer>
 	{/if}
 </dialog>
 
@@ -160,6 +168,13 @@
 	.lead {
 		display: block;
 		margin: 16px 0;
+	}
+	.steps {
+		margin: 0 0 16px;
+		padding-left: 22px;
+		display: grid;
+		gap: 8px;
+		font-size: 15px;
 	}
 	.code {
 		position: relative;

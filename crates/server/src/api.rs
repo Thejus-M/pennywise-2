@@ -342,7 +342,8 @@ pub async fn bank_login(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BankOptions {
-    otp_clipboard: bool,
+    otp_clipboard: Option<bool>,
+    card_fetch: Option<bool>,
 }
 
 /// What Pennywise does for this bank, apart from its login.
@@ -356,9 +357,34 @@ pub async fn bank_options(
         return Err(crate::error::ApiError::invalid("this bank sends no OTP"));
     }
     let o: BankOptions = serde_json::from_value(body)
-        .map_err(|_| crate::error::ApiError::invalid("otp_clipboard: true or false"))?;
-    let on = db.bank_otp_clipboard(id, Some(o.otp_clipboard)).await?;
-    Ok(Json(json!({ "otp_clipboard": on })))
+        .map_err(|_| crate::error::ApiError::invalid("otp_clipboard, card_fetch: true or false"))?;
+    use pennywise_store::bank::{CARD_FETCH, OTP_CLIPBOARD};
+    let mut out = json!({});
+    for (key, set) in [(OTP_CLIPBOARD, o.otp_clipboard), (CARD_FETCH, o.card_fetch)] {
+        if set.is_some() {
+            out[key] = json!(db.bank_flag(id.clone(), key, set).await?);
+        }
+    }
+    Ok(Json(out))
+}
+
+/// The card step of "Fetch Axis": it shows on and reads this PC's own screen,
+/// so it is for the admin only.
+pub async fn bank_card_fetch(
+    State(st): State<AppState>,
+    who: Authed,
+    db: UserDb,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    db.bank_of(id.clone()).await?;
+    if !is_admin(&who) || st.cfg().card_helper.is_empty() {
+        return Err(crate::error::ApiError::forbidden(
+            "forbidden",
+            "the card step runs only for the owner of the Pennywise PC",
+        ));
+    }
+    let job = crate::jobs::start_card(&st, db, id).await?;
+    Ok(Json(json!({ "job": job })))
 }
 
 /// Axis card payments the owner read from their own screen.
@@ -387,6 +413,7 @@ pub async fn bank_remove(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<V
 
 pub async fn banks(State(st): State<AppState>, who: Authed, db: UserDb) -> ApiResult<Json<Value>> {
     let clipboard = is_admin(&who) && !st.cfg().clipboard.is_empty();
+    let card_step = is_admin(&who) && !st.cfg().card_helper.is_empty();
     let job = crate::jobs::current(&st, &db);
     let mut banks =
         serde_json::to_value(db.banks().await?).map_err(|_| crate::error::ApiError::internal())?;
@@ -401,7 +428,15 @@ pub async fn banks(State(st): State<AppState>, who: Authed, db: UserDb) -> ApiRe
             && pennywise_store::bank::needs_login(b["bank"].as_str().unwrap_or_default())
             && let Some(id) = b["id"].as_str()
         {
-            b["otp_clipboard"] = json!(db.bank_otp_clipboard(id.to_string(), None).await?);
+            let key = pennywise_store::bank::OTP_CLIPBOARD;
+            b[key] = json!(db.bank_flag(id.to_string(), key, None).await?);
+        }
+        if card_step
+            && b["bank"] == "axis"
+            && let Some(id) = b["id"].as_str()
+        {
+            let key = pennywise_store::bank::CARD_FETCH;
+            b[key] = json!(db.bank_flag(id.to_string(), key, None).await?);
         }
     }
     Ok(Json(

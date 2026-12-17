@@ -81,6 +81,34 @@ echo '{"t":"end","ok":true,"counts":{}}'
     path.to_string_lossy().into_owned()
 }
 
+/// A card step that tells what it was told, waits for the test, then ends.
+fn fake_card(dir: &std::path::Path) -> String {
+    let path = dir.join("fake-card.sh");
+    std::fs::write(
+        &path,
+        r#"read -r hello
+case "$hello" in *password*|*credentials*) echo '{"t":"error","code":"fetch","msg":"got a login"}'; exit 1;; esac
+saved=$(printf %s "$hello" | sed 's/.*"1234":\([a-z]*\).*/\1/')
+echo '{"t":"progress","stage":"card","msg":"saved '"$saved"'"}'
+read -r next
+case "$next" in *cancel*) echo '{"t":"error","code":"cancelled","msg":"The card was skipped."}'; exit 1;; esac
+"#,
+    )
+    .unwrap();
+    // The card it reports: good, then one that no card step may send.
+    std::fs::write(
+        dir.join("fake-card-ends.sh"),
+        r#"read -r hello
+echo '{"t":"account","ext_ref":"REF","kind":"credit_card","last4":"1234","name":"Axis card","currency":"INR"}'
+echo '{"t":"line","ext_ref":"REF","posted_on":"2026-04-02","text":"TEA","amount_minor":-12500,"ordinal":0}'
+echo '{"t":"balance","ext_ref":"REF","as_of":"2026-04-05","amount_minor":-12500}'
+echo '{"t":"end","ok":true,"counts":{}}'
+"#,
+    )
+    .unwrap();
+    path.to_string_lossy().into_owned()
+}
+
 /// A bill reader that answers without a model: it checks the photo arrived
 /// and the category list came with it.
 fn fake_reader(dir: &std::path::Path) -> String {
@@ -120,6 +148,7 @@ fn setup(auth_per_minute: u32) -> T {
         fetcher: vec!["sh".into(), fake_fetcher(dir.path())],
         reader: vec!["sh".into(), fake_reader(dir.path())],
         demo: true,
+        card_helper: vec!["sh".into(), fake_card(dir.path())],
         // The test's own "clipboard": a file.
         clipboard: vec!["cat".into(), dir.path().join("clip").display().to_string()],
     })
@@ -1833,4 +1862,108 @@ async fn card_lines_are_for_axis_checked_and_saved_once() {
         let r = t.call("POST", &path(0), &boss, Some(b)).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{key}: {}", r.raw);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_card_step_is_for_the_admin_saves_the_card_and_can_be_skipped() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let add =
+        |bank: &str| Some(json!({"bank": bank, "username": "boss", "password": "anu-bank-pass"}));
+    let r = t.call("POST", "/api/v1/banks", &boss, add("axis")).await;
+    let axis = r.body["id"].as_str().unwrap().to_string();
+    let r = t.call("POST", "/api/v1/banks", &boss, add("sbi")).await;
+    let sbi = r.body["id"].as_str().unwrap().to_string();
+    let path = |id: &str| format!("/api/v1/banks/{id}/card-fetch");
+
+    let r = t.call("GET", "/api/v1/views/banks", &boss, None).await;
+    assert_eq!(r.body["banks"][0]["card_fetch"], json!(true), "{}", r.raw);
+    assert_eq!(r.body["banks"][1]["card_fetch"], Value::Null, "{}", r.raw);
+    let r = t.call("POST", &path(&sbi), &boss, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+
+    // It runs, one at a time, and a skip saves nothing.
+    let r = t.call("POST", &path(&axis), &boss, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["job"]["kind"], json!("card"));
+    let r = t.call("POST", &path(&axis), &boss, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.raw);
+    t.call(
+        "POST",
+        "/api/v1/jobs/current/cancel",
+        &boss,
+        Some(json!({})),
+    )
+    .await;
+    for _ in 0..200 {
+        let r = t.call("GET", "/api/v1/jobs/current", &boss, None).await;
+        if r.body["job"]["status"] == json!("cancelled") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    // The same step with a helper that ends: a wrong account, then the card.
+    let ends = std::fs::read_to_string(t.dir.path().join("fake-card-ends.sh")).unwrap();
+    for (ext_ref, status) in [("sbi:savings:1234", "failed"), ("axis:card:1234", "done")] {
+        std::fs::write(
+            t.dir.path().join("fake-card.sh"),
+            ends.replace("REF", ext_ref),
+        )
+        .unwrap();
+        let r = t.call("POST", &path(&axis), &boss, Some(json!({}))).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        let mut job = Value::Null;
+        for _ in 0..200 {
+            let r = t.call("GET", "/api/v1/jobs/current", &boss, None).await;
+            job = r.body["job"].clone();
+            if matches!(job["status"].as_str(), Some("done" | "failed")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(job["status"], json!(status), "{job}");
+    }
+    let r = t.call("GET", "/api/v1/views/accounts", &boss, None).await;
+    assert_eq!(r.body["accounts"].as_array().unwrap().len(), 1, "{}", r.raw);
+    assert_eq!(
+        r.body["accounts"][0]["balance_minor"],
+        json!(-12500),
+        "{}",
+        r.raw
+    );
+
+    // Off is kept over a new password.
+    let options = format!("/api/v1/banks/{axis}/options");
+    let r = t
+        .call("POST", &options, &boss, Some(json!({"card_fetch": false})))
+        .await;
+    assert_eq!(r.body, json!({"card_fetch": false}), "{}", r.raw);
+    t.call(
+        "POST",
+        &format!("/api/v1/banks/{axis}/login"),
+        &boss,
+        Some(json!({"username": "boss", "password": "other"})),
+    )
+    .await;
+    let r = t.call("GET", "/api/v1/views/banks", &boss, None).await;
+    assert_eq!(r.body["banks"][0]["card_fetch"], json!(false), "{}", r.raw);
+    assert_eq!(
+        r.body["banks"][0]["otp_clipboard"],
+        json!(true),
+        "{}",
+        r.raw
+    );
+
+    // Another user: not offered, refused for their own bank, 404 for this one.
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let r = t.call("POST", "/api/v1/banks", &anu, add("axis")).await;
+    let hers = r.body["id"].as_str().unwrap().to_string();
+    let r = t.call("GET", "/api/v1/views/banks", &anu, None).await;
+    assert_eq!(r.body["banks"][0]["card_fetch"], Value::Null, "{}", r.raw);
+    let r = t.call("POST", &path(&hers), &anu, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.raw);
+    let r = t.call("POST", &path(&axis), &anu, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
 }

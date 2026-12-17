@@ -34,7 +34,7 @@ def main() -> None:
         raise SystemExit(f"No such folder: {a.old}")
     api = Api(a.url)
     api.login(a.user)
-    axis_card.read_card(api, get_bank(api), a.all, a.title, a.keep, a.old and a.old.resolve(), a.no_open)
+    axis_card.read_card(api, get_bank(api), a.all, a.title, a.keep, a.all, a.old and a.old.resolve(), a.no_open)
 
 
 if __name__ == "__main__":

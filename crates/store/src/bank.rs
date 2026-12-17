@@ -123,6 +123,8 @@ pub fn connector_bank(conn: &Connection, id: &str) -> crate::Result<Option<Strin
 /// The key in a bank's saved login for "take the OTP from this PC's
 /// clipboard" (true when it is not there).
 pub const OTP_CLIPBOARD: &str = "otp_clipboard";
+/// ... and for "read the Axis card too" after a fetch (true when not there).
+pub const CARD_FETCH: &str = "card_fetch";
 
 /// Save a bank login (a JSON object) in `blobs.db`, replacing the old one.
 pub fn set_secret(blobs: &Connection, connector_id: &str, secret: &Value) -> crate::Result<()> {

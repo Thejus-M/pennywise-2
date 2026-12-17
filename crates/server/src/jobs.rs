@@ -30,6 +30,9 @@ use tokio::sync::mpsc;
 /// The longest a fetch may run, OTP wait included. A full read walks every
 /// past card statement month by month, so it is long.
 const JOB_LIMIT: Duration = Duration::from_secs(45 * 60);
+/// The card step waits for the owner; it stops by itself after 10 minutes
+/// without the card page in front.
+const CARD_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// How long a finished fetch waits for a locked vault, so a logout during the
 /// fetch does not cost the user a new sign-in at the bank.
 const SAVE_WAIT: Duration = Duration::from_secs(2 * 3600);
@@ -52,6 +55,8 @@ const MAX_SCREEN_B64: usize = 1024 * 1024;
 #[derive(Clone, Debug, Serialize)]
 pub struct JobView {
     pub id: String,
+    /// "fetch", or "card": the Axis card, read while the owner scrolls it.
+    pub kind: &'static str,
     pub connector_id: String,
     /// running, need_otp, need_input, qr, saving, done, failed, cancelled.
     /// `qr`: the fetcher shows a login QR code (`need.png_b64`, `need.expires_at`)
@@ -288,9 +293,85 @@ pub async fn start(
         .and_then(|s| s.remove(bank::OTP_CLIPBOARD))
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
+    if let Some(s) = secret.as_object_mut() {
+        s.remove(bank::CARD_FETCH);
+    }
     let clipboard_cmd = Some(state.cfg().clipboard.clone())
         .filter(|c| admin && wanted && !c.is_empty() && bank::needs_login(&bank));
-    let argv = &state.cfg().fetcher;
+    let hello = json!({
+        "t": "hello", "protocol": 1, "connector": bank, "credentials": secret,
+        "window": { "from": window },
+        "history_from": history,
+        "session_state": profile.map(|p| data_encoding::BASE64.encode(&p)),
+    });
+    launch(
+        state,
+        db,
+        connector_id,
+        "fetch",
+        &state.cfg().fetcher,
+        hello,
+        clipboard_cmd,
+    )
+}
+
+/// The card step of "Fetch Axis": the helper takes pictures of the card page
+/// on this PC's screen while its owner scrolls (tools/import/card_job.py). It
+/// gets no bank login. One at a time: there is one screen.
+pub async fn start_card(state: &AppState, db: UserDb, connector_id: String) -> ApiResult<JobView> {
+    if db.bank_of(connector_id.clone()).await? != "axis" {
+        return Err(ApiError::invalid("only an Axis bank has this card step"));
+    }
+    let busy = state
+        .inner
+        .jobs
+        .by_vault
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .any(|j| {
+            let v = j.view();
+            v.kind == "card" && !v.finished()
+        });
+    if busy || running(state, db.vault_id()) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "busy",
+            "a fetch is already running",
+        ));
+    }
+    // The cards Axis listed, and whether each has payments saved.
+    let cards: serde_json::Map<String, Value> = db
+        .banks()
+        .await?
+        .iter()
+        .filter(|b| b.id == connector_id)
+        .flat_map(|b| &b.accounts)
+        .filter_map(|a| {
+            let last4 = a["ext_ref"].as_str()?.strip_prefix("axis:card:")?;
+            Some((last4.to_string(), json!(!a["last_on"].is_null())))
+        })
+        .collect();
+    let hello = json!({ "t": "hello", "protocol": 1, "connector": "axis-card", "cards": cards });
+    let argv = state.cfg().card_helper.clone();
+    launch(state, db, connector_id, "card", &argv, hello, None)
+}
+
+/// Start `argv` as this vault's job and follow it to its end.
+fn launch(
+    state: &AppState,
+    db: UserDb,
+    connector_id: String,
+    kind: &'static str,
+    argv: &[String],
+    hello: Value,
+    clipboard_cmd: Option<Vec<String>>,
+) -> ApiResult<JobView> {
+    let limit = if kind == "card" {
+        CARD_LIMIT
+    } else {
+        JOB_LIMIT
+    };
     let Some((prog, args)) = argv.split_first() else {
         return Err(ApiError::invalid("bank fetch is not set up on this server"));
     };
@@ -301,6 +382,11 @@ pub async fn start(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    let desktop: &[&str] = if kind == "card" {
+        &["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
+    } else {
+        &[]
+    };
     for k in [
         "PATH",
         "HOME",
@@ -308,7 +394,10 @@ pub async fn start(
         "TMPDIR",
         "XDG_CACHE_HOME",
         "PW_PROBE_DIR",
-    ] {
+    ]
+    .iter()
+    .chain(desktop)
+    {
         if let Ok(v) = std::env::var(k) {
             cmd.env(k, v);
         }
@@ -317,17 +406,12 @@ pub async fn start(
         tracing::error!("could not start the bank fetcher");
         ApiError::internal()
     })?;
-    let hello = json!({
-        "t": "hello", "protocol": 1, "connector": bank, "credentials": secret,
-        "window": { "from": window },
-        "history_from": history,
-        "session_state": profile.map(|p| data_encoding::BASE64.encode(&p)),
-    });
     let (tx, mut rx) = mpsc::channel::<String>(8);
     let job = Arc::new(Job {
         view: Mutex::new(JobView {
             id: uuid::Uuid::now_v7().to_string(),
-            connector_id: connector_id.clone(),
+            kind,
+            connector_id,
             status: "running",
             progress: vec!["Starting…".into()],
             need: None,
@@ -383,7 +467,7 @@ pub async fn start(
     let state2 = state.clone();
     let job2 = job.clone();
     tokio::spawn(async move {
-        let outcome = tokio::time::timeout(JOB_LIMIT, read_lines(&job2, stdout)).await;
+        let outcome = tokio::time::timeout(limit, read_lines(&job2, stdout)).await;
         let _ = child.start_kill();
         let _ = child.wait().await;
         match outcome {
@@ -397,6 +481,12 @@ pub async fn start(
                     v.error = Some(msg);
                 }
             }),
+            Ok(Ok((read, _))) if kind == "card" && check_card_read(&read).is_err() => {
+                job2.set(|v| {
+                    v.status = "failed";
+                    v.error = Some("The card was read wrongly; nothing was saved.".into());
+                })
+            }
             Ok(Ok((read, profile))) => commit(&state2, &db, &job2, read, profile).await,
         }
     });
@@ -784,12 +874,21 @@ pub struct CardOwed {
 const MAX_CARD_LINES: usize = 5000;
 const MAX_CARD_MINOR: i64 = 1_000_000_000_000;
 
-fn card_read(b: CardLines) -> ApiResult<Read> {
+/// What a card read may hold: one Axis card, possible days and amounts.
+fn check_card_read(read: &Read) -> ApiResult<()> {
     let bad = |m: &str| Err(ApiError::invalid(m));
-    if b.last4.len() != 4 || !b.last4.bytes().all(|c| c.is_ascii_digit()) {
+    let [card] = read.accounts.as_slice() else {
+        return bad("one card at a time");
+    };
+    let last4 = card.ext_ref.strip_prefix("axis:card:").unwrap_or("");
+    if last4.len() != 4
+        || !last4.bytes().all(|c| c.is_ascii_digit())
+        || card.last4.as_deref() != Some(last4)
+        || card.kind != "credit_card"
+    {
         return bad("last4: the card's last 4 digits");
     }
-    if b.lines.is_empty() || b.lines.len() > MAX_CARD_LINES {
+    if read.lines.len() > MAX_CARD_LINES {
         return bad("lines: 1-5000 payments");
     }
     let today = pennywise_core::calendar::Date::parse(&chrono_like_now()[..10]);
@@ -799,46 +898,72 @@ fn card_read(b: CardLines) -> ApiResult<Read> {
         pennywise_core::calendar::Date::parse(s)
             .is_some_and(|d| s >= "2000-01-01" && latest.is_none_or(|l| d <= l))
     };
-    let ext_ref = format!("axis:card:{}", b.last4);
-    let mut read = Read::default();
-    for (i, l) in b.lines.into_iter().enumerate() {
-        let text = l.text.trim().to_string();
+    for l in &read.lines {
+        if l.ext_ref != card.ext_ref {
+            return bad("one card at a time");
+        }
         if !day_ok(&l.posted_on) {
             return bad("posted_on: a day as YYYY-MM-DD, not in the future");
         }
-        if text.is_empty() || text.chars().count() > 200 || text.chars().any(char::is_control) {
+        if l.text.trim().is_empty()
+            || l.text.chars().count() > 200
+            || l.text.chars().any(char::is_control)
+        {
             return bad("text: 1-200 characters");
         }
         if l.amount_minor == 0 || l.amount_minor.unsigned_abs() > MAX_CARD_MINOR as u64 {
             return bad("amount_minor: not zero, and a possible amount");
         }
-        read.lines.push(ReadLine {
-            ext_ref: ext_ref.clone(),
-            posted_on: l.posted_on,
-            text,
-            amount_minor: l.amount_minor,
-            balance_minor: None,
-            ordinal: i as i64,
-        });
     }
-    if let Some(o) = b.owed {
-        if !day_ok(&o.on) || o.minor.unsigned_abs() > MAX_CARD_MINOR as u64 {
+    for b in &read.balances {
+        if b.ext_ref != card.ext_ref
+            || !day_ok(&b.as_of)
+            || b.amount_minor.unsigned_abs() > MAX_CARD_MINOR as u64
+        {
             return bad("owed: a possible amount and its day");
         }
-        read.balances.push(ReadBalance {
-            ext_ref: ext_ref.clone(),
-            as_of: o.on,
-            amount_minor: -o.minor,
-        });
     }
-    read.accounts.push(ReadAccount {
-        ext_ref,
-        kind: "credit_card".into(),
-        name: format!("Axis card ••{}", b.last4),
-        last4: Some(b.last4),
-        network: None,
-        quiet: false,
-    });
+    Ok(())
+}
+
+fn card_read(b: CardLines) -> ApiResult<Read> {
+    if b.lines.is_empty() {
+        return Err(ApiError::invalid("lines: 1-5000 payments"));
+    }
+    let ext_ref = format!("axis:card:{}", b.last4);
+    let read = Read {
+        lines: b
+            .lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, l)| ReadLine {
+                ext_ref: ext_ref.clone(),
+                posted_on: l.posted_on,
+                text: l.text.trim().to_string(),
+                amount_minor: l.amount_minor,
+                balance_minor: None,
+                ordinal: i as i64,
+            })
+            .collect(),
+        balances: b
+            .owed
+            .map(|o| ReadBalance {
+                ext_ref: ext_ref.clone(),
+                as_of: o.on,
+                amount_minor: o.minor.saturating_neg(),
+            })
+            .into_iter()
+            .collect(),
+        accounts: vec![ReadAccount {
+            ext_ref,
+            kind: "credit_card".into(),
+            name: format!("Axis card \u{2022}\u{2022}{}", b.last4),
+            last4: Some(b.last4),
+            network: None,
+            quiet: false,
+        }],
+    };
+    check_card_read(&read)?;
     Ok(read)
 }
 
