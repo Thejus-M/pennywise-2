@@ -124,6 +124,8 @@ pub enum Command {
     PersonRename(split::PersonRename),
     #[serde(rename = "split.set")]
     SplitSet(split::SplitSet),
+    #[serde(rename = "split.detail")]
+    SplitDetail(split::SplitDetail),
     #[serde(rename = "split.remove")]
     SplitRemove(split::TxnRef),
     #[serde(rename = "split.settle")]
@@ -259,6 +261,7 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "person.add",
     "person.rename",
     "split.set",
+    "split.detail",
     "split.remove",
     "split.settle",
     "split.unsettle",
@@ -303,6 +306,7 @@ pub const ENRICH_COMMANDS: &[&str] = &[
     "payee.rename",
     "person.add",
     "split.set",
+    "split.detail",
     "split.remove",
     "bill.read",
     "bill.link",
@@ -409,6 +413,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::RecurringDismiss(a) => command::execute(db, meta, |tx| recurring::dismiss(tx, &a)),
         Command::PersonAdd(a) => command::execute(db, meta, |tx| split::person_add(tx, &a)),
         Command::PersonRename(a) => command::execute(db, meta, |tx| split::person_rename(tx, &a)),
+        Command::SplitDetail(a) => command::execute(db, meta, |tx| split::set_detail(tx, &a)),
         Command::SplitSet(a) => command::execute(db, meta, |tx| split::set(tx, &a)),
         Command::SplitRemove(a) => command::execute(db, meta, |tx| split::remove(tx, &a)),
         Command::SplitSettle(a) => command::execute(db, meta, |tx| split::settle(tx, &a)),

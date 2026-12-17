@@ -68,12 +68,12 @@ def old_split(conn, rid: str) -> dict | None:
     s = conn.execute("SELECT * FROM receipt_splits WHERE receipt_id = ?", (rid,)).fetchone()
     if s is None:
         return None
-    lines = [r[0] for r in conn.execute(
-        "SELECT line_no FROM receipt_items WHERE receipt_id = ? ORDER BY line_no", (rid,))]
+    lines = common.line_nos(conn, rid)
     return {
         "shares": [{"name": p["person"], "amount_minor": p["share_paise"]}
                    for p in json.loads(s["people"]) if p["share_paise"] > 0],
         "picks": picks(json.loads(s["detail"] or "{}"), lines),
+        "detail": common.split_detail(s["detail"], lines),
         "note": (s["note"] or "").strip(),
     }
 
@@ -99,7 +99,7 @@ def put_split(api, bid: str, want: dict, bill: dict) -> str:
         from_bill = (now.get("detail") or {}).get("by_bill") == bid
         if not from_bill or not same_people(now, want["shares"]) or any(s["settled_at"] for s in now["shares"]):
             return "kept"
-    api.cmd("split.set", {"txn_id": tid, "shares": want["shares"]}, APP)
+    api.cmd("split.set", {"txn_id": tid, "shares": want["shares"], "detail": want["detail"]}, APP)
     return "exact"
 
 

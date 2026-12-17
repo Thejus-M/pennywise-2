@@ -89,6 +89,26 @@ def receipts_for(conn: sqlite3.Connection, txn_id: str) -> list[dict]:
     ).fetchall()]
 
 
+def split_detail(text: str | None, line_nos: list[int]) -> dict | None:
+    """The widget's split by item with its bill lines counted 1, 2, 3… as
+    Pennywise 2 counts them. None when it says nothing about items."""
+    try:
+        d = json.loads(text or "null")
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or not d.get("items"):
+        return None
+    at = {no: i + 1 for i, no in enumerate(line_nos)}
+    clubs = [{**c, "lines": [at.get(n, n) for n in c.get("lines") or []]} for c in d.get("clubs") or []]
+    items = [{**it, "line": at.get(it["line"], it["line"])} for it in d["items"]]
+    return {**d, "items": items, "clubs": clubs, "overrides": d.get("overrides") or {}}
+
+
+def line_nos(conn: sqlite3.Connection, receipt_id: str | None) -> list[int]:
+    return [r[0] for r in conn.execute(
+        "SELECT line_no FROM receipt_items WHERE receipt_id = ? ORDER BY line_no", (receipt_id,))]
+
+
 def receipt(conn: sqlite3.Connection, rc) -> dict:
     """One widget bill: its photo and its reading as `bill.read` takes it."""
     rc = dict(rc)

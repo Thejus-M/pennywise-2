@@ -7,6 +7,7 @@
 
 import { p2 } from './client.ts';
 import { iconGlyph } from './icons.ts';
+import { billLines, itemDetail } from '../split/state.ts';
 
 type Any = any;
 
@@ -141,7 +142,7 @@ export function buildSnapshot(v: Views): Any {
 	const sharesOf = new Map<string, Any[]>();
 	for (const p of v.people.people ?? [])
 		for (const sh of p.shares ?? [])
-			sharesOf.set(sh.txn_id, [...(sharesOf.get(sh.txn_id) ?? []), { person: p.name, share: rupees(sh.amount_minor), settled: !!sh.settled_at, id: sh.id }]);
+			sharesOf.set(sh.txn_id, [...(sharesOf.get(sh.txn_id) ?? []), { person: p.name, share: rupees(sh.amount_minor), settled: !!sh.settled_at, id: sh.id, detail: sh.detail ?? null }]);
 
 	const txnNotes: Record<string, string> = {};
 	const dupes: string[][] = [];
@@ -192,7 +193,7 @@ export function buildSnapshot(v: Views): Any {
 			const paid = -rupees(r.amount_minor);
 			const others = shares.reduce((n: number, x: Any) => n + x.share, 0);
 			const owed = shares.filter((x: Any) => !x.settled).reduce((n: number, x: Any) => n + x.share, 0);
-			t.split = { people: shares, paid, myShare: Math.round((paid - others) * 100) / 100, owed, detail: null };
+			t.split = { people: shares.map(({ detail: _, ...x }: Any) => x), paid, myShare: Math.round((paid - others) * 100) / 100, owed, detail: shares[0].detail };
 		}
 		const trip = tripOf.get(r.id);
 		if (trip) t.tripId = trip;
@@ -352,6 +353,14 @@ export function buildSnapshot(v: Views): Any {
 			thumbPath: b.source !== 'manual' ? b.id : ''
 		};
 	});
+
+	// Who had which item of each split, for the bill, the splitter and sharing.
+	const billOf = new Map<string, Any>(receipts.filter((r: Any) => r.transactionId).map((r: Any) => [r.transactionId, r]));
+	for (const t of transactions) {
+		if (!t.split) continue;
+		const bill = billOf.get(t.id) ?? null;
+		t.split.detail = itemDetail(t.split.detail, t.split.people, bill?.assign ?? null, billLines(bill, t.split.paid), t.split.paid);
+	}
 
 	// ---- people, groups, trips, recurring ------------------------------------
 	const people = (v.people.people ?? []).map((p: Any) => ({

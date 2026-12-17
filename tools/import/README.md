@@ -20,3 +20,7 @@ item photos, bill category). It can never add a payment.
 
 Receipts with no payment in the widget: `scripts/import-receipts.py` (dry run;
 `--apply` writes). Run it again after their payments came, to set the old split parts.
+
+`scripts/fix-splits.py` checks every split against the widget (amounts, people,
+paid back) and, with `--apply`, adds who had which item where an earlier import
+left it out. It never changes an amount.

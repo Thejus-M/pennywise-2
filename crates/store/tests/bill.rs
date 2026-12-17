@@ -527,6 +527,24 @@ fn a_bill_splits_and_files_by_item() {
     assert!(saved.contains("Ravi"));
     v.healthy();
 
+    // Split by amount instead: my part keeps its two categories.
+    let (c2, _) = v
+        .run(
+            "split.set",
+            json!({ "txn_id": kirana, "shares": [{ "name": "Asha", "amount_minor": 202_00 }] }),
+        )
+        .unwrap();
+    assert_eq!(
+        lines(&v, &kirana),
+        vec![
+            (-100_00, Some(groceries.clone()), None),
+            (-100_00, Some(shopping.clone()), None),
+            (-202_00, None, Some("lent".into())),
+        ]
+    );
+    v.healthy();
+    v.run("undo", json!({ "target": c2 })).unwrap();
+
     // Bad picks are refused and change nothing.
     for bad in [
         json!({ "id": id, "items": [{ "line": 9 }] }),
@@ -562,7 +580,29 @@ fn a_bill_splits_and_files_by_item() {
         v.run("bill.assign", json!({ "id": id, "items": [] }))
             .is_err()
     );
+    // Who had which item can still be added: no amount or mark changes.
+    let before = lines(&v, &kirana);
+    let detail = json!({ "people": ["Ravi"], "items": [{ "line": 3, "people": ["Ravi"] }] });
+    v.run(
+        "split.detail",
+        json!({ "txn_id": kirana, "detail": detail }),
+    )
+    .unwrap();
+    assert_eq!(lines(&v, &kirana), before);
+    let people = pennywise_store::split::people(&v.v.main).unwrap();
+    let ravi = people.iter().find(|p| p.name == "Ravi").unwrap();
+    let s = ravi.shares.iter().find(|s| s.txn_id == kirana).unwrap();
+    assert!(s.settled_at.is_some());
+    assert_eq!(s.detail, Some(detail.clone()));
     v.healthy();
+    // Only a split payment takes it.
+    assert!(
+        v.run(
+            "split.detail",
+            json!({ "txn_id": "nope", "detail": detail })
+        )
+        .is_err()
+    );
 }
 
 #[test]

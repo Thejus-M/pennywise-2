@@ -29,8 +29,22 @@
 		if (t && key !== loadedFor) {
 			loadedFor = key;
 			draft = S.load(t.split, lines);
+			// Amounts worked out from the saved split, not typed here: changing who had what frees them.
+			const typedTotals = !!t.split?.detail && !t.split.detail.derived;
+			held = !typedTotals && Object.keys(draft.overrides).length ? { items: ticks(draft), overrides: JSON.stringify(draft.overrides) } : null;
 		}
 	});
+	const ticks = (d: S.Draft) => JSON.stringify([d.people, d.items]);
+	let held = $state<{ items: string; overrides: string } | null>(null);
+	$effect(() => {
+		if (!held) return;
+		if (JSON.stringify(draft.overrides) !== held.overrides) held = null;
+		else if (ticks(draft) !== held.items) {
+			held = null;
+			draft = S.resetOverrides(draft);
+		}
+	});
+	const paidBack = $derived<string[]>((t?.split?.people ?? []).filter((p: any) => p.settled).map((p: any) => p.person));
 	const res = $derived<any>(t && draft.items.length ? S.work(draft, lines, paid) : null);
 	// the rows shown and ticked: the lines, each club of lines as one
 	const rws = $derived(S.rows(draft, lines));
@@ -234,7 +248,7 @@
 						<button role="menuitem" onclick={() => { menu = false; draft = S.setAll(draft, 'everyone'); }}>Share every line with everyone</button>
 						<button role="menuitem" onclick={() => { menu = false; draft = S.setAll(draft, 'mine'); }}>Make every line mine</button>
 						{#if Object.keys(draft.overrides).length}<button role="menuitem" onclick={() => { menu = false; draft = S.resetOverrides(draft); }}>Reset typed totals</button>{/if}
-						{#if t.split}<button role="menuitem" class="danger" onclick={remove}>{armRemove ? 'Click again to remove' : 'Remove split'}</button>{/if}
+						{#if t.split && !paidBack.length}<button role="menuitem" class="danger" onclick={remove}>{armRemove ? 'Click again to remove' : 'Remove split'}</button>{/if}
 					</div>
 				{/if}
 			</div>
@@ -254,6 +268,7 @@
 				<span class="pn">People</span>
 			</button>
 		</div>
+		{#if paidBack.length}<p class="note" role="status">{paidBack.join(', ')} already paid back. To change this split, first tap Undo next to {paidBack.length > 1 ? 'their names' : 'that name'} on the payment.</p>{/if}
 		{#if importNote}<p class="note">{importNote}</p>{/if}
 
 		<div class="grid">
@@ -313,7 +328,7 @@
 					{#if store.wide}
 						<div class="acts">
 							<button class="btn" use:press onclick={() => history.back()}>Cancel</button>
-							<button class="btn primary" use:press disabled={!payload} onclick={save}>Save split</button>
+							<button class="btn primary" use:press disabled={!payload || paidBack.length > 0} onclick={save}>Save split</button>
 						</div>
 					{/if}
 				{/if}
@@ -323,7 +338,7 @@
 		{#if res && !store.wide}
 			<div class="dock">
 				<span class="dock-fig"><span class="hint">Mine</span>{r(res.mine)}</span>
-				<button class="btn primary" disabled={!payload} onclick={save}>Save split</button>
+				<button class="btn primary" disabled={!payload || paidBack.length > 0} onclick={save}>Save split</button>
 			</div>
 		{/if}
 
