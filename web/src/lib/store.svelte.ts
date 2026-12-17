@@ -472,15 +472,32 @@ class Store {
 	// ---- fetching --------------------------------------------------------
 
 	private fetchQueue: string[] = [];
+	/** Axis banks this page fetched whose card is read next, after every bank. */
+	private cardQueue: string[] = [];
+	private fetchedHere = new Set<string>();
 
 	/** `full`: read every statement the bank keeps, not only the new days. */
 	async startFetch(bank: string, full = false) {
 		try {
 			await api.post(`/fetch/${bank}${full ? '/full' : ''}`);
 			this.running = bank;
+			this.fetchedHere.add(bank);
 		} catch (e) {
 			this.toast((e as Error).message, 'debit');
 			this.fetchQueue = [];
+			this.cardQueue = [];
+		}
+	}
+
+	/** The Axis card: Pennywise opens Axis in the PC's browser and reads the
+	 *  card's payments while the owner scrolls them. */
+	async startCard(bank: string) {
+		try {
+			await api.post(`/fetch/${bank}/card`);
+			this.running = bank;
+		} catch (e) {
+			this.toast(`The card was not read: ${(e as Error).message}`, 'debit');
+			this.cardQueue = [];
 		}
 	}
 
@@ -510,13 +527,19 @@ class Store {
 	private fetchDone(d: Any) {
 		this.running = null;
 		this.fetchStatus = { ...this.fetchStatus, [d.bank]: d.status };
-		const label = d.bank.toUpperCase();
+		const b = this.banks.find((x) => x.id === d.bank);
+		const card = d.kind === 'card';
+		const label = `${b?.label ?? 'Bank'}${card ? ' card' : ''}`;
 		const run = d.lastRun;
 		const stage = d.status?.stage;
 		if (stage === 'cancelled') {
 			this.fetchQueue = [];
+			this.cardQueue = [];
+			if (card) this.toast('Card skipped. Nothing of the card was saved.');
 		} else if (run?.outcome === 'done' || stage === 'done') {
-			if (this.fetchQueue.length === 0) this.showOutcome(true);
+			// Only the page that pressed Fetch goes on with the card.
+			if (!card && b?.cardStep && this.fetchedHere.has(d.bank)) this.cardQueue.push(d.bank);
+			if (this.fetchQueue.length === 0 && this.cardQueue.length === 0) this.showOutcome(true);
 			const n = typeof run?.added === 'number' ? run.added : null;
 			const total = typeof run?.total === 'number' ? ` · ${run.total} saved in total` : '';
 			this.toast(
@@ -529,9 +552,15 @@ class Store {
 			this.showOutcome(false);
 			this.toast(`${label} fetch failed${d.status?.message ? ': ' + d.status.message : ''}`, 'debit');
 		}
+		this.fetchedHere.delete(d.bank);
 		this.loadBanks();
+		if (stage === 'cancelled') return;
 		const next = this.fetchQueue.shift();
-		if (next && stage !== 'cancelled') this.startFetch(next);
+		if (next) this.startFetch(next);
+		else {
+			const nextCard = this.cardQueue.shift();
+			if (nextCard) this.startCard(nextCard);
+		}
 	}
 
 	/** The answer to what the bank asks. False when it was not taken. */
@@ -547,6 +576,7 @@ class Store {
 
 	async cancelFetch() {
 		this.fetchQueue = [];
+		this.cardQueue = [];
 		try {
 			await api.post('/fetch/cancel');
 		} catch (e) {

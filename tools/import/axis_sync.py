@@ -64,6 +64,7 @@ def main(full: bool) -> None:
     p.add_argument("--user", required=True, help="your Pennywise user name")
     p.add_argument("--card", choices=("ask", "yes", "no", "only"), default="ask",
                    help="read the credit card too (you scroll its page); only: skip the savings account")
+    p.add_argument("--past", action="store_true", help="the card's past statements too")
     p.add_argument("--keep", action="store_true", help="keep the card pictures after the save")
     a = p.parse_args()
     api = Api(a.url)
@@ -74,7 +75,7 @@ def main(full: bool) -> None:
         a.card = "yes" if input("Read the credit card too? You scroll its page in your browser. (yes/no) "
                                 ).strip().lower() in ("y", "yes") else "no"
     if a.card != "no":
-        axis_card.read_card(api, get_bank(api), full, keep=a.keep)
+        axis_card.read_card(api, get_bank(api), full, keep=a.keep, past=a.past)
 
 
 def savings(api: Api, full: bool) -> None:

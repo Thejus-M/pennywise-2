@@ -315,10 +315,12 @@ def taken_on(folder: Path) -> date | None:
         return None
 
 
-def read_card(api, bank: dict, full: bool, title: str = card_capture.TITLE, keep: bool = False,
+def read_card(api, bank: dict, full: bool, title: str = card_capture.TITLE, keep: bool = False, past: bool = False,
               old: Path | None = None, opened: bool = False) -> None:
     """The whole sitting. `full`: every past statement; else back to the last
     saved payment. `old`: a folder of pictures taken before."""
+    if full and not past:
+        print("Past statements are left out (--past reads them too).")
     if old:
         run = Run(old, title, today=taken_on(old))
         if run.page(old.name, past=False, folder=old) is None:
@@ -338,7 +340,8 @@ def read_card(api, bank: dict, full: bool, title: str = card_capture.TITLE, keep
         seen = next(iter(run.last4), None)
         until = None if full else known.get(seen) if seen in known else max(filter(None, known.values()), default=None)
         # Nothing saved yet, or everything asked for: the owner says when to stop.
-        run.past(until)
+        if past:
+            run.past(until)
     if save(api, bank, run):
         clean(run.folder, keep)
     else:

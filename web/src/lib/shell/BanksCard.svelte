@@ -52,11 +52,12 @@
 		answers = {};
 		paste = true;
 	}
-	async function setPaste(b: any, box: HTMLInputElement) {
+	async function setOption(b: any, key: 'otp_clipboard' | 'card_fetch', box: HTMLInputElement) {
 		const on = box.checked;
 		try {
-			await p2(`/banks/${b.id}/options`, { body: { otp_clipboard: on } });
-			b.otp_clipboard = on;
+			await p2(`/banks/${b.id}/options`, { body: { [key]: on } });
+			b[key] = on;
+			if (key === 'card_fetch') await store.loadBanks();
 		} catch (e) {
 			box.checked = !on;
 			fail(e);
@@ -145,7 +146,16 @@
 								<button class="btn primary" disabled={busy || !user || !pass}>Save login</button>
 							</form>
 							{#if canPaste}
-								{@render pasteBox(b.otp_clipboard !== false, (el) => setPaste(b, el))}
+								{@render pasteBox(b.otp_clipboard !== false, (el) => setOption(b, 'otp_clipboard', el))}
+							{/if}
+							{#if typeof b.card_fetch === 'boolean'}
+								<label class="check">
+									<input type="checkbox" checked={b.card_fetch} onchange={(e) => setOption(b, 'card_fetch', e.currentTarget)} />
+									<span>
+										Read the credit card too
+										<small class="dim2">After the savings account, {NAMES[b.bank]} opens in this PC's browser. You log in and scroll the payments; pennywise reads them.</small>
+									</span>
+								</label>
 							{/if}
 						{:else}
 							<p class="cap dim1">{NAMES[b.bank]} logs in with a QR scan in its app when you fetch. Nothing to type here.</p>
