@@ -15,8 +15,9 @@ the split is made once the payment comes. Pennywise 2 shares tax by price, so
 those parts can differ by a few rupees: run the script again after the payment
 came, and it sets the old parts (once, if nobody was marked as paid back).
 
-Second pages of another bill, and bills that look already brought (same date
-and total), are skipped and listed. Pennywise 1 is only read.
+Every receipt comes, also a second page of another bill and one that looks like
+a copy (same date and total as another bill); these are listed, so you can
+check them. Pennywise 1 is only read.
 
   scripts/import-receipts.py             # dry run: shows the plan
   scripts/import-receipts.py --apply     # writes
@@ -143,7 +144,7 @@ def main() -> int:
 
     n = dict.fromkeys(("new", "already here", "linked", "waiting"), 0)
     sp = dict.fromkeys(("exact", "waiting", "kept"), 0)
-    skipped, errors = [], []
+    check, errors = [], []
     for rc in conn.execute("SELECT * FROM receipts WHERE id NOT IN (SELECT receipt_id FROM receipt_links) "
                            "ORDER BY date, id").fetchall():
         rid = rc["id"]
@@ -151,11 +152,9 @@ def main() -> int:
         bid = done["bills"].get(rid)
         if not bid:
             if rid in pages:
-                skipped.append(f"{label}  (a page of another bill)")
-                continue
-            if rc["total_paise"] and (rc["date"], rc["total_paise"]) in linked | here:
-                skipped.append(f"{label}  (a bill with this date and total is already there)")
-                continue
+                check.append(f"{label}  (a page of another bill)")
+            elif rc["total_paise"] and (rc["date"], rc["total_paise"]) in linked | here:
+                check.append(f"{label}  (same date and total as another bill)")
         elif bid not in live:
             continue  # brought before, then removed in Pennywise 2: leave it out
         try:
@@ -203,9 +202,9 @@ def main() -> int:
         print(f"  to bring               {n['new']}")
         print(f"  already here           {n['already here']}")
         print(f"  bills with a split     {sum(sp.values())}")
-    if skipped:
-        print(f"  skipped                {len(skipped)}")
-        for s in skipped:
+    if check:
+        print(f"  brought too, please check ({len(check)}):" if a.apply else f"  to bring too, please check ({len(check)}):")
+        for s in check:
             print(f"    {s}")
     for e in errors:
         print(f"  ! {e}")
