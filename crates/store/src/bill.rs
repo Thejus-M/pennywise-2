@@ -184,7 +184,6 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         params![a.id, merchant, day.map(|d| d.to_string()), total, minor(a.tax_total), details],
     )?;
     if link_state == "linked" {
-        guess_from_bill(tx, &a.id)?;
         return Ok(json!({ "id": a.id, "link": "kept" }));
     }
     let Some(total) = total else {
@@ -272,7 +271,6 @@ pub fn scan(tx: &Transaction) -> R<i64> {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    guess_scan(tx)?;
     let mut linked = 0;
     for (id, total, day, merchant, rejected) in waiting {
         let day = day.as_deref().and_then(Date::parse);
@@ -655,77 +653,73 @@ fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
         }
         Err(e) => return Err(e),
     }
-    guess_from_bill(tx, bill_id)?;
     Ok(())
 }
 
-/// `bill.guess_scan` (also at unlock and after each import): every linked
-/// bill gives its payment a category guess, if the payment has none.
+/// `bill.guess_scan` (at unlock): payments with a linked receipt and no
+/// category of their own are worked out again (`derive::bill_category`), so
+/// receipts linked by an older version count too.
 pub fn guess_scan(tx: &Transaction) -> R<Value> {
-    let done: Vec<String> = tx
+    let ids: Vec<String> = tx
         .prepare(
-            "SELECT id FROM bill WHERE deleted_at IS NULL AND state = 'read' AND link_state = 'linked'",
+            "SELECT DISTINCT b.txn_id FROM bill b JOIN d_txn d ON d.txn_id = b.txn_id \
+             WHERE b.deleted_at IS NULL AND b.state = 'read' AND b.link_state = 'linked' \
+             AND (d.category_id IS NULL OR d.cat_source = 'guess')",
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    for id in &done {
-        guess_from_bill(tx, id)?;
-    }
-    Ok(json!({ "bills": done.len() }))
+    crate::derive::refresh_txns_in(tx, &ids)?;
+    Ok(json!({ "payments": ids.len() }))
 }
 
-/// The reader's item categories as a guess for the linked payment: the
-/// category with the most money on the bill. A payment that already has a
-/// category (the user's own, or one split by items) is never changed; the
-/// guess waits for the user to confirm it, like the model's other guesses.
-pub(crate) fn guess_from_bill(tx: &Transaction, bill_id: &str) -> R<()> {
-    let txn_id: Option<String> = tx
-        .query_row(
-            "SELECT txn_id FROM bill WHERE id = ?1 AND link_state = 'linked' AND deleted_at IS NULL",
-            [bill_id],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten();
-    let Some(txn_id) = txn_id else {
-        return Ok(());
-    };
-    let split: bool = tx.query_row(
-        "SELECT count(*) > 0 FROM txn_alloc WHERE txn_id = ?1 AND deleted_at IS NULL",
-        [&txn_id],
-        |r| r.get(0),
-    )?;
-    if split {
-        return Ok(());
-    }
-    let d = bill_details(tx, bill_id)?;
-    let mut sums: Vec<((String, String), f64)> = Vec::new();
-    for it in d["items"].as_array().into_iter().flatten() {
-        let c = &it["category"];
-        let cat = c["category"].as_str().unwrap_or("").trim().to_string();
-        if cat.is_empty() {
+/// `bill.drop_totals` (once, at unlock): receipts read earlier can hold their
+/// printed total as an item ("Item Total Amount"), which counts every item
+/// twice. A receipt whose items were given to people or categories is left
+/// alone: those picks go by line number, and its payment is already split.
+pub fn drop_totals(tx: &Transaction) -> R<Value> {
+    let rows: Vec<(String, String, bool)> = tx
+        .prepare(
+            "SELECT b.id, b.details, \
+              EXISTS (SELECT 1 FROM txn_alloc a WHERE a.txn_id = b.txn_id AND a.deleted_at IS NULL) \
+              OR EXISTS (SELECT 1 FROM split s WHERE s.txn_id = b.txn_id AND s.deleted_at IS NULL) \
+             FROM bill b WHERE b.deleted_at IS NULL AND b.state = 'read' AND b.details IS NOT NULL",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let (mut fixed, mut left) = (0, 0);
+    for (id, details, split) in rows {
+        let Ok(mut d) = serde_json::from_str::<Value>(&details) else {
+            continue;
+        };
+        let Some(items) = d["items"].as_array().cloned() else {
+            continue;
+        };
+        let is_total =
+            |i: &Value| core::is_summary_line(i["description"].as_str().unwrap_or_default());
+        let keep: Vec<Value> = items.iter().filter(|i| !is_total(i)).cloned().collect();
+        if keep.len() == items.len() || keep.is_empty() {
             continue;
         }
-        let sub = c["subcategory"].as_str().unwrap_or("").trim().to_string();
-        let amt = it["amount"].as_f64().unwrap_or(0.0).abs();
-        match sums.iter_mut().find(|(k, _)| k.0 == cat && k.1 == sub) {
-            Some((_, v)) => *v += amt,
-            None => sums.push(((cat, sub), amt)),
+        let picked = d["assign"].as_array().is_some_and(|a| !a.is_empty());
+        if split || picked {
+            left += 1;
+            continue;
         }
+        let sum = |v: &[Value]| v.iter().filter_map(|i| i["amount"].as_f64()).sum::<f64>();
+        let (was, now) = (sum(&items), sum(&keep));
+        for k in ["item_total", "subtotal"] {
+            if d[k].as_f64().is_some_and(|t| (t - was).abs() < 0.01) {
+                d[k] = json!((now * 100.0).round() / 100.0);
+            }
+        }
+        d["items"] = Value::Array(keep);
+        tx.execute(
+            &format!("UPDATE bill SET details = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
+            params![id, d.to_string()],
+        )?;
+        fixed += 1;
     }
-    let Some(((cat, sub), _)) = sums
-        .into_iter()
-        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-    else {
-        return Ok(());
-    };
-    crate::guess::save_in(
-        tx,
-        "bill",
-        &[json!({ "id": txn_id, "category": cat, "subcategory": sub })],
-    )
-    .map_err(CmdError::from)?;
-    Ok(())
+    Ok(json!({ "fixed": fixed, "left": left }))
 }
 
 // ------------------------------------------------------------------ views

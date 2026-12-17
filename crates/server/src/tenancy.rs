@@ -186,7 +186,18 @@ pub(crate) fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
     if let Err(e) = UserDb::server_cmd(&mut vault, "transfer.scan", &serde_json::json!({})) {
         tracing::warn!(error = ?e, "transfer scan at unlock failed");
     }
-    // Linked bills give their payments a category guess (bills linked earlier too).
+    // Once: totals that were read as items. Not again, so an undo of it stays.
+    let dropped = vault.main.query_row(
+        "SELECT count(*) > 0 FROM command_log WHERE name = 'bill.drop_totals' AND outcome = 'ok'",
+        [],
+        |r| r.get::<_, bool>(0),
+    );
+    if matches!(dropped, Ok(false))
+        && let Err(e) = UserDb::server_cmd(&mut vault, "bill.drop_totals", &serde_json::json!({}))
+    {
+        tracing::warn!(error = ?e, "dropping receipt totals at unlock failed");
+    }
+    // Payments take the category of their linked receipt (linked earlier too).
     if let Err(e) = UserDb::server_cmd(&mut vault, "bill.guess_scan", &serde_json::json!({})) {
         tracing::warn!(error = ?e, "bill category scan at unlock failed");
     }

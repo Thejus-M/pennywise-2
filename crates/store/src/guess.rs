@@ -100,7 +100,12 @@ pub fn taught(conn: &Connection) -> crate::Result<Value> {
 
 /// The category id a model answer means, or None: the name must be a live
 /// top-level category of the payment's side; a subcategory only under it.
-fn resolve(conn: &Connection, txn_id: &str, cat: &str, sub: &str) -> crate::Result<Option<String>> {
+pub(crate) fn resolve(
+    conn: &Connection,
+    txn_id: &str,
+    cat: &str,
+    sub: &str,
+) -> crate::Result<Option<String>> {
     if cat.is_empty() {
         return Ok(None);
     }
@@ -173,11 +178,7 @@ pub fn save(conn: &Connection, model: &str, results: &[Value]) -> crate::Result<
 }
 
 /// `save` inside a transaction that is already open.
-pub(crate) fn save_in(
-    conn: &rusqlite::Transaction,
-    model: &str,
-    results: &[Value],
-) -> crate::Result<usize> {
+fn save_in(conn: &rusqlite::Transaction, model: &str, results: &[Value]) -> crate::Result<usize> {
     let model: String = model.chars().take(64).collect();
     let model = if model.is_empty() {
         "local".to_string()

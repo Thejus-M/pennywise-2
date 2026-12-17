@@ -443,6 +443,57 @@ def _describes_an_item(text: str) -> bool:
     return letters >= 4 and not ITEM_STOP.search(description)
 
 
+# Printed lines that add up the items and are no item themselves. Kept the same
+# as SUMMARY_LINES in crates/core/src/bill.rs.
+SUMMARY_LINES = frozenset({
+    "total",
+    "total amount",
+    "total amt",
+    "total value",
+    "total bill",
+    "total payable",
+    "item total",
+    "items total",
+    "item total amount",
+    "item total amt",
+    "sub total",
+    "subtotal",
+    "sub total amount",
+    "subtotal amount",
+    "grand total",
+    "grand total amount",
+    "g total",
+    "gross total",
+    "gross amount",
+    "net total",
+    "net amount",
+    "net amt",
+    "net payable",
+    "net amount payable",
+    "net value",
+    "bill total",
+    "bill amount",
+    "amount payable",
+    "amount due",
+    "to pay",
+    "taxable value",
+    "taxable amount",
+    "total qty",
+    "total quantity",
+    "total items",
+    "total savings",
+})
+
+
+def is_summary_line(description: str | None) -> bool:
+    """"Item Total Amount", "Sub-Total: Rs 120.00": a total taken for an item.
+    The whole text must match, so "Colgate Total" is never one."""
+    words = re.findall(r"[^\W_]+", (description or "").lower())
+    while words and (words[-1] in ("rs", "inr") or words[-1].isdigit()):
+        words.pop()
+    return " ".join(words) in SUMMARY_LINES
+
+
 # Items always sit above the totals block; nothing below "Item Total" or
 # "Grand Total" is merchandise. This is what keeps the GST summary table out
 # of the item list, which no shape-based rule managed.

@@ -150,15 +150,25 @@ pub fn apply(tx: &Transaction, before: i64) -> std::result::Result<(), CmdError>
         match tbl.as_str() {
             "txn" | "txn_user" => {
                 // A purchase's category is its linked refunds' category too.
-                let mut st = tx.prepare_cached(
-                    "SELECT refund_txn_id FROM refund_link WHERE purchase_txn_id = ?1 \
-                     AND state = 'linked' AND deleted_at IS NULL",
-                )?;
-                let refunds = st
-                    .query_map([&first], |r| r.get::<_, String>(0))?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                txns.extend(refunds);
+                txns.extend(refunds_of(tx, &first)?);
                 txns.insert(first);
+            }
+            "bill" => {
+                // The payment it is linked to now, and those it was linked to
+                // before this change: its category is theirs (bill_category).
+                let mut st = tx.prepare_cached(
+                    "SELECT txn_id FROM bill WHERE id = ?1 AND txn_id IS NOT NULL \
+                     UNION SELECT json_extract(old, '$.txn_id') FROM history \
+                     WHERE seq > ?2 AND tbl = 'bill' AND json_extract(row_key, '$[0]') = ?1 \
+                     AND json_extract(old, '$.txn_id') IS NOT NULL",
+                )?;
+                let linked = st
+                    .query_map(params![first, before], |r| r.get::<_, String>(0))?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                for t in linked {
+                    txns.extend(refunds_of(tx, &t)?);
+                    txns.insert(t);
+                }
             }
             "refund_link" => {
                 let mut st = tx.prepare_cached(
@@ -222,6 +232,57 @@ pub fn apply(tx: &Transaction, before: i64) -> std::result::Result<(), CmdError>
         refresh_balance(tx, a)?;
     }
     Ok(())
+}
+
+/// A purchase's linked refunds.
+fn refunds_of(tx: &Transaction, purchase: &str) -> Result<Vec<String>> {
+    let mut st = tx.prepare_cached(
+        "SELECT refund_txn_id FROM refund_link WHERE purchase_txn_id = ?1 \
+         AND state = 'linked' AND deleted_at IS NULL",
+    )?;
+    let rows = st.query_map([purchase], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+/// The category the payment's linked receipt gives: worked out from the
+/// receipt each time, never stored, so a link, an unlink, an edit or an undo
+/// of any of them always shows at once and nothing can be forgotten.
+fn bill_category(tx: &Transaction, txn_id: &str) -> Result<Option<String>> {
+    let details: Vec<String> = tx
+        .prepare_cached(
+            "SELECT details FROM bill WHERE txn_id = ?1 AND link_state = 'linked' AND state = 'read' \
+             AND deleted_at IS NULL AND details IS NOT NULL ORDER BY created_at, id",
+        )?
+        .query_map([txn_id], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for d in details {
+        let Ok(d) = serde_json::from_str::<serde_json::Value>(&d) else {
+            continue;
+        };
+        let s = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+        let items: Vec<pennywise_core::bill::ItemCategory> = d["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|i| pennywise_core::bill::ItemCategory {
+                description: s(i, "description"),
+                amount: i["amount"].as_f64().unwrap_or(0.0),
+                category: s(&i["category"], "category"),
+                subcategory: s(&i["category"], "subcategory"),
+            })
+            .collect();
+        let (cat, sub) = (
+            s(&d["category"], "category"),
+            s(&d["category"], "subcategory"),
+        );
+        for (c, s) in pennywise_core::bill::category_order(&items, Some((&cat, &sub))) {
+            // A name this vault does not have: the next one may be known.
+            if let Some(id) = crate::guess::resolve(tx, txn_id, &c, &s)? {
+                return Ok(Some(id));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Recompute the derived rows of these payments (for changes made outside a
@@ -422,18 +483,22 @@ fn rebuild_txn(
     let refund_of: Option<Option<String>> = if link.is_some() {
         None
     } else {
-        let row: Option<(Option<String>, String, i64)> = tx
+        let row: Option<(Option<String>, String, i64, String)> = tx
             .prepare_cached(
-                "SELECT u.category_id, p.text, p.amount_minor FROM refund_link f \
+                "SELECT u.category_id, p.text, p.amount_minor, p.id FROM refund_link f \
                  JOIN txn p ON p.id = f.purchase_txn_id \
                  LEFT JOIN txn_user u ON u.txn_id = f.purchase_txn_id AND u.deleted_at IS NULL \
                  WHERE f.refund_txn_id = ?1 AND f.state = 'linked' AND f.deleted_at IS NULL",
             )?
-            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()?;
         // The purchase's category as derive gives it: the user's, its payee
-        // rule, or Pennywise's list.
-        row.map(|(user, ptext, pamount)| {
+        // rule, Pennywise's list, or its receipt.
+        let bill = match &row {
+            Some((None, _, _, purchase)) => bill_category(tx, purchase)?,
+            _ => None,
+        };
+        row.map(|(user, ptext, pamount, _)| {
             user.or_else(|| {
                 pennywise_core::payee::parse(&ptext)
                     .and_then(|p| ctx.payees.get(&p.key))
@@ -443,6 +508,7 @@ fn rebuild_txn(
                 pennywise_core::payee::builtin(&ptext, pamount)
                     .and_then(|k| ctx.keys.get(k).cloned())
             })
+            .or(bill)
         })
     };
 
@@ -495,6 +561,9 @@ fn rebuild_txn(
             {
                 cat_id = Some(c.clone());
                 source = "rule";
+            } else if let Some(c) = bill_category(tx, id)?.filter(|c| ctx.cats.contains_key(c)) {
+                cat_id = Some(c);
+                source = "bill";
             } else if ctx.guess_auto {
                 // Last: the local model's guess (category_guess is its cache).
                 let g: Option<String> = tx

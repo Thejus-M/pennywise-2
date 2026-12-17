@@ -785,7 +785,7 @@ fn a_whole_bill_category_waits_for_the_payment() {
 }
 
 #[test]
-fn the_bills_item_categories_become_the_payments_guess() {
+fn the_bills_item_categories_become_the_payments() {
     let mut v = bill_vault();
     let third = v.txn_id("UPI/DR/777788889999/THIRD/YESB/t@ybl/x");
     let kirana = v.txn_id(KIRANA);
@@ -812,7 +812,7 @@ fn the_bills_item_categories_become_the_payments_guess() {
     .unwrap();
     assert_eq!(
         cat(&v, &third),
-        (Some("Food Out".into()), Some("guess".into()))
+        (Some("Food Out".into()), Some("bill".into()))
     );
     // A payment that has a category keeps it.
     let before = cat(&v, &kirana);
@@ -894,5 +894,144 @@ fn copies_in_two_wordings_are_merged_or_listed() {
         .unwrap();
     assert_eq!(live(&v, &c), "void");
     assert_ne!(live(&v, &d), "void");
+    v.healthy();
+}
+
+const THIRD: &str = "UPI/DR/777788889999/THIRD/YESB/t@ybl/x";
+
+/// (category name, where it comes from) of a payment.
+fn cat_of(v: &V, t: &str) -> (Option<String>, String) {
+    v.v.main
+        .query_row(
+            "SELECT c.name, d.cat_source FROM d_txn d LEFT JOIN category c ON c.id = d.category_id \
+             WHERE d.txn_id = ?1 ORDER BY d.line_no LIMIT 1",
+            [t],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+fn from_bill(name: &str) -> (Option<String>, String) {
+    (Some(name.into()), "bill".into())
+}
+
+fn no_cat() -> (Option<String>, String) {
+    (None, "none".into())
+}
+
+#[test]
+fn a_bill_with_only_one_category_for_all_gives_it_to_the_payment() {
+    let mut v = bill_vault();
+    let third = v.txn_id(THIRD);
+    assert_eq!(cat_of(&v, &third), no_cat());
+    let id = add_bill(&mut v, Some(&third));
+    let details = json!({
+        "category": { "category": "Groceries", "subcategory": "" },
+        "items": [{ "description": "Sweet", "amount": 150.0 }]
+    });
+    v.run(
+        "bill.read",
+        json!({ "id": id, "date": "2026-12-10", "total": 150.0, "details": details }),
+    )
+    .unwrap();
+    assert_eq!(cat_of(&v, &third), from_bill("Groceries"));
+    // A change of the bill, an unlink and its undo all reach the payment.
+    v.run(
+        "bill.edit",
+        json!({ "id": id, "details": { "category": { "category": "Food Out" } } }),
+    )
+    .unwrap();
+    assert_eq!(cat_of(&v, &third), from_bill("Food Out"));
+    let (unlink, _) = v.run("bill.unlink", json!({ "id": id })).unwrap();
+    assert_eq!(cat_of(&v, &third), no_cat());
+    v.run("undo", json!({ "target": unlink })).unwrap();
+    assert_eq!(cat_of(&v, &third), from_bill("Food Out"));
+    // The owner's own category always wins.
+    let own: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM category WHERE name = 'Groceries' AND parent_id IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    v.run("txn.categorise", json!({ "id": third, "category_id": own }))
+        .unwrap();
+    assert_eq!(cat_of(&v, &third), (Some("Groceries".into()), "txn".into()));
+    v.healthy();
+}
+
+#[test]
+fn a_bill_read_before_its_payment_came_gives_the_category_at_the_import() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    v.run(
+        "bill.read",
+        json!({ "id": id, "date": "2026-12-11", "total": 77.0, "merchant": "NEW PLACE",
+                "details": { "items": [
+                    { "description": "Tea", "amount": 77.0, "category": { "category": "No Such Name" } }
+                ], "category": { "category": "Food Out" } } }),
+    )
+    .unwrap();
+    let conn: String =
+        v.v.main
+            .query_row("SELECT id FROM connector", [], |r| r.get(0))
+            .unwrap();
+    let text = "UPI/DR/121212121212/NEW PLACE/YESB/n@ybl/x";
+    v.import(
+        &conn,
+        &read(
+            vec![line("2026-12-11", -77_00, text, 1_00, 9)],
+            1_00,
+            "2026-12-11",
+        ),
+    )
+    .unwrap();
+    let t = v.txn_id(text);
+    assert_eq!(bill_state(&v, &id).1, Some(t.clone()));
+    // The item's category is not in this vault, so the whole bill's counts.
+    assert_eq!(cat_of(&v, &t), from_bill("Food Out"));
+    assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn a_total_saved_as_an_item_is_dropped_once_and_can_come_back() {
+    let mut v = bill_vault();
+    let (third, kirana) = (v.txn_id(THIRD), v.txn_id(KIRANA));
+    let details = json!({ "item_total": 300.0, "items": [
+        { "description": "Sweet", "amount": 150.0 }, { "description": "Item Total Amount", "amount": 150.0 }
+    ] });
+    let id = add_bill(&mut v, Some(&third));
+    v.run(
+        "bill.read",
+        json!({ "id": id, "date": "2026-12-10", "total": 150.0, "details": details }),
+    )
+    .unwrap();
+    // This one's items are already given out: line numbers must not move.
+    let shared = add_bill(&mut v, Some(&kirana));
+    let mut given = details.clone();
+    given["assign"] = json!([{ "line": 0, "people": ["Asha"], "me": true }]);
+    v.run(
+        "bill.read",
+        json!({ "id": shared, "date": "2026-12-09", "total": 402.0, "details": given }),
+    )
+    .unwrap();
+    let items = |v: &V, id: &str| -> (i64, f64) {
+        v.v.main
+            .query_row(
+                "SELECT json_array_length(details, '$.items'), json_extract(details, '$.item_total') \
+                 FROM bill WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    let (cmd, r) = v.run("bill.drop_totals", json!({})).unwrap();
+    assert_eq!(r, json!({ "fixed": 1, "left": 1 }));
+    assert_eq!(items(&v, &id), (1, 150.0));
+    assert_eq!(items(&v, &shared), (2, 300.0));
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(items(&v, &id), (2, 300.0));
+    assert!(Command::parse_client("bill.drop_totals", &json!({})).is_err());
     v.healthy();
 }

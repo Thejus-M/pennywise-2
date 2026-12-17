@@ -211,6 +211,8 @@ Rules.
   label, an id does not.
 - "item_total" is the sum of the items BEFORE charges: "Item Total" / "Sub Total" / "Taxable".
   Item amounts are copied as printed; do not change numbers to make them agree.
+- "items" holds only things that were bought. A line that adds them up ("Item Total Amount",
+  "Sub Total", "Net Amount", "Total Qty") is never an item, even on a bill with one item.
 - "charges" lists every extra amount added on top of the items that is neither tax nor
   discount (packaging, platform fee, delivery, handling, convenience, service charge, tip,
   cover charge). One entry each, "label" as printed, "amount" what was actually charged. They
