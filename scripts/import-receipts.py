@@ -1,0 +1,216 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
+"""Bring the Pennywise 1 receipts that have no payment to Pennywise 2.
+
+`import-pennywise1.py` brings the bills that are linked to a payment. This
+script brings the rest: the photo with its reading (items, categories, item
+photos, taxes, fees), so nothing is read again. It never adds a payment.
+Pennywise 2 links a bill itself when it is sure; the others wait in Receipts.
+
+A split made on a bill comes too. When the bill links, the payment gets the
+exact old parts. When it waits, the people of each item wait on the bill, and
+the split is made once the payment comes. Pennywise 2 shares tax by price, so
+those parts can differ by a few rupees: run the script again after the payment
+came, and it sets the old parts (once, if nobody was marked as paid back).
+
+Second pages of another bill, and bills that look already brought (same date
+and total), are skipped and listed. Pennywise 1 is only read.
+
+  scripts/import-receipts.py             # dry run: shows the plan
+  scripts/import-receipts.py --apply     # writes
+
+It asks for the Pennywise 2 user and password. Running it again is safe.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+import urllib.error
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools/import"))
+import common  # noqa: E402
+
+STATE_DIR = Path(os.environ.get("PW_IMPORT_STATE", Path.home() / ".local/state/pennywise-2"))
+APP = "/api/v1/commands"
+
+
+def old_db() -> sqlite3.Connection:
+    path = Path(common.WIDGET) / "data/transactions.db"
+    c = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def picks(detail: dict, line_nos: list[int]) -> list[dict]:
+    """The old split by item as `bill.assign` takes it: lines count from 0, and
+    each line of a club gets the club's people."""
+    at = {no: i for i, no in enumerate(line_nos)}
+    clubs = {c["id"]: c["lines"] for c in detail.get("clubs") or []}
+    out = []
+    for it in detail.get("items") or []:
+        people = it.get("people") or []
+        for no in clubs.get(it["line"], [it["line"]]):
+            if no in at and people:
+                out.append({"line": at[no], "me": "You" in people,
+                            "people": [p for p in people if p != "You"]})
+    return sorted(out, key=lambda p: p["line"])
+
+
+def old_split(conn, rid: str) -> dict | None:
+    s = conn.execute("SELECT * FROM receipt_splits WHERE receipt_id = ?", (rid,)).fetchone()
+    if s is None:
+        return None
+    lines = [r[0] for r in conn.execute(
+        "SELECT line_no FROM receipt_items WHERE receipt_id = ? ORDER BY line_no", (rid,))]
+    return {
+        "shares": [{"name": p["person"], "amount_minor": p["share_paise"]}
+                   for p in json.loads(s["people"]) if p["share_paise"] > 0],
+        "picks": picks(json.loads(s["detail"] or "{}"), lines),
+        "note": (s["note"] or "").strip(),
+    }
+
+
+def same_people(split: dict, shares: list[dict]) -> bool:
+    return {s["name"].lower() for s in split["shares"]} == {s["name"].lower() for s in shares}
+
+
+def put_split(api, bid: str, want: dict, bill: dict) -> str:
+    """What became of the old split: exact, waiting or kept (see the report)."""
+    if want["note"]:
+        plan = (bill.get("details") or {}).get("plan") or {}
+        if not plan.get("note"):
+            api.cmd("bill.plan", {"id": bid, "category_id": plan.get("category_id"),
+                                  "trip_id": plan.get("trip_id"), "note": want["note"][:1000]}, APP)
+    if bill["link_state"] != "linked":
+        if not (bill.get("details") or {}).get("assign"):
+            api.cmd("bill.assign", {"id": bid, "items": want["picks"]}, APP)
+        return "waiting"
+    tid = bill["txn"]["id"]
+    now = api.call("GET", f"/api/v1/views/txns/{tid}").get("split")
+    if now:
+        from_bill = (now.get("detail") or {}).get("by_bill") == bid
+        if not from_bill or not same_people(now, want["shares"]) or any(s["settled_at"] for s in now["shares"]):
+            return "kept"
+    api.cmd("split.set", {"txn_id": tid, "shares": want["shares"]}, APP)
+    return "exact"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--apply", action="store_true", help="write (without it: dry run)")
+    ap.add_argument("--server", default="http://127.0.0.1:8640")
+    ap.add_argument("--user", help="Pennywise 2 user (asked when left out)")
+    a = ap.parse_args()
+
+    conn = old_db()
+    api = common.Api(a.server)
+    user = a.user or input("Pennywise 2 user: ").strip()
+    try:
+        api.login(user)
+    except urllib.error.URLError as e:
+        raise SystemExit(f"Pennywise 2 does not answer at {a.server}: {e.reason}") from None
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    state_file = STATE_DIR / f"import-receipts-{user}.json"
+    done = json.loads(state_file.read_text()) if state_file.exists() else {}
+    done.setdefault("bills", {})   # old id -> Pennywise 2 bill
+    done.setdefault("splits", [])  # old ids whose split is settled for good
+
+    def save():
+        state_file.write_text(json.dumps(done))
+
+    def bills() -> list[dict]:
+        return api.call("GET", "/api/v1/views/bills")["bills"]
+
+    have = bills()
+    live = {b["id"]: b for b in have}
+    for b in have:
+        key = (b.get("details") or {}).get("import_key")
+        if key:
+            done["bills"].setdefault(key, b["id"])
+    here = {(b["bill_on"], b["total_minor"]) for b in have
+            if b["total_minor"] and b["id"] not in done["bills"].values()}
+    linked = {(r[0], r[1]) for r in conn.execute(
+        "SELECT r.date, r.total_paise FROM receipts r JOIN receipt_links l ON l.receipt_id = r.id "
+        "WHERE r.total_paise > 0")}
+    pages = {r[0] for r in conn.execute("SELECT page_id FROM receipt_clubs")}
+
+    n = dict.fromkeys(("new", "already here", "linked", "waiting"), 0)
+    sp = dict.fromkeys(("exact", "waiting", "kept"), 0)
+    skipped, errors = [], []
+    for rc in conn.execute("SELECT * FROM receipts WHERE id NOT IN (SELECT receipt_id FROM receipt_links) "
+                           "ORDER BY date, id").fetchall():
+        rid = rc["id"]
+        label = f"{rc['date']}  {(rc['total_paise'] or 0) / 100:>10,.2f}  {rc['merchant'] or '(no name)'}"
+        bid = done["bills"].get(rid)
+        if not bid:
+            if rid in pages:
+                skipped.append(f"{label}  (a page of another bill)")
+                continue
+            if rc["total_paise"] and (rc["date"], rc["total_paise"]) in linked | here:
+                skipped.append(f"{label}  (a bill with this date and total is already there)")
+                continue
+        elif bid not in live:
+            continue  # brought before, then removed in Pennywise 2: leave it out
+        try:
+            if bid and live[bid]["state"] == "read":
+                n["already here"] += 1
+            else:
+                n["new"] += 1
+                if a.apply:
+                    b = common.receipt(conn, rc)
+                    if not bid:
+                        bid = api.call("POST", "/api/v1/bills?read=0", raw=b["photo"], ctype="image/jpeg")["id"]
+                        done["bills"][rid] = bid
+                        save()
+                    read = dict(b["read"])
+                    read["details"] = {**read["details"], "import_key": rid}
+                    api.cmd("bill.read", {"id": bid, **read})
+                    live[bid] = next(x for x in bills() if x["id"] == bid)
+            want = old_split(conn, rid)
+            if want and not a.apply:
+                sp["kept" if rid in done["splits"] else "waiting"] += 1
+            elif want and rid not in done["splits"]:
+                how = put_split(api, bid, want, live[bid])
+                sp[how] += 1
+                if how != "waiting":
+                    done["splits"].append(rid)
+                    save()
+            elif want:
+                sp["kept"] += 1
+            if a.apply:
+                n["linked" if live[bid]["link_state"] == "linked" else "waiting"] += 1
+        except SystemExit as e:  # common.Api stops on an HTTP error; go on with the next bill
+            errors.append(f"{label}: {e}")
+
+    print()
+    if a.apply:
+        print("Written.")
+        print(f"  brought now            {n['new']}")
+        print(f"  already here           {n['already here']}")
+        print(f"  linked to a payment    {n['linked']}")
+        print(f"  waiting in Receipts    {n['waiting']}")
+        print(f"  splits: {sp['exact']} set with the old parts, {sp['waiting']} wait for the payment, "
+              f"{sp['kept']} left as they are")
+    else:
+        print("DRY RUN: nothing written. Add --apply to write.")
+        print(f"  to bring               {n['new']}")
+        print(f"  already here           {n['already here']}")
+        print(f"  bills with a split     {sum(sp.values())}")
+    if skipped:
+        print(f"  skipped                {len(skipped)}")
+        for s in skipped:
+            print(f"    {s}")
+    for e in errors:
+        print(f"  ! {e}")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
