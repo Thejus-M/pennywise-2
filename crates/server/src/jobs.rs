@@ -20,6 +20,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -29,6 +30,9 @@ use tokio::sync::mpsc;
 /// The longest a fetch may run, OTP wait included. A full read walks every
 /// past card statement month by month, so it is long.
 const JOB_LIMIT: Duration = Duration::from_secs(45 * 60);
+/// How long a finished fetch waits for a locked vault, so a logout during the
+/// fetch does not cost the user a new sign-in at the bank.
+const SAVE_WAIT: Duration = Duration::from_secs(2 * 3600);
 /// The `session_state` line carries the browser profile (at most 8 MiB tar.gz,
 /// base64), so one line may be large.
 const MAX_LINE: usize = 12 * 1024 * 1024;
@@ -77,6 +81,8 @@ pub struct Job {
     /// or in a log), dropped with the job.
     screen: Mutex<Option<Vec<u8>>>,
     input: mpsc::Sender<String>,
+    /// The user was disabled: do not save what the fetch read.
+    abandoned: AtomicBool,
 }
 
 impl Job {
@@ -114,6 +120,13 @@ pub fn running(state: &AppState, vault_id: &str) -> bool {
         .jobs
         .get(vault_id)
         .is_some_and(|j| !matches!(j.view().status, "done" | "failed" | "cancelled"))
+}
+
+/// Never save this vault's fetch (its user was disabled).
+pub(crate) fn abandon(state: &AppState, vault_id: &str) {
+    if let Some(j) = state.inner.jobs.get(vault_id) {
+        j.abandoned.store(true, Ordering::Relaxed);
+    }
 }
 
 /// The latest live picture of the bank's page for this user's fetch.
@@ -271,6 +284,7 @@ pub async fn start(
         }),
         screen: Mutex::new(None),
         input: tx,
+        abandoned: AtomicBool::new(false),
     });
     state
         .inner
@@ -529,26 +543,59 @@ async fn commit(state: &AppState, db: &UserDb, job: &Job, read: Read, profile: O
         (v.id, v.connector_id)
     };
     let started = chrono_like_now();
-    let r = db
-        .with(move |v| {
-            let cmd_id = format!("fetch-{job_id}");
-            let args = json!({ "connector_id": connector_id });
-            let meta = CmdMeta {
-                cmd_id: &cmd_id,
-                name: "import.commit",
-                args: &args,
-                client: "fetcher",
-            };
-            let o = bank::commit(&mut v.main, &meta, &connector_id, &started, &read)?;
-            // Saved only after a whole fetch, so a failed run keeps the old profile.
-            if let Some(p) = &profile {
-                bank::set_profile(&v.blobs, &connector_id, p)?;
+    let got = Arc::new((read, profile));
+    let until = tokio::time::Instant::now() + SAVE_WAIT;
+    let mut told = false;
+    let r = loop {
+        if job.abandoned.load(Ordering::Relaxed) {
+            break Err(ApiError::invalid("the fetch was dropped"));
+        }
+        // The vault as it is open now: a logout or a lock during the fetch
+        // closed the one the fetch started with.
+        if let Some(open) = db.reopened() {
+            let (got, started) = (got.clone(), started.clone());
+            let (job_id, connector_id) = (job_id.clone(), connector_id.clone());
+            let r = open
+                .with(move |v| {
+                    let (read, profile) = &*got;
+                    let cmd_id = format!("fetch-{job_id}");
+                    let args = json!({ "connector_id": connector_id });
+                    let meta = CmdMeta {
+                        cmd_id: &cmd_id,
+                        name: "import.commit",
+                        args: &args,
+                        client: "fetcher",
+                    };
+                    let o = bank::commit(&mut v.main, &meta, &connector_id, &started, read)?;
+                    // Saved only after a whole fetch, so a failed run keeps the old profile.
+                    if let Some(p) = profile {
+                        bank::set_profile(&v.blobs, &connector_id, p)?;
+                    }
+                    Ok((o, settings::last_seq(&v.main)?))
+                })
+                .await;
+            // Locked at the last moment: wait like below.
+            if !matches!(&r, Err(e) if e.status == axum::http::StatusCode::LOCKED) {
+                break r.map(|x| (x, open));
             }
-            Ok((o, settings::last_seq(&v.main)?))
-        })
-        .await;
+        }
+        if tokio::time::Instant::now() >= until {
+            break Err(ApiError::invalid(
+                "Pennywise stayed locked, so this fetch was not saved. Fetch again.",
+            ));
+        }
+        if !told {
+            told = true;
+            tracing::info!("a finished fetch waits for its vault to be unlocked");
+            job.set(|v| {
+                v.progress
+                    .push("Unlock Pennywise to save this fetch…".into())
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
     match r {
-        Ok((o, seq)) => {
+        Ok(((o, seq), db)) => {
             if o.seq.is_some() {
                 state.notify(db.vault_id(), seq);
             }

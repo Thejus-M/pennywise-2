@@ -64,6 +64,7 @@ async fn set_state(
             let uid = st.system(|s| s.set_user_state(&username, active))?;
             if !active {
                 let vault = st.system(|s| s.vault_id_of(&uid))?;
+                crate::jobs::abandon(st, &vault);
                 st.inner.registry.lock_vault(&vault);
                 st.inner.feeds.drop_vault(&vault);
             }

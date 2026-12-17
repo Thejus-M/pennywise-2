@@ -1603,3 +1603,64 @@ async fn calendar_feed_by_secret_link() {
     let r = t.call("GET", &feed(&new), &Who::default(), None).await;
     assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
 }
+
+/// Boss starts an HDFC fetch, which waits at its first QR code.
+async fn fetch_at_qr(t: &T, who: &Who) {
+    let r = t
+        .call("POST", "/api/v1/banks", who, Some(json!({"bank": "hdfc"})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let bank = r.body["id"].as_str().unwrap().to_string();
+    let r = t
+        .call(
+            "POST",
+            &format!("/api/v1/banks/{bank}/fetch"),
+            who,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    t.wait_job(who, "qr").await;
+}
+
+/// Both codes scanned: the fetcher reads the lines and ends.
+fn scan(t: &T) {
+    std::fs::write(t.dir.path().join("qr-1-seen"), "").unwrap();
+    std::fs::write(t.dir.path().join("qr-2-seen"), "").unwrap();
+}
+
+#[tokio::test]
+async fn a_fetch_saves_after_another_login_and_an_idle_sweep() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    fetch_at_qr(&t, &boss).await;
+    // Another device or a script logs in: that opens the vault again.
+    t.login("boss", "boss-long-password").await;
+    // Nobody touches the app while the bank waits: the fetch keeps it open.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert_eq!(t.state.sweep_idle_after(Duration::from_millis(1)), 0);
+    scan(&t);
+    let job = t.wait_job(&boss, "done").await;
+    assert_eq!(job["result"]["added"], json!(1), "{job}");
+    // The fetch is over: the idle lock works again.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert_eq!(t.state.sweep_idle_after(Duration::from_millis(1)), 1);
+}
+
+#[tokio::test]
+async fn a_fetch_that_ends_while_locked_saves_after_the_unlock() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    fetch_at_qr(&t, &boss).await;
+    let r = t.call("POST", "/api/v1/auth/logout", &boss, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    scan(&t);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let boss = t.login("boss", "boss-long-password").await;
+    let job = t.wait_job(&boss, "done").await;
+    assert_eq!(job["result"]["added"], json!(1), "{job}");
+    let r = t
+        .call("GET", "/api/v1/views/txns?month=2026-04", &boss, None)
+        .await;
+    assert_eq!(r.raw.matches("QR-LINE").count(), 1, "{}", r.raw);
+}
