@@ -42,6 +42,10 @@ pub struct Tx {
     pub bank: Option<String>,
     /// The account is a credit card.
     pub credit: bool,
+    /// Known to be a move already, with the other side still missing: the user
+    /// put it in "Between my accounts" or "Credit card bill", or an earlier scan
+    /// read the user's own name on it.
+    pub marked: Option<Kind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -442,7 +446,9 @@ pub fn detect(txns: &[Tx]) -> Vec<Found> {
             // An amount alone is never sure: a payment to a friend and an
             // unrelated credit can match. The narration must say so.
             let own = says_own(&text_key(&o.text), i.last4.as_deref())
-                || says_own(&text_key(&i.text), o.last4.as_deref());
+                || says_own(&text_key(&i.text), o.last4.as_deref())
+                || o.marked.is_some()
+                || i.marked.is_some();
             used.insert(o.id.clone());
             used.insert(i.id.clone());
             out.push(Found {
@@ -456,6 +462,15 @@ pub fn detect(txns: &[Tx]) -> Vec<Found> {
                     _ => 1,
                 },
             });
+        }
+    }
+
+    // One-sided on the user's word: the other account is not in the data (yet).
+    for t in txns {
+        if let Some(kind) = t.marked
+            && !used.contains(&t.id)
+        {
+            sure(&mut out, &mut used, t, None, kind);
         }
     }
 
@@ -499,7 +514,33 @@ mod tests {
             text: text.into(),
             bank: None,
             credit: false,
+            marked: None,
         }
+    }
+
+    #[test]
+    fn a_payment_the_user_marked_finds_its_other_side() {
+        let own = |mut x: Tx| {
+            x.marked = Some(Kind::Own);
+            x
+        };
+        let o = t("o", "axis", "2026-11-30", -5_000_00, "IMPS P2A 88");
+        let i = own(t("i", "sbi", "2026-11-30", 5_000_00, "DEP TFR"));
+        let f = detect(&[o.clone(), i.clone()]);
+        assert_eq!(
+            (f.len(), f[0].certainty, f[0].in_id.as_deref()),
+            (1, 3, Some("i"))
+        );
+        // Two that could be it: only a suggestion.
+        let o2 = t("o2", "hdfc", "2026-11-29", -5_000_00, "IMPS P2A 99");
+        let f = detect(&[o, o2, i.clone()]);
+        assert!(f.len() == 1 && f[0].certainty < 3, "{f:?}");
+        // No other side: a transfer with one side.
+        let f = detect(&[i]);
+        assert_eq!(
+            (f[0].out_id.as_str(), f[0].in_id.as_deref(), f[0].certainty),
+            ("i", None, 3)
+        );
     }
 
     #[test]

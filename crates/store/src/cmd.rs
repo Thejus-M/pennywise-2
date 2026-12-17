@@ -69,7 +69,7 @@ pub enum Command {
     #[serde(rename = "import.resolve_new")]
     ImportResolveNew(held::ObservationId),
     #[serde(rename = "transfer.scan")]
-    TransferScan(transfer::Scan),
+    TransferScan(transfer::Find),
     #[serde(rename = "bill.guess_scan")]
     BillGuessScan(transfer::Scan),
     #[serde(rename = "bill.drop_totals")]
@@ -374,7 +374,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::BankRemove(a) => command::execute(db, meta, |tx| bank::connector_remove(tx, &a)),
         Command::ImportResolve(a) => command::execute(db, meta, |tx| held::resolve(tx, &a)),
         Command::ImportResolveNew(a) => command::execute(db, meta, |tx| held::resolve_new(tx, &a)),
-        Command::TransferScan(_) => command::execute(db, meta, transfer::scan),
+        Command::TransferScan(a) => command::execute(db, meta, |tx| transfer::find(tx, &a)),
         Command::BillGuessScan(_) => command::execute(db, meta, bill::guess_scan),
         Command::BillDropTotals(_) => command::execute(db, meta, bill::drop_totals),
         Command::TransferLink(a) => command::execute(db, meta, |tx| transfer::link(tx, &a)),

@@ -110,7 +110,10 @@ async function bankList(): Promise<Any> {
 			// Axis on the owner's PC: the card is read after the savings account.
 			cardStep: c.card_fetch === true,
 			status: statusOf(c.id),
-			lastRun: c.last_run ?? null
+			lastRun: c.last_run ?? null,
+			notes: c.last_run?.notes ?? [],
+			/** Account id -> the first day saved, and whether that is the account's first payment. */
+			since: Object.fromEntries((c.accounts ?? []).filter((a: Any) => a.first_on).map((a: Any) => [a.account_id, { on: a.first_on, start: a.from_start }]))
 		});
 	}
 	// Banks that only have accounts (added by hand or by a statement): shown, never fetched.
@@ -479,6 +482,14 @@ export async function uploadBill(file: File, txnId?: string): Promise<{ file: st
 export async function mergeCopies(keep?: string, drop?: string): Promise<{ hidden: number; left: Any[] }> {
 	const args = keep && drop ? { keep, drop } : {};
 	const r = await p2('/commands', { body: { cmd_id: newId(), name: 'txn.merge_copies', args } });
+	invalidate();
+	emit('snapshot', {});
+	return r?.result ?? r;
+}
+
+/** Look at every payment for moves between the user's own accounts. */
+export async function findTransfers(): Promise<{ linked: number; suggested: number; copies: number }> {
+	const r = await p2('/commands', { body: { cmd_id: newId(), name: 'transfer.scan', args: { all: true } } });
 	invalidate();
 	emit('snapshot', {});
 	return r?.result ?? r;

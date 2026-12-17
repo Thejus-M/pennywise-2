@@ -73,6 +73,7 @@ fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
             as_of: as_of.into(),
             amount_minor: balance,
         }],
+        notes: Vec::new(),
     }
 }
 

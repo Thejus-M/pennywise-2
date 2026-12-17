@@ -37,6 +37,7 @@ const MAIN: &[&str] = &[
     include_str!("../migrations/main/0020_bill_filed.sql"),
     include_str!("../migrations/main/0021_observation_indexes.sql"),
     include_str!("../migrations/main/0022_bill_category.sql"),
+    include_str!("../migrations/main/0023_run_notes.sql"),
 ];
 const BLOBS: &[&str] = &[
     include_str!("../migrations/blobs/0001_blobs.sql"),

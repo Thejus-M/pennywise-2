@@ -59,6 +59,7 @@ fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
             as_of: as_of.into(),
             amount_minor: balance,
         }],
+        notes: Vec::new(),
     }
 }
 
@@ -331,7 +332,7 @@ fn migration_17_widens_the_banks_and_keeps_every_row() {
 
     let v = Vault::open(dir.path(), &id, &dek).unwrap();
     assert!(!v.versions().unwrap().pending());
-    assert_eq!(migrate::version(&v.main).unwrap(), 22);
+    assert_eq!(migrate::version(&v.main).unwrap(), 23);
     for (q, n) in before {
         assert_eq!(count(&v.main, q), n, "{q}");
     }
@@ -476,6 +477,7 @@ fn axis_card_payments_set_the_opening_and_older_ones_keep_what_is_owed() {
         .unwrap()
         .to_string();
     let card = |lines: &[(&str, i64, &str)], owed: Option<i64>| Read {
+        notes: Vec::new(),
         accounts: vec![ReadAccount {
             ext_ref: CARD.into(),
             kind: "credit_card".into(),

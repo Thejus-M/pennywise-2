@@ -47,6 +47,11 @@
 	}
 </script>
 
+{#snippet since(b: any, id: string)}
+	{@const s = b.since?.[id]}
+	{#if s}<span class="since" title={s.start ? 'This is the first payment of the account' : 'The oldest payment in Pennywise'}>from {new Date(s.on + 'T00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}{s.start ? ' · complete' : ''}</span>{/if}
+{/snippet}
+
 {#snippet arrows(b: any)}
 	{@const i = store.banks.findIndex((x: any) => x.id === b.id)}
 	<span class="arrows">
@@ -88,11 +93,11 @@
 						{#each lines.length ? lines : [{ id: b.id, label: b.configured ? 'No accounts read yet' : 'Not set up', amount: '', word: '', tone: '', network: '', lockable: false }] as l, i (l.id)}
 							<tr class:first={i === 0}>
 								<td>{#if i === 0}<span class="bk">{#if arranging}{@render arrows(b)}{/if}<BankMark bank={b.txdb} size={14} /><b>{b.label}</b><span class="sub">{b.login === 'qr' ? 'QR' : 'OTP'}</span></span>{/if}</td>
-								<td class="sub">{#if l.network}<span class="net"><NetworkMark network={l.network} size={12} /></span>{/if}{l.label}{#if l.lockable}<AccountLock accountId={l.id} />{/if}</td>
+								<td class="sub">{#if l.network}<span class="net"><NetworkMark network={l.network} size={12} /></span>{/if}{l.label}{#if l.lockable}<AccountLock accountId={l.id} />{@render since(b, l.id)}{/if}</td>
 								<td class="r" class:debit={l.tone === 'debit'} class:credit={l.tone === 'credit'}>{#if l.amount}<span class="num">{l.amount}</span>{/if}{#if l.word}<span class="sub gap">{l.word}</span>{/if}</td>
 								<td>{#if l.lockable}<Sparkline accountId={l.id} />{/if}</td>
 								<td>{#if i === 0}<span class="st {f}"><span class="dot"></span>{store.running === b.id ? 'fetching now' : ago(store.lastFetched[b.txdb], store.now)}</span>{/if}</td>
-								<td class="grow sub">{#if i === 0 && st?.message}{summary(st.message)}{/if}</td>
+								<td class="grow sub">{#if i === 0}{#if st?.message}{summary(st.message)}{/if}{#each b.notes ?? [] as n (n)}<span class="note">{n}</span>{/each}{/if}</td>
 								<td class="r act">
 									{#if i === 0}
 										{#if st?.message}<details class="log inline"><summary>Log <Icon name="down" size={12} /></summary><pre>{st.message}</pre></details>{/if}
@@ -146,9 +151,10 @@
 						<details class="log"><summary class="hit">Fetch log <Icon name="down" size={14} /></summary><pre>{st.message}</pre></details>
 					{/if}
 				{/if}
+				{#each b.notes ?? [] as n (n)}<p class="note">{n}</p>{/each}
 				<ul>
 					{#each accountsOf(b.txdb) as a (a.accountId)}
-						<li><span>Savings ••{a.last4} <AccountLock accountId={a.accountId} /></span><span class="num">{rupees(a.balance)}</span></li>
+						<li><span>Savings ••{a.last4} <AccountLock accountId={a.accountId} />{@render since(b, a.accountId)}</span><span class="num">{rupees(a.balance)}</span></li>
 						<li class="spark-line"><span class="sub">90 days</span><Sparkline accountId={a.accountId} width={180} /></li>
 					{/each}
 					{#each cardsOf(b.txdb) as c (c.last4)}
@@ -168,6 +174,18 @@
 </main>
 
 <style>
+	.since {
+		display: block;
+		font-size: 12px;
+		color: var(--dim-2);
+	}
+	.note {
+		display: block;
+		margin: 4px 0 0;
+		font-size: 13px;
+		color: var(--debit);
+		white-space: normal;
+	}
 	.net {
 		display: inline-block;
 		vertical-align: middle;

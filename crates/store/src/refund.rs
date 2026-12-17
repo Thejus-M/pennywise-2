@@ -400,12 +400,49 @@ fn has_work(tx: &Transaction, id: &str) -> R<bool> {
     )?)
 }
 
+/// A linked transfer with both sides here.
+fn is_move(tx: &Transaction, id: &str) -> R<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM transfer_link WHERE deleted_at IS NULL AND state = 'linked' \
+         AND in_txn_id IS NOT NULL AND (out_txn_id = ?1 OR in_txn_id = ?1))",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
+/// A note, split, bill or refund link: work that hiding the payment would lose.
+fn has_more_than_category(tx: &Transaction, id: &str) -> R<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM txn_user WHERE txn_id = ?1 AND coalesce(note, '') <> '') \
+         OR EXISTS (SELECT 1 FROM split WHERE txn_id = ?1 AND deleted_at IS NULL) \
+         OR EXISTS (SELECT 1 FROM bill WHERE txn_id = ?1 AND deleted_at IS NULL) \
+         OR EXISTS (SELECT 1 FROM refund_link WHERE (purchase_txn_id = ?1 OR refund_txn_id = ?1) \
+            AND deleted_at IS NULL)",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
+/// After a fetch: hides only copies the bank's own running balance proves.
+pub fn merge_proven(tx: &Transaction) -> R<i64> {
+    let r = merge(tx, &MergeCopies::default(), true)?;
+    Ok(r["hidden"].as_i64().unwrap_or(0))
+}
+
 /// `txn.merge_copies`: one bank payment saved twice with two wordings (a
-/// later read worded it differently). Pairs: same account and amount, days
-/// within 3, a similar but not equal text, and each has exactly one such
-/// twin. The copy with the user's work stays (else the older one); the other
-/// is hidden (void, undoable). Pairs where both have work are left.
+/// later read worded it differently).
 pub fn merge_copies(tx: &Transaction, a: &MergeCopies) -> R<Value> {
+    merge(tx, a, false)
+}
+
+/// Pairs: same account and amount, days within 3, and either the same running
+/// balance after it (any text) or, when a balance is not known (not `proven`),
+/// a similar but not equal text. Each has exactly one such twin. Never a pair
+/// the bank listed in one and the same read (both are real), nor two UPI
+/// references. A copy that is a sure transfer stays; then the copy with the
+/// user's work; else the older one. The other is hidden (void, undoable).
+/// Pairs where both have work are left.
+fn merge(tx: &Transaction, a: &MergeCopies, proven: bool) -> R<Value> {
     type Row = (String, String, String, i64, String);
     let rows: Vec<Row> = tx
         .prepare(
@@ -416,6 +453,48 @@ pub fn merge_copies(tx: &Transaction, a: &MergeCopies) -> R<Value> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let day = |s: &str| pennywise_core::calendar::Date::parse(s);
+    // Each payment's reads, and the balances they showed after it.
+    let mut seen: std::collections::HashMap<String, Vec<(String, Option<i64>)>> =
+        Default::default();
+    {
+        let mut st = tx.prepare(
+            "SELECT txn_id, run_id, balance_minor FROM observation \
+             WHERE txn_id IS NOT NULL AND deleted_at IS NULL",
+        )?;
+        let mut q = st.query([])?;
+        while let Some(r) = q.next()? {
+            seen.entry(r.get(0)?)
+                .or_default()
+                .push((r.get(1)?, r.get(2)?));
+        }
+    }
+    let both_real: std::collections::HashSet<String> = tx
+        .prepare("SELECT txn_id FROM txn_user WHERE dup_ok = 1 AND deleted_at IS NULL")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let one_line = |a: &Row, b: &Row| -> bool {
+        let (oa, ob) = (seen.get(&a.0), seen.get(&b.0));
+        let pairs = || {
+            oa.into_iter()
+                .flatten()
+                .flat_map(|x| ob.into_iter().flatten().map(move |y| (x, y)))
+        };
+        if pairs().any(|(x, y)| x.0 == y.0)
+            || pennywise_core::matcher::other_ref(&a.4, &b.4)
+            || (both_real.contains(&a.0) && both_real.contains(&b.0))
+        {
+            return false;
+        }
+        let mut known = pairs()
+            .filter(|(x, y)| x.1.is_some() && y.1.is_some())
+            .peekable();
+        if known.peek().is_some() {
+            return known.any(|(x, y)| x.1 == y.1);
+        }
+        !proven
+            && pennywise_core::matcher::text_key(&b.4) != pennywise_core::matcher::text_key(&a.4)
+            && pennywise_core::matcher::similar_text(&a.4, &b.4)
+    };
     let twins = |i: usize| -> Vec<usize> {
         let a = &rows[i];
         rows.iter()
@@ -424,13 +503,11 @@ pub fn merge_copies(tx: &Transaction, a: &MergeCopies) -> R<Value> {
                 *j != i
                     && b.1 == a.1
                     && b.3 == a.3
-                    && pennywise_core::matcher::text_key(&b.4)
-                        != pennywise_core::matcher::text_key(&a.4)
-                    && pennywise_core::matcher::similar_text(&a.4, &b.4)
                     && match (day(&a.2), day(&b.2)) {
                         (Some(x), Some(y)) => x.days_until(y).abs() <= 3,
                         _ => false,
                     }
+                    && one_line(a, b)
             })
             .map(|(j, _)| j)
             .collect()
@@ -485,6 +562,14 @@ pub fn merge_copies(tx: &Transaction, a: &MergeCopies) -> R<Value> {
         done.insert(*j);
         let (a, b) = (&rows[i].0, &rows[*j].0);
         let (wa, wb) = (has_work(tx, a)?, has_work(tx, b)?);
+        // A category alone does not outweigh a sure transfer ("Electricity" on
+        // a card bill): the payment is one, and it only moved money.
+        let (ma, mb) = (is_move(tx, a)?, is_move(tx, b)?);
+        if ma != mb && !has_more_than_category(tx, if ma { b } else { a })? {
+            void(if ma { b } else { a })?;
+            hidden += 1;
+            continue;
+        }
         let drop = match (wa, wb) {
             (true, true) => {
                 left.push(json!({ "a": one(&rows[i])?, "b": one(&rows[*j])? }));

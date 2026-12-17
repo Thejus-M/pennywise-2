@@ -74,6 +74,7 @@ fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
             as_of: as_of.into(),
             amount_minor: balance,
         }],
+        notes: Vec::new(),
     }
 }
 
@@ -350,4 +351,201 @@ fn card_bill_paid_from_the_bank_lines() {
     assert!(v
         .run("card.statement_set", json!({ "account_id": savings, "closes_on": "2026-11-28", "due_on": "2026-12-18", "amount_minor": 1 }))
         .is_err());
+}
+
+/// Move a payment's line to a read of its own, as an older version saved it.
+fn own_read(v: &V, text: &str) {
+    let m = &v.v.main;
+    m.execute(
+        "INSERT INTO import_run (id, connector_id, started_at, lines, added, matched, held, created_at, updated_at) \
+         SELECT 'r-' || ?1, connector_id, started_at, 0, 0, 0, 0, created_at, updated_at FROM import_run LIMIT 1",
+        [text],
+    )
+    .unwrap();
+    m.execute(
+        "UPDATE observation SET run_id = 'r-' || ?1 WHERE text = ?1",
+        [text],
+    )
+    .unwrap();
+}
+
+fn state(v: &V, id: &str) -> String {
+    v.v.main
+        .query_row("SELECT status FROM txn WHERE id = ?1", [id], |r| r.get(0))
+        .unwrap()
+}
+
+/// One bank line saved twice: one copy is the transfer, the other sits under
+/// "Electricity". The balance proves it; the transfer stays.
+#[test]
+fn a_copy_of_a_transfer_is_hidden_and_undo_brings_it_back() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line(
+                    "2026-11-30",
+                    -7_500_00,
+                    "WDL TFR UPI/DR/111122223333/SELF",
+                    900_00,
+                    0,
+                ),
+                line("2026-11-30", -7_500_00, "CARD BILL ONLINE", 900_00, 1),
+                // A real repeat in one read: paid, returned, paid again.
+                line("2026-12-01", -100_00, "SHOP A", 800_00, 2),
+                line("2026-12-01", 100_00, "SHOP A REV", 900_00, 3),
+                line("2026-12-01", -100_00, "SHOP A AGAIN", 800_00, 4),
+                on(
+                    HDFC,
+                    "2026-11-30",
+                    7_500_00,
+                    "UPI-SELF-111122223333",
+                    9_000_00,
+                    0,
+                ),
+            ],
+            800_00,
+            "2026-12-01",
+        ),
+    )
+    .unwrap();
+    own_read(&v, "CARD BILL ONLINE");
+    let (good, copy) = (
+        v.txn_id("WDL TFR UPI/DR/111122223333/SELF"),
+        v.txn_id("CARD BILL ONLINE"),
+    );
+    let cat: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM category WHERE name = 'Electricity' AND deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    v.run("txn.categorise", json!({ "id": copy, "category_id": cat }))
+        .unwrap();
+    let (cmd, r) = v.run("transfer.scan", json!({ "all": true })).unwrap();
+    assert_eq!(r["copies"], 1, "{r}");
+    assert_eq!(state(&v, &copy), "void");
+    assert_ne!(state(&v, &good), "void");
+    assert_ne!(state(&v, &v.txn_id("SHOP A")), "void");
+    assert_ne!(state(&v, &v.txn_id("SHOP A AGAIN")), "void");
+    v.healthy();
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert_ne!(state(&v, &copy), "void");
+    // With a note on it, the user picks.
+    v.run("txn.note", json!({ "id": copy, "note": "mine" }))
+        .unwrap();
+    let (_, r) = v.run("txn.merge_copies", json!({})).unwrap();
+    assert_eq!(
+        (r["hidden"].as_i64(), state(&v, &copy) == "void"),
+        (Some(1), false)
+    );
+    v.healthy();
+}
+
+/// "Between my accounts" set by hand (or by an import) is not the end of it:
+/// the other side is found, also when its bank is read later or long ago.
+#[test]
+fn a_payment_in_a_transfer_category_finds_its_other_side() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line("2026-03-02", 35_000_00, "OLD DEP TFR", 35_000_00, 0),
+                line("2026-11-29", 7_298_81, "DEP TFR", 42_298_81, 1),
+                line("2026-11-30", 12_00, "OTHER", 42_310_81, 2),
+                line("2026-12-05", -10_00, "TEA", 42_300_81, 3),
+            ],
+            42_300_81,
+            "2026-12-05",
+        ),
+    )
+    .unwrap();
+    let food: String = v
+        .v
+        .main
+        .query_row(
+            "SELECT id FROM category WHERE flow_default = 'expense' AND deleted_at IS NULL LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let own: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM category WHERE key = 'transfer.own'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    v.v.main
+        .execute(
+            "UPDATE category SET archived_at = NULL WHERE id = ?1",
+            [&own],
+        )
+        .unwrap();
+    for (t, c) in [
+        ("OLD DEP TFR", own.as_str()),
+        ("DEP TFR", own.as_str()),
+        ("OTHER", food.as_str()),
+    ] {
+        let id = v.txn_id(t);
+        v.run("txn.categorise", json!({ "id": id, "category_id": c }))
+            .unwrap();
+    }
+    // Alone: a transfer with one side. Once only.
+    let (_, r) = v.run("transfer.scan", json!({ "all": true })).unwrap();
+    assert_eq!(r["linked"], 2, "{r}");
+    let (_, r) = v.run("transfer.scan", json!({ "all": true })).unwrap();
+    assert_eq!(r["linked"], 0, "{r}");
+    // The one-sided link alone (as the user's own name makes it) is enough.
+    let dep = v.txn_id("DEP TFR");
+    v.v.main
+        .execute(
+            "UPDATE txn_user SET category_id = NULL WHERE txn_id = ?1",
+            [&dep],
+        )
+        .unwrap();
+    // The other bank is read: its old payment is far more than 120 days back.
+    let (_, r) = v
+        .import(
+            &conn,
+            &read(
+                vec![
+                    on(HDFC, "2026-03-01", -35_000_00, "IMPS P2A 55", 1_00, 0),
+                    on(HDFC, "2026-11-30", -7_298_81, "IMPS P2A 66", 2_00, 1),
+                    on(HDFC, "2026-11-30", -12_00, "SNACK", 3_00, 2),
+                    line("2026-12-05", -10_00, "TEA", 42_300_81, 0),
+                ],
+                42_300_81,
+                "2026-12-05",
+            ),
+        )
+        .unwrap();
+    assert_eq!(r["transfers"]["linked"], 2, "{r}");
+    for t in ["IMPS P2A 55", "IMPS P2A 66"] {
+        assert_eq!(v.link_of(t).unwrap().2, "linked");
+    }
+    assert!(v.link_of("SNACK").is_none(), "the user's category wins");
+    let links: i64 =
+        v.v.main
+            .query_row(
+                "SELECT count(*) FROM transfer_link WHERE deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(links, 2, "the one-sided links were replaced");
+    v.healthy();
 }

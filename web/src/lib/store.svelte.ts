@@ -3,7 +3,7 @@
 
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
-import { BridgeEvents, uploadBill, billPhoto, rereadBill, mergeCopies } from '#lib/p2/bridge.ts';
+import { BridgeEvents, uploadBill, billPhoto, rereadBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import { cacheGet, cacheSet } from '#lib/cache.ts';
@@ -974,6 +974,26 @@ class Store {
 			this.toast(`Could not fix copies: ${(e as Error).message}`, 'debit');
 		}
 	}
+	findingTransfers = $state(false);
+	/** Find moves between the user's own accounts among all payments. */
+	async findTransfers() {
+		if (this.findingTransfers) return;
+		this.findingTransfers = true;
+		try {
+			const r = await findTransfers();
+			const say = [
+				r.linked ? `${r.linked} transfer${r.linked === 1 ? '' : 's'} linked` : '',
+				r.suggested ? `${r.suggested} to check` : '',
+				r.copies ? `${r.copies} cop${r.copies === 1 ? 'y' : 'ies'} hidden` : ''
+			].filter(Boolean);
+			this.toast(say.length ? `${say.join(', ')}.` : 'No new transfers found.', 'credit');
+		} catch (e) {
+			this.toast(`Could not look for transfers: ${(e as Error).message}`, 'debit');
+		} finally {
+			this.findingTransfers = false;
+		}
+	}
+
 	/** The user's pick for one pair: keep `keep`, hide `drop`. */
 	async keepCopy(keep: string, drop: string) {
 		try {

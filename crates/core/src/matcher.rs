@@ -11,6 +11,9 @@
 //!   lines link to the `e` existing payments and the rest are new. So a read
 //!   that overlaps the last one adds nothing, and `k` equal lines on one day
 //!   are `k` payments, never one.
+//! - A line with another text but the same amount and the same running balance
+//!   after it, within ±3 days, is the same bank line: a bank words a payment
+//!   in one way on its page and in another way in its statement file.
 //! - A line with no exact match takes an unclaimed existing payment with the
 //!   same amount and text key within ±3 days, when there is exactly one (a
 //!   bank that moved a posting date). Two or more candidates: held for review,
@@ -28,6 +31,8 @@ pub struct Existing {
     pub day: Date,
     pub amount_minor: i64,
     pub text: String,
+    /// The running balances the bank showed after it, in any read.
+    pub balances: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +40,8 @@ pub struct Line {
     pub day: Date,
     pub amount_minor: i64,
     pub text: String,
+    /// The running balance after it, when the bank shows one.
+    pub balance: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +105,29 @@ pub fn plan(existing: &[Existing], lines: &[Line]) -> Vec<Decision> {
             }
             None => unmatched.push(i),
         }
+    }
+
+    // The running balance: same day first, then a moved date.
+    for slack in [0, SLACK_DAYS] {
+        unmatched.retain(|&i| {
+            let l = &lines[i];
+            let same: Vec<&Existing> = existing
+                .iter()
+                .filter(|e| {
+                    !taken.contains(e.id.as_str())
+                        && e.amount_minor == l.amount_minor
+                        && e.day.days_until(l.day).abs() <= slack
+                        && l.balance.is_some_and(|b| e.balances.contains(&b))
+                        && !other_ref(&e.text, &l.text)
+                })
+                .collect();
+            let [one] = same.as_slice() else {
+                return true;
+            };
+            taken.insert(one.id.as_str());
+            out[i] = Decision::Link(one.id.clone());
+            false
+        });
     }
 
     // Pass 2: a moved posting date, only when exactly one payment fits.
@@ -167,6 +197,15 @@ fn similar_one(
     }
 }
 
+/// Both texts carry a 12-digit UPI reference, and not the same one: two
+/// payments, whatever else agrees.
+pub fn other_ref(a: &str, b: &str) -> bool {
+    match (crate::transfer::upi_ref(a), crate::transfer::upi_ref(b)) {
+        (Some(x), Some(y)) => x != y,
+        _ => false,
+    }
+}
+
 /// Two narrations name the same shop: the same first word (3+ letters), or
 /// at least half of the shorter one's words are in the other.
 pub fn similar_text(a: &str, b: &str) -> bool {
@@ -208,11 +247,13 @@ mod tests {
             day: d("2026-11-12"),
             amount_minor: a,
             text: t.into(),
+            balances: Vec::new(),
         };
         let l = |t: &str, a: i64| Line {
             day: d("2026-11-12"),
             amount_minor: a,
             text: t.into(),
+            balance: None,
         };
         let saved = [
             e("a", "Flipkart Internet Pvt Ltd Bangalore", 381600),
@@ -259,6 +300,7 @@ mod tests {
             day: d(day),
             amount_minor: amt,
             text: text.into(),
+            balance: None,
         }
     }
     /// Apply a plan the way the store does: it hands in the payments from the
@@ -280,6 +322,7 @@ mod tests {
                     day: l.day,
                     amount_minor: l.amount_minor,
                     text: l.text.clone(),
+                    balances: Vec::new(),
                 });
             }
         }
@@ -359,6 +402,7 @@ mod tests {
                     day: d("2026-12-01").add_days(day).unwrap(),
                     amount_minor: amt,
                     text: ["tea", "rent", "salary"][t].into(),
+                    balance: None,
                 })
                 .collect()
         })
@@ -404,6 +448,42 @@ mod tests {
             let mut once = vec![];
             apply(&mut once, &sorted);
             prop_assert_eq!(have.len(), once.len());
+        }
+    }
+
+    #[test]
+    fn the_running_balance_tells_one_payment_from_another_text() {
+        let e = |id: &str, day: &str, t: &str, b: i64| Existing {
+            id: id.into(),
+            day: d(day),
+            amount_minor: -10_000,
+            text: t.into(),
+            balances: vec![b],
+        };
+        let l = |day: &str, t: &str, b: i64| Line {
+            day: d(day),
+            amount_minor: -10_000,
+            text: t.into(),
+            balance: Some(b),
+        };
+        // Paid, paid back and paid again: the balance after both is the same,
+        // and only one is saved. The other is new.
+        let saved = [e("a", "2026-11-12", "ONLINE BILL", 5_000)];
+        let got = plan(
+            &saved,
+            &[
+                l("2026-11-10", "IB BILLPAY 77", 5_000),
+                l("2026-11-12", "IB BILLPAY 78", 5_000),
+            ],
+        );
+        assert_eq!(got, vec![Decision::New, Decision::Link("a".into())]);
+        // Another balance, or another UPI reference: another payment.
+        for line in [
+            l("2026-11-12", "IB BILLPAY 78", 4_000),
+            l("2026-11-12", "UPI/DR/222222222222/Q", 5_000),
+        ] {
+            let saved = [e("a", "2026-11-12", "UPI-111111111111-K", 5_000)];
+            assert_eq!(plan(&saved, &[line]), vec![Decision::New]);
         }
     }
 }

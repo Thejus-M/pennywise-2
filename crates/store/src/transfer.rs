@@ -51,8 +51,29 @@ pub struct SetKind {
 #[serde(deny_unknown_fields)]
 pub struct Scan {}
 
-/// `transfer.scan` (also run after every import): find and record transfers.
-pub fn scan(tx: &Transaction) -> R<Value> {
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Find {
+    /// Look at every payment, not only the last [`SCAN_DAYS`] days.
+    #[serde(default)]
+    pub all: bool,
+}
+
+/// `transfer.scan`: the user's "Find transfers".
+pub fn find(tx: &Transaction, a: &Find) -> R<Value> {
+    let copies = if a.all {
+        crate::refund::merge_proven(tx)?
+    } else {
+        0
+    };
+    let mut r = scan(tx, a.all.then_some("0001-01-01"))?;
+    r["copies"] = json!(copies);
+    Ok(r)
+}
+
+/// Also run after every import: find and record transfers. `from`: the oldest
+/// day to look at, when it is before the last [`SCAN_DAYS`] days.
+pub fn scan(tx: &Transaction, from: Option<&str>) -> R<Value> {
     let newest: Option<String> = tx.query_row(
         "SELECT max(booked_on) FROM txn WHERE deleted_at IS NULL",
         [],
@@ -65,26 +86,37 @@ pub fn scan(tx: &Transaction) -> R<Value> {
     else {
         return Ok(json!({ "linked": 0, "suggested": 0 }));
     };
+    let since = match from {
+        Some(f) if f < since.to_string().as_str() => f.to_string(),
+        _ => since.to_string(),
+    };
     // Payments nobody decided about: no transfer row, and no category or flow
-    // the user set (the user's word wins over a guess).
+    // the user set (the user's word wins over a guess), unless that category is
+    // itself a move between the user's accounts: then the other side is wanted.
+    // A one-sided automatic link stays open: its other side can come later.
     let mut st = tx.prepare(
         "SELECT t.id, t.account_id, t.booked_on, t.amount_minor, t.text, a.last4, \
-         lower(coalesce(a.institution, '') || ' ' || a.name), a.kind = 'credit_card' FROM txn t \
+         lower(coalesce(a.institution, '') || ' ' || a.name), a.kind = 'credit_card', \
+         coalesce((SELECT c.key FROM category c WHERE c.id = u.category_id), (SELECT l.kind FROM transfer_link l \
+           WHERE l.deleted_at IS NULL AND l.state = 'linked' AND l.in_txn_id IS NULL AND l.out_txn_id = t.id)) FROM txn t \
          JOIN account a ON a.id = t.account_id \
          LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
          WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status IN ('settled', 'pending') \
          AND t.booked_on >= ?1 AND LOCKFREE \
-         AND u.category_id IS NULL AND u.flow IS NULL \
+         AND (u.category_id IS NULL OR u.category_id IN (SELECT c.id FROM category c \
+              WHERE c.key IN ('transfer.own', 'transfer.card_bill'))) \
+         AND (u.flow IS NULL OR u.flow = 'transfer') \
          AND NOT EXISTS (SELECT 1 FROM txn_alloc a WHERE a.txn_id = t.id AND a.deleted_at IS NULL) \
          AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE l.deleted_at IS NULL \
-              AND NOT (l.state = 'suggested' AND l.source = 'auto') \
+              AND NOT (l.source = 'auto' AND (l.state = 'suggested' \
+                   OR (l.state = 'linked' AND l.in_txn_id IS NULL AND l.kind <> 'upi_lite'))) \
               AND (l.out_txn_id = t.id OR l.in_txn_id = t.id)) \
          AND NOT EXISTS (SELECT 1 FROM refund_link f WHERE f.deleted_at IS NULL AND f.state <> 'rejected' \
               AND (f.refund_txn_id = t.id OR (f.purchase_txn_id = t.id AND f.state = 'linked'))) \
          ORDER BY t.booked_on, t.id".replace("LOCKFREE", crate::lock::NOT_LOCKED).as_str(),
     )?;
     let txns: Vec<core::Tx> = st
-        .query_map([since.to_string()], |r| {
+        .query_map([since], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -94,10 +126,11 @@ pub fn scan(tx: &Transaction) -> R<Value> {
                 r.get::<_, Option<String>>(5)?,
                 r.get::<_, String>(6)?,
                 r.get::<_, bool>(7)?,
+                r.get::<_, Option<String>>(8)?,
             ))
         })?
         .filter_map(|r| match r {
-            Ok((id, account_id, day, amount_minor, text, last4, names, credit)) => {
+            Ok((id, account_id, day, amount_minor, text, last4, names, credit, category)) => {
                 Date::parse(&day).map(|day| {
                     Ok(core::Tx {
                         id,
@@ -108,6 +141,11 @@ pub fn scan(tx: &Transaction) -> R<Value> {
                         text,
                         bank: bank_of(&names),
                         credit,
+                        marked: match category.as_deref() {
+                            Some("transfer.own" | "own") => Some(Kind::Own),
+                            Some("transfer.card_bill" | "card_bill") => Some(Kind::CardBill),
+                            _ => None,
+                        },
                     })
                 })
             }
@@ -115,12 +153,13 @@ pub fn scan(tx: &Transaction) -> R<Value> {
         })
         .collect::<Result<_, _>>()?;
     drop(st);
-    // Payments that already carry an automatic suggestion: a sure finding
-    // replaces it; a weaker one leaves it as it is.
+    // Payments that already carry an automatic suggestion (or a one-sided
+    // link): a sure finding replaces it; a weaker one leaves it as it is.
     let pending: std::collections::HashMap<String, (String, String, Option<String>)> = {
         let mut st = tx.prepare(
             "SELECT id, out_txn_id, in_txn_id FROM transfer_link \
-             WHERE deleted_at IS NULL AND state = 'suggested' AND source = 'auto'",
+             WHERE deleted_at IS NULL AND source = 'auto' AND (state = 'suggested' \
+                OR (state = 'linked' AND in_txn_id IS NULL AND kind <> 'upi_lite'))",
         )?;
         let rows = st.query_map([], |r| {
             Ok((
@@ -138,6 +177,10 @@ pub fn scan(tx: &Transaction) -> R<Value> {
         }
         m
     };
+    let linked_ids: std::collections::HashSet<String> = tx
+        .prepare("SELECT id FROM transfer_link WHERE deleted_at IS NULL AND state = 'linked'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
     let (mut linked, mut suggested) = (0, 0);
     for f in core::detect(&txns) {
         let olds: Vec<&(String, String, Option<String>)> = std::iter::once(&f.out_id)
@@ -145,7 +188,9 @@ pub fn scan(tx: &Transaction) -> R<Value> {
             .filter_map(|t| pending.get(t))
             .collect();
         if !olds.is_empty() {
-            if f.certainty < 3 {
+            // ... and one that finds no more than what is linked adds nothing.
+            let known = f.in_id.is_none() && olds.iter().all(|(id, _, _)| linked_ids.contains(id));
+            if f.certainty < 3 || known {
                 continue;
             }
             for (id, _, _) in olds {
