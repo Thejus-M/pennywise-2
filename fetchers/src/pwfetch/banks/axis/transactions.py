@@ -9,6 +9,7 @@ and the paginator label reads "k / n". A read is only accepted when every
 page was read, the row count matches N, and every row's balance follows from
 the previous row's balance plus its amount."""
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -23,6 +24,8 @@ PREVIOUS_PAGE_BUTTON = "button.mat-paginator-navigation-previous"
 PAGE_LABEL = ".mat-paginator-range-label"
 FOUND_TEXT = "em:has-text('We have found')"
 MAX_PAGES = 200
+LOAD_S = 90.0   # the longest wait for the table to fill
+STILL_S = 15.0  # ... and for one more page while it fills
 
 _DATE_RE = re.compile(r"\b(\d{1,2}) ([A-Za-z]{3,4}) (\d{4})\b")
 _MONEY_RE = re.compile(r"([+-])?\s*₹\s*([\d,]+\.\d{2})\s*(Dr|Cr)?", re.I)
@@ -74,6 +77,9 @@ def parse_rows(page: Page) -> list[Txn]:
     out: list[Txn] = []
     for cells in cells_per_row:
         if len(cells) < 4:
+            if any(c.strip() for c in cells):
+                fail(page, config.OUTPUT_DIR, "statement-row",
+                     f"A statement row had {len(cells)} cells, not the 5 Axis shows")
             continue
         iso = _iso(cells[0])
         amount = _money(cells[2])
@@ -145,15 +151,59 @@ def _turn(page: Page, button: str, position: tuple[int, int], wanted: int, expec
     return _page_position(page) or (wanted, position[1])
 
 
-def collect_all(page: Page, on_page=None, expected: int | None = None) -> list[Txn]:
+def page_size(page: Page) -> int:
+    """How many rows a full page holds (Axis's own "Page 10" choice)."""
+    chosen = page.locator(".mat-paginator-page-size-select .mat-select-value-text")
+    text = chosen.first.inner_text().strip() if chosen.count() else ""
+    return int(text) if text.isdigit() and int(text) else 10
+
+
+def _wait_loaded(page: Page, expected: int, on_page=None, note=None, timeout_s: float = LOAD_S,
+                 still_s: float = STILL_S) -> None:
+    """The header gives the count at once, but the table fills while one looks
+    at it: 53 of 137 rows are "1 / 6" for a moment. Waits until the pages hold
+    every row, and gives up when nothing was added for `still_s`."""
+    size = page_size(page)
+    needed = -(-expected // size)
+    start = grew = time.monotonic()
+    have = -1
+    while time.monotonic() - start < timeout_s:
+        position = _page_position(page)
+        rows = page.locator(TABLE_ROWS).count()
+        if (position and position[1] >= needed) or (not position and rows >= expected):
+            return
+        now = position[1] * size if position else rows
+        if now != have:
+            have, grew = now, time.monotonic()
+            if note:
+                note(f"Axis is still loading the statement, about {min(now, expected)} of {expected} rows…")
+        elif time.monotonic() - grew > still_s:
+            return
+        if on_page:
+            on_page()
+        page.wait_for_timeout(300)
+
+
+def _read_page(page: Page, want: int | None, timeout_ms: int = 10000) -> list[Txn]:
+    """The rows of the page shown, waiting a while for `want` of them."""
+    waited = 0
+    while want and page.locator(TABLE_ROWS).count() < want and waited < timeout_ms:
+        page.wait_for_timeout(250)
+        waited += 250
+    return parse_rows(page)
+
+
+def collect_all(page: Page, on_page=None, expected: int | None = None, note=None) -> list[Txn]:
     """Reads every page and returns the rows oldest first. Axis can open the
-    statement on any page (its last one, with the newest rows), so this goes
-    back to page 1 first."""
+    statement on any page, so this goes back to page 1 first. Raises
+    FetchError when the pages do not hold `expected` rows."""
+    if expected:
+        _wait_loaded(page, expected, on_page, note)
     _settle(page, expected)
     position = _page_position(page)
     if position is None:
-        rows = parse_rows(page)
-        if expected is not None and len(rows) < expected:
+        rows = _read_page(page, expected)
+        if expected is not None and len(rows) != expected:
             raise FetchError(f"Axis showed {len(rows)} of {expected} statement rows and no page buttons; "
                              "nothing was saved. Fetch again.")
         return oldest_first(rows)
@@ -163,12 +213,25 @@ def collect_all(page: Page, on_page=None, expected: int | None = None) -> list[T
         if on_page:
             on_page()
         position = _turn(page, PREVIOUS_PAGE_BUTTON, position, position[0] - 1, expected)
-    out = parse_rows(page)
-    while position[0] < position[1]:
+    size = page_size(page)
+    out: list[Txn] = []
+    sizes: list[int] = []
+    while True:
+        rows = _read_page(page, min(size, expected - len(out)) if expected else None)
+        out.extend(rows)
+        sizes.append(len(rows))
+        # Pages can be added while the first ones are read: look again.
+        position = _page_position(page) or position
+        if position[0] >= position[1]:
+            break
+        if expected and len(rows) < size:
+            break  # a page with a hole: stop here, the count below tells
         if on_page:
             on_page()
         position = _turn(page, NEXT_PAGE_BUTTON, position, position[0] + 1, expected)
-        out.extend(parse_rows(page))
+    if expected is not None and len(out) != expected:
+        raise FetchError(f"Read {len(out)} of {expected} statement rows (Axis showed page {position[0]} of {position[1]}; "
+                         f"rows on each page: {', '.join(map(str, sizes))}); nothing was saved.")
     return oldest_first(out)
 
 
