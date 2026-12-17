@@ -3,9 +3,9 @@ asks for a new browser), then the savings account's detailed statement,
 written as protocol lines (docs/PROTOCOL.md). Ported from the old
 axis-statement-fetcher.
 
-The old fetcher read no credit card figures (it only saved the card pages
-for a reader that was never written), so this one reads the savings account
-only. The browser profile is kept between fetches (`session_state`), so Axis
+Credit cards: the main site's CARDS menu lists them, so each one shows in
+Pennywise (cards.py). Their payments are on a site that refuses automated
+browsers, so they are not read here. The browser profile is kept between fetches (`session_state`), so Axis
 sees the same device and asks its security questions less often.
 """
 from __future__ import annotations
@@ -16,10 +16,12 @@ from contextlib import suppress
 from datetime import date
 from pathlib import Path
 
+from playwright.sync_api import Error as PlaywrightError
+
 from ...protocol import Channel, minor
 from .. import guard
 from ..guard import ActionNeeded, FetchError, fail, install_page_guards, launch_with_install
-from . import account, config, login, popups, statements, transactions
+from . import account, cards, config, login, popups, statements, transactions
 
 _DESKTOP_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -133,6 +135,19 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
                 # Every window was read whole and its balances add up.
                 ch.send("window", ext_ref=ref, **{"from": first_day.isoformat(), "to": today}, complete=True)
             warnings = [] if balance is not None else ["The Axis balance could not be read."]
+            found = 0
+            try:
+                ch.send("progress", stage="card", msg="Looking for your Axis credit cards…")
+                for c in cards.list_cards(page):
+                    # quiet: this read lists the card only, no payment is expected.
+                    ch.send("account", ext_ref=f"axis:card:{c['last4']}", kind="credit_card", last4=c["last4"],
+                            name=f"Axis card ••{c['last4']}", currency="INR", network=c["network"], quiet=True)
+                    found += 1
+            except ActionNeeded:
+                raise
+            except (FetchError, PlaywrightError):
+                # The savings lines are read: keep them.
+                warnings.append("The Axis card list did not open, so cards were not checked this time.")
         finally:
             if logged_in:
                 from ...logout import log_out
@@ -145,4 +160,4 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
     state = profile.pack(profile_dir)
     if state:
         ch.send("session_state", b64=state)
-    return {"counts": {"savings": len(rows)}, "warnings": warnings}
+    return {"counts": {"savings": len(rows), "cards": found}, "warnings": warnings}

@@ -60,6 +60,9 @@ pub struct JobView {
     pub status: &'static str,
     pub progress: Vec<String>,
     pub need: Option<Value>,
+    /// How many questions (OTP, CAPTCHA, typed answer) were asked so far: a new
+    /// number is a new question, also when it looks the same as the last one.
+    pub asks: u64,
     pub result: Option<Value>,
     pub error: Option<String>,
     /// How many live pictures of the bank's page came so far (0: none). The
@@ -277,6 +280,7 @@ pub async fn start(
             status: "running",
             progress: vec!["Starting…".into()],
             need: None,
+            asks: 0,
             result: None,
             error: None,
             screen_seq: 0,
@@ -446,6 +450,7 @@ async fn read_lines(
             "need_otp" => {
                 job.set(|v| {
                     v.status = "need_otp";
+                    v.asks += 1;
                     v.need = Some(
                         json!({ "kind": "otp", "digits": m.get("digits"), "hint": m.get("hint") }),
                     );
@@ -472,6 +477,7 @@ async fn read_lines(
                 });
                 job.set(|v| {
                     v.status = "need_input";
+                    v.asks += 1;
                     v.need = Some(need);
                 });
             }

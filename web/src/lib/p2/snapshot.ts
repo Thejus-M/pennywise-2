@@ -268,6 +268,8 @@ export function buildSnapshot(v: Views): Any {
 			credit_limit_total: c.limit_minor ? money(c.limit_minor) : '',
 			last_payment_amount: lastPay ? money(lastPay.amount_minor) : '',
 			last_payment_date: lastPay?.booked_on ?? '',
+			// Listed by the bank, but no payment or bill was ever read: not "no dues".
+			unread: !st && !a.balance_minor && !a.last_txn_on,
 			p2: { statementId: st?.id ?? null, state: st?.state ?? null }
 		});
 		if (st?.paid_marked) bills[c.last4] = { markedPaid: true };
