@@ -243,6 +243,8 @@ pub struct TransferTag {
     /// linked or suggested.
     pub state: String,
     pub certainty: i64,
+    /// auto or user.
+    pub source: String,
     /// The other side's account, when the other side is a payment we hold.
     pub peer_account_id: Option<String>,
 }
@@ -309,7 +311,7 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
           AND ss.deleted_at IS NULL JOIN person p ON p.id = ss.person_id \
           WHERE sp.txn_id = t.id AND sp.deleted_at IS NULL), \
          EXISTS (SELECT 1 FROM recurring rc WHERE rc.payee_id = d0.payee_id AND rc.deleted_at IS NULL \
-          AND rc.ended_on IS NULL) \
+          AND rc.ended_on IS NULL), l.source AS link_source \
          FROM txn t \
          LEFT JOIN transfer_link l ON l.deleted_at IS NULL AND l.state <> 'rejected' \
               AND (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
@@ -380,6 +382,7 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
                             kind: r.get(14)?,
                             state: r.get(15)?,
                             certainty: r.get(16)?,
+                            source: r.get("link_source")?,
                             peer_account_id: r.get(17)?,
                         }),
                         None => None,

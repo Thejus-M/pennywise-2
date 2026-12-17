@@ -41,7 +41,7 @@ describe('transfers', () => {
 	it('says "same reference" only when both bank texts carry it', () => {
 		expect(sameRef('UPI/CR/111122223333/ASHA', 'UPI-ASHA-111122223333-UPI')).toBe(true);
 		expect(sameRef('UPI/CR/444455556666/ASHA', 'IMPS P2A OUT')).toBe(false);
-		expect(M.transferKind({ isTransfer: true, matchedBy: 'amount' })).toBe('amount');
+		expect(M.transferKind({ isTransfer: true, matchedBy: 'card' })).toBe('card');
 		expect(M.transferKind({ isTransfer: true, matchedBy: 'ref' })).toBe('ref');
 	});
 });
