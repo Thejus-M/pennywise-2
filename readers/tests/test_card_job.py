@@ -122,3 +122,34 @@ def test_pictures_of_a_killed_step_are_removed(tmp_path, monkeypatch):
     (first / "a.png").write_bytes(b"x")
     second = cj.private_folder()
     assert [p.name for p in tmp_path.iterdir()] == [second.name] and second.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("end", [cj.Cancelled("x"), cj.Stop("x"), ValueError("x"), None])
+def test_the_pictures_are_gone_before_the_last_message(end, tmp_path, monkeypatch):
+    """The server kills the helper as soon as it has the last message."""
+    seen = []
+
+    class C(Ch):
+        def read(self, t):
+            return {}
+
+        def send(self, t, **f):
+            seen.append((t, [p.name for p in tmp_path.iterdir()]))
+
+    def watch(ch, reading, capture, read):
+        (capture.folder / "a.png").write_bytes(b"x")
+        if end:
+            raise end
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(cj.Channel, "open", staticmethod(C))
+    monkeypatch.setattr(cj, "join_desktop", lambda: None)
+    monkeypatch.setattr(cj, "card_is_open", lambda: True)
+    monkeypatch.setattr(cj, "notify", lambda m: None)
+    monkeypatch.setattr(cj.shutil, "which", lambda t: t)
+    monkeypatch.setattr(cj, "watch", watch)
+    monkeypatch.setattr(cj, "send", lambda *a: {"counts": {}, "warnings": []})
+    before = cj.signal.getsignal(cj.signal.SIGTERM)
+    cj.main()
+    cj.signal.signal(cj.signal.SIGTERM, before)
+    assert seen[-1] == ("error" if end else "end", [])
