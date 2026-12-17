@@ -12,6 +12,8 @@ from contextlib import suppress
 from datetime import date
 from pathlib import Path
 
+from playwright.sync_api import Error as PlaywrightError
+
 from ...network import card_network
 from ...protocol import Channel, minor
 from ...qr import QrSender
@@ -114,6 +116,23 @@ def _card(ch: Channel, page, tile: dict, index: int, total: int, window_from: st
         past, _complete = history.card_months(
             page, lambda m: ch.send("progress", stage="card", msg=f"{label}: {m}"), ch.poll)
         rows = sorted(rows + history.merge(rows, _rows(past, "credit", last4)), key=lambda r: r["date"])
+    # Payments up to the last bill day left the unbilled list: they are on the
+    # past statements. Without them a fetch after the bill day misses payments.
+    billed = history.last_bill_day(overview.get("billing_cycle", ""), date.today())
+    quiet = not rows  # HDFC said "no settled transactions" (else the read above stops)
+    missed = ""
+    if window_from and (billed is None or window_from <= billed.isoformat()):
+        try:
+            past, complete = history.card_months(
+                page, lambda m: ch.send("progress", stage="card", msg=f"{label}: {m}"), ch.poll,
+                since=date.fromisoformat(window_from))
+        except PlaywrightError:
+            past, complete = [], False
+        older = [r for r in _rows(past, "credit", last4) if r["date"] >= window_from]
+        rows = sorted(rows + history.merge(rows, older), key=lambda r: r["date"])
+        quiet = complete and not rows
+        if not complete:
+            missed = f"Card ••{last4}: a past statement could not be read, so billed payments can be missing. Fetch again."
     unmarked = sum(1 for r in raws if not (r.get("dr_cr_text") or "").strip())
 
     def fig(key: str) -> int | None:
@@ -122,7 +141,7 @@ def _card(ch: Channel, page, tile: dict, index: int, total: int, window_from: st
 
     ref = f"hdfc:card:{last4}"
     ch.send("account", ext_ref=ref, kind="credit_card", last4=last4, name=f"HDFC card ••{last4}", currency="INR",
-            network=card_network(tile.get("name")))
+            network=card_network(tile.get("name")), quiet=quiet)
     outstanding = fig("total_outstanding")
     ch.send("card_state", ext_ref=ref, as_of=date.today().isoformat(), outstanding=outstanding,
             unbilled=fig("unbilled_amount"), unsettled=fig("unsettled_amount"),
@@ -138,6 +157,7 @@ def _card(ch: Channel, page, tile: dict, index: int, total: int, window_from: st
         ch.send("window", ext_ref=ref, **{"from": rows[0]["date"], "to": rows[-1]["date"]}, complete=True)
     warning = (f"Card ••{last4}: {unmarked} lines had no debit or credit mark; they were read as spends."
                if unmarked else "")
+    warning = " ".join(w for w in (warning, missed) if w)
     return len(rows), warning
 
 
@@ -172,8 +192,15 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
 
             ch.send("progress", stage="card", msg="Reading your HDFC credit cards…")
             popups.ensure_logged_in_still(page, "savings")
-            navigate.goto_creditcard_list(page)
-            tiles = navigate.list_creditcard_tiles(page)
+            try:
+                navigate.goto_creditcard_list(page)
+                tiles = navigate.list_creditcard_tiles(page)
+            except ActionNeeded:
+                raise
+            except (FetchError, PlaywrightError):
+                # The savings lines are read: keep them.
+                tiles = []
+                warnings.append("HDFC's credit cards page did not open, so no card was read this time. Fetch again.")
             if any(not t["last4"] for t in tiles):
                 warnings.append("A credit card's number could not be read; that card was skipped.")
             tiles = [t for t in tiles if t["last4"]]
@@ -186,11 +213,18 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                         warnings.append(warning)
                 except ActionNeeded:
                     raise
-                except (FetchError, RuntimeError) as exc:
+                except (FetchError, RuntimeError, PlaywrightError) as exc:
                     msg = exc.message if isinstance(exc, FetchError) else "the card page changed"
                     warnings.append(f"Card ••{tile['last4']}: {msg}")
                 if i < len(tiles) - 1:
-                    navigate.goto_creditcard_list(page)
+                    try:
+                        navigate.goto_creditcard_list(page)
+                    except ActionNeeded:
+                        raise
+                    except (FetchError, PlaywrightError):
+                        warnings.append("HDFC's credit cards page did not open again, so the other cards were not read. "
+                                        "Fetch again.")
+                        break
 
             status("logout", "Logging out of HDFC…")
             navigate.logout(page)

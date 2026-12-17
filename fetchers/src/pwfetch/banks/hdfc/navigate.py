@@ -79,7 +79,8 @@ import time
 
 from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
 
-from . import config
+from ..guard import ActionNeeded, FetchError
+from . import config, popups
 from .browser import click_via_js as _click
 from .browser import looks_logged_out
 
@@ -139,10 +140,33 @@ def _dump_and_warn(page: Page, filename: str, message: str) -> None:
     print(f"Warning: {message} Dumped the page to {debug_path}.")
 
 
+def _go(page: Page, url: str, name: str, *clicks) -> None:
+    """Clicks (selectors, or one locator) and waits for the page `url`.
+
+    HDFC can take long, or drop a click while the page still draws or a popup
+    is up, so this tries three times. It waits for the address only ("commit"):
+    the default also waits for the browser's load event, which one hanging
+    picture or tracker on HDFC's page holds back."""
+    for wait in (20_000, 20_000, 30_000):
+        try:
+            for c in clicks:
+                if isinstance(c, str):
+                    _click(page, c)
+                else:
+                    c.evaluate("el => el.click()", timeout=10_000)
+        except PlaywrightTimeoutError:
+            pass  # gone: the page may be changing already
+        try:
+            page.wait_for_url(url, timeout=wait, wait_until="commit")
+            return
+        except PlaywrightTimeoutError:
+            popups.ensure_logged_in_still(page, f"opening {name}")
+    raise FetchError(f"HDFC's {name} page did not open after 3 tries. HDFC may be slow now. Try again later.")
+
+
 def goto_savings(page: Page) -> None:
     """Clicks through to the savings/current account's transaction list."""
-    _click(page, ACCOUNTS_NAV_LINK)
-    page.wait_for_url("**/my-accounts**", timeout=15_000)
+    _go(page, "**/my-accounts**", "accounts", ACCOUNTS_NAV_LINK)
     page.wait_for_timeout(1500)  # let Angular finish rendering the destination view
 
     if "my-accounts/transactions" in page.url:
@@ -161,8 +185,7 @@ def goto_savings(page: Page) -> None:
             "src/navigate.py:goto_savings().",
         )
 
-    _click(page, RECENT_TRANSACTION_BUTTON)
-    page.wait_for_url("**/my-accounts/transactions**", timeout=15_000)
+    _go(page, "**/my-accounts/transactions**", "savings transactions", RECENT_TRANSACTION_BUTTON)
     page.wait_for_timeout(1500)
 
 
@@ -170,9 +193,7 @@ def goto_creditcard_list(page: Page) -> None:
     """Clicks through to the credit card LIST page (one tile per card).
     Does not drill into any specific card — see `open_creditcard_tile()`.
     """
-    _click(page, CARDS_MENU_BUTTON)
-    _click(page, CREDITCARD_MENU_LINK)
-    page.wait_for_url("**/manage-cards/card-summary/credit-card**", timeout=15_000)
+    _go(page, "**/manage-cards/card-summary/credit-card**", "credit cards", CARDS_MENU_BUTTON, CREDITCARD_MENU_LINK)
     page.wait_for_timeout(1500)
 
 
@@ -242,8 +263,7 @@ def open_creditcard_tile(page: Page, index: int) -> None:
             "— inspect the dump and fix the selector in src/navigate.py.",
         )
 
-    link.first.evaluate("el => el.click()")
-    page.wait_for_url("**/view-cc-summary**", timeout=15_000)
+    _go(page, "**/view-cc-summary**", "card summary", link.first)
     page.wait_for_timeout(1500)
 
 
@@ -264,8 +284,7 @@ def open_overview_tab(page: Page) -> None:
             f"{page.url!r}.",
         )
         return
-    _click(page, OVERVIEW_TAB_LINK)
-    page.wait_for_url("**/view-cc-summary/overview**", timeout=15_000)
+    _go(page, "**/view-cc-summary/overview**", "card overview", OVERVIEW_TAB_LINK)
     page.wait_for_timeout(1500)
 
 
@@ -282,8 +301,7 @@ def open_unbilled_tab(page: Page) -> None:
             "inspect the dump and fix the selector in src/navigate.py.",
         )
 
-    _click(page, UNBILLED_TAB_LINK)
-    page.wait_for_url("**/view-cc-summary/unbilled-transactions**", timeout=15_000)
+    _go(page, "**/view-cc-summary/unbilled-transactions**", "card's unbilled payments", UNBILLED_TAB_LINK)
     # The sub-tab and its table are waited for by open_settled_tab().
 
 
@@ -327,7 +345,6 @@ def _switch_sub_tab(page: Page, selector: str, label: str, ready: str) -> bool:
             if page.locator(other).count():
                 _click(page, other)
                 page.wait_for_timeout(2_000)
-    from ..guard import FetchError
     raise FetchError(f"HDFC says its {label} page is temporarily unavailable. Try again later.")
 
 
@@ -366,10 +383,11 @@ def open_past_statements_tab(page: Page) -> bool:
             f"found on {page.url!r}.",
         )
         return False
-    _click(page, PAST_STATEMENTS_TAB_LINK)
     try:
-        page.wait_for_url("**/view-cc-summary/past-statements**", timeout=15_000)
-    except PlaywrightTimeoutError:
+        _go(page, "**/view-cc-summary/past-statements**", "past statements", PAST_STATEMENTS_TAB_LINK)
+    except ActionNeeded:
+        raise
+    except FetchError:
         return False
     page.wait_for_timeout(1500)
     return True

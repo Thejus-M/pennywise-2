@@ -57,6 +57,7 @@ fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
                 last4: Some("1234".into()),
                 name: "SBI savings ••1234".into(),
                 network: None,
+                quiet: false,
             },
             ReadAccount {
                 ext_ref: HDFC.into(),
@@ -64,6 +65,7 @@ fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
                 last4: Some("5678".into()),
                 name: "Second savings ••5678".into(),
                 network: None,
+                quiet: false,
             },
         ],
         lines,
