@@ -2,7 +2,7 @@
 
 The page itself lists only recent rows; for any other period HDFC says
 "There is no view statement for selected period. Please select download /
-email option." So a full read downloads HDFC's own text statement ("Text",
+email option." So a full read downloads HDFC's own text statement ("Delimited",
 never the PDF and never "Email"), one financial year at a time, newest first,
 back to the five years HDFC allows. Each file is read and deleted at once,
 and must hold together: 7 columns a line and a running balance that follows
@@ -14,6 +14,7 @@ labels and layout of each step are recorded (probe.py: no statement text).
 from __future__ import annotations
 
 import re
+import time
 from contextlib import suppress
 from datetime import date, datetime, timedelta
 from typing import Callable
@@ -176,6 +177,35 @@ def _fill(page: Page, selector: str, d: date) -> bool:
     return False
 
 
+# HDFC does not start the download when the page's Download is pressed. It asks
+# for the statement (a first 403 and a retry are its own token refresh), then
+# shows "Statement already downloaded! ... Download | Close": the file comes
+# from the Download inside that dialog (seen live 2026-12-18).
+READY_DIALOG = re.compile(r"statement already downloaded|recently downloaded statements", re.I)
+
+
+def _press_dialog_download(page: Page) -> None:
+    """Waits (up to DOWNLOAD_MS) for HDFC's "Statement already downloaded!"
+    dialog and presses its Download. Returns at once when the file started
+    without it (the page's own download)."""
+    started: list = []
+
+    def on_download(download) -> None:
+        started.append(download)
+
+    page.on("download", on_download)
+    deadline = time.monotonic() + DOWNLOAD_MS / 1000
+    while not started and time.monotonic() < deadline:
+        with suppress(PlaywrightError):
+            dialog = page.locator(popups.DIALOGS).filter(has_text=READY_DIALOG)
+            if dialog.count() and dialog.first.is_visible():
+                dialog.first.get_by_role("button", name=DOWNLOAD_BUTTON).first.click(timeout=10_000)
+                break
+        page.wait_for_timeout(400)
+    with suppress(Exception):
+        page.remove_listener("download", on_download)
+
+
 def _download(page: Page, name: str | None, start: date, end: date) -> str | None:
     """HDFC's text statement of one period; None when HDFC says there is
     nothing in it. `name`: HDFC's own name for the period."""
@@ -188,11 +218,12 @@ def _download(page: Page, name: str | None, start: date, end: date) -> str | Non
         raise FetchError("HDFC did not take the dates")
     form = page.locator(FORMAT_SELECT).first
     form.wait_for(state="attached", timeout=15_000)
-    form.select_option(label="Text", timeout=10_000)
+    form.select_option(label="Delimited", timeout=10_000)
     page.wait_for_timeout(500)
     try:
         with page.expect_download(timeout=DOWNLOAD_MS) as info:
             page.locator("button:visible").filter(has_text=DOWNLOAD_BUTTON).first.click(timeout=15_000)
+            _press_dialog_download(page)
     except PlaywrightError:
         if NOTHING.search(page.locator("body").inner_text()):
             return None
