@@ -243,3 +243,36 @@ export function savePayload(d: Draft, lines: Line[], paid: number): { unsplit: t
 	if (!people.length) return { unsplit: true };
 	return { people, detail: d };
 }
+
+/** What a person's total is of the payment, as a percentage with one decimal. */
+export function personPct(total: number, paid: number): number {
+	return paid > 0 ? Math.round((total / paid) * 1000) / 10 : 0;
+}
+
+/** Equal all: every item split evenly among the people on it, no typed totals. */
+export function setEqualAll(d: Draft): Draft {
+	return { ...d, overrides: {}, items: d.items.map((t) => ({ ...t, mode: 'even' as Mode, values: {} })) };
+}
+
+/** The whole bill by percentage (tax and charges included): one typed total per
+ *  other person, `paid` x percent; "You" keep the rest. Percentages of the others
+ *  must not pass 100. */
+export function setBillPercent(d: Draft, paid: number, pct: Record<string, number>): Draft {
+	const overrides: Record<string, number> = {};
+	for (const n of d.people) {
+		const v = Math.max(0, Number(pct[n]) || 0);
+		overrides[n] = r2((Math.abs(paid) * v) / 100);
+	}
+	return { ...d, overrides };
+}
+
+/** The percentages the draft gives now: each person's share of `paid`. */
+export function billPercents(d: Draft, lines: Line[], paid: number): Record<string, number> {
+	const r = work(d, lines, paid);
+	const out: Record<string, number> = { You: personPct(r.mine, Math.abs(paid)) };
+	for (const n of d.people) out[n] = personPct(r.shares[n] ?? 0, Math.abs(paid));
+	return out;
+}
+
+/** Is the draft's split "Equal all"? Every item even, no typed totals. */
+export const isEqualAll = (d: Draft): boolean => Object.keys(d.overrides).length === 0 && d.items.every((t) => t.mode === 'even');

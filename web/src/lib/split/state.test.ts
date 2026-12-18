@@ -150,4 +150,21 @@ describe('who had what on a saved split', () => {
 		const pct = S.setValue(S.setValue(S.setMode(d, 1, 300, 'percent'), 1, 'You', 60), 1, 'A', 40);
 		expect(Object.fromEntries(lineShares(pct, 1, 300).map((p: any) => [p.name, p.amount]))).toEqual({ You: 180, A: 120 });
 	});
+	it('Equal all splits every item evenly; Percentage fixes each person a share of the whole payment', () => {
+		const lines: S.Line[] = [{ line: 1, description: 'A', amount: 600 }, { line: 2, description: 'B', amount: 400 }];
+		const paid = 1100; // 100 of tax
+		let d = S.addPerson(S.addPerson(S.load(null, lines), 'Ravi'), 'Asha');
+		d = S.setEqualAll(d);
+		expect(S.isEqualAll(d)).toBe(true);
+		const eq = S.work(d, lines, paid);
+		expect(eq.shares.Ravi).toBeCloseTo(366.67, 2);
+		d = S.setBillPercent(d, paid, { Ravi: 30, Asha: 20 });
+		const pc = S.work(d, lines, paid);
+		expect(pc.shares.Ravi).toBeCloseTo(330, 2);
+		expect(pc.shares.Asha).toBeCloseTo(220, 2);
+		expect(pc.mine).toBeCloseTo(550, 2);
+		expect(S.billPercents(d, lines, paid)).toEqual({ You: 50, Ravi: 30, Asha: 20 });
+		expect(S.isEqualAll(d)).toBe(false);
+		expect(S.personPct(275, 1100)).toBe(25);
+	});
 });

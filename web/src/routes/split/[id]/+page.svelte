@@ -85,6 +85,8 @@
 	let sheet = $state<'' | 'people' | 'line' | 'import' | 'person' | 'share'>(page.url.searchParams.get('import') === '1' ? 'import' : '');
 	let lineIx = $state(0);
 	let personSel = $state('');
+	// Only the picked person's lines, with their tax part and what share of the payment it is.
+	let onlyFocus = $state(false);
 	// Each pop-up is one history step: the phone's Back (button or gesture) closes it, not the page.
 	let pushed = false;
 	function open(name: typeof sheet) {
@@ -280,10 +282,13 @@
 						<button class="btn" disabled={clubbing && clubPick.length < 2} onclick={() => (clubbing ? doClub() : (clubbing = true))}>{clubbing ? `Club ${clubPick.length}` : 'Club items'}</button>
 					</div>
 				{/if}
+				{#if focusP}
+					<div class="onlybar"><button class="btn" class:on={onlyFocus} aria-pressed={onlyFocus} onclick={() => (onlyFocus = !onlyFocus)}>Only {focusP === 'You' ? 'mine' : focusP.split(' ')[0]}</button></div>
+				{/if}
 				<ul class="lines">
 					{#each rws as l, i (l.line)}
 						{@const tk = draft.items[i]}
-						{#if tk}
+						{#if tk && !(onlyFocus && focusP && !tk.people.includes(focusP))}
 							{@const mine = focusP ? lineShare(tk, l, focusP) : 0}
 							<li class:off={focusP && !tk.people.includes(focusP)} class:bad={res?.lineErrors?.[l.line]}>
 								<button class="line" class:picked={clubbing && clubPick.includes(l.line as number)} onclick={() => (clubbing ? pickLine(l) : openLine(i))}>
@@ -305,6 +310,13 @@
 					{/if}
 					<li class="quiet total"><span>Paid</span><span>{r(paid)}</span></li>
 				</ul>
+				{#if focusP}
+					{@const fb = S.breakdown(draft, lines, paid, focusP, extraLines)}
+					<div class="fpart" style="--pct: {Math.min(100, S.personPct(fb.total, paid))}%; --c: {color(focusP)}">
+						{#each fb.extras as x (x.label)}<div class="quiet"><span>{x.label}</span><span>{r(x.amount)}</span></div>{/each}
+						<div class="big"><span>{focusP === 'You' ? 'Your' : focusP.split(' ')[0] + "'s"} total</span><span>{r(fb.total)} <span class="of">{S.personPct(fb.total, paid)}% of {r(paid)}</span></span></div>
+					</div>
+				{/if}
 			</section>
 
 			<aside class="card summary" aria-label="Summary">
@@ -622,4 +634,13 @@
 	@media (max-width: 899px) { .btn { height: 44px; } .icon-btn { width: 44px; height: 44px; } .icon-btn.xs { width: 32px; height: 32px; } .srow { min-height: 48px; } .line { padding: 12px 8px; } .menu button { height: 44px; } }
 	@media (hover: none) { .line:hover, .srow:hover, .person:hover { background: none; } .line:active, .srow:active, .person:active { background: var(--fill-pressed); } }
 	@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+	.onlybar { display: flex; justify-content: flex-end; padding: 0 0 6px; }
+	.onlybar .btn.on { background: var(--accent-container); color: var(--accent-text); }
+	.fpart {
+		display: grid; gap: 2px; margin-top: 8px; padding: 8px 12px; border-radius: var(--r-md); font-size: 13px;
+		background: linear-gradient(90deg, color-mix(in srgb, var(--c) 30%, transparent) var(--pct), transparent var(--pct)), color-mix(in srgb, var(--c) 8%, transparent);
+	}
+	.fpart > div { display: flex; justify-content: space-between; gap: 12px; }
+	.fpart .quiet { color: var(--dim-1); font-size: 12px; }
+	.fpart .big { font-weight: 700; font-size: 14px; margin-top: 4px; }
 </style>

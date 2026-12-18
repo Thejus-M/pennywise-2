@@ -279,3 +279,11 @@ All in `web/src/lib/motion.ts`; each one is off or shortened under reduced motio
 - Toasts stack, older ones sit behind and fan out on hover; `store.toast(text, tone, retry, key, undo)`.
 - `CheckDraw.svelte`: a check that draws itself. The bill Save button turns into a spinner, then a check.
 - `decodeText` (receipt title), `velocityTilt` (receipt photo), phone search that grows from a round button, show-filter options that open from the tapped button.
+
+## Bill split (payment sheet)
+
+- People are round cards in the bill header (`AvatarFan.svelte`). They overlap like a hand of cards; hover or tap slides them apart in the same row with a name and amount. No pop-up. Tap a card to pick that person.
+- The bill is read-only until **Edit** is pressed. Edit unlocks item split, categories, clubs, adding people and the Equal all / Percentage switch; Save and Cancel end it.
+- A picked person: their lines show their part ("216.67 of 650"), tax rows show their part, then their total and its percentage of the payment on a bar that fills to that percentage.
+- **Equal all / Percentage** (whole bill): Equal all splits every item evenly; Percentage fixes a percentage per person of the whole payment (saved as typed totals). Per-item modes (Even, Percent, Shares, Amount) stay as overrides; clubs show under a curly brace.
+- The split page has an "Only <person>" fold for the focused view.
