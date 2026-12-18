@@ -15,7 +15,7 @@
 	import ItemSplit from './ItemSplit.svelte';
 	import ClubBrace from './ClubBrace.svelte';
 	import CheckDraw from '#lib/ui/CheckDraw.svelte';
-	import { buzz, popIn } from '#lib/motion.ts';
+	import { buzz, popIn, glide } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
 	import { untrack } from 'svelte';
 	import { lineShares } from '#lib/split/maths.ts';
@@ -341,6 +341,28 @@
 	const me = $derived(active && bds ? (bds[active] ?? null) : null);
 	const mePct = $derived(me && paid > 0 ? Math.round((me.total / paid) * 1000) / 10 : 0);
 	const meSplit = $derived(active && active !== 'You' ? (split?.people ?? []).find((p: any) => p.person === active) : null);
+	// Split all: Equal all, or one percentage per person for the whole bill.
+	let allMode = $state<'equal' | 'percent'>('equal');
+	$effect(() => {
+		if (sd) allMode = S.isEqualAll(sd) ? 'equal' : Object.keys(sd.overrides).length && sd.items.every((t) => t.mode === 'even') ? 'percent' : allMode;
+	});
+	const pcts = $derived(sd ? S.billPercents(sd, lines, paid) : {});
+	const pctSum = $derived(Math.round(Object.values(pcts).reduce((a, v) => a + v, 0) * 10) / 10);
+	const custom = $derived(!!sd && sd.items.some((t) => t.mode !== 'even'));
+	function chooseAll(m: 'equal' | 'percent') {
+		const d = ensure();
+		if (m === allMode && !(m === 'equal' && !S.isEqualAll(d))) return;
+		if (custom && !confirm('Some items have their own split. Replace them?')) return;
+		allMode = m;
+		sd = m === 'equal' ? S.setEqualAll(d) : S.setBillPercent(S.setEqualAll(d), paid, S.billPercents(d, lines, paid));
+		buzz('tap');
+	}
+	function setPct(n: string, v: number) {
+		const d = ensure();
+		const next = { ...S.billPercents(d, lines, paid), [n]: Math.max(0, Math.min(100, v)) };
+		const others = d.people.reduce((a, p) => a + (next[p] ?? 0), 0);
+		sd = S.setBillPercent(S.setEqualAll(d), paid, { ...next, You: Math.max(0, 100 - others) });
+	}
 	const knownPeople = $derived<string[]>((store.people ?? []).map((p: any) => p.name));
 	const clubName = (c: S.Club) => c.name || 'Together';
 	const listId = `bb-${Math.random().toString(36).slice(2, 8)}`;
@@ -472,6 +494,27 @@
 			{/if}
 			{#if split && editable && (exact || Object.keys(receipt.assign ?? {}).length === 0)}
 				<p class="hint dim3">{exact ? 'A change here shares tax by item price, so the amounts can change a little. To keep control of each amount, use Edit split.' : 'This payment is split by amount. Assigning items replaces that split.'}</p>
+			{/if}
+		</div>
+	{/if}
+
+	{#if splitOn && dd && dd.people.length}
+		<div class="whole" role="group" aria-label="Split the whole bill">
+			<div class="modes" role="radiogroup" aria-label="Split all" use:glide={{ active: 'button.on', bg: 'var(--accent-container)', radius: 'var(--r-md)' }}>
+				<button role="radio" aria-checked={allMode === 'equal'} class:on={allMode === 'equal'} onclick={() => chooseAll('equal')}>Equal all</button>
+				<button role="radio" aria-checked={allMode === 'percent'} class:on={allMode === 'percent'} onclick={() => chooseAll('percent')}>Percentage</button>
+			</div>
+			{#if allMode === 'percent' && sd}
+				<ul class="pcts">
+					{#each ['You', ...sd.people] as n (n)}
+						<li><i class="pc" style="background:{splitColor(n, order)}">{n === 'You' ? 'Y' : personInitials(n)}</i><span class="nm">{n}</span>
+							<label class="val"><input inputmode="decimal" disabled={n === 'You'} value={pcts[n] ?? 0} aria-label="{n} percent" onchange={(e) => setPct(n, Number(e.currentTarget.value))} /><span>%</span></label>
+							<span class="num got">{rs(n === 'You' ? check?.mine ?? 0 : check?.shares?.[n] ?? 0)}</span></li>
+					{/each}
+				</ul>
+				<p class="live" class:off={Math.abs(pctSum - 100) >= 0.2}>{pctSum}% of 100%{Math.abs(pctSum - 100) < 0.2 ? ' ✓' : ''}. You keep what the others do not take.</p>
+			{:else}
+				<p class="live">Every item is shared evenly by the people on it. Tap an item to change one.</p>
 			{/if}
 		</div>
 	{/if}
@@ -1054,5 +1097,88 @@
 		.person {
 			animation: none;
 		}
+	}
+	.whole {
+		display: grid;
+		gap: 8px;
+		margin-top: 8px;
+	}
+	.whole .modes {
+		display: inline-flex;
+		justify-self: start;
+		gap: 2px;
+		padding: 3px;
+		border-radius: var(--r-md);
+		background: var(--chip);
+	}
+	.whole .modes button {
+		min-height: 40px;
+		padding: 0 14px;
+		border-radius: var(--r-sm);
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--dim-1);
+	}
+	.whole .modes button.on {
+		background: transparent;
+		color: var(--accent-ink, var(--accent));
+	}
+	.pcts {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 4px;
+	}
+	.pcts li {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: 44px;
+	}
+	.pcts .nm {
+		flex: 1;
+		min-width: 0;
+		font-size: 14px;
+		font-weight: 600;
+	}
+	.pcts .val {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--dim-2);
+	}
+	.pcts .val input {
+		width: 4.5em;
+		height: 40px;
+		padding: 0 10px;
+		border-radius: var(--r-md);
+		background: var(--surface);
+		color: var(--fg);
+		font-size: 16px;
+		text-align: right;
+	}
+	.pcts .val input:disabled {
+		opacity: 0.6;
+	}
+	.pcts .got {
+		min-width: 5.5em;
+		text-align: right;
+		font-size: 13px;
+		color: var(--dim-1);
+	}
+	.pcts .pc {
+		margin: 0;
+		width: 26px;
+		height: 26px;
+		font-size: 10px;
+	}
+	.whole .live {
+		margin: 0;
+		font-size: 12px;
+		color: var(--credit, var(--dim-2));
+	}
+	.whole .live.off {
+		color: var(--warn);
 	}
 </style>
