@@ -304,3 +304,248 @@ export function revealTheme(apply: () => void, x?: number, y?: number) {
 		.catch(() => undefined);
 	(vt as unknown as { finished?: Promise<void> }).finished?.finally(() => document.documentElement.classList.remove('theme-vt'));
 }
+
+// ---- touch helpers: swipe actions, hold to confirm, collapse ---------------
+
+/** Decide a swipe: returns -1 (left), 1 (right) or 0 (snap back). A swipe
+ *  commits past `threshold` px, or when it is fast (px per ms) and past 24 px. */
+export function swipeVerdict(dx: number, velocity: number, threshold = 88): -1 | 0 | 1 {
+	const far = Math.abs(dx) >= threshold;
+	const fast = Math.abs(velocity) >= 0.55 && Math.abs(dx) >= 24;
+	return far || fast ? (dx > 0 ? 1 : -1) : 0;
+}
+
+/** Rubber band: past `limit` the row follows the finger at a third of the speed. */
+export function rubber(dx: number, limit = 120): number {
+	const a = Math.abs(dx);
+	return Math.sign(dx) * (a <= limit ? a : limit + (a - limit) / 3);
+}
+
+type SwipeOpts = {
+	/** Label and tone behind the row while swiping right / left. Omit a side to turn it off. */
+	right?: { label: string; tone?: 'ok' | 'warn' | 'danger'; run: () => void };
+	left?: { label: string; tone?: 'ok' | 'warn' | 'danger'; run: () => void };
+	/** The element that slides. Default: the first child of the node. */
+	target?: string;
+};
+
+/** Swipe actions for touch screens. The row slides with the finger, a coloured
+ *  label shows behind it, a tick of vibration marks the commit point, and the
+ *  row springs back. Mouse and pen are ignored; vertical scrolling is kept. */
+export function swipeRow(node: HTMLElement, opts: SwipeOpts) {
+	let o = opts;
+	const bg = document.createElement('span');
+	bg.className = 'swipe-bg';
+	bg.setAttribute('aria-hidden', 'true');
+	node.classList.add('swipe-host');
+	node.prepend(bg);
+	const el = () => (o.target ? node.querySelector<HTMLElement>(o.target) : (node.children[1] as HTMLElement | undefined)) ?? node;
+	let id = -1;
+	let x0 = 0;
+	let y0 = 0;
+	let t0 = 0;
+	let dx = 0;
+	let lastX = 0;
+	let lastT = 0;
+	let v = 0;
+	let mode: 'idle' | 'maybe' | 'swipe' | 'scroll' = 'idle';
+	let past = false;
+
+	function paint(d: number) {
+		const side = d > 0 ? o.right : o.left;
+		bg.dataset.side = d > 0 ? 'right' : 'left';
+		bg.dataset.tone = side?.tone ?? 'ok';
+		bg.textContent = side?.label ?? '';
+		bg.style.opacity = side ? String(Math.min(1, Math.abs(d) / 56)) : '0';
+		bg.classList.toggle('armed', past);
+		el().style.transform = `translateX(${d}px)`;
+	}
+	function reset() {
+		const t = el();
+		if (reduced()) {
+			t.style.transform = '';
+		} else {
+			t.animate([{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }], { duration: 320, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+			t.style.transform = '';
+		}
+		bg.style.opacity = '0';
+		bg.classList.remove('armed');
+		node.classList.remove('swiping');
+	}
+	function down(e: PointerEvent) {
+		if (e.pointerType !== 'touch' || id !== -1 || (!o.right && !o.left)) return;
+		id = e.pointerId;
+		x0 = lastX = e.clientX;
+		y0 = e.clientY;
+		t0 = lastT = e.timeStamp;
+		dx = 0;
+		v = 0;
+		past = false;
+		mode = 'maybe';
+	}
+	function move(e: PointerEvent) {
+		if (e.pointerId !== id) return;
+		const mx = e.clientX - x0;
+		const my = e.clientY - y0;
+		if (mode === 'maybe') {
+			if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+			if (Math.abs(my) > Math.abs(mx)) {
+				mode = 'scroll';
+				return;
+			}
+			mode = 'swipe';
+			node.setPointerCapture?.(id);
+			node.classList.add('swiping');
+		}
+		if (mode !== 'swipe') return;
+		const side = mx > 0 ? o.right : o.left;
+		dx = side ? rubber(mx) : rubber(mx) / 4;
+		const dt = Math.max(1, e.timeStamp - lastT);
+		v = (e.clientX - lastX) / dt;
+		lastX = e.clientX;
+		lastT = e.timeStamp;
+		const now = !!side && Math.abs(dx) >= 88;
+		if (now !== past) {
+			past = now;
+			buzz('tap');
+		}
+		paint(dx);
+	}
+	function up(e: PointerEvent) {
+		if (e.pointerId !== id) return;
+		const was = mode;
+		id = -1;
+		mode = 'idle';
+		if (was !== 'swipe') return;
+		// The click that ends a drag must not open the row.
+		node.addEventListener('click', (c) => c.stopPropagation(), { capture: true, once: true });
+		const verdict = swipeVerdict(dx, v);
+		const side = verdict > 0 ? o.right : verdict < 0 ? o.left : undefined;
+		if (side) {
+			buzz('success');
+			side.run();
+		}
+		reset();
+		dx = 0;
+	}
+	node.addEventListener('pointerdown', down);
+	node.addEventListener('pointermove', move);
+	node.addEventListener('pointerup', up);
+	node.addEventListener('pointercancel', up);
+	return {
+		update(n: SwipeOpts) {
+			o = n;
+		},
+		destroy() {
+			node.removeEventListener('pointerdown', down);
+			node.removeEventListener('pointermove', move);
+			node.removeEventListener('pointerup', up);
+			node.removeEventListener('pointercancel', up);
+			bg.remove();
+			node.classList.remove('swipe-host', 'swiping');
+		}
+	};
+}
+
+/** Hold to confirm: press and hold a button; a ring fills (CSS var --hold,
+ *  0 to 1) and `onConfirm` runs at the end. Let go early and it drains back.
+ *  Keyboard: hold Enter or Space. Under reduced motion the hold is shorter. */
+export function holdConfirm(node: HTMLElement, params: { onConfirm: () => void; duration?: number }) {
+	let p = params;
+	let frame = 0;
+	let start = 0;
+	let from = 0;
+	let holding = false;
+	const total = () => (reduced() ? 400 : (p.duration ?? 700));
+	function set(v: number) {
+		node.style.setProperty('--hold', String(v));
+	}
+	function tick(now: number) {
+		const v = Math.min(1, from + (now - start) / total());
+		set(v);
+		if (v >= 1) {
+			holding = false;
+			node.classList.remove('holding');
+			buzz('success');
+			set(0);
+			p.onConfirm();
+			return;
+		}
+		frame = requestAnimationFrame(tick);
+	}
+	function begin() {
+		if (holding) return;
+		holding = true;
+		from = Number(node.style.getPropertyValue('--hold')) || 0;
+		start = performance.now();
+		node.classList.add('holding');
+		buzz('tap');
+		cancelAnimationFrame(frame);
+		frame = requestAnimationFrame(tick);
+	}
+	function end() {
+		if (!holding) return;
+		holding = false;
+		node.classList.remove('holding');
+		cancelAnimationFrame(frame);
+		// Drain back.
+		const v0 = Number(node.style.getPropertyValue('--hold')) || 0;
+		const t0 = performance.now();
+		const drain = (now: number) => {
+			const v = v0 * (1 - Math.min(1, (now - t0) / 260));
+			set(v);
+			if (v > 0 && !holding) frame = requestAnimationFrame(drain);
+		};
+		frame = requestAnimationFrame(drain);
+	}
+	const kd = (e: KeyboardEvent) => {
+		if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+			e.preventDefault();
+			begin();
+		}
+	};
+	const ku = (e: KeyboardEvent) => {
+		if (e.key === 'Enter' || e.key === ' ') end();
+	};
+	node.classList.add('holdable');
+	node.setAttribute('aria-description', 'Press and hold to confirm');
+	node.style.touchAction = 'none';
+	node.addEventListener('pointerdown', begin);
+	for (const e of ['pointerup', 'pointerleave', 'pointercancel']) node.addEventListener(e, end);
+	node.addEventListener('keydown', kd);
+	node.addEventListener('keyup', ku);
+	node.addEventListener('blur', end);
+	node.addEventListener('contextmenu', (e) => e.preventDefault());
+	return {
+		update(n: typeof params) {
+			p = n;
+		},
+		destroy() {
+			cancelAnimationFrame(frame);
+			node.removeEventListener('pointerdown', begin);
+			for (const e of ['pointerup', 'pointerleave', 'pointercancel']) node.removeEventListener(e, end);
+			node.removeEventListener('keydown', kd);
+			node.removeEventListener('keyup', ku);
+			node.removeEventListener('blur', end);
+			node.classList.remove('holdable', 'holding');
+		}
+	};
+}
+
+/** Svelte transition for a removed list item: it fades and its height, padding
+ *  and margin fold to zero, so the rows below slide up into the gap. */
+export function collapse(node: Element, { duration = 280 }: { duration?: number } = {}) {
+	if (reduced()) return { duration: 120, css: (t: number) => `opacity:${t}` };
+	const s = getComputedStyle(node);
+	const h = parseFloat(s.height) || 0;
+	const pt = parseFloat(s.paddingTop);
+	const pb = parseFloat(s.paddingBottom);
+	const mt = parseFloat(s.marginTop);
+	const mb = parseFloat(s.marginBottom);
+	return {
+		duration,
+		easing: quintOut,
+		css: (t: number) =>
+			`overflow:hidden;opacity:${Math.min(1, t * 1.5)};height:${t * h}px;padding-top:${t * pt}px;padding-bottom:${t * pb}px;margin-top:${t * mt}px;margin-bottom:${t * mb}px;transform:translateX(${(1 - t) * -24}px)`
+	};
+}
