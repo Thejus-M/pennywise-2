@@ -167,4 +167,19 @@ describe('who had what on a saved split', () => {
 		expect(S.isEqualAll(d)).toBe(false);
 		expect(S.personPct(275, 1100)).toBe(25);
 	});
+	it('a split without me: the others pay everything, my part is 0, the sum is the payment', () => {
+		const lines: S.Line[] = [{ line: 1, description: 'A', amount: 600 }, { line: 2, description: 'B', amount: 400 }];
+		const paid = 1100;
+		let d = S.addPerson(S.addPerson(S.load(null, lines), 'Ravi'), 'Asha');
+		expect(S.includesMe(d)).toBe(true);
+		d = S.setIncludeMe(d, false);
+		expect(S.includesMe(d)).toBe(false);
+		const r = S.work(d, lines, paid);
+		expect(r.mine).toBe(0);
+		expect((r.shares.Ravi ?? 0) + (r.shares.Asha ?? 0)).toBeCloseTo(1100, 2);
+		expect(S.includesMe(S.setIncludeMe(d, true))).toBe(true);
+		// nobody else: nothing changes
+		const solo = S.load(null, lines);
+		expect(S.setIncludeMe(solo, false)).toBe(solo);
+	});
 });

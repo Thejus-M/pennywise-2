@@ -249,6 +249,7 @@
 						<button role="menuitem" onclick={() => open('import')}>Import from Cashew</button>
 						<button role="menuitem" onclick={() => { menu = false; draft = S.setAll(draft, 'everyone'); }}>Share every line with everyone</button>
 						<button role="menuitem" onclick={() => { menu = false; draft = S.setAll(draft, 'mine'); }}>Make every line mine</button>
+						{#if draft.people.length}<button role="menuitem" onclick={() => { menu = false; draft = S.setIncludeMe(draft, !S.includesMe(draft)); }}>{S.includesMe(draft) ? 'Leave me out (split without me)' : 'Include me again'}</button>{/if}
 						{#if Object.keys(draft.overrides).length}<button role="menuitem" onclick={() => { menu = false; draft = S.resetOverrides(draft); }}>Reset typed totals</button>{/if}
 						{#if t.split && !paidBack.length}<button role="menuitem" class="danger" onclick={remove}>{armRemove ? 'Click again to remove' : 'Remove split'}</button>{/if}
 					</div>

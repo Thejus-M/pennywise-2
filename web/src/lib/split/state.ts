@@ -276,3 +276,35 @@ export function billPercents(d: Draft, lines: Line[], paid: number): Record<stri
 
 /** Is the draft's split "Equal all"? Every item even, no typed totals. */
 export const isEqualAll = (d: Draft): boolean => Object.keys(d.overrides).length === 0 && d.items.every((t) => t.mode === 'even');
+
+/** Is "You" on at least one line? A split without me has no line with You. */
+export const includesMe = (d: Draft): boolean => d.items.some((t) => t.people.length === 0 || t.people.includes('You'));
+
+/** Include me or not, on every line. Off: You leave every line; a line only You had goes to all the others
+ *  (a line nobody ticked would be mine). Needs at least one other person; else nothing changes. */
+export function setIncludeMe(d: Draft, on: boolean): Draft {
+	if (on) {
+		return {
+			...d,
+			items: d.items.map((t) => {
+				if (t.people.includes('You')) return t;
+				const values = { ...t.values };
+				if (t.mode === 'shares') values.You = 1;
+				else if (t.mode !== 'even') values.You = 0;
+				return { ...t, people: ['You', ...t.people], values };
+			})
+		};
+	}
+	if (d.people.length === 0) return d;
+	return {
+		...d,
+		overrides: Object.fromEntries(Object.entries(d.overrides).filter(([n]) => n !== 'You')),
+		items: d.items.map((t) => {
+			const rest = t.people.filter((n) => n !== 'You');
+			if (rest.length === 0) return { ...t, people: [...d.people], mode: 'even' as Mode, values: {} };
+			const values = { ...t.values };
+			delete values.You;
+			return { ...t, people: rest, values };
+		})
+	};
+}

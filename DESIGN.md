@@ -293,3 +293,10 @@ All in `web/src/lib/motion.ts`; each one is off or shortened under reduced motio
 - Circles: the open card splits the row. Cards before it slide left, cards after it slide right, its name and amount open in the gap. Hover or click opens it; click picks.
 - Rows: logo-only category (`CatAvatar` ring + badge) | item with who has it, a part bar and name/amount | Qty | Price | Amount. Always visible. A picked person fades the other rows.
 - Logos over words: Edit, Cancel, Undo, Save, mode switches use `Icon`; words show on laptop, tooltip only on phone. Bank and card marks sit in the sheet header.
+
+### Bill rows, round 6
+
+- A row is `name + small category badge | Qty | Price | Amount`, then one split row: avatars, a coloured bar, and the percentage (each person's, or only the picked person's). Tax, charges and round off get the same split row.
+- The bill is a container: columns hide by the panel's own width (Qty under 360 px, Price under 300 px). `.slip` has one `minmax(0, 1fr)` column; without it a wide row stretched the bill past the screen.
+- Split without me: "Include me in this split" in Edit (Pennywise) and "Not me" in the widget. A line without You gives You 0; the others share the extras.
+- The detail pane on Transactions is resizable (grip on its left edge, saved in localStorage `pw.detailW`).
