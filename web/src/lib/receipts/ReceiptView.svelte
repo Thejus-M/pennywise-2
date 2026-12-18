@@ -2,7 +2,7 @@
 	// One receipt: the photo (click to zoom), what was read from it, the
 	// payment it is linked to, and what to do with it.
 	import { store, M } from '#lib/store.svelte.ts';
-	import { replay } from '#lib/motion.ts';
+	import { replay, holdConfirm } from '#lib/motion.ts';
 	import LinkPicker from './LinkPicker.svelte';
 	import BillEditor from './BillEditor.svelte';
 	import BillSlip from './BillSlip.svelte';
@@ -80,6 +80,10 @@
 	const planCat = $derived(plan.category ? plan.category + (plan.subcategory ? ' › ' + plan.subcategory : '') : '');
 	const hasItems = $derived((receipt.items ?? []).length > 0);
 
+	function confirmRemove() {
+		store.removeReceipt(receipt.id);
+		onclose?.();
+	}
 	function remove() {
 		if (!armed) {
 			armed = true;
@@ -122,7 +126,7 @@
 			{#if receipt.state !== 'cash'}<button class="btn" onclick={() => store.receiptCash(receipt.id)}>Paid in cash</button>{/if}
 			{#if receipt.state !== 'ignored'}<button class="btn" onclick={() => store.receiptIgnore(receipt.id)}>Not a bill</button>{/if}
 			<span class="spacer"></span>
-			<button class="btn danger" bind:this={removeBtn} onclick={remove}>{armed ? 'Click again to remove' : 'Remove'}</button>
+			<button class="btn danger" bind:this={removeBtn} use:holdConfirm={{ onConfirm: confirmRemove }}>Hold to remove</button>
 		</div>
 	{/if}
 

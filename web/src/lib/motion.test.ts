@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firstTime, lerpArrays, pageDirection, springOut, staggerDelay } from './motion';
+import { firstTime, lerpArrays, pageDirection, rubber, springOut, staggerDelay, swipeVerdict } from './motion';
 
 describe('motion helpers', () => {
 	it('spring starts at 0, ends at 1 and overshoots a little', () => {
@@ -23,6 +23,16 @@ describe('motion helpers', () => {
 		expect(pageDirection('/bills', '/insights')).toBe('back');
 		expect(pageDirection('/transactions', '/transactions')).toBe('none');
 		expect(pageDirection('/x', '/')).toBe('none');
+	});
+	it('swipe commits when far or fast, else snaps back', () => {
+		expect(swipeVerdict(100, 0)).toBe(1);
+		expect(swipeVerdict(-30, -0.8)).toBe(-1);
+		expect(swipeVerdict(40, 0.1)).toBe(0);
+		expect(swipeVerdict(10, 2)).toBe(0);
+	});
+	it('rubber band slows past the limit', () => {
+		expect(rubber(60)).toBe(60);
+		expect(rubber(-300)).toBeCloseTo(-180);
 	});
 	it('first time only once', () => {
 		expect(firstTime('k')).toBe(true);

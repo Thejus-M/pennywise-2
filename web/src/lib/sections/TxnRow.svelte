@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { quintOut, popIn } from '#lib/motion.ts';
+	import { quintOut, popIn, swipeRow } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
 	// One transaction: category circle, name, account line, amount and
 	// balance. A dot marks rows not reviewed yet. Click opens it: in place on
@@ -115,7 +115,13 @@
 	}
 </script>
 
-<div class="wrap">
+<div
+	class="wrap"
+	use:swipeRow={{
+		right: store.cashewTracks || isLeg ? undefined : { label: t.tracked ? 'Mark new' : 'Reviewed', tone: 'ok', run: () => { const was = t.tracked; store.setReviewed([t.id], !was); store.toast(was ? 'Marked as not reviewed.' : 'Marked as reviewed.'); } },
+		left: { label: 'Edit', tone: 'warn', run: () => store.edit(t.id) }
+	}}
+>
 	<div
 		class="row"
 		class:arrive={store.fresh.has(t.id)}

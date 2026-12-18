@@ -826,3 +826,29 @@ p {
 		scale: 0.995;
 	}
 }
+
+/* Swipe actions: the label sits behind the sliding row. */
+.swipe-host { position: relative; overflow: hidden; touch-action: pan-y; }
+.swipe-host > :nth-child(2) { position: relative; background: var(--bg); will-change: transform; }
+.swipe-bg {
+	position: absolute; inset: 0; display: flex; align-items: center; padding: 0 20px;
+	font-weight: 700; font-size: 14px; opacity: 0; pointer-events: none;
+	color: var(--on-accent); background: var(--accent);
+}
+.swipe-bg[data-side='right'] { justify-content: flex-start; }
+.swipe-bg[data-side='left'] { justify-content: flex-end; }
+.swipe-bg[data-tone='ok'] { background: var(--ok-bg); color: var(--in); }
+.swipe-bg[data-tone='warn'] { background: var(--warn-bg); color: var(--warn); }
+.swipe-bg[data-tone='danger'] { background: var(--danger-bg); color: var(--danger); }
+.swipe-bg.armed { filter: saturate(1.6) brightness(1.1); }
+.swiping { user-select: none; }
+
+/* Hold to confirm: a fill grows left to right under the label. */
+.holdable { position: relative; overflow: hidden; --hold: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.holdable::after {
+	content: ''; position: absolute; inset: 0; pointer-events: none;
+	background: currentColor; opacity: 0.18;
+	transform-origin: left center; transform: scaleX(var(--hold)); 
+}
+.holdable.holding { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) { .holdable.holding { transform: none; } }
