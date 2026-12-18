@@ -852,3 +852,7 @@ p {
 }
 .holdable.holding { transform: scale(0.97); }
 @media (prefers-reduced-motion: reduce) { .holdable.holding { transform: none; } }
+
+/* Drag lift: the row being swiped rises off the page. */
+.swipe-host.swiping > :nth-child(2) { scale: 1.02; box-shadow: var(--elev, 0 8px 24px rgb(0 0 0 / 0.4)); z-index: 2; }
+.swipe-host > :nth-child(2) { transition: scale 160ms var(--ease-out), box-shadow 160ms var(--ease-out); }

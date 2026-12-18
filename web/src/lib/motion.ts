@@ -549,3 +549,99 @@ export function collapse(node: Element, { duration = 280 }: { duration?: number 
 			`overflow:hidden;opacity:${Math.min(1, t * 1.5)};height:${t * h}px;padding-top:${t * pt}px;padding-bottom:${t * pb}px;margin-top:${t * mt}px;margin-bottom:${t * mb}px;transform:translateX(${(1 - t) * -24}px)`
 	};
 }
+
+/** Velocity tilt: the node leans in the direction the pointer or finger moves,
+ *  more when faster, and settles back when it stops. Not tied to position. */
+export function velocityTilt(node: HTMLElement, params: { max?: number } = {}) {
+	if (reduced()) return {};
+	const max = params.max ?? 7;
+	let lx = 0;
+	let ly = 0;
+	let lt = 0;
+	let rx = 0;
+	let ry = 0;
+	let frame = 0;
+	let idle: ReturnType<typeof setTimeout>;
+	const apply = () => {
+		node.style.transform = `perspective(700px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+	};
+	function move(e: PointerEvent) {
+		const dt = Math.max(1, e.timeStamp - lt);
+		if (lt && dt < 80) {
+			const vx = (e.clientX - lx) / dt;
+			const vy = (e.clientY - ly) / dt;
+			ry = Math.max(-max, Math.min(max, ry + vx * 3));
+			rx = Math.max(-max, Math.min(max, rx - vy * 3));
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(apply);
+		}
+		lx = e.clientX;
+		ly = e.clientY;
+		lt = e.timeStamp;
+		clearTimeout(idle);
+		idle = setTimeout(settle, 90);
+	}
+	function settle() {
+		rx = 0;
+		ry = 0;
+		lt = 0;
+		node.style.transition = 'transform 420ms cubic-bezier(0.34, 1.4, 0.64, 1)';
+		node.style.transform = '';
+		setTimeout(() => (node.style.transition = ''), 440);
+	}
+	node.addEventListener('pointermove', move);
+	node.addEventListener('pointerleave', settle);
+	return {
+		destroy() {
+			clearTimeout(idle);
+			cancelAnimationFrame(frame);
+			node.removeEventListener('pointermove', move);
+			node.removeEventListener('pointerleave', settle);
+		}
+	};
+}
+
+/** Text decode: the text scrambles and settles letter by letter, left to
+ *  right, in about 520 ms. Digits scramble to digits, letters to letters, and
+ *  spaces and punctuation stay put. Plain text when motion is reduced. */
+export function decodeText(node: HTMLElement, text: string) {
+	let frame = 0;
+	let current = '';
+	const glyph = (c: string) => {
+		if (/\d/.test(c)) return String.fromCharCode(48 + Math.floor(Math.random() * 10));
+		if (/[a-z]/.test(c)) return String.fromCharCode(97 + Math.floor(Math.random() * 26));
+		if (/[A-Z]/.test(c)) return String.fromCharCode(65 + Math.floor(Math.random() * 26));
+		return c;
+	};
+	function run(to: string) {
+		cancelAnimationFrame(frame);
+		if (reduced() || to === current || !to) {
+			node.textContent = to;
+			current = to;
+			return;
+		}
+		current = to;
+		const start = performance.now();
+		const total = Math.min(700, 260 + to.length * 22);
+		const step = (now: number) => {
+			const p = Math.min(1, (now - start) / total);
+			const settled = Math.floor(p * to.length);
+			let out = '';
+			for (let i = 0; i < to.length; i++) out += i < settled ? to[i] : glyph(to[i]);
+			node.textContent = p >= 1 ? to : out;
+			if (p < 1) frame = requestAnimationFrame(step);
+		};
+		frame = requestAnimationFrame(step);
+	}
+	node.setAttribute('aria-label', text);
+	run(text);
+	return {
+		update(next: string) {
+			node.setAttribute('aria-label', next);
+			run(next);
+		},
+		destroy() {
+			cancelAnimationFrame(frame);
+		}
+	};
+}
