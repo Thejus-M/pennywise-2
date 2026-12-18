@@ -379,12 +379,17 @@
 	const listId = `bb-${Math.random().toString(36).slice(2, 8)}`;
 </script>
 
-{#snippet chip(who: string, part: number, pct: number, note: string)}
-	<span class="chip" style="--c: {splitColor(who, order)}; --pct: {Math.min(100, pct)}%">
-		<i class="pc" style="background:{splitColor(who, order)}">{who === 'You' ? 'Y' : personInitials(who)}</i>
-		<span class="ct num">{who === 'You' ? 'You' : who.split(' ')[0]} {rs(part)} · {note || pct + '%'}</span>
-		<span class="cb" aria-hidden="true"></span>
-	</span>
+{#snippet splitRow(parts: { name: string; amount: number }[])}
+	{@const tot = parts.reduce((a, w) => a + w.amount, 0)}
+	{#if parts.length && tot > 0}
+		{@const pc = (v: number) => Math.round((v / tot) * 1000) / 10}
+		{@const mine = active ? parts.find((w) => w.name === active) : null}
+		<span class="split">
+			<span class="who">{#each parts as w (w.name)}<i class="pc" class:fade={!!active && active !== w.name} style="background:{splitColor(w.name, order)}" title="{w.name} {rs(w.amount)}">{w.name === 'You' ? 'Y' : personInitials(w.name)}</i>{/each}</span>
+			<span class="mbar" aria-hidden="true">{#each parts as w (w.name)}<span style="flex:{Math.max(w.amount, 0.01)};background:{splitColor(w.name, order)}" class:fade={!!active && active !== w.name}></span>{/each}</span>
+			<span class="pct num" style={mine ? `color:${splitColor(mine.name, order)}` : ''}>{mine ? pc(mine.amount) + '%' : active ? '' : parts.length === 1 ? '100%' : parts.map((w) => pc(w.amount)).join('/') + '%'}</span>
+		</span>
+	{/if}
 {/snippet}
 
 {#snippet itemRow(it: any)}
@@ -404,40 +409,23 @@
 		aria-expanded={splitOn && !selecting.length ? openKey === it.line : undefined}
 		onpointerdown={(e) => rowDown(e, it.line)} onpointerup={rowUp} onpointerleave={rowUp} onpointercancel={rowUp}
 		onclick={(e) => rowClick(it.line, e)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rowClick(it.line); } }}>
-		<span class="logo">
-			{#if priced && p?.me !== false && editable}
-				<button class="catbtn" aria-label="Category: {catName || 'none'}. Change" aria-expanded={picking === it.line}
-					onclick={(e) => { e.stopPropagation(); picking = picking === it.line ? null : it.line; }}>
-					<CatAvatar category={catName} sub={catSub} amount={-1} size={32} />
-				</button>
-			{:else if priced}
-				<CatAvatar category={catName} sub={catSub} amount={-1} size={32} />
-			{/if}
-		</span>
 		<span class="d">
 			<span class="name">{it.description || it.name || 'Item'}</span>
 			{#if priced}
-				<span class="split">
-					{#if parts.length}
-						<span class="who">{#each parts as w (w.name)}<i class="pc" style="background:{splitColor(w.name, order)}" title="{w.name} {rs(w.amount)}">{w.name === 'You' ? 'Y' : personInitials(w.name)}</i>{/each}</span>
-						{#if parts.length > 1}
-							<span class="mbar" aria-hidden="true">{#each parts as w (w.name)}<span style="flex:{Math.max(w.amount, 0.01)};background:{splitColor(w.name, order)}" class:fade={!!active && active !== w.name}></span>{/each}</span>
-							<span class="sub num">shared by {parts.length}</span>
-						{:else}
-							<span class="mbar" aria-hidden="true"><span style="flex:1;background:{splitColor(parts[0].name, order)}" class:fade={!!active && active !== parts[0].name}></span></span>
-							<span class="sub num">{parts[0].name === 'You' ? 'yours' : parts[0].name.split(' ')[0]} {rs(parts[0].amount)}</span>
-						{/if}
-					{/if}
-				</span>
-				{#if active && has}
-					{@const mine = linePart(it.line, Number(it.amount))}
-					{#if mine != null}{@render chip(active, mine, Number(it.amount) > 0 ? Math.round((mine / Number(it.amount)) * 1000) / 10 : 0, '')}{/if}
+				{#if p?.me !== false && editable}
+					<button class="catbtn" aria-label="Category: {catName || 'none'}. Change" aria-expanded={picking === it.line}
+						onclick={(e) => { e.stopPropagation(); picking = picking === it.line ? null : it.line; }}>
+						<CatAvatar category={catName} sub={catSub} amount={-1} size={22} badge={false} />
+					</button>
+				{:else}
+					<span class="catmark"><CatAvatar category={catName} sub={catSub} amount={-1} size={20} badge={false} /></span>
 				{/if}
 			{/if}
 		</span>
 		<span class="c num">{Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}</span>
 		<span class="c num">{rs(price)}</span>
 		<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}</span>
+		{#if priced}<span class="under">{@render splitRow(parts)}</span>{/if}
 	</div>
 	{#if picking === it.line}
 		<div class="picker" transition:slide={{ duration: 180 }}>
@@ -531,6 +519,7 @@
 				<button role="radio" aria-checked={allMode === 'equal'} class:on={allMode === 'equal'} title="Equal all" onclick={() => chooseAll('equal')}><Icon name="equals" size={16} /> Equal all</button>
 				<button role="radio" aria-checked={allMode === 'percent'} class:on={allMode === 'percent'} title="Percentage" onclick={() => chooseAll('percent')}><Icon name="percent" size={16} /> Percentage</button>
 			</div>
+			<label class="incl"><input type="checkbox" checked={S.includesMe(sd ?? dd!)} disabled={!(sd ?? dd)?.people.length} onchange={(e) => { const d = ensure(); sd = S.setIncludeMe(d, e.currentTarget.checked); buzz('tap'); }} /> <span>Include me in this split</span></label>
 			{#if allMode === 'percent' && sd}
 				<ul class="pcts">
 					{#each ['You', ...sd.people] as n (n)}
@@ -547,7 +536,7 @@
 	{/if}
 
 	<div class="slip">
-		<div class="item row5 head" aria-hidden="true"><span></span><span class="d">Item</span><span class="c">Qty</span><span class="c">Price</span><span class="a">Amount</span></div>
+		<div class="item row5 head" aria-hidden="true"><span class="d">Item</span><span class="c">Qty</span><span class="c">Price</span><span class="a">Amount</span></div>
 		{#each groups as g (g.k === 'item' ? g.it.line : g.c.id)}
 			{#if g.k === 'item'}
 				{@render itemRow(g.it)}
@@ -578,12 +567,9 @@
 		{#if s.lines.length}
 			<div class="rule thin"></div>
 			{#each s.lines as l, i (i)}
-				<div class="item extra" class:off={!!active && !!bds && extraPart(active, l.label) == null}><span class="d">{l.label}</span><span class="a">{l.note === 'free' ? 'free' : (Number(l.amount) < 0 ? '-' : '') + rs(Number(l.amount))}</span>
-					{#if active && bds && extraPart(active, l.label) != null}
-						{@const v = extraPart(active, l.label)!}
-						<span class="under">{@render chip(active, v, Number(l.amount) ? Math.round((v / Math.abs(Number(l.amount))) * 1000) / 10 : 0, sharers.length > 1 ? 'equal share' : '')}</span>
-					{:else if !active && bds && sharers.some((n) => extraPart(n, l.label) != null)}
-						<span class="under parts">{#each sharers as n (n)}{@const v = extraPart(n, l.label)}{#if v != null}<span class="pp" class:dim={!!active && active !== n}><i class="pc" style="background:{splitColor(n, order)}">{n === 'You' ? 'Y' : personInitials(n)}</i><span class="num">{rs(v)}</span></span>{/if}{/each}</span>
+				<div class="item extra" class:off={!!active && !!bds && sharers.some((n) => extraPart(n, l.label) != null) && extraPart(active, l.label) == null}><span class="d">{l.label}</span><span class="a">{l.note === 'free' ? 'free' : (Number(l.amount) < 0 ? '-' : '') + rs(Number(l.amount))}</span>
+					{#if bds && sharers.some((n) => extraPart(n, l.label) != null)}
+						<span class="under">{@render splitRow(sharers.map((n) => ({ name: n, amount: extraPart(n, l.label) ?? 0 })).filter((w) => w.amount > 0))}</span>
 					{/if}
 				</div>
 			{/each}
@@ -680,46 +666,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	.chip {
-		position: relative;
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		max-width: 100%;
-		padding: 2px 8px 5px 2px;
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--c) 14%, transparent);
-		font-size: 11px;
-		color: var(--fg);
-		overflow: hidden;
-	}
-	.chip .pc {
-		margin: 0;
-		width: 18px;
-		height: 18px;
-		font-size: 9px;
-		flex: none;
-	}
-	.chip .ct {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	/* The thin bar fills to the person's percentage of the line. */
-	.chip .cb {
-		position: absolute;
-		left: 0;
-		bottom: 0;
-		height: 3px;
-		width: var(--pct);
-		background: var(--c);
-		border-radius: 0 2px 2px 0;
-		transition: width var(--t-slow) var(--ease-spring);
-	}
-	.under .chip {
-		margin-left: auto;
 	}
 	.ttl {
 		flex: 1;
@@ -1038,27 +984,8 @@
 	.item.selected {
 		background: color-mix(in srgb, var(--accent) 16%, transparent);
 	}
-	.parts {
-		justify-content: flex-end;
-		flex-wrap: wrap;
-		gap: 4px 10px;
-		font-size: 11px;
-	}
-	.pp {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		transition: opacity var(--t-fast) linear;
-	}
-	.pp.dim,
 	.shared .dim {
 		opacity: 0.4;
-	}
-	.pp .pc {
-		margin: 0;
-		width: 16px;
-		height: 16px;
-		font-size: 9px;
 	}
 	.shared {
 		margin: 4px 0 0;
@@ -1206,73 +1133,86 @@
 	.whole .live.off {
 		color: var(--warn);
 	}
-	/* The widget's bill: logo | item and who has it | Qty | Price | Amount. */
+	/* The bill's rows: name + small category badge | Qty | Price | Amount, then who has it. */
+	.slip {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.slip > * {
+		min-width: 0;
+	}
 	.row5 {
-		grid-template-columns: 30px minmax(0, 1fr) auto auto auto;
-		align-items: start;
-		column-gap: 8px;
-	}
-	.row5 .c:nth-of-type(1) {
-		min-width: 1.6em;
-	}
-	.row5 .c:nth-of-type(2) {
-		min-width: 3.6em;
-	}
-	.row5 .a {
-		min-width: 4.4em;
+		grid-template-columns: minmax(0, 1fr) auto auto auto;
+		align-items: baseline;
+		column-gap: 10px;
+		row-gap: 4px;
 	}
 	.row5.head {
 		color: var(--dim-3);
 		font-size: 11px;
 		padding-bottom: 2px;
 	}
-	.row5 .logo {
-		display: grid;
-		place-items: center;
-		min-height: 34px;
-	}
 	.row5 .d {
-		display: grid;
-		gap: 4px;
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 2px 6px;
 		min-width: 0;
+	}
+	.row5 .name {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.catmark,
+	.catbtn {
+		display: inline-grid;
+		place-items: center;
+		flex: none;
+	}
+	.catbtn {
+		min-width: 32px;
+		min-height: 32px;
+		margin: -6px -4px;
+		border-radius: 50%;
+	}
+	.catbtn:active {
+		transform: scale(0.94);
 	}
 	.row5 .c {
 		text-align: right;
 		color: var(--dim-1);
 		font-size: 12px;
-		padding-top: 2px;
+		min-width: 1.4em;
+	}
+	.row5 .c + .c {
+		min-width: 3.4em;
 	}
 	.row5 .a {
-		display: grid;
-		justify-items: end;
+		text-align: right;
+		min-width: 4.2em;
 		color: var(--credit, var(--fg));
 		font-weight: 600;
 	}
-	.catbtn {
-		display: grid;
-		place-items: center;
-		min-width: 44px;
-		min-height: 44px;
-		margin: -6px;
-		border-radius: 50%;
-	}
-	.catbtn:active {
-		transform: scale(0.94);
+	.row5 .under {
+		grid-column: 1 / -1;
 	}
 	.split {
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		min-width: 0;
+		width: 100%;
 	}
 	.split .who {
 		margin: 0;
+		flex: none;
+	}
+	.split .pc.fade {
+		opacity: 0.35;
 	}
 	.mbar {
 		display: flex;
-		flex: 1;
+		flex: 1 1 40px;
 		min-width: 24px;
-		max-width: 120px;
 		height: 4px;
 		border-radius: 2px;
 		overflow: hidden;
@@ -1285,39 +1225,60 @@
 	.mbar span.fade {
 		opacity: 0.25;
 	}
-	.split .sub {
+	.split .pct {
+		flex: 0 1 auto;
+		min-width: 0;
 		font-size: 11px;
 		color: var(--dim-1);
 		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-weight: 600;
 	}
 	.item.off {
 		opacity: 0.3;
 	}
-	/* Narrow panel: fewer columns, from the panel's own width not the screen's. */
-	@container (max-width: 400px) {
+	/* Narrow panel: Qty goes first, then Price; the panel's own width decides. */
+	@container (max-width: 360px) {
 		.row5 .c:nth-of-type(1) {
 			display: none;
 		}
 	}
-	@container (max-width: 320px) {
+	@container (max-width: 300px) {
 		.row5 .c:nth-of-type(2) {
 			display: none;
 		}
 	}
-	.iconbtn {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-	}
-	/* Phone: icon only (the word stays as the tooltip and the label). */
 	@media (max-width: 520px) {
 		.edit-btn .lbl,
-		.iconbtn .lbl,
-		.savebar .btn .lbl {
+		.iconbtn .lbl {
 			display: none;
 		}
 		.edit-btn {
 			padding: 0 12px;
 		}
+	}
+	.ttl {
+		min-width: 5em;
+	}
+	.incl {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: 44px;
+		font-size: 13px;
+		cursor: pointer;
+	}
+	.incl input {
+		width: 20px;
+		height: 20px;
+		accent-color: var(--accent);
+	}
+	.person .link {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		justify-self: start;
+		min-height: 36px;
 	}
 </style>

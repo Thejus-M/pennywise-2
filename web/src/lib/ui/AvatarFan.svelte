@@ -118,6 +118,8 @@
 		display: inline-flex;
 		align-items: center;
 		flex: none;
+		padding: 0;
+		min-width: 0;
 		min-height: 32px;
 		border-radius: 999px;
 		background: transparent;
@@ -132,15 +134,15 @@
 	}
 	/* The gap: neighbours of the open card step away from it, to each side. */
 	.card.here {
-		margin-left: 8px;
-		margin-right: 4px;
+		margin-left: 6px;
+		margin-right: 2px;
 		background: color-mix(in srgb, var(--c) 18%, transparent);
 	}
 	.card.here:first-child {
 		margin-left: 0;
 	}
 	.card.right {
-		margin-left: 8px;
+		margin-left: 6px;
 	}
 	.card:active {
 		transform: scale(0.96);
@@ -176,13 +178,6 @@
 		text-align: left;
 		line-height: 1.15;
 		transition: max-width var(--t-slow) var(--ease-spring), opacity var(--t-fast) linear, padding var(--t-slow) var(--ease-spring);
-	}
-	@media (hover: hover) {
-	.card.here .tag {
-		max-width: 7rem;
-		opacity: 1;
-		padding: 0 10px 0 2px;
-	}
 	}
 	.nm {
 		font-size: 12px;
