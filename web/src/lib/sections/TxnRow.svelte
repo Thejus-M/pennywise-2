@@ -118,7 +118,7 @@
 <div
 	class="wrap"
 	use:swipeRow={{
-		right: store.cashewTracks || isLeg ? undefined : { label: t.tracked ? 'Mark new' : 'Reviewed', tone: 'ok', run: () => { const was = t.tracked; store.setReviewed([t.id], !was); store.toast(was ? 'Marked as not reviewed.' : 'Marked as reviewed.'); } },
+		right: store.cashewTracks || isLeg ? undefined : { label: t.tracked ? 'Mark new' : 'Reviewed', tone: 'ok', run: () => { const was = t.tracked; store.setReviewed([t.id], !was); store.toast(was ? 'Marked as not reviewed.' : 'Marked as reviewed.', '', undefined, 'review', () => store.setReviewed([t.id], !!was)); } },
 		left: { label: 'Edit', tone: 'warn', run: () => store.edit(t.id) }
 	}}
 >

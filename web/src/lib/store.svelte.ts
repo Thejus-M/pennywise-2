@@ -11,7 +11,7 @@ import { filterByCategory } from '#lib/categories.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-export type Toast = { id: number; text: string; tone?: 'debit' | 'credit' | ''; retry?: () => void; key?: string };
+export type Toast = { id: number; text: string; tone?: 'debit' | 'credit' | ''; retry?: () => void; undo?: () => void; key?: string };
 
 const SNAP_KEY = 'pw.snapshot';
 const ETAG_KEY = 'pw.etag';
@@ -1156,11 +1156,11 @@ class Store {
 
 	/** `key`: a newer toast with the same key replaces the older one
 	 *  (QA R1-13: "Amounts hidden" then "Amounts shown"). */
-	toast(text: string, tone: Toast['tone'] = '', retry?: () => void, key?: string) {
+	toast(text: string, tone: Toast['tone'] = '', retry?: () => void, key?: string, undo?: () => void) {
 		const id = ++this.toastNo;
 		const keep = key ? this.toasts.filter((t) => t.key !== key) : this.toasts;
-		this.toasts = [...keep, { id, text, tone, retry, key }];
-		setTimeout(() => this.dismiss(id), retry ? 8000 : 4500);
+		this.toasts = [...keep, { id, text, tone, retry, undo, key }];
+		setTimeout(() => this.dismiss(id), retry || undo ? 8000 : 4500);
 	}
 	dismiss(id: number) {
 		this.toasts = this.toasts.filter((t) => t.id !== id);
