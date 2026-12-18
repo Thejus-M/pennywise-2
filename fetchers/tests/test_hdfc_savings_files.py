@@ -61,8 +61,8 @@ def test_every_year_is_read_back_to_the_first_payment(hdfc):
     assert warnings == []; assert len(rows) == 9
     assert [rows[0]["date"], rows[-1]["date"]] == ["2024-05-02", "2026-11-02"]
     assert rows[0] == {"date": "2024-05-02", "merchant": "UPI-SHOP 20245, KOCHI", "amount": 100.0, "balance": 100.0, "raw": "100.00"}
-    assert asked[2] == "Custom Date|Text|01-04-2024|31-03-2025" and len(asked) == 3  # 2023 is not asked for
-    assert {a.split("|")[1] for a in asked} == {"Text"}
+    assert asked[2] == "Custom Date|Delimited|01-04-2024|31-03-2025" and len(asked) == 3  # 2023 is not asked for
+    assert {a.split("|")[1] for a in asked} == {"Delimited"}
 
 
 def test_a_year_with_nothing_ends_the_walk_without_a_warning(hdfc):
@@ -119,3 +119,25 @@ def test_hdfc_names_the_years_by_today():
     first_of_april = h.fy_ranges(date(2026, 4, 1))[0][0]
     assert h._named(first_of_april, 2026) == "Previous Financial Year"
     assert [h._named(s, 2026) for s, _ in h.fy_ranges(TODAY)][:3] == ["Current Financial Year", "Previous Financial Year", None]
+
+
+# HDFC's page does not download on its own: Download shows "Statement already
+# downloaded!" and the file comes from the Download button inside that dialog.
+PAGE_DIALOG = PAGE.replace(
+    "const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([F[y]])); l.download = 'x.txt'; l.click();",
+    "const d = document.createElement('div'); d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');"
+    "d.innerHTML = '<p>Statement already downloaded! Your statement is also available under Recently Downloaded Statements.</p>"
+    "<button class=\"dl\">Download</button><button>Close</button>'; document.body.appendChild(d);"
+    "d.querySelector('.dl').onclick = () => { const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([F[y]])); "
+    "l.download = 'x.txt'; l.click(); d.remove(); };",
+)
+
+
+def test_the_file_comes_from_the_download_in_hdfcs_dialog(page, monkeypatch):
+    import json
+    monkeypatch.setattr(h, "DOWNLOAD_MS", 5000)
+    assert PAGE_DIALOG != PAGE
+    page.set_content(PAGE_DIALOG % json.dumps(files()))
+    (rows, warnings), asked = h.read_years(page, lambda m: None, lambda: None, TODAY), page.evaluate("asked")
+    assert rows and not warnings, warnings
+    assert asked[0].startswith("Current Financial Year|Delimited")
