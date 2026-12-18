@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CheckDraw from '#lib/ui/CheckDraw.svelte';
 	import CopiesCard from '#lib/shell/CopiesCard.svelte';
 	let copiesOpen = $state(false);
 	import { popIn, quintOut } from '#lib/motion.ts';
@@ -124,7 +125,7 @@
 				<span class="count">{store.filtered.length} of {store.transactions.length} · net <span class="num" class:debit={total < 0} class:credit={total > 0}>{total < 0 ? '-' : '+'}₹{M.formatGrouped(Math.abs(total))}</span>
 					<button class="btn small ghost" title="Find moves between your own accounts (undo works)" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</button>
 					<button class="btn small ghost" title="Payments saved twice in two wordings: keep one of each (undo works)" onclick={() => { copiesOpen = !copiesOpen; if (copiesOpen) store.fixCopies(); }}>Fix copies</button>
-					<button class="btn small ghost" title="Download the rows shown as CSV" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{exported ? 'Exported ✓' : 'Export CSV'}</span>{/key}</button></span>
+					<button class="btn small ghost" title="Download the rows shown as CSV" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{#if exported}Exported <CheckDraw />{:else}Export CSV{/if}</span>{/key}</button></span>
 			</div>
 			{#if copiesOpen}<div class="copies card"><CopiesCard /></div>{/if}
 			<ReviewBar />
@@ -183,7 +184,7 @@
 		<h1 class="ptitle">Transactions</h1>
 		<ReviewBar />
 		<FilterBar bind:searchEl showCount={false} />
-		<p class="phone-count">{store.filtered.length} of {store.transactions.length} rows <button class="link" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</button> <button class="link" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{exported ? 'Exported ✓' : 'Export CSV'}</span>{/key}</button></p>
+		<p class="phone-count">{store.filtered.length} of {store.transactions.length} rows <button class="link" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</button> <button class="link" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{#if exported}Exported <CheckDraw />{:else}Export CSV{/if}</span>{/key}</button></p>
 		<TxnList rows={store.rows} />
 	</main>
 {/if}
@@ -417,4 +418,15 @@
 		margin: 8px 0;
 		padding: 12px 14px;
 	}
+	/* Phone: the search is one round button that grows into the field when tapped. */
+	@media (max-width: 899px) {
+		.search { width: 46px; transition: width var(--t-xslow) var(--ease-spring); }
+		.search:focus-within, .search:has(input:not(:placeholder-shown)) { width: 100%; }
+		.search input { padding-left: 46px; padding-right: 0; cursor: pointer; }
+		.search:focus-within input, .search:has(input:not(:placeholder-shown)) input { padding-right: 16px; cursor: text; }
+		.search svg { left: 14px; pointer-events: none; }
+		.search input::placeholder { opacity: 0; }
+		.search:focus-within input::placeholder { opacity: 1; transition: opacity var(--t-slow) 120ms; }
+	}
+	@media (max-width: 899px) and (prefers-reduced-motion: reduce) { .search { transition: none; } }
 </style>
