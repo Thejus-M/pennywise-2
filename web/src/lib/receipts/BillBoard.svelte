@@ -343,7 +343,8 @@
 	}
 	// Common rows (GST, charges, discount): everyone who has an item pays the same part.
 	const xs = $derived(billExtras(receipt));
-	const order2 = $derived(dd ? ['You', ...dd.people] : []);
+	const youOut = $derived(!!dd && dd.people.length > 0 && S.work(dd, lines, paid).youOut === true);
+	const order2 = $derived(dd ? (youOut ? [...dd.people] : ['You', ...dd.people]) : []);
 	const bds = $derived<Record<string, any> | null>(dd && dd.people.length ? Object.fromEntries(order2.map((n) => [n, S.breakdown(dd, lines, paid, n, xs)])) : null);
 	const sharers = $derived(bds ? order2.filter((n) => (bds[n].extraEach ?? 0) !== 0) : []);
 	const extraPart = (n: string, label: string): number | null => bds?.[n]?.extras?.find((x: any) => x.label === label)?.amount ?? null;

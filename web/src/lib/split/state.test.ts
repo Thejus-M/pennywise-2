@@ -207,4 +207,18 @@ describe('who had what on a saved split', () => {
 		const b = S.breakdown(d, lines, paid, 'Ravi', [{ label: 'GST', amount: 100 }]);
 		expect(b.extras.reduce((a: number, x: any) => a + x.amount, 0)).toBeCloseTo(60, 2);
 	});
+	it('You out of the split: mine is exactly 0 (no -0.01), the others add to the payment', () => {
+		const lines: S.Line[] = [{ line: 1, description: 'A', amount: 250 }, { line: 2, description: 'B', amount: 290 }, { line: 3, description: 'C', amount: 150 }];
+		const paid = 725; // 35 of tax and round off
+		let d = S.addPerson(S.addPerson(S.addPerson(S.load(null, lines), 'KK'), 'SM'), 'AR');
+		d = S.setIncludeMe(d, false);
+		const r = S.work(d, lines, paid);
+		expect(r.youOut).toBe(true);
+		expect(r.mine).toBe(0);
+		expect(r.ok).toBe(true);
+		expect(Math.round((r.shares.KK + r.shares.SM + r.shares.AR) * 100)).toBe(72500);
+		expect(r.extraOf.You).toBe(0);
+		const back = S.work(S.setIncludeMe(d, true), lines, paid);
+		expect(back.youOut).toBe(false);
+	});
 });

@@ -68,7 +68,7 @@
 		clubbing = false;
 	}
 	const extraLines = $derived(billExtras(receipt));
-	const order = $derived(['You', ...draft.people]);
+	const order = $derived(res?.youOut ? [...draft.people] : ['You', ...draft.people]);
 	const color = (n: string) => splitColor(n, order);
 	const ini = (n: string) => (n === 'You' ? 'You' : personInitials(n));
 	const saved = $derived<Record<string, any>>(Object.fromEntries((t?.split?.people ?? []).map((p: any) => [p.person, p])));

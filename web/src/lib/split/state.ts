@@ -280,7 +280,7 @@ export function billPercents(d: Draft, lines: Line[], paid: number): Record<stri
 export const isEqualAll = (d: Draft): boolean => Object.keys(d.overrides).length === 0 && d.items.every((t) => t.mode === 'even');
 
 /** Is "You" on at least one line? A split without me has no line with You. */
-export const includesMe = (d: Draft): boolean => d.items.some((t) => t.people.length === 0 || t.people.includes('You'));
+export const includesMe = (d: Draft): boolean => d.items.some((t) => t.people.length === 0 || t.people.includes('You')) || d.overrides?.You !== undefined;
 
 /** Include me or not, on every line. Off: You leave every line; a line only You had goes to all the others
  *  (a line nobody ticked would be mine). Needs at least one other person; else nothing changes. */

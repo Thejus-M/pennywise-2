@@ -107,11 +107,20 @@ export function splitShares(items, detail, paid) {
   })
   var shares = {}, others = 0
   people.forEach(function (n) { var v = Math.round(final[n]); shares[n] = v / 100; others += v })
+  // I am not in this split (no line, no extra, no typed total): I carry nothing. The paise the rounding
+  // leaves over go to the largest other share, so the others add up to the payment and mine is exactly 0.
+  var youOut = unassigned === 0 && !sharing.You && !(on.indexOf("You") >= 0 && people.length === 0)
+    && !(ov.You !== undefined && ov.You !== null && ov.You !== "") && people.length > 0
+  if (youOut && paidP - others !== 0) {
+    var big = null
+    people.forEach(function (n) { if (big === null || shares[n] >= shares[big]) big = n })
+    if (big !== null) { var d = paidP - others; shares[big] = Math.round(shares[big] * 100 + d) / 100; others += d }
+  }
   var mine = paidP - others
   return {
     shares: shares, mine: mine / 100, computed: computed, unassigned: unassigned,
     extras: extras / 100, extraEach: Math.round(each) / 100, sharing: on,
-    extrasMode: exMode, extrasPct: exPct, extrasError: exErr,
+    youOut: youOut, extrasMode: exMode, extrasPct: exPct, extrasError: exErr,
     extraOf: (function () { var o = {}; everyone.forEach(function (n) { o[n] = Math.round(extraOf[n] || 0) / 100 }); return o })(),
     lineErrors: lineErrors, total: (mine + others) / 100,
     // when every other person has a fixed amount (an imported split), the lines only explain it: a line
