@@ -17,6 +17,8 @@
 	import CheckDraw from '#lib/ui/CheckDraw.svelte';
 	import { buzz, popIn } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
+	import { untrack } from 'svelte';
+	import { lineShares } from '#lib/split/maths.ts';
 
 	type Pick = { category: string; subcategory: string; people: string[]; me: boolean };
 
@@ -25,9 +27,11 @@
 		txn = null,
 		open = '',
 		readonly = false,
+		onmark,
+		startUnlocked = false,
 		active = $bindable(null),
 		aside
-	}: { receipt: any; txn?: any; open?: string; readonly?: boolean; active?: string | null; aside?: import('svelte').Snippet } = $props();
+	}: { receipt: any; txn?: any; open?: string; readonly?: boolean; onmark?: (who: string, settled: boolean) => void; startUnlocked?: boolean; active?: string | null; aside?: import('svelte').Snippet } = $props();
 
 	const items = $derived<any[]>(receipt.items ?? []);
 	const s = $derived(slipLines(receipt));
@@ -35,7 +39,10 @@
 	// (the picks wait on the bill and go onto the payment when it comes).
 	const waiting = $derived(!txn && receipt.state === 'unmatched' && items.length > 0);
 	// `readonly`: the bill only shows; the people are on the avatar fan above and a tap there only highlights.
-	const editable = $derived(!readonly && ((!!txn && txn.amount < 0 && receipt.state === 'linked') || waiting));
+	// Nothing can change until Edit is pressed: opening a bill only shows it.
+	const canEdit = $derived((!!txn && txn.amount < 0 && receipt.state === 'linked') || waiting);
+	let unlocked = $state(untrack(() => startUnlocked));
+	const editable = $derived(canEdit && unlocked);
 	const split = $derived<any>(txn?.split ?? null);
 
 	// Split in the splitter (or brought with its items): that says who had what, not the bill's picks.
@@ -164,6 +171,7 @@
 			await store.assignReceipt(receipt.id, picks);
 			buzz('success');
 			active = null;
+			unlocked = false;
 		} finally {
 			saving = false;
 		}
@@ -203,7 +211,7 @@
 	// Clubs (items split as one) are drawn together under a curly brace. Nothing
 	// is saved until the Save bar at the bottom.
 	const paid = $derived(txn ? Math.abs(Number(txn.amount)) : 0);
-	const splitOn = $derived(!!txn && txn.amount < 0 && receipt.state === 'linked' && items.length > 0);
+	const splitOn = $derived(unlocked && !!txn && txn.amount < 0 && receipt.state === 'linked' && items.length > 0);
 	const lines = $derived(S.billLines(receipt, paid));
 	const detail0 = $derived<any>(split ? (S.itemDetail(split.detail, split.people, receipt.assign ?? null, lines, paid) ?? split.detail ?? null) : null);
 	let sd = $state<S.Draft | null>(null);
@@ -225,6 +233,7 @@
 		sd = null;
 		openKey = null;
 		selecting = [];
+		unlocked = startUnlocked;
 	});
 	const dd = $derived<S.Draft | null>(sd ?? (split ? S.load({ ...split, detail: detail0 }, lines) : null));
 	const splitDirty = $derived(!!sd && JSON.stringify(sd) !== sdBase);
@@ -288,6 +297,16 @@
 		sd = S.unclub(sd, lines, id);
 		openKey = null;
 	}
+	function cancelEdit() {
+		unlocked = false;
+		sd = null;
+		openKey = null;
+		selecting = [];
+		active = null;
+		adding = false;
+		draft = fromSaved();
+		extra = [];
+	}
 	async function saveSplit() {
 		if (!sd || !txn) return;
 		const p = S.savePayload(sd, lines, paid);
@@ -302,6 +321,7 @@
 			buzz('success');
 			sd = null;
 			openKey = null;
+			unlocked = false;
 		} finally {
 			splitSaving = false;
 		}
@@ -313,6 +333,14 @@
 	const sharers = $derived(bds ? order2.filter((n) => (bds[n].extraEach ?? 0) !== 0) : []);
 	const extraPart = (n: string, label: string): number | null => bds?.[n]?.extras?.find((x: any) => x.label === label)?.amount ?? null;
 	const partsSum = $derived(bds ? order2.reduce((a, n) => a + bds[n].total, 0) : 0);
+	function linePart(line: number | string, amount: number): number | null {
+		if (!dd || !active) return null;
+		const ls = lineShares(dd, line as number, amount) as { name: string; amount: number }[];
+		return ls.find((x) => x.name === active)?.amount ?? null;
+	}
+	const me = $derived(active && bds ? (bds[active] ?? null) : null);
+	const mePct = $derived(me && paid > 0 ? Math.round((me.total / paid) * 1000) / 10 : 0);
+	const meSplit = $derived(active && active !== 'You' ? (split?.people ?? []).find((p: any) => p.person === active) : null);
 	const knownPeople = $derived<string[]>((store.people ?? []).map((p: any) => p.name));
 	const clubName = (c: S.Club) => c.name || 'Together';
 	const listId = `bb-${Math.random().toString(36).slice(2, 8)}`;
@@ -322,11 +350,11 @@
 	{@const p = draft[it.line]}
 	{@const q = Number(it.qty)}
 	{@const has = lit(it.line)}
-	{@const pickable = (editable && eye && !!active && !readonly) || (splitOn && Number(it.amount) > 0)}
+	{@const pickable = (editable && eye && !!active) || (splitOn && Number(it.amount) > 0)}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div class="item" class:tappable={pickable} class:has class:off={!!active && !has} class:selected={selecting.includes(it.line)}
 		role={pickable ? 'button' : undefined} tabindex={pickable ? 0 : undefined}
-		aria-pressed={editable && eye && active && !readonly ? has : undefined}
+		aria-pressed={editable && eye && active ? has : undefined}
 		aria-expanded={splitOn && !selecting.length ? openKey === it.line : undefined}
 		onpointerdown={(e) => rowDown(e, it.line)} onpointerup={rowUp} onpointerleave={rowUp} onpointercancel={rowUp}
 		onclick={(e) => rowClick(it.line, e)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rowClick(it.line); } }}>
@@ -343,6 +371,10 @@
 							onclick={(e) => { e.stopPropagation(); picking = picking === it.line ? null : it.line; }}>{catText(p)}</button>
 					{:else if p?.category}<span class="cat ro">{catText(p)}</span>{/if}
 				{:else}<span class="cat ro dim3">not mine</span>{/if}
+				{#if active && dd && has && Number(it.amount) > 0}
+					{@const mine = linePart(it.line, Number(it.amount))}
+					{#if mine != null}<span class="mypart num"><i class="pc" style="background:{splitColor(active, order)}">{active === 'You' ? 'Y' : personInitials(active)}</i>{rs(mine)}{#if mine < Number(it.amount) - 0.005}<span class="of"> of {rs(it.amount)}</span>{/if}</span>{/if}
+				{/if}
 				{#if eye || dd}
 					<span class="who">
 						{#each whoFor(it.line) as w (w)}<i class="pc" style="background:{splitColor(w, order)}" title={w}>{w === 'You' ? 'Y' : personInitials(w)}</i>{/each}
@@ -365,8 +397,16 @@
 			<span class="dim3">{items.length} item{items.length === 1 ? '' : 's'}{receipt.date ? ' · ' + M.formatDate(receipt.date) : ''}</span>
 		</div>
 		{#if open}<a class="link" href={open}>Open</a>{/if}
+		{@render aside?.()}
+		{#if canEdit}
+			{#if unlocked}
+				<button class="edit-btn on" onclick={cancelEdit}>Cancel</button>
+			{:else}
+				<button class="edit-btn" onclick={() => { unlocked = true; buzz('tap'); }}>Edit</button>
+			{/if}
+		{/if}
 		{#if readonly}
-			{@render aside?.()}
+			<!-- the people are the cards above -->
 		{:else if editable && !anyone && !eye}
 			<button class="split-btn" onclick={startSplit}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M17 8v6M14 11h6" /></svg>
@@ -385,7 +425,7 @@
 		{/if}
 	</div>
 
-	{#if eye && !readonly}
+	{#if eye && (!readonly || unlocked)}
 		<div class="people" transition:slide={{ duration: 180 }}>
 			<div class="badges" role="group" aria-label="Who shares this bill">
 				{#each order as who (who)}
@@ -481,6 +521,17 @@
 			<p class="shared dim3">Shared equally by the {sharers.length} people who have an item.</p>
 		{/if}
 		<div class="item total"><span class="d">Total</span><span class="a">{rs(s.printed ?? receipt.total)}</span></div>
+		{#if me && active}
+			<div class="person" style="--pct: {Math.min(100, mePct)}%; --c: {splitColor(active, order)}" aria-live="polite">
+				<div class="prow"><span>Items</span><span class="num">{rs(me.lines.reduce((a: number, l: any) => a + l.amount, 0))}</span></div>
+				{#each me.extras as x (x.label)}<div class="prow quiet"><span>{x.label}</span><span class="num">{rs(x.amount)}</span></div>{/each}
+				{#if Math.abs(me.adjust) >= 0.01}<div class="prow quiet"><span>Rounding / typed total</span><span class="num">{rs(me.adjust)}</span></div>{/if}
+				<div class="prow big"><span>{active === 'You' ? 'Your' : active.split(' ')[0] + "'s"} total</span><span class="num">{rs(me.total)} <span class="pct">{mePct}% of {rs(paid)}</span></span></div>
+				{#if meSplit && onmark}
+					<button class="link" onclick={() => onmark!(active!, !meSplit.settled)}>{meSplit.settled ? 'Paid back ✓ · Undo' : 'Mark paid back'}</button>
+				{/if}
+			</div>
+		{/if}
 		{#if bds}
 			<p class="shared" class:off={Math.abs(partsSum - paid) >= 0.015}>
 				{#each order2 as n, i (n)}{i ? ' + ' : ''}<span class="num" class:dim={!!active && active !== n}>{n === 'You' ? 'You' : n.split(' ')[0]} {rs(bds[n].total)}</span>{/each}
@@ -525,7 +576,15 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px;
+		gap: 8px 10px;
+	}
+	/* Phone: the title and Edit on top, the people cards on their own line. */
+	@media (max-width: 520px) {
+		.bar > :global(.fan) {
+			order: 5;
+			flex: 1 1 100%;
+			justify-self: stretch;
+		}
 	}
 	.ttl {
 		flex: 1;
@@ -539,6 +598,23 @@
 	}
 	.ttl span {
 		font-size: 12px;
+	}
+	.edit-btn {
+		min-height: 44px;
+		padding: 0 16px;
+		border-radius: 999px;
+		border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
+		background: none;
+		color: var(--fg);
+		font-size: 13px;
+		font-weight: 650;
+		transition: background-color var(--t-fast) linear, transform var(--t-fast) var(--ease-settle);
+	}
+	.edit-btn:active {
+		transform: scale(0.95);
+	}
+	.edit-btn.on {
+		background: var(--fill-selected, rgba(127, 127, 127, 0.15));
 	}
 	.eye-btn {
 		display: inline-flex;
@@ -915,5 +991,68 @@
 	}
 	.savebar .warn {
 		color: var(--warn);
+	}
+	.mypart {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		font-size: 12px;
+		font-weight: 650;
+		color: var(--fg);
+	}
+	.mypart .pc {
+		margin: 0;
+		width: 18px;
+		height: 18px;
+		font-size: 9px;
+	}
+	.mypart .of {
+		font-weight: 400;
+		color: var(--dim-2);
+	}
+	/* The person's total sits on a bar that fills to their part of the payment. */
+	.person {
+		position: relative;
+		display: grid;
+		gap: 2px;
+		margin-top: 8px;
+		padding: 8px 10px;
+		border-radius: var(--r-md);
+		background:
+			linear-gradient(90deg, color-mix(in srgb, var(--c) 30%, transparent) var(--pct), transparent var(--pct)),
+			color-mix(in srgb, var(--c) 8%, transparent);
+		transition: background-size var(--t-xslow) var(--ease-spring);
+		animation: pw-fill var(--t-xslow) var(--ease-out);
+	}
+	@keyframes pw-fill {
+		from {
+			clip-path: inset(0 100% 0 0);
+		}
+	}
+	.prow {
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+		font-size: 13px;
+	}
+	.prow.quiet {
+		color: var(--dim-1);
+		font-size: 12px;
+	}
+	.prow.big {
+		margin-top: 4px;
+		font-weight: 700;
+		font-size: 14px;
+	}
+	.pct {
+		margin-left: 6px;
+		font-weight: 500;
+		font-size: 12px;
+		color: var(--dim-1);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.person {
+			animation: none;
+		}
 	}
 </style>
