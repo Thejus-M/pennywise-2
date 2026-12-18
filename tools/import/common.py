@@ -25,6 +25,7 @@ import sqlite3
 import sys
 import urllib.error
 import urllib.request
+from time import sleep
 from difflib import SequenceMatcher
 
 WIDGET = os.environ.get(
@@ -297,6 +298,7 @@ def match_all(api: Api, bank: str, rows: list[dict]) -> tuple[dict, list, list]:
     found, missing, unsure, taken = {}, [], [], set()
     cands = {}
     for k, r in enumerate(rows, 1):
+        sleep(0.07)
         print(f"\r  matching {k}/{len(rows)}", end="", flush=True)
         q = {"bank": bank.lower(), "kind": KINDS[r["account_type"]], "last4": r["last4"],
              "date": r["date"], "amount_minor": r["amount_paise"]}

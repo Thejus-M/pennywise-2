@@ -36,14 +36,35 @@ LOGIN_BLOCKERS = [
     ("#bb-blackout-modal-body:visible", FetchError, "HDFC NetBanking is under maintenance. Try again later."),
     ("#anti-bot-error-modal-body:visible", FetchError, "HDFC temporarily restricted login (unusual activity). Try again later."),
     ("#bb-sys-time-checker-modal-body:visible", ActionNeeded, "HDFC says this computer's clock is wrong. Fix the system time, then fetch again."),
-    ("#bb-multi-tab-error-modal-body:visible", ActionNeeded, "Another HDFC login is active. A run that was cancelled earlier can leave one open. Wait 10 to 15 minutes, or log out of HDFC NetBanking in a normal browser, then fetch again."),
     ("#otpBlocked:visible, #nonOtpBlocked:visible, #incorrectOtpBlocked:visible", ActionNeeded, "HDFC has blocked login for now. Sort it out with HDFC, then fetch again."),
     ("#mfa-choose-authenticator-modal-body:visible, #otp-verification-modal-body:visible, #mfa-debit-card-modal-body:visible",
      ActionNeeded, "HDFC asked for extra verification (OTP or debit card). Log in once in the HDFC app or website, then fetch again."),
 ]
 
 
+ANOTHER_LOGIN = "#bb-multi-tab-error-modal-body:visible"
+PROCEED_HERE = re.compile(r"^\s*proceed( here)?\s*$", re.I)
+
+
+def proceed_other_login(page: Page) -> bool:
+    """HDFC's "Another Login Detected!" popup (it can show right after the
+    customer ID is typed): "Proceed Here" ends the other session and goes on.
+    Cancel is never clicked. True when the button was pressed."""
+    with suppress(PlaywrightError):
+        dialog = page.locator(ANOTHER_LOGIN)
+        if not dialog.count():
+            dialog = page.locator(DIALOGS).filter(has_text=re.compile(r"another login detected", re.I))
+        if dialog.count() and dialog.first.is_visible():
+            button = dialog.first.get_by_role("button", name=PROCEED_HERE)
+            if button.count():
+                button.first.evaluate("el => el.click()")
+                page.wait_for_timeout(1500)
+                return True
+    return False
+
+
 def check_login_blockers(page: Page) -> None:
+    proceed_other_login(page)
     for selector, exc, message in LOGIN_BLOCKERS:
         with suppress(PlaywrightError):
             if page.locator(selector).count():

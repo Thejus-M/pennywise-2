@@ -109,6 +109,7 @@ def password_login(page: Page, username: str, password: str, tick, status) -> No
     status("login", "Typing your HDFC customer ID and password…")
     page.locator(USERNAME_INPUT).press_sequentially(username, delay=random.uniform(60, 140))
     page.wait_for_timeout(random.uniform(400, 900))
+    popups.check_login_blockers(page)  # "Another Login Detected!" can show here: Proceed Here
     page.locator(PASSWORD_INPUT).press_sequentially(password, delay=random.uniform(60, 140))
     page.wait_for_timeout(random.uniform(400, 900))
     page.locator(LOGIN_BUTTON).click()
