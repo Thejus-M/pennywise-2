@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { holdConfirm } from '#lib/motion.ts';
 	// Money moved between your own accounts: one row for both legs, not
 	// counted as spending or income. FEATURES §11.
 	import { store, M } from '#lib/store.svelte.ts';
@@ -74,7 +75,7 @@
 			<p class="dim">Not counted as spending or income{meta.certainty ? ` · match: ${meta.certainty}` : ''}.</p>
 			{#if fee > 0}<p class="dim">The bank charged <span class="num">₹{M.formatGrouped(fee)}</span> on this transfer. That part counts as spending, under Bank &amp; Card Fees.</p>{/if}
 			{#if !x.oneSided}
-				<button class="link" onclick={() => store.splitTransfer(legs.map((l: any) => l.id))}>Not a transfer</button>
+				<button class="link" use:holdConfirm={{ onConfirm: () => store.splitTransfer(legs.map((l: any) => l.id)) }}>Hold: not a transfer</button>
 			{/if}
 		</div>
 	{/if}

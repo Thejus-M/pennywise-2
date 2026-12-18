@@ -472,6 +472,8 @@ class Store {
 	// ---- fetching --------------------------------------------------------
 
 	private fetchQueue: string[] = [];
+	/** "Fetch all" also reads each bank's older history (not only what is new). */
+	private fetchQueueFull = false;
 	/** Axis banks this page fetched whose card is read next, after every bank. */
 	private cardQueue: string[] = [];
 	private fetchedHere = new Set<string>();
@@ -508,7 +510,8 @@ class Store {
 			return;
 		}
 		this.fetchQueue = ids.slice(1);
-		this.startFetch(ids[0]);
+		this.fetchQueueFull = true;
+		this.startFetch(ids[0], true);
 	}
 
 	get fetchingAll() {
@@ -556,8 +559,9 @@ class Store {
 		this.loadBanks();
 		if (stage === 'cancelled') return;
 		const next = this.fetchQueue.shift();
-		if (next) this.startFetch(next);
+		if (next) this.startFetch(next, this.fetchQueueFull);
 		else {
+			this.fetchQueueFull = false;
 			const nextCard = this.cardQueue.shift();
 			if (nextCard) this.startCard(nextCard);
 		}
