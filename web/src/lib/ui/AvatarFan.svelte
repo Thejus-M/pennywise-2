@@ -24,11 +24,7 @@
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0) * 100) / 100);
 	const ini = (n: string) => (n === 'You' ? 'Y' : personInitials(n));
 	const shown = $derived(people.slice(0, 4));
-	const label = $derived.by(() => {
-		const first = people.slice(0, 2).map((p) => p.name);
-		const more = people.length - first.length;
-		return first.join(', ') + (more > 0 ? ` +${more}` : '');
-	});
+	const more = $derived(people.length - 4);
 	const cur = $derived(people.find((p) => p.name === active) ?? null);
 
 	function toggle() {
@@ -49,8 +45,8 @@
 				{#each shown as p, i (p.name)}
 					<span class="av" style="--c: {splitColor(p.name, order)}; --i: {i}">{ini(p.name)}</span>
 				{/each}
+				{#if more > 0}<span class="av more" style="--c: var(--surface); --i: 4">+{more}</span>{/if}
 			</span>
-			<span class="lbl">{label}</span>
 			<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
 		</button>
 
@@ -81,25 +77,31 @@
 {/if}
 
 <style>
+	/* The stack sits at the right of the title row; the fan opens under the row. */
 	.fan {
-		display: grid;
-		gap: 8px;
-		min-width: 0;
+		display: contents;
+	}
+	.spread,
+	.detail {
+		flex: 0 0 100%;
 	}
 	.stack {
 		display: inline-flex;
 		align-items: center;
 		gap: 10px;
-		justify-self: start;
-		max-width: 100%;
+		margin-left: auto;
 		min-height: 44px;
-		padding: 4px 12px 4px 6px;
+		padding: 4px 10px 4px 6px;
 		border-radius: 999px;
 		background: var(--chip);
 		color: var(--fg);
 	}
 	.avs {
 		display: inline-flex;
+	}
+	.avs .av {
+		width: 30px;
+		height: 30px;
 	}
 	.av,
 	.ring {
@@ -123,12 +125,8 @@
 	.av:first-child {
 		margin-left: 0;
 	}
-	.lbl {
-		font-size: 13px;
-		font-weight: 600;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+	.av.more {
+		color: var(--fg);
 	}
 	.chev {
 		width: 16px;

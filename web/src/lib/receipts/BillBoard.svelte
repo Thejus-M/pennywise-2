@@ -20,8 +20,9 @@
 		txn = null,
 		open = '',
 		readonly = false,
-		active = $bindable(null)
-	}: { receipt: any; txn?: any; open?: string; readonly?: boolean; active?: string | null } = $props();
+		active = $bindable(null),
+		aside
+	}: { receipt: any; txn?: any; open?: string; readonly?: boolean; active?: string | null; aside?: import('svelte').Snippet } = $props();
 
 	const items = $derived<any[]>(receipt.items ?? []);
 	const s = $derived(slipLines(receipt));
@@ -202,7 +203,7 @@
 		</div>
 		{#if open}<a class="link" href={open}>Open</a>{/if}
 		{#if readonly}
-			<!-- shown by the avatar fan -->
+			{@render aside?.()}
 		{:else if editable && !anyone && !eye}
 			<button class="split-btn" onclick={startSplit}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M17 8v6M14 11h6" /></svg>
@@ -339,6 +340,7 @@
 	}
 	.bar {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 10px;
 	}
