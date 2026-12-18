@@ -590,9 +590,11 @@
 					{@const cp = showSplit ? shares(c.id, g.amount) : []}
 					<button class="cfold" class:off={!!active && !!dd && !whoFor(c.id).includes(active)} aria-expanded="false"
 						aria-label="{g.its.length} items together, {rs(g.amount)}. Unfold" onclick={() => toggleClub(c.id)}>
-						<span class="cn">{g.its.map((x: any) => x.description || x.name || 'Item').join(' + ')}</span>
-						<span class="ceq num">{g.its.map((x: any) => rs(x.amount)).join(' + ')} = <b>{rs(g.amount)}</b></span>
-						<span class="chev" aria-hidden="true"><Icon name="down" size={16} /></span>
+						<span class="cn"><span class="cname">{g.its.map((x: any) => x.description || x.name || 'Item').join(' + ')}</span><span class="chev" aria-hidden="true"><Icon name="down" size={16} /></span></span>
+						<span class="cq num">{g.its.map((x: any) => Number(x.qty) || 1).join(' + ')}</span>
+						<span class="cp num">{g.its.map((x: any) => M.formatGrouped(Math.round((Number(x.rate) || Number(x.amount) / (Number(x.qty) || 1)) * 100) / 100)).join(' + ')}</span>
+						<span class="ca num">{rs(g.amount)}</span>
+						<span class="ceq num">{g.its.map((x: any) => rs(x.amount)).join(' + ')} = {rs(g.amount)}</span>
 						{#if cp.length}<span class="under">{@render splitRow(cp)}</span>{/if}
 					</button>
 				{:else}
@@ -1381,39 +1383,24 @@
 		font-size: 10px;
 		white-space: nowrap;
 	}
+	/* A folded club keeps the bill's columns: Item (A + B) | Qty (1 + 1) | Price (330 + 650) | Amount (980). */
 	.cfold {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		align-items: center;
+		grid-template-columns: minmax(0, 1fr) auto auto auto;
+		align-items: baseline;
 		gap: 4px 10px;
 		width: 100%;
 		min-height: 44px;
 		margin: 4px 0;
-		padding: 8px 10px;
+		padding: 8px 6px;
 		border-radius: var(--r-md);
 		background: var(--chip);
 		color: var(--fg);
 		text-align: left;
-		transition: opacity var(--t-fast) linear;
+		transition: opacity var(--t-fast) linear, background-color var(--t-fast) linear, transform var(--t-fast) var(--ease-settle);
 	}
 	.cfold.off {
 		opacity: 0.3;
-	}
-	.cfold .cn {
-		font-weight: 600;
-		grid-column: 1;
-		min-width: 0;
-		overflow-wrap: anywhere;
-		font-size: 13px;
-	}
-	.cfold .ceq {
-		font-variant-numeric: tabular-nums;
-		grid-column: 1;
-		font-size: 12px;
-		color: var(--dim-1);
-	}
-	.cfold .ceq b {
-		color: var(--credit, var(--fg));
 	}
 	.cfold:hover,
 	.cfold:focus-visible {
@@ -1422,14 +1409,56 @@
 	.cfold:active {
 		transform: scale(0.99);
 	}
+	.cfold .cn {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		font-weight: 600;
+		font-size: 13px;
+	}
+	.cfold .cname {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
 	.cfold .chev {
-		transition: transform var(--t-slow) var(--ease-spring);
-		grid-column: 2;
-		grid-row: 1 / span 2;
+		flex: none;
 		color: var(--dim-2);
+	}
+	.cfold .cq,
+	.cfold .cp {
+		text-align: right;
+		color: var(--dim-1);
+		font-size: 12px;
+		white-space: nowrap;
+	}
+	.cfold .ca {
+		text-align: right;
+		min-width: 4.2em;
+		font-weight: 600;
+		color: var(--credit, var(--fg));
+	}
+	.cfold .ceq {
+		display: none;
+		grid-column: 1 / -1;
+		font-size: 12px;
+		color: var(--dim-1);
 	}
 	.cfold .under {
 		grid-column: 1 / -1;
+	}
+	/* Narrow bill: Qty and Price give way to the sum line under the name. */
+	@container (max-width: 300px) {
+		.cfold {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		.cfold .cq,
+		.cfold .cp {
+			display: none;
+		}
+		.cfold .ceq {
+			display: block;
+		}
 	}
 	.cfoldbtn {
 		display: inline-flex;
