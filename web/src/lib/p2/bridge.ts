@@ -147,24 +147,6 @@ function toStatus(job: Any): Any {
 	return { ...stageOf(job), screen: job.screen_seq ?? 0 };
 }
 
-<<<<<<< HEAD
-/** What the bank asks for now. `n` is new for each question, so the same
- *  question asked again (a wrong code) is still seen as a new one. */
-function askOf(job: Any): Ask {
-	const need = job.need ?? {};
-	const kind: Ask['kind'] = job.status === 'need_otp' ? 'otp' : need.kind === 'captcha' ? 'captcha' : need.kind === 'oauth' ? 'oauth' : 'text';
-	return {
-		n: job.asks ?? 0,
-		kind,
-		digits: Math.min(Math.max(Number(need.digits) || 6, 4), 8),
-		picture: need.png_b64 ? `data:image/png;base64,${need.png_b64}` : '',
-		url: need.url ?? '',
-		clipboard: !!need.clipboard
-	};
-}
-
-=======
->>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
 function stageOf(job: Any): Any {
 	const msg = job.error || (job.progress ?? []).at(-1) || '';
 	const updated = new Date().toISOString();
