@@ -455,7 +455,7 @@
 				{/if}
 			{/if}
 		</span>
-		<span class="c num">{Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}</span>
+		<span class="c q num">{Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}</span>
 		<span class="c num">{rs(price)}</span>
 		<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}</span>
 		{#if priced && showSplit}<span class="under">{@render splitRow(parts)}</span>{/if}
@@ -577,7 +577,7 @@
 	{/if}
 
 	<div class="slip">
-		<div class="item row5 head" aria-hidden="true"><span class="d">Item</span><span class="c">Qty</span><span class="c">Price</span><span class="a">Amount</span></div>
+		<div class="item row5 head" aria-hidden="true"><span class="d">Item</span><span class="c q">Qty</span><span class="c">Price</span><span class="a">Amount</span></div>
 		{#each groups as g (g.k === 'item' ? g.it.line : g.c.id)}
 			{#if g.k === 'item'}
 				{@render itemRow(g.it)}
@@ -1216,7 +1216,7 @@
 		min-width: 0;
 	}
 	.row5 {
-		grid-template-columns: minmax(0, 1fr) auto auto auto;
+		grid-template-columns: minmax(0, 1fr) 3.4em 6.6em 5.4em;
 		align-items: baseline;
 		column-gap: 10px;
 		row-gap: 4px;
@@ -1260,18 +1260,21 @@
 	.catbtn:active {
 		transform: scale(0.94);
 	}
-	.row5 .c {
+	.row5 .c,
+	.cfold .cq {
 		text-align: right;
 		color: var(--dim-1);
 		font-size: 12px;
-		min-width: 1.4em;
+		width: 3.4em;
 	}
-	.row5 .c + .c {
-		min-width: 3.4em;
+	.row5 .c + .c,
+	.cfold .cp {
+		width: 6.6em;
 	}
-	.row5 .a {
+	.row5 .a,
+	.cfold .ca {
 		text-align: right;
-		min-width: 4.2em;
+		width: 5.4em;
 		color: var(--credit, var(--fg));
 		font-weight: 600;
 	}
@@ -1322,16 +1325,6 @@
 		opacity: 0.3;
 	}
 	/* Narrow panel: Qty goes first, then Price; the panel's own width decides. */
-	@container (max-width: 360px) {
-		.row5 .c:nth-of-type(1) {
-			display: none;
-		}
-	}
-	@container (max-width: 300px) {
-		.row5 .c:nth-of-type(2) {
-			display: none;
-		}
-	}
 	@media (max-width: 520px) {
 		.edit-btn .lbl,
 		.iconbtn .lbl {
@@ -1386,12 +1379,13 @@
 	/* A folded club keeps the bill's columns: Item (A + B) | Qty (1 + 1) | Price (330 + 650) | Amount (980). */
 	.cfold {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto auto auto;
+		grid-template-columns: minmax(0, 1fr) 3.4em 6.6em 5.4em;
 		align-items: baseline;
-		gap: 4px 10px;
-		width: 100%;
+		column-gap: 10px;
+		row-gap: 4px;
 		min-height: 44px;
-		margin: 4px 0;
+		width: calc(100% + 12px);
+		margin: 4px -6px;
 		padding: 8px 6px;
 		border-radius: var(--r-md);
 		background: var(--chip);
@@ -1427,14 +1421,9 @@
 	}
 	.cfold .cq,
 	.cfold .cp {
-		text-align: right;
-		color: var(--dim-1);
-		font-size: 12px;
 		white-space: nowrap;
 	}
 	.cfold .ca {
-		text-align: right;
-		min-width: 4.2em;
 		font-weight: 600;
 		color: var(--credit, var(--fg));
 	}
@@ -1446,19 +1435,6 @@
 	}
 	.cfold .under {
 		grid-column: 1 / -1;
-	}
-	/* Narrow bill: Qty and Price give way to the sum line under the name. */
-	@container (max-width: 300px) {
-		.cfold {
-			grid-template-columns: minmax(0, 1fr) auto;
-		}
-		.cfold .cq,
-		.cfold .cp {
-			display: none;
-		}
-		.cfold .ceq {
-			display: block;
-		}
 	}
 	.cfoldbtn {
 		display: inline-flex;
@@ -1489,5 +1465,38 @@
 	.xmode button.on {
 		background: var(--accent-container);
 		color: var(--accent-text, var(--fg));
+	}
+	@container (max-width: 330px) {
+		.row5,
+		.cfold {
+			grid-template-columns: minmax(0, 1fr) 6.6em 5.4em;
+		}
+		.row5 .c.q {
+			display: none;
+		}
+		.cfold {
+			grid-template-columns: minmax(0, 1fr) 5.4em;
+		}
+		.cfold .cq,
+		.cfold .cp {
+			display: none;
+		}
+		.cfold .ceq {
+			display: block;
+		}
+	}
+	@container (max-width: 280px) {
+		.row5,
+		.cfold {
+			grid-template-columns: minmax(0, 1fr) 5.4em;
+		}
+		.row5 .c,
+		.cfold .cq,
+		.cfold .cp {
+			display: none;
+		}
+		.cfold .ceq {
+			display: block;
+		}
 	}
 </style>
