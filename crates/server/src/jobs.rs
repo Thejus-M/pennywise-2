@@ -97,9 +97,31 @@ pub struct Job {
     clip_before: OnceLock<String>,
     /// The one-time codes sent in this fetch (in memory only).
     sent: Mutex<HashSet<String>>,
+    /// The steps of this fetch with their time, kept in the fetch log at the
+    /// end (the fetcher's own words for the user: never a secret).
+    log: Mutex<Vec<String>>,
+    started: String,
+    /// A full read (no window): "Fetch all" or the first fetch.
+    full: bool,
 }
 
+/// Most steps and characters of one step kept in the fetch log.
+const LOG_STEPS: usize = 500;
+const LOG_STEP_CHARS: usize = 200;
+
 impl Job {
+    /// One step for the fetch log, with its time (UTC).
+    fn note(&self, msg: &str) {
+        let at = chrono_like_now();
+        let mut g = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+        if g.len() < LOG_STEPS {
+            g.push(format!(
+                "{} {}",
+                at.get(11..19).unwrap_or_default(),
+                msg.chars().take(LOG_STEP_CHARS).collect::<String>()
+            ));
+        }
+    }
     fn set(&self, f: impl FnOnce(&mut JobView)) {
         let mut g = self.view.lock().unwrap_or_else(PoisonError::into_inner);
         f(&mut g);
@@ -118,6 +140,9 @@ impl Job {
                 }
             }
         });
+        if taken && !note.is_empty() {
+            self.note(note);
+        }
         taken
     }
     fn was_sent(&self, code: &str) -> bool {
@@ -412,6 +437,8 @@ fn launch(
         ApiError::internal()
     })?;
     let (tx, mut rx) = mpsc::channel::<String>(8);
+    // No window: the first fetch, or "Fetch all".
+    let full = kind != "card" && hello["window"]["from"].is_null();
     let job = Arc::new(Job {
         view: Mutex::new(JobView {
             id: uuid::Uuid::now_v7().to_string(),
@@ -432,6 +459,17 @@ fn launch(
         clipboard: clipboard_cmd,
         clip_before: OnceLock::new(),
         sent: Mutex::new(HashSet::new()),
+        log: Mutex::new(vec![format!(
+            "{} Starting the {}…",
+            chrono_like_now().get(11..19).unwrap_or_default(),
+            if full {
+                "full read (all history)"
+            } else {
+                "fetch"
+            }
+        )]),
+        started: chrono_like_now(),
+        full,
     });
     if let Some(argv) = job.clipboard.clone() {
         let job = job.clone();
@@ -494,6 +532,7 @@ fn launch(
             }
             Ok(Ok((read, profile))) => commit(&state2, &db, &job2, read, profile).await,
         }
+        save_log(&db, &job2).await;
     });
     Ok(job.view())
 }
@@ -595,6 +634,7 @@ async fn read_lines(
             }
             "progress" => {
                 let msg = get_str(&m, "msg")?;
+                job.note(&msg);
                 job.set(|v| {
                     v.progress.push(msg.chars().take(200).collect());
                     let n = v.progress.len();
@@ -704,6 +744,11 @@ async fn commit(state: &AppState, db: &UserDb, job: &Job, read: Read, profile: O
         v.status = "saving";
         v.progress.push("Saving…".into());
     });
+    job.note(&format!(
+        "Saving {} lines of {} accounts…",
+        read.lines.len(),
+        read.accounts.len()
+    ));
     let (job_id, connector_id) = {
         let v = job.view();
         (v.id, v.connector_id)
@@ -784,6 +829,52 @@ async fn commit(state: &AppState, db: &UserDb, job: &Job, read: Read, profile: O
             v.status = "failed";
             v.error = Some(e.message);
         }),
+    }
+}
+
+/// Keep this fetch in the bank's log (last 10), whatever its outcome. Best
+/// effort: a locked vault never fails a fetch that already ended.
+async fn save_log(db: &UserDb, job: &Arc<Job>) {
+    let v = job.view();
+    let mut steps = job
+        .log
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    steps.push(format!(
+        "{} {}{}",
+        chrono_like_now().get(11..19).unwrap_or_default(),
+        v.status,
+        v.error
+            .as_deref()
+            .map(|e| format!(": {e}"))
+            .unwrap_or_default()
+    ));
+    let (started, finished) = (job.started.clone(), chrono_like_now());
+    let (full, cid) = (job.full, v.connector_id.clone());
+    let (outcome, error) = (v.status, v.error.clone());
+    let (warnings, result) = (v.warnings.clone(), v.result.clone());
+    let open = db.reopened().unwrap_or_else(|| db.clone());
+    let r = open
+        .with(move |x| {
+            Ok(bank::log_fetch(
+                &x.blobs,
+                &cid,
+                &bank::FetchLog {
+                    started_at: &started,
+                    finished_at: &finished,
+                    full,
+                    outcome,
+                    error: error.as_deref(),
+                    steps: &steps,
+                    warnings: &warnings,
+                    result: result.as_ref(),
+                },
+            )?)
+        })
+        .await;
+    if r.is_err() {
+        tracing::warn!("the fetch log was not saved");
     }
 }
 

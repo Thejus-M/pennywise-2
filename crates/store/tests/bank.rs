@@ -540,3 +540,53 @@ fn axis_card_payments_set_the_opening_and_older_ones_keep_what_is_owed() {
     assert_eq!(bank::window_from(&v.v.main, &conn).unwrap(), None);
     v.healthy();
 }
+
+#[test]
+fn the_fetch_log_keeps_the_last_ten_fetches_of_each_bank() {
+    let t = vault();
+    let steps = vec!["12:00:00 Starting the fetch…".to_string()];
+    let result = json!({ "accounts": [{ "name": "HDFC savings", "read": 5, "new": 0, "already_saved": 3, "held": 2 }] });
+    for n in 1..=12 {
+        let started = format!("2026-12-18T10:{n:02}:00Z");
+        bank::log_fetch(
+            &t.v.blobs,
+            "c1",
+            &bank::FetchLog {
+                started_at: &started,
+                finished_at: &started,
+                full: n % 2 == 0,
+                outcome: if n == 12 { "failed" } else { "done" },
+                error: (n == 12).then_some("the bank said no"),
+                steps: &steps,
+                warnings: &[],
+                result: Some(&result),
+            },
+        )
+        .unwrap();
+    }
+    // Another bank has its own log.
+    bank::log_fetch(
+        &t.v.blobs,
+        "c2",
+        &bank::FetchLog {
+            started_at: "2026-12-18T11:00:00Z",
+            finished_at: "2026-12-18T11:00:01Z",
+            full: false,
+            outcome: "done",
+            error: None,
+            steps: &steps,
+            warnings: &[],
+            result: None,
+        },
+    )
+    .unwrap();
+    let logs = bank::fetch_logs(&t.v.blobs, "c1").unwrap();
+    assert_eq!(logs.len(), 10);
+    assert_eq!(logs[0]["seq"], json!(12));
+    assert_eq!(logs[0]["outcome"], json!("failed"));
+    assert_eq!(logs[0]["error"], json!("the bank said no"));
+    assert_eq!(logs[0]["full"], json!(true));
+    assert_eq!(logs[9]["seq"], json!(3), "the two oldest were overwritten");
+    assert_eq!(logs[1]["result"]["accounts"][0]["held"], json!(2));
+    assert_eq!(bank::fetch_logs(&t.v.blobs, "c2").unwrap().len(), 1);
+}
