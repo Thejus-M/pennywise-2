@@ -266,3 +266,16 @@ Contrast ≥ 4.5:1 for text (checked for both themes); colour is never the only
 signal; every icon button has a label; sheets trap focus and return it;
 reduced motion respected; the app works at 200 % text zoom without horizontal
 scroll.
+
+## Touch and motion helpers (Transactions and Receipts)
+
+All in `web/src/lib/motion.ts`; each one is off or shortened under reduced motion.
+
+- `swipeRow`: touch swipe on payment and receipt rows (right: reviewed or link, left: edit or not a bill). Rubber band, haptic tick at the commit point, toast with Undo. The sliding row lifts (scale and shadow).
+- `holdConfirm`: press and hold with a fill ring (receipt Remove, split a transfer). Enter or Space held works too.
+- `collapse`: removed list items fold to zero height.
+- `Odometer.svelte` (NumberFlow): month figures and day totals roll to the new value.
+- `glide`: one sliding pill for tabs, segments and filter options.
+- Toasts stack, older ones sit behind and fan out on hover; `store.toast(text, tone, retry, key, undo)`.
+- `CheckDraw.svelte`: a check that draws itself. The bill Save button turns into a spinner, then a check.
+- `decodeText` (receipt title), `velocityTilt` (receipt photo), phone search that grows from a round button, show-filter options that open from the tapped button.
