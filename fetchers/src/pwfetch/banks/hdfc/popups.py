@@ -31,6 +31,27 @@ STOP_RULES = [
 ]
 KEEPALIVE = r"^(continue|stay logged in|extend( session)?|keep me logged in)$"
 
+# Runs inside every HDFC page, so "Your session is expiring in … Stay Logged In"
+# is answered while Python waits on a long step (a 60 s countdown). Clicks only
+# a keep-alive button inside a visible dialog; never Logout.
+KEEPALIVE_JS = """
+(() => {
+  const words = new RegExp(%s, 'i');
+  const dialogs = 'ngb-modal-window, .modal.show, [role=dialog], [role=alertdialog]';
+  const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  setInterval(() => {
+    for (const d of document.querySelectorAll(dialogs)) {
+      if (!shown(d)) continue;
+      for (const b of d.querySelectorAll('button, [role=button], a')) {
+        const label = (b.innerText || '').replace(/\\s+/g, ' ').trim();
+        if (shown(b) && words.test(label)) { b.click(); return; }
+      }
+    }
+  }, 1000);
+})();
+""" % __import__("json").dumps(KEEPALIVE)
+
 # Login-page blockers: (selector, exception, message).
 LOGIN_BLOCKERS = [
     ("#bb-blackout-modal-body:visible", FetchError, "HDFC NetBanking is under maintenance. Try again later."),

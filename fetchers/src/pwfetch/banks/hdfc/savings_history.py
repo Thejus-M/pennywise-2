@@ -23,6 +23,7 @@ from playwright.sync_api import Page
 
 from ... import probe
 from ..guard import FetchError
+from . import popups
 
 PERIOD_SELECT = "select:has(option:text-is('Custom Date'))"
 FORMAT_SELECT = "select:has(option:text-is('Delimited'))"
@@ -225,6 +226,8 @@ def read_years(page: Page, say: Callable[[str], None], poll: Callable[[], None],
     this_year = today.year if today.month >= 4 else today.year - 1
     for start, end in fy_ranges(today):
         poll()
+        with suppress(PlaywrightError):
+            popups.dismiss(page)  # a session-expiry popup between statements
         say(f"Savings: reading {start:%b %Y} to {end:%b %Y}…")
         problem = ""
         for _ in range(2):  # a lost click or a slow file: once more

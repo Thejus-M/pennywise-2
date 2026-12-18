@@ -12,12 +12,14 @@ from __future__ import annotations
 import calendar
 import re
 from collections import Counter
+from contextlib import suppress
 from datetime import date
 from typing import Callable
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 
-from . import navigate
+from . import navigate, popups
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 YEAR_SELECT = "select[id^='yearDropdown']"
@@ -122,6 +124,8 @@ def card_months(page: Page, say: Callable[[str], None], poll: Callable[[], None]
     seen: set = set()
     for i, (year, month) in enumerate(plan):
         poll()  # a cancel stops the walk
+        with suppress(PlaywrightError):
+            popups.dismiss(page)  # a session-expiry popup between months
         say(f"Past statement {MONTHS[month - 1]} {year} ({i + 1} of {len(plan)})…")
         try:
             state = _show_month(page, year, month)

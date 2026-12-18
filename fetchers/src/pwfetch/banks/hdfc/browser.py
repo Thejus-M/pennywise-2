@@ -12,6 +12,7 @@ import os
 from playwright.sync_api import Browser, BrowserContext, Page, Playwright
 
 from ..guard import install_page_guards, launch_with_install
+from . import popups
 
 _DESKTOP_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -32,6 +33,7 @@ def open_context(playwright: Playwright, on_status=None) -> tuple[Browser, Brows
         viewport={"width": 1366, "height": 900},
         device_scale_factor=3,
     )
+    context.add_init_script(popups.KEEPALIVE_JS)  # answers "Stay Logged In" during long steps
     page = context.new_page()
     install_page_guards(context, page)
     return browser, context, page
