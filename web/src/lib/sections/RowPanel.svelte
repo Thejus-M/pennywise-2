@@ -76,7 +76,9 @@
 			const a = receipt?.assign?.[it.line];
 			return who === 'You' ? a?.me !== false : (a?.people ?? []).includes(who);
 		};
-		return ['You', ...names].map((n) => {
+		// I am out of the split (no share, no item): not in the list at all.
+		const out = !!split && Number(split.myShare) === 0 && lines.every((it: any) => !had(it, 'You'));
+		return (out ? names : ['You', ...names]).map((n) => {
 			const sp = (split?.people ?? []).find((p: any) => p.person === n);
 			const mine = lines.filter((it: any) => had(it, n));
 			return { name: n, share: n === 'You' ? (split ? split.myShare : null) : (sp?.share ?? null), settled: !!sp?.settled, items: mine.length, names: mine.map((it: any) => String(it.description || it.name || 'Item')) };
