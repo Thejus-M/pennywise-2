@@ -86,7 +86,7 @@
 							...accountsOf(b.txdb).map((a: any) => ({ id: a.accountId, label: 'Savings ••' + a.last4, amount: rupees(a.balance), word: '', tone: '', network: '', lockable: true })),
 							...cardsOf(b.txdb).map((c: any) => {
 								const p = M.billParts(c);
-								return { lockable: false, network: c.network, id: c.accountId, label: 'Card ••' + c.last4, amount: p.inCredit ? whole(Math.abs(p.payNow)) : p.payNow > 0 ? whole(p.payNow) : '', word: p.inCredit ? 'credit' : p.payNow > 0 ? 'due' : c.unread ? 'payments not read' : 'no dues', tone: p.inCredit ? 'credit' : p.payNow > 0 ? 'debit' : '' };
+								return { lockable: false, network: c.network, id: c.accountId, label: 'Card ••' + c.last4, amount: p.inCredit ? whole(Math.abs(p.payNow)) : p.payNow > 0 ? whole(p.payNow) : '', word: p.inCredit ? 'credit' : p.payNow > 0 ? 'due' : 'no dues', tone: p.inCredit ? 'credit' : p.payNow > 0 ? 'debit' : '' };
 							})
 						]}
 					<tbody animate:flip={{ duration: 360, easing: springOut }}>
@@ -162,7 +162,7 @@
 						<li>
 							<span>{#if c.network}<span class="net"><NetworkMark network={c.network} size={12} /></span>{/if}Card ••{c.last4}</span>
 							<span class:debit={p.payNow > 0 && !p.inCredit} class:credit={p.inCredit}>
-								{#if p.inCredit}<span class="num">{whole(Math.abs(p.payNow))}</span> in credit{:else if p.payNow > 0}<span class="num">{whole(p.payNow)}</span> due{:else}{c.unread ? 'payments not read' : 'no dues'}{/if}
+								{#if p.inCredit}<span class="num">{whole(Math.abs(p.payNow))}</span> in credit{:else if p.payNow > 0}<span class="num">{whole(p.payNow)}</span> due{:else}no dues{/if}
 							</span>
 						</li>
 					{/each}

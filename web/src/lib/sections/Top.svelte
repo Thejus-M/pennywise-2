@@ -17,7 +17,7 @@
 		if (cards.length > 0) {
 			const p = M.billParts(cards[0]);
 			if (p.inCredit) return `${rupees(Math.abs(p.payNow))} credit`;
-			return p.payNow > 0 ? `${rupees(p.payNow)} due` : cards[0].unread ? 'not read yet' : 'no dues';
+			return p.payNow > 0 ? `${rupees(p.payNow)} due` : 'no dues';
 		}
 		return 'no balance yet';
 	}

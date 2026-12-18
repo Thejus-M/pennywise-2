@@ -33,7 +33,7 @@ lines it already has.
 | `qr` | `png_b64`, `expires_at` | Show a login QR code to scan with the bank's app. Sent again each time the code changes. Nothing is answered. |
 | `screen` | `jpeg_b64` | A live picture of the bank's page (at most one a second, JPEG). The daemon keeps only the latest, in memory, for the owner's fetch panel; never on disk or in a log. |
 | `need_input` | `kind` (`captcha`, `text`, `oauth`), `png_b64`, `prompt?`, `url?` | Ask the user to type something. |
-| `account` | `ext_ref`, `kind`, `last4`, `name`, `currency`, `network?` (`visa`, `mastercard`, `rupay`, `amex`, `diners`; cards only, `""` when the page does not show it), `quiet?` (no line is expected: the bank itself said there is no payment in the period read, or this read only lists the card; without it an account that has payments and sends no line is not updated) | An account the bank shows. The user maps `ext_ref` to their own account once. |
+| `account` | `ext_ref`, `kind`, `last4`, `name`, `currency`, `network?` (`visa`, `mastercard`, `rupay`, `amex`, `diners`; cards only, `""` when the page does not show it), `quiet?` (the bank itself said there is no payment in the period read; without it an account that has payments and sends no line is not updated) | An account the bank shows. The user maps `ext_ref` to their own account once. |
 | `line` | `ext_ref`, `posted_on`, `value_on?`, `text`, `amount_minor`, `balance_minor?`, `ref?`, `status_hint` (`pending`/`settled`), `ordinal`, `raw` | One bank line, exactly as shown. |
 | `card_cycle` | `ext_ref`, `period_from`, `period_to`, `statement_minor`, `min_due_minor`, `due_on` | One card statement. |
 | `card_state` | `ext_ref`, `as_of`, `outstanding`, `unbilled`, `unsettled`, `credits`, `available`, `limit`, `status_text` | Card page figures (minor units). |
@@ -66,7 +66,11 @@ password, and `hello.credentials` is `{}`.
 | `sbi` | user id, password, CAPTCHA, OTP | `sbi:savings:<last4>`, `sbi:card:<last4>` |
 | `hdfc` | QR code (HDFC app) | `hdfc:savings:<last4>`, `hdfc:card:<last4>` (one per card) |
 | `icici` | QR code (ICICI app) | `icici:card:<last4>` (one per card; no savings account is read) |
+<<<<<<< HEAD
 | `axis` | Customer ID + password, then the login OTP (`need_otp`); a security question Axis asks for a new browser comes as `need_input` kind `text` | `axis:savings:<last4>`, `axis:card:<last4>` (the card is listed; its payments come from `scripts/axis-card.py`: the owner scrolls the page, pictures of it are read on this PC and sent to `POST /api/v1/banks/{id}/card-lines`) |
+=======
+| `axis` | Customer ID + password, then the login OTP (`need_otp`); a security question Axis asks for a new browser comes as `need_input` kind `text` | `axis:savings:<last4>` (no card is read) |
+>>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
 
 HDFC card lines are the Unbilled > Settled table only; Unsettled lines are not
 sent (they change before they settle). The card's balance is minus its Total
@@ -85,7 +89,7 @@ Axis keeps its browser profile in `session_state`, as SBI does.
 
 | `kind` | Fields | Answer |
 |---|---|---|
-| `captcha` | `png_b64` (the picture), `prompt` | The text in the picture, typed by the owner (never read by the machine), or `refresh` for a new picture. |
+| `captcha` | `png_b64` (the picture) | The text in the picture. |
 | `text` | `prompt` (the bank's question, for example an Axis security question) | The answer. |
 | `oauth` | `url` (`https://` only), `prompt` | The full address the browser ends on after sign-in (INDmoney). |
 
