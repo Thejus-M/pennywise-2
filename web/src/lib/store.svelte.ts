@@ -545,9 +545,17 @@ class Store {
 			if (this.fetchQueue.length === 0 && this.cardQueue.length === 0) this.showOutcome(true);
 			const n = typeof run?.added === 'number' ? run.added : null;
 			const total = typeof run?.total === 'number' ? ` · ${run.total} saved in total` : '';
+			const held = typeof run?.held === 'number' ? run.held : 0;
+			const matched = typeof run?.matched === 'number' ? run.matched : 0;
+			const read = typeof run?.read === 'number' ? run.read : null;
+			// Say what happened to every line: a line held for review is never saved as new.
+			const detail =
+				read === null
+					? ''
+					: ` (${read} read${matched ? ` · ${matched} already saved` : ''}${held ? ` · ${held} need review` : ''})`;
 			this.toast(
-				n === null ? `${label} fetch finished` : (n > 0 ? `${label}: ${n} new transactions` : `${label}: no new transactions`) + total,
-				'credit'
+				(n === null ? `${label} fetch finished` : n > 0 ? `${label}: ${n} new transactions` : `${label}: no new transactions`) + detail + total,
+				held > 0 ? 'debit' : 'credit'
 			);
 			// Something the bank did not show (a card that did not open): say it, never hide it.
 			for (const w of d.warnings ?? []) this.toast(w, 'debit');
