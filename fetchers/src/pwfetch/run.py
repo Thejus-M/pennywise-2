@@ -36,13 +36,13 @@ def _ask(ch: Channel, workdir: Path, bank: str = "SBI"):
     as a protocol message and the answer comes back on stdin."""
     def ask(kind: str, prompt: str, digits: int, timeout: float) -> str | None:
         if kind == "otp":
-            ch.send("need_otp", digits=digits or 6, channel="sms", hint=prompt if prompt.endswith(".") else f"Type the OTP {bank} sent to your phone.")
+            ch.send("need_otp", digits=digits or 6, channel="sms", hint=f"Type the OTP {bank} sent to your phone.")
             value = ch.wait_for("otp", timeout)
             return value
         if kind == "captcha":
             png = workdir / "captcha_raw.png"
             data = base64.b64encode(png.read_bytes()).decode() if png.exists() else ""
-            ch.send("need_input", kind="captcha", png_b64=data, prompt=" ".join(prompt.split())[:300])
+            ch.send("need_input", kind="captcha", png_b64=data)
             return ch.wait_for("input", timeout)
         # A question the bank asks (never a secret itself): shown as the label.
         ch.send("need_input", kind="text", png_b64="", prompt=" ".join(prompt.split())[:300])

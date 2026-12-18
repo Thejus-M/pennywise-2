@@ -2,7 +2,6 @@
 	// The bank asks for a QR scan or a one-time code during a fetch. This
 	// takes focus until the step is done or cancelled.
 	import { store } from '#lib/store.svelte.ts';
-	import { codeFrom, type Ask } from './ask.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
 
 	const runBank = $derived(store.banks.find((b) => b.id === store.running));
@@ -19,41 +18,30 @@
 		if (!open && dialog.open) dialog.close();
 	});
 
-	// What the bank asks for now. A new number is a new question: only then
-	// is the box cleared, so the typed code stays in view while it is checked.
-	const ask = $derived<Ask | null>(needsOtp ? (status?.ask ?? null) : null);
-	const len = $derived(ask?.digits ?? 6);
-	let value = $state('');
-	let sent = $state(false);
-	let focused = $state(false);
-	let box = $state<HTMLInputElement>();
-	let seen = '';
-	$effect(() => {
-		const key = ask ? `${store.running}|${ask.n}|${ask.kind}` : '';
-		if (!key || key === seen) return;
-		seen = key;
-		value = '';
-		sent = false;
-		queueMicrotask(() => box?.focus());
-	});
-
-	function typed(e: Event) {
-		const el = e.currentTarget as HTMLInputElement;
-		value = ask?.kind === 'otp' ? codeFrom(el.value, len) : el.value;
-		el.value = value; // the box itself must never keep more than the code
-		if (ask?.kind === 'otp' && value.length === len) send();
+	let digits = $state<string[]>(['', '', '', '', '', '']);
+	let boxes: HTMLInputElement[] = [];
+	function setDigit(i: number, v: string) {
+		const clean = v.replace(/\D/g, '');
+		if (clean.length > 1) return fill(clean);
+		digits[i] = clean;
+		if (clean && i < 5) boxes[i + 1]?.focus();
+		if (digits.every((d) => d)) submit();
 	}
-	function pasted(e: ClipboardEvent) {
-		if (ask?.kind !== 'otp') return;
-		e.preventDefault();
-		value = codeFrom(e.clipboardData?.getData('text') ?? '', len);
-		if (value.length === len) send();
+	function fill(code: string) {
+		const c = code.replace(/\D/g, '').slice(0, 6).split('');
+		digits = [...c, ...Array(6 - c.length).fill('')];
+		boxes[Math.min(c.length, 5)]?.focus();
+		if (c.length === 6) submit();
 	}
-	async function send(text = value) {
-		const v = text.trim();
-		if (!v || sent || (ask?.kind === 'otp' && v.length !== len)) return;
-		sent = true;
-		if (!(await store.sendOtp(v))) sent = false;
+	function key(i: number, e: KeyboardEvent) {
+		if (e.key === 'Backspace' && !digits[i] && i > 0) boxes[i - 1]?.focus();
+		if (e.key === 'Enter') submit();
+	}
+	function submit() {
+		const code = digits.join('');
+		if (code.length < 4) return;
+		store.sendOtp(code);
+		digits = ['', '', '', '', '', ''];
 	}
 </script>
 
@@ -63,6 +51,7 @@
 			<BankMark bank={runBank.txdb} size={20} />
 			<h2 id="login-title">{runBank.label} {cardStep ? 'credit card' : 'login'}</h2>
 		</header>
+<<<<<<< HEAD
 		{#if cardStep}
 			<p class="lead">Next is the credit card. Use the browser on the Pennywise PC:</p>
 			<ol class="steps">
@@ -107,34 +96,40 @@
 					{:else if ask.url}
 						<a class="link" href={ask.url} target="_blank" rel="noopener noreferrer">Open the sign-in page</a>
 					{/if}
+=======
+		{#if needsOtp}
+			<p class="lead">Type the code {runBank.label} sent to your phone.</p>
+			<div class="boxes" role="group" aria-label="One-time code">
+				{#each digits as d, i (i)}
+>>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
 					<input
-						id="bank-answer"
-						class="answer"
-						class:spaced={ask.kind === 'captcha'}
-						bind:this={box}
-						{value}
-						autocomplete="off"
-						autocapitalize="off"
-						autocorrect="off"
-						spellcheck="false"
-						readonly={sent}
-						oninput={typed}
+						bind:this={boxes[i]}
+						value={d}
+						inputmode="numeric"
+						autocomplete={i === 0 ? 'one-time-code' : 'off'}
+						maxlength={i === 0 ? 6 : 1}
+						aria-label="Digit {i + 1}"
+						oninput={(e) => setDigit(i, (e.currentTarget as HTMLInputElement).value)}
+						onkeydown={(e) => key(i, e)}
+						onpaste={(e) => {
+							e.preventDefault();
+							fill(e.clipboardData?.getData('text') ?? '');
+						}}
 					/>
-					<div class="acts">
-						{#if ask.kind === 'captcha'}
-							<button type="button" class="btn quiet" disabled={sent} onclick={() => send('refresh')}>New picture</button>
-						{/if}
-						<button class="btn" disabled={sent || !value.trim()}>Send</button>
-					</div>
-				{/if}
-			</form>
+				{/each}
+			</div>
 		{:else if qrStamp}
 			<p class="lead">Scan this with the {runBank.label} app on your phone.</p>
 			<div class="qr"><img src={status?.qr} alt="Login QR for {runBank.label}" /></div>
 			<p class="hint">On the phone itself? Open pennywise on the PC to scan.</p>
 		{/if}
+<<<<<<< HEAD
 		<p class="status" role="status">{ask && sent ? (ask.kind === 'otp' ? 'Checking the code…' : 'Checking…') : status?.message}</p>
 		<footer><button class="btn" onclick={() => store.cancelFetch()}>{cardStep ? 'Skip card' : 'Cancel fetch'}</button></footer>
+=======
+		<p class="status">{status?.message}</p>
+		<footer><button class="btn" onclick={() => store.cancelFetch()}>Cancel fetch</button></footer>
+>>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
 	{/if}
 </dialog>
 
@@ -165,6 +160,7 @@
 		color: var(--dim-1);
 		font-size: 15px;
 	}
+<<<<<<< HEAD
 	.lead {
 		display: block;
 		margin: 16px 0;
@@ -184,12 +180,17 @@
 	.cells {
 		display: grid;
 		grid-template-columns: repeat(var(--n), 1fr);
+=======
+	.boxes {
+		display: flex;
+>>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
 		gap: 8px;
+		justify-content: center;
 	}
-	.cells span {
-		display: grid;
-		place-items: center;
+	.boxes input {
+		width: 46px;
 		height: 56px;
+		text-align: center;
 		font-family: var(--mono);
 		font-size: 24px;
 		font-weight: 700;
@@ -197,81 +198,8 @@
 		background: var(--surface);
 		border: 2px solid transparent;
 	}
-	.cells .on {
+	.boxes input:focus {
 		border-color: var(--accent);
-	}
-	/* The real input lies over the cells; only its text is hidden, so a long
-	   press still offers Paste. */
-	.code input {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		padding: 0;
-		border: 0;
-		outline: 0;
-		background: transparent;
-		color: transparent;
-		caret-color: transparent;
-		font-size: 16px;
-	}
-	.code input::selection {
-		background: transparent;
-		color: transparent;
-	}
-	.picture {
-		display: grid;
-		place-items: center;
-		min-height: 96px;
-		padding: 12px;
-		border-radius: var(--r-lg);
-		background: #fff;
-		color: #333;
-		font-size: 13px;
-	}
-	.picture img {
-		width: min(280px, 100%);
-		max-height: 120px;
-		object-fit: contain;
-	}
-	.link {
-		display: block;
-		margin-bottom: 12px;
-		color: var(--accent);
-		font-weight: 700;
-	}
-	.answer {
-		box-sizing: border-box;
-		width: 100%;
-		margin-top: 12px;
-		padding: 12px 14px;
-		font-size: 17px;
-		color: var(--fg);
-		border-radius: var(--r-lg);
-		background: var(--surface);
-		border: 2px solid transparent;
-	}
-	.answer:focus {
-		outline: 0;
-		border-color: var(--accent);
-	}
-	.spaced {
-		font-family: var(--mono);
-		font-size: 22px;
-		letter-spacing: 0.2em;
-		text-align: center;
-	}
-	.acts {
-		display: flex;
-		justify-content: flex-end;
-		gap: 8px;
-		margin-top: 12px;
-	}
-	.btn:disabled {
-		opacity: 0.5;
-	}
-	.quiet {
-		background: transparent;
 	}
 	.qr {
 		display: grid;

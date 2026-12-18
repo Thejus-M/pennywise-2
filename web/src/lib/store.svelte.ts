@@ -563,14 +563,11 @@ class Store {
 		}
 	}
 
-	/** The answer to what the bank asks. False when it was not taken. */
-	async sendOtp(code: string): Promise<boolean> {
+	async sendOtp(code: string) {
 		try {
 			await api.post('/fetch/otp', { code });
-			return true;
 		} catch (e) {
 			this.toast((e as Error).message, 'debit');
-			return false;
 		}
 	}
 

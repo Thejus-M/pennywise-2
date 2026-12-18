@@ -8,8 +8,14 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "ddddocr>=1.6.1",
+    "easyocr>=1.7.2",
+    "opencv-python-headless>=5.1.0.95",
     "pillow>=13.0.0",
     "playwright>=1.65.3",
+    "pytesseract>=0.3.13",
+    "torch>=2.15.0",
+    "torchvision>=0.29.2",
 ]
 
 [build-system]
@@ -20,3 +26,13 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+
+# CPU-only torch (EasyOCR needs it for the CAPTCHA; no GPU on the server).
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }

@@ -8,7 +8,6 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import type { Ask } from '#lib/shell/ask.ts';
 import { p2, P2Error, setCsrf, newId } from './client.ts';
 import { buildSnapshot, loadViews, type Views } from './snapshot.ts';
 import { runWrite, NotYet } from './writes.ts';
@@ -148,6 +147,7 @@ function toStatus(job: Any): Any {
 	return { ...stageOf(job), screen: job.screen_seq ?? 0 };
 }
 
+<<<<<<< HEAD
 /** What the bank asks for now. `n` is new for each question, so the same
  *  question asked again (a wrong code) is still seen as a new one. */
 function askOf(job: Any): Ask {
@@ -163,6 +163,8 @@ function askOf(job: Any): Ask {
 	};
 }
 
+=======
+>>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
 function stageOf(job: Any): Any {
 	const msg = job.error || (job.progress ?? []).at(-1) || '';
 	const updated = new Date().toISOString();
@@ -171,7 +173,7 @@ function stageOf(job: Any): Any {
 	switch (job.status) {
 		case 'need_otp':
 		case 'need_input':
-			return { stage: 'otp-needed', message: job.need?.hint || job.need?.prompt || msg || 'Waiting for the code', updated, ask: askOf(job) };
+			return { stage: 'otp-needed', message: job.need?.hint || msg || 'Waiting for the code', updated };
 		case 'qr':
 			return { stage: 'qr-ready', message: msg, updated: String(job.need?.expires_at ?? updated), qr: job.need?.png_b64 ? `data:image/png;base64,${job.need.png_b64}` : '' };
 		case 'done':
@@ -234,7 +236,7 @@ function pollJob(bank: string) {
 		}
 		const st = toStatus(job);
 		status[bank] = st;
-		const key = `${st.stage}|${st.message}|${st.updated}|${st.screen}|${st.ask?.n ?? ''}`;
+		const key = `${st.stage}|${st.message}|${st.updated}|${st.screen}`;
 		if (finished(job.status)) {
 			following = null;
 			invalidate();

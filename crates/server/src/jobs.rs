@@ -65,9 +65,6 @@ pub struct JobView {
     pub status: &'static str,
     pub progress: Vec<String>,
     pub need: Option<Value>,
-    /// How many questions (OTP, CAPTCHA, typed answer) were asked so far: a new
-    /// number is a new question, also when it looks the same as the last one.
-    pub asks: u64,
     pub result: Option<Value>,
     pub error: Option<String>,
     /// How many live pictures of the bank's page came so far (0: none). The
@@ -415,7 +412,6 @@ fn launch(
             status: "running",
             progress: vec!["Starting…".into()],
             need: None,
-            asks: 0,
             result: None,
             error: None,
             screen_seq: 0,
@@ -602,12 +598,18 @@ async fn read_lines(
                 let mut asks = 0;
                 job.set(|v| {
                     v.status = "need_otp";
+<<<<<<< HEAD
                     v.asks += 1;
                     asks = v.asks;
                     v.need = Some(json!({
                         "kind": "otp", "digits": m.get("digits"), "hint": m.get("hint"),
                         "clipboard": job.clipboard.is_some(),
                     }));
+=======
+                    v.need = Some(
+                        json!({ "kind": "otp", "digits": m.get("digits"), "hint": m.get("hint") }),
+                    );
+>>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
                 });
                 if let Some(argv) = job.clipboard.clone() {
                     let digits = m.get("digits").and_then(Value::as_u64).unwrap_or(6) as usize;
@@ -631,7 +633,6 @@ async fn read_lines(
                 });
                 job.set(|v| {
                     v.status = "need_input";
-                    v.asks += 1;
                     v.need = Some(need);
                 });
             }

@@ -3,9 +3,9 @@ asks for a new browser), then the savings account's detailed statement,
 written as protocol lines (docs/PROTOCOL.md). Ported from the old
 axis-statement-fetcher.
 
-Credit cards: the main site's CARDS menu lists them, so each one shows in
-Pennywise (cards.py). Their payments are on a site that refuses automated
-browsers, so they are not read here. The browser profile is kept between fetches (`session_state`), so Axis
+The old fetcher read no credit card figures (it only saved the card pages
+for a reader that was never written), so this one reads the savings account
+only. The browser profile is kept between fetches (`session_state`), so Axis
 sees the same device and asks its security questions less often.
 """
 from __future__ import annotations
@@ -16,12 +16,10 @@ from contextlib import suppress
 from datetime import date, timedelta
 from pathlib import Path
 
-from playwright.sync_api import Error as PlaywrightError
-
 from ...protocol import Channel, minor
 from .. import guard
 from ..guard import ActionNeeded, FetchError, fail, install_page_guards, launch_with_install
-from . import account, cards, config, login, popups, statements, transactions
+from . import account, config, login, popups, statements, transactions
 
 _DESKTOP_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -200,7 +198,29 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
             login.login(page)
 
             ch.send("progress", stage="savings", msg="Reading your Axis account…")
+<<<<<<< HEAD
             counts, warnings = _read_all(ch, page, window_from)
+=======
+            _open_accounts(page)
+            last4 = account.account_last4(page)
+            balance = account.current_balance(page)
+            rows, first_day = _read_statement(ch, page, window_from)
+
+            ref = f"axis:savings:{last4}"
+            ch.send("account", ext_ref=ref, kind="savings", last4=last4, name=f"Axis savings ••{last4}",
+                    currency="INR")
+            for i, t in enumerate(rows):
+                ch.send("line", ext_ref=ref, posted_on=t.iso_date, text=t.description,
+                        amount_minor=minor(t.amount), balance_minor=minor(t.balance),
+                        status_hint="settled", ordinal=i, raw=t.raw_amount)
+            today = date.today().isoformat()
+            if balance is not None:
+                ch.send("balance", ext_ref=ref, as_of=today, amount_minor=minor(balance))
+            if first_day is not None:
+                # Every window was read whole and its balances add up.
+                ch.send("window", ext_ref=ref, **{"from": first_day.isoformat(), "to": today}, complete=True)
+            warnings = [] if balance is not None else ["The Axis balance could not be read."]
+>>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
         finally:
             if logged_in:
                 from ...logout import log_out
@@ -213,4 +233,8 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
     state = profile.pack(profile_dir)
     if state:
         ch.send("session_state", b64=state)
+<<<<<<< HEAD
     return {"counts": counts, "warnings": warnings}
+=======
+    return {"counts": {"savings": len(rows)}, "warnings": warnings}
+>>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)

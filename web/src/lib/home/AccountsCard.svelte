@@ -24,7 +24,7 @@
 					kind: 'Card',
 					last4: c.last4,
 					network: c.network,
-					value: p.inCredit ? r(Math.abs(p.payNow)) : p.payNow > 0 ? r(p.payNow) : c.unread ? 'payments not read' : 'no dues',
+					value: p.inCredit ? r(Math.abs(p.payNow)) : p.payNow > 0 ? r(p.payNow) : 'no dues',
 					tone: p.inCredit ? 'credit' : p.payNow > 0 ? 'debit' : ''
 				};
 			})
