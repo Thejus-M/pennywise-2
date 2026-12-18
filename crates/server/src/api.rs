@@ -323,7 +323,7 @@ pub async fn bank_login(
 ) -> ApiResult<Json<Value>> {
     // Another user's bank id is 404 whatever the body holds.
     let bank = db.bank_of(id.clone()).await?;
-    if !pennywise_store::bank::needs_login(&bank) {
+    if !pennywise_store::bank::takes_login(&bank) {
         return Err(crate::error::ApiError::invalid(format!(
             "{} keeps no user id or password",
             pennywise_store::bank::bank_name(&bank)

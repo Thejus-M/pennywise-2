@@ -776,10 +776,21 @@ async fn qr_bank_shows_each_code_then_saves() {
     assert_eq!(r.body["banks"][0]["bank"], json!("hdfc"), "{}", r.raw);
     assert_eq!(r.body["banks"][0]["label"], json!("HDFC"), "{}", r.raw);
     assert_eq!(r.body["banks"][0]["has_login"], json!(true), "{}", r.raw);
+    assert_eq!(r.body["banks"][0]["login_saved"], json!(false), "{}", r.raw);
+    // ICICI is QR only and takes no login; HDFC may keep one (optional).
     let r = t
         .call(
             "POST",
-            &format!("/api/v1/banks/{bank}/login"),
+            "/api/v1/banks",
+            &anu,
+            Some(json!({"bank": "icici"})),
+        )
+        .await;
+    let icici = r.body["id"].as_str().unwrap().to_string();
+    let r = t
+        .call(
+            "POST",
+            &format!("/api/v1/banks/{icici}/login"),
             &anu,
             Some(json!({"username": "u", "password": "p"})),
         )
