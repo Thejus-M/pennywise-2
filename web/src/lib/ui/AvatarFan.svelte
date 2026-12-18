@@ -17,54 +17,63 @@
 		active?: string | null;
 	} = $props();
 
-	let open = $state(false);
+	// One card is open at a time: the circles before it slide left, the circles
+	// after it slide right, and its name and amount open in the gap between.
+	let hover = $state<number | null>(null);
+	let tapped = $state<number | null>(null);
 	let root = $state<HTMLElement>();
-	let inTimer: ReturnType<typeof setTimeout> | undefined;
 	let outTimer: ReturnType<typeof setTimeout> | undefined;
 	const order = $derived(people.map((p) => p.name));
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0) * 100) / 100);
 	const ini = (n: string) => (n === 'You' ? 'Y' : personInitials(n));
-	// Spread while open, or while someone is picked (the picked one must stay readable).
-	const spread = $derived(open || !!active);
+	const pickedAt = $derived(active ? people.findIndex((p) => p.name === active) : -1);
+	const openAt = $derived(hover ?? (pickedAt >= 0 ? pickedAt : tapped));
 
-	function enter(e: PointerEvent) {
+	function enter(e: PointerEvent, i: number) {
 		if (e.pointerType !== 'mouse') return;
 		clearTimeout(outTimer);
-		inTimer = setTimeout(() => (open = true), 50);
+		hover = i;
 	}
 	function leave(e: PointerEvent) {
 		if (e.pointerType !== 'mouse') return;
-		clearTimeout(inTimer);
-		outTimer = setTimeout(() => (open = false), 220);
+		clearTimeout(outTimer);
+		outTimer = setTimeout(() => (hover = null), 200);
 	}
-	function pick(n: string) {
-		// Touch: the first tap only spreads the cards; the next one picks.
-		if (!spread) {
-			open = true;
-			buzz('tap');
-			return;
+	function pick(i: number) {
+		const n = people[i].name;
+		if (active === n) {
+			active = null;
+			tapped = null;
+		} else {
+			active = n;
+			tapped = i;
 		}
-		active = active === n ? null : n;
+		hover = null;
 		buzz('tap');
 	}
 	function keys(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
-			open = false;
+			hover = null;
+			tapped = null;
 			active = null;
 			return;
 		}
 		if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
 		const els = [...(root?.querySelectorAll<HTMLElement>('.card') ?? [])];
 		const at = els.indexOf(document.activeElement as HTMLElement);
-		open = true;
-		els[(at + (e.key === 'ArrowRight' ? 1 : -1) + els.length) % els.length]?.focus();
+		const next = (at + (e.key === 'ArrowRight' ? 1 : -1) + els.length) % els.length;
+		els[next]?.focus();
+		hover = next;
 		e.preventDefault();
 	}
-	// Touch: a tap outside folds the cards back.
+	// A tap or click outside folds the cards back.
 	$effect(() => {
-		if (!open) return;
+		if (tapped == null && active == null && hover == null) return;
 		const away = (e: PointerEvent) => {
-			if (root && !root.contains(e.target as Node)) open = false;
+			if (root && !root.contains(e.target as Node)) {
+				hover = null;
+				tapped = null;
+			}
 		};
 		addEventListener('pointerdown', away);
 		return () => removeEventListener('pointerdown', away);
@@ -73,13 +82,15 @@
 
 {#if people.length > 0}
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<div class="fan" class:spread bind:this={root} onpointerenter={enter} onpointerleave={leave} onfocusin={() => (open = true)} onkeydown={keys} role="group" aria-label="People on this bill">
+	<div class="fan" class:isopen={openAt != null} bind:this={root} onpointerleave={leave} onfocusout={(e) => { if (!root?.contains(e.relatedTarget as Node)) hover = null; }} onkeydown={keys} role="group" aria-label="People on this bill">
 		{#each people as p, i (p.name)}
 			{@const on = active === p.name}
-			<button class="card" class:on class:dim={!!active && !on} style="--c: {splitColor(p.name, order)}; --i: {i}" aria-pressed={on}
-				aria-label="{p.name}, {p.share != null ? rs(p.share) : p.items + ' items'}{p.settled ? ', paid back' : ''}. {on ? 'Clear' : 'Show their parts'}" onclick={() => pick(p.name)}>
+			{@const here = openAt === i}
+			<button class="card" class:here class:on class:left={openAt != null && i === openAt - 1} class:right={openAt != null && i === openAt + 1} class:dim={!!active && !on}
+				style="--c: {splitColor(p.name, order)}; --i: {i}" aria-pressed={on} onpointerenter={(e) => enter(e, i)} onfocus={() => (hover = i)}
+				aria-label="{p.name}, {p.share != null ? rs(p.share) : p.items + ' items'}{p.settled ? ', paid back' : ''}. {on ? 'Clear' : 'Show their parts'}" onclick={() => pick(i)}>
 				<span class="ring">{ini(p.name)}</span>
-				<span class="tag" aria-hidden={!spread}>
+				<span class="tag" aria-hidden={!here}>
 					<span class="nm">{p.name === 'You' ? 'You' : p.name.split(' ')[0]}</span>
 					<span class="amt num">{p.share != null ? rs(p.share) : p.items}{#if p.settled} ✓{/if}</span>
 				</span>
@@ -99,21 +110,15 @@
 		scrollbar-width: none;
 		border-radius: 999px;
 		background: var(--chip);
-		transition: gap var(--t-slow) var(--ease-spring);
-		gap: 0;
 	}
 	.fan::-webkit-scrollbar {
 		display: none;
-	}
-	.fan.spread {
-		gap: 4px;
 	}
 	.card {
 		display: inline-flex;
 		align-items: center;
 		flex: none;
 		min-height: 44px;
-		padding: 0 0 0 0;
 		border-radius: 999px;
 		background: transparent;
 		color: var(--fg);
@@ -125,9 +130,17 @@
 	.card:first-child {
 		margin-left: 0;
 	}
-	.fan.spread .card {
+	/* The gap: neighbours of the open card step away from it, to each side. */
+	.card.here {
+		margin-left: 8px;
+		margin-right: 4px;
+		background: color-mix(in srgb, var(--c) 18%, transparent);
+	}
+	.card.here:first-child {
 		margin-left: 0;
-		background: color-mix(in srgb, var(--c) 14%, transparent);
+	}
+	.card.right {
+		margin-left: 8px;
 	}
 	.card:active {
 		transform: scale(0.96);
@@ -136,8 +149,8 @@
 		background: color-mix(in srgb, var(--c) 34%, transparent);
 		box-shadow: inset 0 0 0 1.5px var(--c);
 	}
-	.card.dim {
-		opacity: 0.5;
+	.card.dim:not(.here) {
+		opacity: 0.55;
 	}
 	.ring {
 		display: inline-grid;
@@ -153,7 +166,7 @@
 		flex: none;
 		box-shadow: 0 0 0 2px var(--chip);
 	}
-	/* The name tag grows out of the circle: the row only gets as wide as it must. */
+	/* Only the open card's name grows, in the gap; the rest stay plain circles. */
 	.tag {
 		display: grid;
 		max-width: 0;
@@ -164,11 +177,10 @@
 		line-height: 1.15;
 		transition: max-width var(--t-slow) var(--ease-spring), opacity var(--t-fast) linear, padding var(--t-slow) var(--ease-spring);
 	}
-	.fan.spread .tag {
+	.card.here .tag {
 		max-width: 9rem;
 		opacity: 1;
 		padding: 0 12px 0 2px;
-		transition-delay: calc(var(--i) * 24ms), calc(var(--i) * 24ms), calc(var(--i) * 24ms);
 	}
 	.nm {
 		font-size: 13px;
@@ -179,13 +191,9 @@
 		color: var(--dim-1);
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.fan,
 		.card,
 		.tag {
 			transition: opacity var(--t-fast) linear;
-		}
-		.fan.spread .tag {
-			transition-delay: 0ms;
 		}
 	}
 </style>
