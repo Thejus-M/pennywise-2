@@ -45,8 +45,9 @@ lines it already has.
 
 ## Login QR codes (`qr`)
 
-HDFC and ICICI log in only by QR code: the connector keeps no user id or
-password, and `hello.credentials` is `{}`.
+ICICI logs in only by QR code: the connector keeps no user id or password,
+and `hello.credentials` is `{}`. HDFC uses the saved customer ID and password,
+then an SMS OTP (`need_otp`); with no saved login it falls back to the QR code.
 
 - `png_b64` is the bank's own QR image, as a base64 PNG (at most 512 KiB of
   base64). The fetcher does not redraw it; the web app shows it on a white tile.
@@ -64,7 +65,7 @@ password, and `hello.credentials` is `{}`.
 | `connector` | Login | Accounts (`ext_ref`) |
 |---|---|---|
 | `sbi` | user id, password, CAPTCHA, OTP | `sbi:savings:<last4>`, `sbi:card:<last4>` |
-| `hdfc` | QR code (HDFC app) | `hdfc:savings:<last4>`, `hdfc:card:<last4>` (one per card) |
+| `hdfc` | customer ID, password, SMS OTP (QR code when no login is saved) | `hdfc:savings:<last4>`, `hdfc:card:<last4>` (one per card) |
 | `icici` | QR code (ICICI app) | `icici:card:<last4>` (one per card; no savings account is read) |
 | `axis` | Customer ID + password, then the login OTP (`need_otp`); a security question Axis asks for a new browser comes as `need_input` kind `text` | `axis:savings:<last4>` (no card is read) |
 

@@ -1,7 +1,8 @@
 """Settings for one HDFC fetch, set by `pwfetch.banks.hdfc.fetch`.
 
-HDFC logs in only by a QR code scanned with the HDFC app: there is no user
-id or password here, and none is ever typed.
+HDFC logs in with the customer ID and password saved in Pennywise plus an SMS
+OTP, or (with no saved login) by a QR code scanned with the HDFC app. The
+login comes from the hello message and is never stored here.
 """
 from pathlib import Path
 
