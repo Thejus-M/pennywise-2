@@ -185,3 +185,27 @@ def test_another_login_popup_is_proceeded_not_cancelled():
 
     assert popups.proceed_other_login(Page()) is True
     assert clicked
+
+
+def test_session_expiry_popup_gets_stay_logged_in_not_logout():
+    from playwright.sync_api import sync_playwright
+
+    from pwfetch.banks.hdfc import popups
+
+    html = """<body><div role="dialog" aria-modal="true"><h2>Your session is expiring in ...</h2>
+    <button id="out" onclick="window.hitLogout=1">Logout</button>
+    <button id="stay" onclick="window.hitStay=1">Stay Logged In</button></div></body>"""
+    with sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(headless=True, channel="chromium")
+        except Exception:  # no browser installed here
+            import pytest
+            pytest.skip("chromium is not installed")
+        ctx = browser.new_context()
+        ctx.add_init_script(popups.KEEPALIVE_JS)
+        page = ctx.new_page()
+        page.set_content(html)
+        page.wait_for_timeout(2500)
+        assert page.evaluate("window.hitStay") == 1
+        assert page.evaluate("window.hitLogout") is None
+        browser.close()
