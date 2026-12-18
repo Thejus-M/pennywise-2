@@ -67,17 +67,23 @@ export function splitShares(items, detail, paid) {
   var on = everyone.filter(function (n) { return sharing[n] })
   if (!on.length) on = ["You"]
   var each = extras / on.length
-  // extras can be split by percent instead of equally: detail.extras = {mode: "percent", pct: {name: %}}, You take the rest
+  // extras can follow each person's share of the items instead of being equal: detail.extras = {mode: "percent"}
+  // (a person who has 30% of the item total pays 30% of the tax, charges and discount)
   var exMode = (detail && detail.extras && detail.extras.mode) === "percent" ? "percent" : "equal"
   var exPct = {}, exErr = false, extraOf = {}
   if (exMode === "percent") {
-    var pp = detail.extras.pct || {}, sumO = 0
-    people.forEach(function (n) { exPct[n] = Math.max(0, Number(pp[n]) || 0); sumO += exPct[n] })
-    if (sumO > 100.0001) exErr = true
-    exPct.You = Math.max(0, 100 - sumO)
-    on = everyone.filter(function (n) { return exPct[n] > 0 })
-    if (!on.length) on = ["You"]
-    everyone.forEach(function (n) { extraOf[n] = extras * (exPct[n] || 0) / 100; c[n] += extraOf[n] })
+    var itemsP = 0
+    everyone.forEach(function (n) { itemsP += Math.max(0, c[n]) })
+    if (itemsP <= 0) { exMode = "equal"; on.forEach(function (n) { c[n] += each; extraOf[n] = each }) }
+    else {
+      everyone.forEach(function (n) { exPct[n] = Math.round(Math.max(0, c[n]) / itemsP * 1000) / 10 })
+      var base = {}
+      everyone.forEach(function (n) { base[n] = Math.max(0, c[n]) })
+      everyone.forEach(function (n) { extraOf[n] = extras * base[n] / itemsP })
+      everyone.forEach(function (n) { c[n] += extraOf[n] })
+      on = everyone.filter(function (n) { return base[n] > 0 })
+      if (!on.length) on = ["You"]
+    }
     each = 0
   } else {
     on.forEach(function (n) { c[n] += each; extraOf[n] = each })

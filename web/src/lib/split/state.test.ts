@@ -188,23 +188,23 @@ describe('who had what on a saved split', () => {
 		const b = S.apportion(10, { You: 0, Ravi: 3, Asha: 1 });
 		expect(b).toEqual({ You: 0, Ravi: 7.5, Asha: 2.5 });
 	});
-	it('extras split by percent: others get their %, You the rest, sum is the payment; equal is the default', () => {
+	it('extras by percentage: each person pays the tax in the same share as their items; equal is the default', () => {
 		const lines: S.Line[] = [{ line: 1, description: 'A', amount: 600 }, { line: 2, description: 'B', amount: 400 }];
 		const paid = 1100; // 100 extras
 		let d = S.addPerson(S.addPerson(S.load(null, lines), 'Ravi'), 'Asha');
-		const eq = S.work(d, lines, paid);
-		expect(eq.extrasMode).toBe('equal');
-		d = S.setExtras(d, 'percent', { Ravi: 30, Asha: 20 });
+		expect(S.work(d, lines, paid).extrasMode).toBe('equal');
+		// You: nothing of A, all of B? Make it uneven: A to Ravi only, B shared by You and Asha
+		d = { ...d, items: [{ ...d.items[0], people: ['Ravi'] }, { ...d.items[1], people: ['You', 'Asha'] }] };
+		d = S.setExtras(d, 'percent');
 		const r = S.work(d, lines, paid);
 		expect(r.extrasMode).toBe('percent');
-		expect(r.extraOf.Ravi).toBeCloseTo(30, 2);
+		expect(r.extraOf.Ravi).toBeCloseTo(60, 2); // 600 of 1000 items
+		expect(r.extraOf.You).toBeCloseTo(20, 2);
 		expect(r.extraOf.Asha).toBeCloseTo(20, 2);
-		expect(r.extraOf.You).toBeCloseTo(50, 2);
 		expect(r.mine + r.shares.Ravi + r.shares.Asha).toBeCloseTo(1100, 2);
-		expect(S.extrasPercents(d, lines, paid)).toEqual({ You: 50, Ravi: 30, Asha: 20 });
-		expect(S.work(S.setExtras(d, 'percent', { Ravi: 70, Asha: 50 }), lines, paid).ok).toBe(false);
+		expect(r.shares.Ravi).toBeCloseTo(660, 2);
 		expect(S.work(S.setExtras(d, 'equal'), lines, paid).extrasMode).toBe('equal');
 		const b = S.breakdown(d, lines, paid, 'Ravi', [{ label: 'GST', amount: 100 }]);
-		expect(b.extras.reduce((a: number, x: any) => a + x.amount, 0)).toBeCloseTo(30, 2);
+		expect(b.extras.reduce((a: number, x: any) => a + x.amount, 0)).toBeCloseTo(60, 2);
 	});
 });

@@ -330,16 +330,16 @@ export function apportion(total: number, weights: Record<string, number>): Recor
 	return out;
 }
 
-/** Tax and extras: Equal (default) or Percentage (one % per other person; You keep the rest). */
-export function setExtras(d: Draft, mode: 'equal' | 'percent', pct?: Record<string, number>): Draft {
+/** Tax and extras: Equal (default), or Percentage: each person pays the same share of the extras as their share of the items. */
+export function setExtras(d: Draft, mode: 'equal' | 'percent'): Draft {
 	if (mode === 'equal') {
 		const { extras: _drop, ...rest } = d;
 		return rest as Draft;
 	}
-	return { ...d, extras: { mode, pct: { ...(d.extras?.pct ?? {}), ...(pct ?? {}) } } };
+	return { ...d, extras: { mode, pct: {} } };
 }
 
-/** The extras percentages now, for each person (You = the rest). Equal mode: an even part of those who share. */
+/** The extras shares now, per person (You included), in percent of the extras. */
 export function extrasPercents(d: Draft, lines: Line[], paid: number): Record<string, number> {
 	const r = work(d, lines, paid);
 	const out: Record<string, number> = {};
