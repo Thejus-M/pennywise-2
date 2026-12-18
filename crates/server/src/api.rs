@@ -411,6 +411,12 @@ pub async fn bank_remove(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<V
     Ok(Json(json!({ "ok": true })))
 }
 
+/// `GET /api/v1/banks/{id}/log`: the last fetches of the bank (steps, and per
+/// account what was read, saved, matched or held), newest first.
+pub async fn bank_log(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "logs": db.bank_log(id).await? })))
+}
+
 pub async fn banks(State(st): State<AppState>, who: Authed, db: UserDb) -> ApiResult<Json<Value>> {
     let clipboard = is_admin(&who) && !st.cfg().clipboard.is_empty();
     let card_step = is_admin(&who) && !st.cfg().card_helper.is_empty();

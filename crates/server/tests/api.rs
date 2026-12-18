@@ -1978,3 +1978,29 @@ async fn the_card_step_is_for_the_admin_saves_the_card_and_can_be_skipped() {
     let r = t.call("POST", &path(&axis), &anu, Some(json!({}))).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
 }
+
+/// The fetch log of a bank is for its owner only: another user's bank id is 404.
+#[tokio::test]
+async fn the_fetch_log_is_private_to_the_owner_of_the_bank() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    t.signup(&boss, "ravi", "ravi-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let ravi = t.login("ravi", "ravi-long-password-1").await;
+
+    let r = t
+        .call("POST", "/api/v1/banks", &anu, Some(json!({"bank": "hdfc"})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let bank = r.body["id"].as_str().unwrap().to_string();
+    let r = t
+        .call("GET", &format!("/api/v1/banks/{bank}/log"), &anu, None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["logs"], json!([]), "{}", r.raw);
+    let r = t
+        .call("GET", &format!("/api/v1/banks/{bank}/log"), &ravi, None)
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+}

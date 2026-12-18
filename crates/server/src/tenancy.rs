@@ -542,6 +542,16 @@ impl UserDb {
         Ok(())
     }
 
+    /// The last fetches of one of this user's banks, newest first; 404 for
+    /// any other id.
+    pub async fn bank_log(&self, id: String) -> ApiResult<Vec<Value>> {
+        self.with(move |v| {
+            bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
+            Ok(bank::fetch_logs(&v.blobs, &id)?)
+        })
+        .await
+    }
+
     pub async fn banks(&self) -> ApiResult<Vec<bank::ConnectorView>> {
         self.with(|v| Ok(bank::connectors(&v.main, &v.blobs)?))
             .await

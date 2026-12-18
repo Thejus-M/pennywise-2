@@ -73,3 +73,4 @@ in conversation and the bugs found on the way.
 | B18 | Cancel did not stop a busy fetcher or log out | Fixed |
 | B19 | The live view did not show on the laptop when minimised | Fixed (thumbnail in the mini card) |
 | B20 | The probe's clicks on SBI's page broke the card step | Fixed (probe off by default) |
+| R31 | A log of every fetch (Fetch all too): steps with times, and per account what was read, new, already saved or held | Done: the last 10 fetches of each bank are kept in the vault (`blobs.db`, `fetch_log`, a ring of 10); steps and counts only, no login, OTP or bank page. Settings → Banks → Fetch log, `GET /api/v1/banks/{id}/log`. Page pictures are not kept |
