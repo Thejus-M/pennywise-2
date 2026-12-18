@@ -399,7 +399,7 @@
 		if (!bds) return [];
 		const amt = Math.abs(Number(l.amount) || 0);
 		if (!amt) return [];
-		const byItems = s.taxIncluded || !sharers.length;
+		const byItems = s.taxIncluded || !sharers.length || (dd?.extras?.mode === 'percent');
 		const weights = Object.fromEntries(
 			order2.map((n) => [n, byItems ? bds[n].lines.reduce((a: number, x: any) => a + x.amount, 0) : sharers.includes(n) ? 1 : 0])
 		);
@@ -419,7 +419,7 @@
 		<span class="split">
 			<span class="who">{#each parts as w (w.name)}<i class="pc" class:fade={!!active && active !== w.name} style="background:{splitColor(w.name, order)}" title="{w.name} {rs(w.amount)}">{w.name === 'You' ? 'Y' : personInitials(w.name)}</i>{/each}</span>
 			<span class="mbar" aria-hidden="true">{#each parts as w (w.name)}<span style="flex:{Math.max(w.amount, 0.01)};background:{splitColor(w.name, order)}" class:fade={!!active && active !== w.name}></span>{/each}</span>
-			<span class="pct num" style={mine ? `color:${splitColor(mine.name, order)}` : ''}>{mine ? pc(mine.amount) + '%' : active ? '' : parts.length === 1 ? '100%' : parts.map((w) => pc(w.amount)).join('/') + '%'}</span>
+			<span class="pct num" style={mine ? `color:${splitColor(mine.name, order)}` : ''}>{mine ? pc(mine.amount) + '%' : active ? '' : parts.length === 1 ? '100%' : (parts.every((w) => Math.abs(pc(w.amount) - pc(parts[0].amount)) < 0.2) ? pc(parts[0].amount) + '% each' : parts.map((w) => pc(w.amount)).join('/') + '%')}</span>
 		</span>
 	{/if}
 {/snippet}
@@ -553,6 +553,11 @@
 			<div class="modes" role="radiogroup" aria-label="Split all" use:glide={{ active: 'button.on', bg: 'var(--accent-container)', radius: 'var(--r-md)' }}>
 				<button role="radio" aria-checked={allMode === 'equal'} class:on={allMode === 'equal'} title="Equal all" onclick={() => chooseAll('equal')}><Icon name="equals" size={16} /> Equal all</button>
 				<button role="radio" aria-checked={allMode === 'percent'} class:on={allMode === 'percent'} title="Percentage" onclick={() => chooseAll('percent')}><Icon name="percent" size={16} /> Percentage</button>
+			</div>
+			<div class="xmode" role="group" aria-label="Split the tax and charges">
+				<span class="dim2">Tax and charges</span>
+				<button class:on={(sd ?? dd)?.extras?.mode !== 'percent'} aria-pressed={(sd ?? dd)?.extras?.mode !== 'percent'} onclick={() => { sd = S.setExtras(ensure(), 'equal'); buzz('tap'); }}><Icon name="equals" size={14} /> Equal</button>
+				<button class:on={(sd ?? dd)?.extras?.mode === 'percent'} aria-pressed={(sd ?? dd)?.extras?.mode === 'percent'} title="Each person pays the tax in the same share as their items" onclick={() => { sd = S.setExtras(ensure(), 'percent'); buzz('tap'); }}><Icon name="percent" size={14} /> By percentage</button>
 			</div>
 			<label class="incl"><input type="checkbox" checked={S.includesMe(sd ?? dd!)} disabled={!(sd ?? dd)?.people.length} onchange={(e) => { const d = ensure(); sd = S.setIncludeMe(d, e.currentTarget.checked); buzz('tap'); }} /> <span>Include me in this split</span></label>
 			{#if allMode === 'percent' && sd}
@@ -1029,6 +1034,25 @@
 	.club-panel {
 		grid-column: 1 / -1;
 	}
+	/* Narrow bill: the club's total sits under its items, the brace is dropped. */
+	@container (max-width: 420px) {
+		.club {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.club .brace {
+			display: none;
+		}
+		.club-chip {
+			max-width: none;
+			grid-template-columns: auto auto 1fr;
+			align-items: center;
+			justify-items: start;
+			gap: 8px;
+		}
+		.club-chip .who {
+			margin-left: auto;
+		}
+	}
 	.item.selected {
 		background: color-mix(in srgb, var(--accent) 16%, transparent);
 	}
@@ -1202,7 +1226,7 @@
 	.row5 .d {
 		display: flex;
 		align-items: center;
-		flex-wrap: wrap;
+		flex-wrap: nowrap;
 		gap: 2px 6px;
 		min-width: 0;
 	}
@@ -1414,5 +1438,26 @@
 		padding: 0 8px;
 		font-size: 12px;
 		color: var(--dim-1);
+	}
+	.xmode {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+	.xmode button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 44px;
+		padding: 0 12px;
+		border-radius: var(--r-md);
+		background: var(--chip);
+		font-size: 13px;
+		color: var(--dim-1);
+	}
+	.xmode button.on {
+		background: var(--accent-container);
+		color: var(--accent-text, var(--fg));
 	}
 </style>
