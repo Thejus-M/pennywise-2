@@ -10,6 +10,11 @@
 	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import { whoHad } from '#lib/split/state.ts';
+	import * as S from '#lib/split/state.ts';
+	import { billExtras } from '#lib/split/share.ts';
+	import ItemSplit from './ItemSplit.svelte';
+	import ClubBrace from './ClubBrace.svelte';
+	import CheckDraw from '#lib/ui/CheckDraw.svelte';
 	import { buzz, popIn } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
 
@@ -192,8 +197,166 @@
 		}
 		buzz('tap');
 	}
+
+	// ---- the split, inside the bill ----------------------------------------
+	// Tap an item to open its split (who, and how: even, percent, shares, amount).
+	// Clubs (items split as one) are drawn together under a curly brace. Nothing
+	// is saved until the Save bar at the bottom.
+	const paid = $derived(txn ? Math.abs(Number(txn.amount)) : 0);
+	const splitOn = $derived(!!txn && txn.amount < 0 && receipt.state === 'linked' && items.length > 0);
+	const lines = $derived(S.billLines(receipt, paid));
+	const detail0 = $derived<any>(split ? (S.itemDetail(split.detail, split.people, receipt.assign ?? null, lines, paid) ?? split.detail ?? null) : null);
+	let sd = $state<S.Draft | null>(null);
+	let sdBase = '';
+	let openKey = $state<number | string | null>(null);
+	let splitSaving = $state(false);
+	let selecting = $state<number[]>([]);
+	let ch = $state<Record<string, number>>({});
+	function ensure(): S.Draft {
+		if (!sd) {
+			sd = S.load(split ? { ...split, detail: detail0 } : null, lines);
+			sdBase = JSON.stringify(sd);
+		}
+		return sd;
+	}
+	$effect(() => {
+		void receipt.id;
+		void JSON.stringify(split ?? null);
+		sd = null;
+		openKey = null;
+		selecting = [];
+	});
+	const dd = $derived<S.Draft | null>(sd ?? (split ? S.load({ ...split, detail: detail0 }, lines) : null));
+	const splitDirty = $derived(!!sd && JSON.stringify(sd) !== sdBase);
+	const check = $derived(sd ? S.work(sd, lines, paid) : null);
+	const clubs = $derived<S.Club[]>(dd?.clubs ?? []);
+	const clubOfLine = $derived(new Map(clubs.flatMap((c) => c.lines.map((l) => [l, c] as const))));
+	const groups = $derived.by(() => {
+		const out: any[] = [];
+		const done = new Set<string>();
+		for (const it of items) {
+			const c = clubOfLine.get(it.line);
+			if (!c) {
+				out.push({ k: 'item', it });
+				continue;
+			}
+			if (done.has(c.id)) continue;
+			done.add(c.id);
+			const its = items.filter((x) => c.lines.includes(x.line));
+			out.push({ k: 'club', c, its, amount: its.reduce((a, x) => a + (Number(x.amount) || 0), 0) });
+		}
+		return out;
+	});
+	const whoFor = (line: number | string): string[] => (dd ? (S.whoHad(dd, line as number) ?? ['You']) : whoOn(line as number));
+	const lit = (line: number | string) => !!active && (dd ? whoFor(line).includes(active) : on(line as number, active));
+	function rowClick(line: number, e?: MouseEvent) {
+		if (e?.shiftKey && splitOn && !clubOfLine.has(line)) {
+			selecting = selecting.includes(line) ? selecting.filter((x) => x !== line) : [...selecting, line];
+			return;
+		}
+		if (selecting.length) {
+			selecting = selecting.includes(line) ? selecting.filter((x) => x !== line) : [...selecting, line];
+			buzz('tap');
+			return;
+		}
+		if (editable && eye && active) return tapItem(line);
+		if (!splitOn) return;
+		ensure();
+		openKey = openKey === line ? null : line;
+		buzz('tap');
+	}
+	// Long press (touch) or Shift-click (mouse) starts picking items to club.
+	let pressT: ReturnType<typeof setTimeout> | undefined;
+	function rowDown(e: PointerEvent, line: number) {
+		if (!splitOn || clubOfLine.has(line)) return;
+		if (e.pointerType === 'mouse') return;
+		clearTimeout(pressT);
+		pressT = setTimeout(() => {
+			if (!selecting.includes(line)) selecting = [...selecting, line];
+			buzz('success');
+		}, 450);
+	}
+	const rowUp = () => clearTimeout(pressT);
+	function makeClub() {
+		if (selecting.length < 2) return;
+		sd = S.club(ensure(), lines, selecting, '');
+		selecting = [];
+		buzz('success');
+	}
+	function unclub(id: string) {
+		if (!sd) return;
+		sd = S.unclub(sd, lines, id);
+		openKey = null;
+	}
+	async function saveSplit() {
+		if (!sd || !txn) return;
+		const p = S.savePayload(sd, lines, paid);
+		if (!p) {
+			store.toast('This split does not add up yet. Check the amounts.', 'debit');
+			return;
+		}
+		splitSaving = true;
+		try {
+			if ('unsplit' in p) await store.unsplitTxn(txn.id);
+			else await store.splitTxn(txn.id, p.people, p.detail);
+			buzz('success');
+			sd = null;
+			openKey = null;
+		} finally {
+			splitSaving = false;
+		}
+	}
+	// Common rows (GST, charges, discount): everyone who has an item pays the same part.
+	const xs = $derived(billExtras(receipt));
+	const order2 = $derived(dd ? ['You', ...dd.people] : []);
+	const bds = $derived<Record<string, any> | null>(dd && dd.people.length ? Object.fromEntries(order2.map((n) => [n, S.breakdown(dd, lines, paid, n, xs)])) : null);
+	const sharers = $derived(bds ? order2.filter((n) => (bds[n].extraEach ?? 0) !== 0) : []);
+	const extraPart = (n: string, label: string): number | null => bds?.[n]?.extras?.find((x: any) => x.label === label)?.amount ?? null;
+	const partsSum = $derived(bds ? order2.reduce((a, n) => a + bds[n].total, 0) : 0);
+	const knownPeople = $derived<string[]>((store.people ?? []).map((p: any) => p.name));
+	const clubName = (c: S.Club) => c.name || 'Together';
 	const listId = `bb-${Math.random().toString(36).slice(2, 8)}`;
 </script>
+
+{#snippet itemRow(it: any)}
+	{@const p = draft[it.line]}
+	{@const q = Number(it.qty)}
+	{@const has = lit(it.line)}
+	{@const pickable = (editable && eye && !!active && !readonly) || (splitOn && Number(it.amount) > 0)}
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div class="item" class:tappable={pickable} class:has class:off={!!active && !has} class:selected={selecting.includes(it.line)}
+		role={pickable ? 'button' : undefined} tabindex={pickable ? 0 : undefined}
+		aria-pressed={editable && eye && active && !readonly ? has : undefined}
+		aria-expanded={splitOn && !selecting.length ? openKey === it.line : undefined}
+		onpointerdown={(e) => rowDown(e, it.line)} onpointerup={rowUp} onpointerleave={rowUp} onpointercancel={rowUp}
+		onclick={(e) => rowClick(it.line, e)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rowClick(it.line); } }}>
+		<span class="d">
+			<span class="name">{it.description || it.name || 'Item'}</span>
+			{#if q && q !== 1 && !String(it.description ?? '').includes(String(q))}<span class="qty">× {Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}{it.unit ? ' ' + it.unit : ''}</span>{/if}
+		</span>
+		<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}</span>
+		<span class="under">
+			{#if Number(it.amount) > 0}
+				{#if p?.me !== false}
+					{#if editable}
+						<button class="cat" class:unset={!p?.category} aria-expanded={picking === it.line}
+							onclick={(e) => { e.stopPropagation(); picking = picking === it.line ? null : it.line; }}>{catText(p)}</button>
+					{:else if p?.category}<span class="cat ro">{catText(p)}</span>{/if}
+				{:else}<span class="cat ro dim3">not mine</span>{/if}
+				{#if eye || dd}
+					<span class="who">
+						{#each whoFor(it.line) as w (w)}<i class="pc" style="background:{splitColor(w, order)}" title={w}>{w === 'You' ? 'Y' : personInitials(w)}</i>{/each}
+					</span>
+				{/if}
+			{/if}
+		</span>
+	</div>
+	{#if picking === it.line}
+		<div class="picker" transition:slide={{ duration: 180 }}>
+			<CategoryPicker amount={-1} current={p?.category ?? ''} onpick={(c, sub) => pickCat(it.line, c, sub)} />
+		</div>
+	{/if}
+{/snippet}
 
 <div class="board" class:eye>
 	<div class="bar">
@@ -274,54 +437,74 @@
 	{/if}
 
 	<div class="slip">
-		{#each items as it (it.line)}
-			{@const p = draft[it.line]}
-			{@const q = Number(it.qty)}
-			{@const has = !!active && on(it.line, active)}
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-			<div class="item" class:tappable={editable && eye && !!active} class:has class:off={!!active && !has}
-				role={editable && eye && active ? 'button' : undefined} tabindex={editable && eye && active ? 0 : undefined}
-				aria-pressed={editable && eye && active ? has : undefined}
-				onclick={() => tapItem(it.line)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapItem(it.line); } }}>
-				<span class="d">
-					<span class="name">{it.description || it.name || 'Item'}</span>
-					{#if q && q !== 1 && !String(it.description ?? '').includes(String(q))}<span class="qty">× {Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}{it.unit ? ' ' + it.unit : ''}</span>{/if}
-				</span>
-				<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}</span>
-				<span class="under">
-					{#if Number(it.amount) > 0}
-						{#if p?.me !== false}
-							{#if editable}
-								<button class="cat" class:unset={!p?.category} aria-expanded={picking === it.line}
-									onclick={(e) => { e.stopPropagation(); picking = picking === it.line ? null : it.line; }}>{catText(p)}</button>
-							{:else if p?.category}<span class="cat ro">{catText(p)}</span>{/if}
-						{:else}<span class="cat ro dim3">not mine</span>{/if}
-						{#if eye}
-							<span class="who">
-								{#each whoOn(it.line) as w (w)}<i class="pc" style="background:{splitColor(w, order)}" title={w}>{w === 'You' ? 'Y' : personInitials(w)}</i>{/each}
-							</span>
-						{/if}
+		{#each groups as g (g.k === 'item' ? g.it.line : g.c.id)}
+			{#if g.k === 'item'}
+				{@render itemRow(g.it)}
+				{#if openKey === g.it.line && sd}
+					<ItemSplit bind:draft={sd} rowKey={g.it.line} amount={Number(g.it.amount)} title={g.it.description || 'Item'} known={knownPeople} />
+				{/if}
+			{:else}
+				{@const c = g.c}
+				<div class="club" class:open={openKey === c.id}>
+					<div class="members" bind:clientHeight={ch[c.id]}>
+						{#each g.its as it (it.line)}{@render itemRow(it)}{/each}
+					</div>
+					<span class="brace"><ClubBrace height={ch[c.id] ?? 80} /></span>
+					<button class="club-chip" aria-expanded={openKey === c.id} aria-label="Split of {clubName(c)}: {g.its.length} items together"
+						onclick={() => { ensure(); openKey = openKey === c.id ? null : c.id; buzz('tap'); }}>
+						<b>{clubName(c)}</b>
+						<span class="num">{rs(g.amount)}</span>
+						<span class="who">{#each whoFor(c.id) as w (w)}<i class="pc" style="background:{splitColor(w, order)}" title={w}>{w === 'You' ? 'Y' : personInitials(w)}</i>{/each}</span>
+					</button>
+					{#if openKey === c.id && sd}
+						<div class="club-panel">
+							<ItemSplit bind:draft={sd} rowKey={c.id} amount={g.amount} title={clubName(c)} known={knownPeople} isClub onunclub={() => unclub(c.id)} />
+						</div>
 					{/if}
-				</span>
-			</div>
-			{#if picking === it.line}
-				<div class="picker" transition:slide={{ duration: 180 }}>
-					<CategoryPicker amount={-1} current={p?.category ?? ''} onpick={(c, sub) => pickCat(it.line, c, sub)} />
 				</div>
 			{/if}
 		{/each}
 		{#if s.lines.length}
 			<div class="rule thin"></div>
 			{#each s.lines as l, i (i)}
-				<div class="item extra"><span class="d">{l.label}</span><span class="a">{l.note === 'free' ? 'free' : (Number(l.amount) < 0 ? '-' : '') + rs(Number(l.amount))}</span></div>
+				<div class="item extra"><span class="d">{l.label}</span><span class="a">{l.note === 'free' ? 'free' : (Number(l.amount) < 0 ? '-' : '') + rs(Number(l.amount))}</span>
+					{#if bds && sharers.some((n) => extraPart(n, l.label) != null)}
+						<span class="under parts">{#each sharers as n (n)}{@const v = extraPart(n, l.label)}{#if v != null}<span class="pp" class:dim={!!active && active !== n}><i class="pc" style="background:{splitColor(n, order)}">{n === 'You' ? 'Y' : personInitials(n)}</i><span class="num">{rs(v)}</span></span>{/if}{/each}</span>
+					{/if}
+				</div>
 			{/each}
 		{/if}
 		<div class="rule"></div>
+		{#if bds && sharers.length && !s.lines.length}
+			<p class="shared dim3">Tax and charges are shared equally by the {sharers.length} people who have an item: {rs(bds[sharers[0]].extraEach)} each.</p>
+		{:else if bds && sharers.length}
+			<p class="shared dim3">Shared equally by the {sharers.length} people who have an item.</p>
+		{/if}
 		<div class="item total"><span class="d">Total</span><span class="a">{rs(s.printed ?? receipt.total)}</span></div>
+		{#if bds}
+			<p class="shared" class:off={Math.abs(partsSum - paid) >= 0.015}>
+				{#each order2 as n, i (n)}{i ? ' + ' : ''}<span class="num" class:dim={!!active && active !== n}>{n === 'You' ? 'You' : n.split(' ')[0]} {rs(bds[n].total)}</span>{/each}
+				= <b class="num">{rs(partsSum)}</b>{#if Math.abs(partsSum - paid) < 0.015} <CheckDraw size={12} />{/if}
+			</p>
+		{/if}
 		{#if txn && receipt.total != null && Math.abs(Math.abs(txn.amount) - Math.abs(Number(receipt.total))) >= 0.01}
 			<p class="paid dim3">Paid {rs(txn.amount)}; the difference is shared like tax.</p>
 		{/if}
 	</div>
+
+	{#if selecting.length}
+		<div class="savebar" transition:slide={{ duration: 160 }}>
+			<span class="dim2">{selecting.length} picked. Pick two or more items to split as one.</span>
+			<button class="btn" onclick={() => (selecting = [])}>Cancel</button>
+			<button class="btn primary" disabled={selecting.length < 2} onclick={makeClub}>Club</button>
+		</div>
+	{:else if splitDirty}
+		<div class="savebar" transition:slide={{ duration: 160 }}>
+			<span class="dim2" class:warn={check && !check.ok}>{check && !check.ok ? 'Some item does not add up yet' : 'Split not saved yet'}</span>
+			<button class="btn" onclick={() => { sd = null; openKey = null; }}>Undo</button>
+			<button class="btn primary" disabled={splitSaving || !check?.ok} onclick={saveSplit}>{splitSaving ? 'Saving…' : 'Save split'}</button>
+		</div>
+	{/if}
 
 	{#if dirty && editable}
 		<div class="savebar" transition:slide={{ duration: 160 }}>
@@ -648,5 +831,89 @@
 	.savebar span {
 		flex: 1;
 		font-size: 13px;
+	}
+	.club {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 16px auto;
+		column-gap: 6px;
+		align-items: stretch;
+		margin: 2px 0;
+	}
+	.club .members {
+		min-width: 0;
+	}
+	.club .brace {
+		align-self: start;
+		color: var(--accent-ink, var(--accent));
+		opacity: 0.9;
+		pointer-events: none;
+	}
+	.club-chip {
+		align-self: center;
+		display: grid;
+		gap: 2px;
+		justify-items: start;
+		max-width: 7.5rem;
+		min-height: 44px;
+		padding: 6px 10px;
+		border-radius: var(--r-md);
+		background: color-mix(in srgb, var(--accent) 12%, transparent);
+		color: var(--fg);
+		font-size: 12px;
+		text-align: left;
+		transition: transform var(--t-fast) var(--ease-settle);
+	}
+	.club-chip:active {
+		transform: scale(0.96);
+	}
+	.club-chip b {
+		font-size: 12px;
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.club-chip .who {
+		margin: 0;
+	}
+	.club-panel {
+		grid-column: 1 / -1;
+	}
+	.item.selected {
+		background: color-mix(in srgb, var(--accent) 16%, transparent);
+	}
+	.parts {
+		justify-content: flex-end;
+		flex-wrap: wrap;
+		gap: 4px 10px;
+		font-size: 11px;
+	}
+	.pp {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		transition: opacity var(--t-fast) linear;
+	}
+	.pp.dim,
+	.shared .dim {
+		opacity: 0.4;
+	}
+	.pp .pc {
+		margin: 0;
+		width: 16px;
+		height: 16px;
+		font-size: 9px;
+	}
+	.shared {
+		margin: 4px 0 0;
+		font-size: 12px;
+		color: var(--dim-1);
+		overflow-wrap: anywhere;
+	}
+	.shared.off {
+		color: var(--warn);
+	}
+	.savebar .warn {
+		color: var(--warn);
 	}
 </style>

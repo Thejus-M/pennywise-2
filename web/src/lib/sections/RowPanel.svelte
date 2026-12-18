@@ -17,7 +17,6 @@
 	import AvatarFan from '#lib/ui/AvatarFan.svelte';
 	import BillItemsEdit from '#lib/receipts/BillItemsEdit.svelte';
 	import * as S from '#lib/split/state.ts';
-	import { billExtras } from '#lib/split/share.ts';
 	const whoHad = S.whoHad;
 
 	let { t, side = false }: { t: any; side?: boolean } = $props();
@@ -80,19 +79,6 @@
 			return { name: n, share: n === 'You' ? (split ? split.myShare : null) : (sp?.share ?? null), settled: !!sp?.settled, items: mine.length, names: mine.map((it: any) => String(it.description || it.name || 'Item')) };
 		});
 	});
-	// The chosen person's part line by line: their items, their part of tax and
-	// charges, and the total, which is the same amount as their share.
-	const parts = $derived.by(() => {
-		if (!active || !split || !receipt) return null;
-		const paid = Math.abs(Number(t.amount));
-		const lines = S.billLines(receipt, paid);
-		const detail = S.itemDetail(split.detail, split.people, receipt.assign ?? null, lines, paid) ?? split.detail;
-		if (!detail) return null;
-		const bd = S.breakdown(S.load({ ...split, detail }, lines), lines, paid, active, billExtras(receipt));
-		const names = Object.fromEntries((receipt.items ?? []).map((it: any) => [it.line, it.description || it.name || 'Item']));
-		return { ...bd, lines: bd.lines.map((l: any) => ({ ...l, name: names[l.line] ?? 'Item' })) };
-	});
-	const everyoneSum = $derived(fanPeople.every((p) => p.share != null) ? fanPeople.reduce((a, p) => a + (p.share ?? 0), 0) : null);
 	function markPaid(who: string, settled: boolean) {
 		const share = (split?.people ?? []).find((p: any) => p.person === who)?.share ?? 0;
 		if (settled) store.settleSplit(t.id, who, creditFor(share)?.id ?? '');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCashewSplit } from './maths';
+import { lineShares, parseCashewSplit } from './maths';
 import * as S from './state';
 
 const LINES: S.Line[] = [
@@ -133,5 +133,21 @@ describe('who had what on a saved split', () => {
 			sum += bd.total;
 		}
 		expect(sum).toBeCloseTo(paid, 2);
+	});
+	it('an item split by percent, shares or amount gives parts that add up to the item', () => {
+		const lines: S.Line[] = [{ line: 1, description: 'Mandi', amount: 300 }];
+		const d = S.addPerson(S.load(null, lines), 'A'); // joins the line everyone shared
+		for (const [mode, vals] of [
+			['percent', { You: 60, A: 40 }],
+			['shares', { You: 2, A: 1 }],
+			['amount', { You: 100, A: 200 }]
+		] as const) {
+			let x = S.setMode(d, 1, 300, mode);
+			for (const [n, v] of Object.entries(vals)) x = S.setValue(x, 1, n, v);
+			const parts = lineShares(x, 1, 300);
+			expect(parts.reduce((a: number, p: any) => a + p.amount, 0)).toBeCloseTo(300, 2);
+		}
+		const pct = S.setValue(S.setValue(S.setMode(d, 1, 300, 'percent'), 1, 'You', 60), 1, 'A', 40);
+		expect(Object.fromEntries(lineShares(pct, 1, 300).map((p: any) => [p.name, p.amount]))).toEqual({ You: 180, A: 120 });
 	});
 });

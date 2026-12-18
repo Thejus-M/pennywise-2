@@ -557,6 +557,7 @@ class Store {
 				(n === null ? `${label} fetch finished` : n > 0 ? `${label}: ${n} new transactions` : `${label}: no new transactions`) + detail + total,
 				held > 0 ? 'debit' : 'credit'
 			);
+			if (held > 0 || n === 0) this.toast(`${label}: see Settings → Banks → Fetch log for what happened to each line.`);
 			// Something the bank did not show (a card that did not open): say it, never hide it.
 			for (const w of d.warnings ?? []) this.toast(w, 'debit');
 		} else {
