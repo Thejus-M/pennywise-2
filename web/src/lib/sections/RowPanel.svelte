@@ -7,6 +7,8 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import CategoryPicker from './CategoryPicker.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import BankMark from '#lib/ui/BankMark.svelte';
+	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import { slide } from 'svelte/transition';
 	import BillBoard from '#lib/receipts/BillBoard.svelte';
 	import { replay, glide } from '#lib/motion.ts';
@@ -23,6 +25,7 @@
 
 	const name = $derived(M.transactionDisplayName(t, store.merchantNames));
 	const account = $derived(M.accountChipText(t, store.cardOverviews, store.accountNames));
+	const network = $derived(M.cardNetwork(t, store.cardOverviews));
 	const isLeg = $derived(!!(t.transferId || t.transferSelf));
 	const note = $derived(store.txnNotes[t.id] || '');
 	const remark = $derived(M.transactionNote(t));
@@ -200,7 +203,7 @@
 		<div class="side-title">
 			<span class="title">{name}</span>
 			<span class="amt" class:debit={t.amount < 0} class:credit={t.amount > 0}>{M.formatAmount(t)}</span>
-			<span class="when">{M.formatFullDate(t.date)} · {account}</span>
+			<span class="when">{M.formatFullDate(t.date)} · <BankMark bank={t.bank} size={14} />{#if network}<NetworkMark {network} size={14} />{/if} {account}</span>
 		</div>
 		<div class="tabs" use:glide={{ active: '.tab.on', bg: 'var(--fill-selected)', radius: 'var(--radius)' }}>
 			<button class="tab" class:on={!editing && !info} aria-pressed={!editing && !info} onclick={() => { store.editId = null; store.infoId = null; }}>Details</button>

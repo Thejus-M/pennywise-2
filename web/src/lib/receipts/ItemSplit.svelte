@@ -7,6 +7,7 @@
 	import * as S from '#lib/split/state.ts';
 	import { lineShares, personInitials, splitColor } from '#lib/split/maths.ts';
 	import { glide, buzz } from '#lib/motion.ts';
+	import Icon from '#lib/ui/Icon.svelte';
 
 	let {
 		draft = $bindable(),
@@ -30,7 +31,7 @@
 	const everyone = $derived(['You', ...draft.people]);
 	const mode = $derived<S.Mode>(tick?.mode ?? 'even');
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.round((Number(n) || 0) * 100) / 100);
-	const MODES: [S.Mode, string][] = [['even', 'Even'], ['percent', 'Percent'], ['shares', 'Shares'], ['amount', 'Amount']];
+	const MODES: [S.Mode, string, 'equals' | 'percent' | 'layers' | 'rupee'][] = [['even', 'Even', 'equals'], ['percent', 'Percent', 'percent'], ['shares', 'Shares', 'layers'], ['amount', 'Amount', 'rupee']];
 	const unit = $derived(mode === 'percent' ? '%' : mode === 'shares' ? '×' : '₹');
 	const parts = $derived(Object.fromEntries(lineShares(draft, rowKey as number, amount).map((p: any) => [p.name, p.amount])));
 	const total = $derived(tick ? tick.people.reduce((a, n) => a + (Number(tick.values[n]) || 0), 0) : 0);
@@ -80,8 +81,8 @@
 	</div>
 
 	<div class="modes" role="radiogroup" aria-label="How to split" use:glide={{ active: 'button.on', bg: 'var(--accent-container)', radius: 'var(--r-md)' }}>
-		{#each MODES as [m, label] (m)}
-			<button role="radio" aria-checked={mode === m} class:on={mode === m} onclick={() => setMode(m)}>{label}</button>
+		{#each MODES as [m, label, ic] (m)}
+			<button role="radio" aria-checked={mode === m} class:on={mode === m} title={label} onclick={() => setMode(m)}><Icon name={ic} size={16} /><span class="ml">{label}</span></button>
 		{/each}
 	</div>
 
@@ -179,6 +180,9 @@
 		max-width: 100%;
 	}
 	.modes button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
 		min-height: 36px;
 		padding: 0 12px;
 		border-radius: var(--r-sm);
@@ -243,5 +247,14 @@
 	}
 	.live.off {
 		color: var(--warn);
+	}
+	@media (max-width: 420px) {
+		.ml {
+			display: none;
+		}
+		.modes button {
+			min-width: 44px;
+			justify-content: center;
+		}
 	}
 </style>
