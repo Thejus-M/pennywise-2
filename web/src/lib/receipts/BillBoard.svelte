@@ -13,6 +13,7 @@
 	import * as S from '#lib/split/state.ts';
 	import { billExtras } from '#lib/split/share.ts';
 	import ItemSplit from './ItemSplit.svelte';
+	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import ClubBrace from './ClubBrace.svelte';
 	import CheckDraw from '#lib/ui/CheckDraw.svelte';
 	import { buzz, popIn, glide } from '#lib/motion.ts';
@@ -86,7 +87,7 @@
 	});
 	const order = $derived(['You', ...names]);
 	const anyone = $derived(names.length > 0);
-	let eye = $state(false);
+	let eye = $state(true);
 	let eyeSet = false;
 	$effect(() => {
 		if (!eyeSet && anyone) {
@@ -333,6 +334,15 @@
 	const sharers = $derived(bds ? order2.filter((n) => (bds[n].extraEach ?? 0) !== 0) : []);
 	const extraPart = (n: string, label: string): number | null => bds?.[n]?.extras?.find((x: any) => x.label === label)?.amount ?? null;
 	const partsSum = $derived(bds ? order2.reduce((a, n) => a + bds[n].total, 0) : 0);
+	// Who has an item and how much of it: the saved split, else the bill's picks (even).
+	function shares(line: number | string, amount: number): { name: string; amount: number }[] {
+		if (dd) {
+			const ls = lineShares(dd, line as number, amount) as { name: string; amount: number }[];
+			if (ls.length) return ls;
+		}
+		const who = dd ? whoFor(line) : whoOn(line as number);
+		return who.length ? who.map((n) => ({ name: n, amount: amount / who.length })) : [];
+	}
 	function linePart(line: number | string, amount: number): number | null {
 		if (!dd || !active) return null;
 		const ls = lineShares(dd, line as number, amount) as { name: string; amount: number }[];
@@ -370,40 +380,51 @@
 
 {#snippet itemRow(it: any)}
 	{@const p = draft[it.line]}
-	{@const q = Number(it.qty)}
+	{@const q = Number(it.qty) || 1}
 	{@const has = lit(it.line)}
-	{@const pickable = (editable && eye && !!active) || (splitOn && Number(it.amount) > 0)}
+	{@const price = Number(it.rate) || Number(it.amount) / q}
+	{@const priced = Number(it.amount) > 0}
+	{@const pickable = (editable && eye && !!active) || (splitOn && priced)}
+	{@const catName = p?.category || txn?.category || receipt.category?.category || ''}
+	{@const catSub = p?.category ? p?.subcategory : (txn?.category ? txn?.subcategory : receipt.category?.subcategory) || ''}
+	{@const parts = priced ? shares(it.line, Number(it.amount)) : []}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-	<div class="item" class:tappable={pickable} class:has class:off={!!active && !has} class:selected={selecting.includes(it.line)}
+	<div class="item row5" class:tappable={pickable} class:has class:off={!!active && !has} class:selected={selecting.includes(it.line)}
 		role={pickable ? 'button' : undefined} tabindex={pickable ? 0 : undefined}
 		aria-pressed={editable && eye && active ? has : undefined}
 		aria-expanded={splitOn && !selecting.length ? openKey === it.line : undefined}
 		onpointerdown={(e) => rowDown(e, it.line)} onpointerup={rowUp} onpointerleave={rowUp} onpointercancel={rowUp}
 		onclick={(e) => rowClick(it.line, e)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rowClick(it.line); } }}>
-		<span class="d">
-			<span class="name">{it.description || it.name || 'Item'}</span>
-			{#if q && q !== 1 && !String(it.description ?? '').includes(String(q))}<span class="qty">× {Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}{it.unit ? ' ' + it.unit : ''}</span>{/if}
-		</span>
-		<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}</span>
-		<span class="under">
-			{#if Number(it.amount) > 0}
-				{#if p?.me !== false}
-					{#if editable}
-						<button class="cat" class:unset={!p?.category} aria-expanded={picking === it.line}
-							onclick={(e) => { e.stopPropagation(); picking = picking === it.line ? null : it.line; }}>{catText(p)}</button>
-					{:else if p?.category}<span class="cat ro">{catText(p)}</span>{/if}
-				{:else}<span class="cat ro dim3">not mine</span>{/if}
-				{#if active && dd && has && Number(it.amount) > 0}
-					{@const mine = linePart(it.line, Number(it.amount))}
-					{#if mine != null}<span class="mypart num"><i class="pc" style="background:{splitColor(active, order)}">{active === 'You' ? 'Y' : personInitials(active)}</i>{rs(mine)}{#if mine < Number(it.amount) - 0.005}<span class="of"> of {rs(it.amount)}</span>{/if}</span>{/if}
-				{/if}
-				{#if eye || dd}
-					<span class="who">
-						{#each whoFor(it.line) as w (w)}<i class="pc" style="background:{splitColor(w, order)}" title={w}>{w === 'You' ? 'Y' : personInitials(w)}</i>{/each}
-					</span>
-				{/if}
+		<span class="logo">
+			{#if priced && p?.me !== false && editable}
+				<button class="catbtn" aria-label="Category: {catName || 'none'}. Change" aria-expanded={picking === it.line}
+					onclick={(e) => { e.stopPropagation(); picking = picking === it.line ? null : it.line; }}>
+					<CatAvatar category={catName} sub={catSub} amount={-1} size={32} />
+				</button>
+			{:else if priced}
+				<CatAvatar category={catName} sub={catSub} amount={-1} size={32} />
 			{/if}
 		</span>
+		<span class="d">
+			<span class="name">{it.description || it.name || 'Item'}</span>
+			{#if priced}
+				<span class="split">
+					{#if parts.length}
+						<span class="who">{#each parts as w (w.name)}<i class="pc" style="background:{splitColor(w.name, order)}" title="{w.name} {rs(w.amount)}">{w.name === 'You' ? 'Y' : personInitials(w.name)}</i>{/each}</span>
+						{#if parts.length > 1}
+							<span class="mbar" aria-hidden="true">{#each parts as w (w.name)}<span style="flex:{Math.max(w.amount, 0.01)};background:{splitColor(w.name, order)}" class:fade={!!active && active !== w.name}></span>{/each}</span>
+							<span class="sub num">shared by {parts.length}</span>
+						{:else}
+							<span class="mbar" aria-hidden="true"><span style="flex:1;background:{splitColor(parts[0].name, order)}" class:fade={!!active && active !== parts[0].name}></span></span>
+							<span class="sub num">{parts[0].name === 'You' ? 'yours' : parts[0].name.split(' ')[0]} {rs(parts[0].amount)}</span>
+						{/if}
+					{/if}
+				</span>
+			{/if}
+		</span>
+		<span class="c num">{Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}</span>
+		<span class="c num">{rs(price)}</span>
+		<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}{#if active && has}{@const mine = linePart(it.line, Number(it.amount))}{#if mine != null && mine < Number(it.amount) - 0.005}<span class="mine num">{rs(mine)}</span>{/if}{/if}</span>
 	</div>
 	{#if picking === it.line}
 		<div class="picker" transition:slide={{ duration: 180 }}>
@@ -433,16 +454,6 @@
 			<button class="split-btn" onclick={startSplit}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M17 8v6M14 11h6" /></svg>
 				Split with people
-			</button>
-		{:else if editable || anyone}
-			<button class="eye-btn" class:on={eye} aria-pressed={eye} aria-label={eye ? 'Hide who shares' : 'Show who shares'} title={eye ? 'Hide who shares' : 'Show who shares'}
-				onclick={() => { eye = !eye; eyeSet = true; if (!eye) active = null; buzz('tap'); }}>
-				{#if eye}
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></svg>
-				{:else}
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /><path d="M4 4l16 16" /></svg>
-				{/if}
-				{#if anyone}<span class="cnt">{names.length + 1}</span>{/if}
 			</button>
 		{/if}
 	</div>
@@ -520,6 +531,7 @@
 	{/if}
 
 	<div class="slip">
+		<div class="item row5 head" aria-hidden="true"><span></span><span class="d">Item</span><span class="c">Qty</span><span class="c">Price</span><span class="a">Amount</span></div>
 		{#each groups as g (g.k === 'item' ? g.it.line : g.c.id)}
 			{#if g.k === 'item'}
 				{@render itemRow(g.it)}
@@ -659,34 +671,6 @@
 	.edit-btn.on {
 		background: var(--fill-selected, rgba(127, 127, 127, 0.15));
 	}
-	.eye-btn {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		height: 34px;
-		padding: 0 10px;
-		border-radius: 17px;
-		border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
-		background: none;
-		color: var(--dim-2);
-		cursor: pointer;
-		transition: background 0.18s, color 0.18s, transform 0.12s;
-	}
-	.eye-btn:active {
-		transform: scale(0.94);
-	}
-	.eye-btn.on {
-		background: var(--fill-selected, rgba(127, 127, 127, 0.15));
-		color: var(--fg);
-	}
-	.eye-btn svg {
-		width: 18px;
-		height: 18px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.8;
-		stroke-linecap: round;
-	}
 	.split-btn {
 		display: inline-flex;
 		align-items: center;
@@ -713,10 +697,6 @@
 		stroke: currentColor;
 		stroke-width: 1.8;
 		stroke-linecap: round;
-	}
-	.cnt {
-		font-size: 12px;
-		font-weight: 600;
 	}
 	.people {
 		display: grid;
@@ -862,12 +842,6 @@
 	.name {
 		line-height: 1.35;
 	}
-	.qty {
-		margin-left: 6px;
-		font-size: 12px;
-		color: var(--dim-3);
-		font-variant-numeric: tabular-nums;
-	}
 	.a {
 		font-family: var(--mono);
 		font-variant-numeric: tabular-nums;
@@ -882,28 +856,6 @@
 	}
 	.under:empty {
 		display: none;
-	}
-	.cat {
-		font: inherit;
-		font-size: 11px;
-		padding: 2px 8px;
-		border-radius: var(--r-md);
-		border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
-		background: none;
-		color: var(--dim-2);
-		cursor: pointer;
-		max-width: 60%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.cat.unset {
-		border-style: dashed;
-	}
-	.cat.ro {
-		cursor: default;
-		border-color: transparent;
-		padding-left: 0;
 	}
 	.who {
 		margin-left: auto;
@@ -1035,24 +987,6 @@
 	.savebar .warn {
 		color: var(--warn);
 	}
-	.mypart {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		font-size: 12px;
-		font-weight: 650;
-		color: var(--fg);
-	}
-	.mypart .pc {
-		margin: 0;
-		width: 18px;
-		height: 18px;
-		font-size: 9px;
-	}
-	.mypart .of {
-		font-weight: 400;
-		color: var(--dim-2);
-	}
 	/* The person's total sits on a bar that fills to their part of the payment. */
 	.person {
 		position: relative;
@@ -1180,5 +1114,96 @@
 	}
 	.whole .live.off {
 		color: var(--warn);
+	}
+	/* The widget's bill: logo | item and who has it | Qty | Price | Amount. */
+	.row5 {
+		grid-template-columns: 34px minmax(0, 1fr) 2.2em 4.6em 5.4em;
+		align-items: start;
+		column-gap: 8px;
+	}
+	.row5.head {
+		color: var(--dim-3);
+		font-size: 11px;
+		padding-bottom: 2px;
+	}
+	.row5 .logo {
+		display: grid;
+		place-items: center;
+		min-height: 34px;
+	}
+	.row5 .d {
+		display: grid;
+		gap: 4px;
+		min-width: 0;
+	}
+	.row5 .c {
+		text-align: right;
+		color: var(--dim-1);
+		font-size: 12px;
+		padding-top: 2px;
+	}
+	.row5 .a {
+		display: grid;
+		justify-items: end;
+		color: var(--credit, var(--fg));
+		font-weight: 600;
+	}
+	.row5 .mine {
+		font-size: 11px;
+		color: var(--fg);
+		font-weight: 700;
+	}
+	.catbtn {
+		display: grid;
+		place-items: center;
+		min-width: 44px;
+		min-height: 44px;
+		margin: -6px;
+		border-radius: 50%;
+	}
+	.catbtn:active {
+		transform: scale(0.94);
+	}
+	.split {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+	.split .who {
+		margin: 0;
+	}
+	.mbar {
+		display: flex;
+		flex: 1;
+		min-width: 24px;
+		max-width: 120px;
+		height: 4px;
+		border-radius: 2px;
+		overflow: hidden;
+		gap: 1px;
+	}
+	.mbar span {
+		display: block;
+		transition: opacity var(--t-fast) linear;
+	}
+	.mbar span.fade {
+		opacity: 0.25;
+	}
+	.split .sub {
+		font-size: 11px;
+		color: var(--dim-1);
+		white-space: nowrap;
+	}
+	.item.off {
+		opacity: 0.3;
+	}
+	@media (max-width: 420px) {
+		.row5 {
+			grid-template-columns: 34px minmax(0, 1fr) 4.4em 5em;
+		}
+		.row5 .c:nth-of-type(1) {
+			display: none;
+		}
 	}
 </style>
