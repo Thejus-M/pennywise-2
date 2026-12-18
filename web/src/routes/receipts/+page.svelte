@@ -6,7 +6,7 @@
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { api } from '#lib/api.ts';
-	import { press, swipeRow, collapse } from '#lib/motion.ts';
+	import { press, swipeRow, collapse, glide } from '#lib/motion.ts';
 	import Header from '#lib/sections/Header.svelte';
 	import ReceiptView from '#lib/receipts/ReceiptView.svelte';
 	import BillMachine from '#lib/receipts/BillMachine.svelte';
@@ -96,7 +96,7 @@
 		<p class="note">Photos are saved, but the receipt reader is not set up on this PC, so nothing is read yet. You can still link a receipt by hand.</p>
 	{/if}
 
-	<nav class="tabs" aria-label="Receipt groups">
+	<nav class="tabs" aria-label="Receipt groups" use:glide={{ active: "button.on", bg: "var(--accent-container)", radius: "var(--r-md)" }}>
 		{#each tabs as [t, label] (t)}
 			<button class:on={tab === t} use:press onclick={() => { tabSettled = true; tab = t; }}>{label} <span class="n">{count(t)}</span></button>
 		{/each}
@@ -227,6 +227,7 @@
 		font-weight: 600;
 		color: var(--dim-1);
 		background: var(--chip);
+		position: relative;
 	}
 	/* Phone: one row that scrolls sideways, 44 px targets (QA R1-18, R1-9). */
 	.page:not(.wide) .tabs {
@@ -239,7 +240,7 @@
 		height: 44px;
 	}
 	.tabs button.on {
-		background: var(--accent-container);
+		background: transparent;
 		color: var(--accent-text);
 	}
 	.n {

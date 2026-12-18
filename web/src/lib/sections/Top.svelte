@@ -3,6 +3,7 @@
 	// Phone: the month in one glance, then one chip per bank (the logo
 	// fetches that bank). The fetch progress, QR and OTP live in the shell.
 	import { store, M } from '#lib/store.svelte.ts';
+	import Odometer from '#lib/ui/Odometer.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
 
 	const ms = $derived(store.monthSummary);
@@ -32,8 +33,8 @@
 	<div class="hero">
 		<div class="figures">
 			<span class="month">{new Date(store.today + 'T00:00:00').toLocaleString('en-IN', { month: 'long' })}</span>
-			<span class="spent num">{rupees(ms.spent)}</span>
-			<span class="sub"><span class="label">spent</span> · <span class="credit num">+{rupees(ms.income)}</span> in</span>
+			<span class="spent num"><Odometer value={ms.spent} round /></span>
+			<span class="sub"><span class="label">spent</span> · <span class="credit num">+<Odometer value={ms.income} round /></span> in</span>
 		</div>
 		<button
 			class="fetch-all"
