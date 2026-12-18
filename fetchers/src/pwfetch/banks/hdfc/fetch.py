@@ -1,6 +1,7 @@
 """HDFC: QR login, then the savings account and every credit card, written
 as protocol lines (docs/PROTOCOL.md). Ported from the old
-hdfc-statement-fetcher; the password, OTP and CAPTCHA paths are gone.
+hdfc-statement-fetcher. Login is the saved customer ID and password plus an
+SMS OTP (`need_otp`); without a saved login it is the QR code.
 
 Never `page.goto()` once logged in: HDFC logs out on any full page load
 ("refresh/back button is disabled on NetBanking"). Only in-app clicks.
@@ -18,7 +19,7 @@ from ...network import card_network
 from ...protocol import Channel, minor
 from ...qr import QrSender
 from ..guard import ActionNeeded, FetchError
-from . import history, savings_history, browser, config, fetch_creditcard, fetch_savings, login, navigate, popups
+from . import history, savings_history, browser, config, fetch_creditcard, fetch_savings, login, navigate, password_login, popups
 from .parse_rows import normalize_row, parse_balance
 
 
@@ -144,6 +145,8 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
     from playwright.sync_api import sync_playwright
 
     config.configure(workdir)
+    creds = hello.get("credentials") or {}
+    username, password = creds.get("username", ""), creds.get("password", "")
     window_from = (hello.get("window") or {}).get("from")
     if not window_from:
         # The first fetch reads everything HDFC still shows.
@@ -162,7 +165,10 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
         logged_in = False
         try:
             try:
-                login.qr_login(page, qr, ch.poll, status)
+                if username and password:
+                    password_login.password_login(page, username, password, ch.poll, status)
+                else:
+                    login.qr_login(page, qr, ch.poll, status)
             except BaseException:
                 login.abandon_session(page)
                 raise

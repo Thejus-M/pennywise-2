@@ -28,7 +28,7 @@ pub const BANKS: &[&str] = &["sbi", "hdfc", "icici", "axis", "indmoney"];
 
 /// Banks the user logs in to by scanning a QR code with the bank's app. They
 /// keep no stored user id or password.
-pub const QR_BANKS: &[&str] = &["hdfc", "icici"];
+pub const QR_BANKS: &[&str] = &["icici"];
 
 /// True when a fetch needs a saved user id and password for `bank`.
 pub fn needs_login(bank: &str) -> bool {

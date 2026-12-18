@@ -238,11 +238,11 @@ fn secrets_live_in_blobs_without_history() {
 }
 
 #[test]
-fn every_bank_can_be_added_and_qr_banks_need_no_login() {
+fn every_bank_can_be_added_and_only_qr_banks_need_no_login() {
     let mut t = vault();
     for (bank, label, login) in [
         ("sbi", "SBI", true),
-        ("hdfc", "HDFC", false),
+        ("hdfc", "HDFC", true),
         ("icici", "ICICI", false),
         ("axis", "Axis", true),
         ("indmoney", "INDmoney", false),
@@ -256,7 +256,7 @@ fn every_bank_can_be_added_and_qr_banks_need_no_login() {
         // Fetch is enabled at once for a bank that keeps no login.
         assert_eq!(v.has_login, !login, "{bank}");
     }
-    assert!(bank::QR_BANKS.contains(&"hdfc") && bank::QR_BANKS.contains(&"icici"));
+    assert!(bank::QR_BANKS.contains(&"icici") && !bank::QR_BANKS.contains(&"hdfc"));
 }
 
 #[test]
