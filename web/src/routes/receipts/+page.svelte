@@ -109,7 +109,7 @@
 			{:else}
 				<ul>
 					{#each list as r (r.id)}
-						<li out:collapse use:swipeRow={{ right: r.state !== 'linked' ? { label: 'Link', tone: 'ok', run: () => open(r.id) } : undefined, left: { label: 'Not a bill', tone: 'warn', run: () => store.receiptIgnore(r.id) } }}>
+						<li out:collapse use:swipeRow={{ right: r.state !== 'linked' ? { label: 'Link', tone: 'ok', run: () => open(r.id) } : undefined, left: r.state === 'linked' ? undefined : { label: 'Not a bill', tone: 'warn', run: () => { store.receiptIgnore(r.id); store.toast('Marked as not a bill.', '', undefined, 'ignore', () => store.unlinkReceipt(r.id)); } } }}>
 							<button class:current={sel?.id === r.id} onclick={() => open(r.id)}>
 								{#if r.thumbPath || r.storedPath}
 									<img class="thumb" src={store.photoUrl(r.id)} alt="" loading="lazy" onload={(e) => (e.currentTarget as HTMLImageElement).classList.add("loaded")} />

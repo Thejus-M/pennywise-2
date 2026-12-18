@@ -1,14 +1,17 @@
 <script lang="ts">
 	import Icon from '#lib/ui/Icon.svelte';
 	import { store } from '#lib/store.svelte.ts';
-	import { flip } from 'svelte/animate';
-	import { rise, quintOut } from '#lib/motion.ts';
+	import { rise } from '#lib/motion.ts';
 </script>
 
 <div class="toasts" aria-live="polite">
-	{#each store.toasts as t (t.id)}
-		<div class="toast" animate:flip={{ duration: 300, easing: quintOut }} out:rise={{ duration: 160, y: 10, scale: 0.96 }} class:debit={t.tone === 'debit'} class:credit={t.tone === 'credit'}>
+	{#each store.toasts as t, k (t.id)}
+		{@const i = store.toasts.length - 1 - k}
+		<div class="toast" style="--i: {Math.min(i, 3)}" class:back={i > 0} out:rise={{ duration: 160, y: 10, scale: 0.96 }} class:debit={t.tone === 'debit'} class:credit={t.tone === 'credit'}>
 			<span>{t.text}</span>
+			{#if t.undo}
+				<button class="act" onclick={() => { store.dismiss(t.id); t.undo?.(); }}>Undo</button>
+			{/if}
 			{#if t.retry}
 				<button class="act" onclick={() => { store.dismiss(t.id); t.retry?.(); }}>Retry</button>
 			{/if}
@@ -24,11 +27,18 @@
 		bottom: calc(16px + env(safe-area-inset-bottom));
 		transform: translateX(-50%);
 		display: grid;
-		gap: 6px;
 		z-index: 50;
+		pointer-events: none;
 		width: min(calc(100vw - 32px), var(--col));
 	}
+	/* A stack: older toasts sit behind the newest, smaller; hover or focus fans them out. */
 	.toast {
+		grid-area: 1 / 1;
+		pointer-events: auto;
+		transform-origin: bottom center;
+		transform: translateY(calc(var(--i) * -9px)) scale(calc(1 - var(--i) * 0.05));
+		z-index: calc(10 - var(--i));
+		transition: transform var(--t-slow) var(--ease-spring), opacity var(--t-fast) linear;
 		display: flex;
 		align-items: center;
 		gap: calc(8 * var(--dp));
@@ -40,6 +50,12 @@
 		box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
 		animation: in var(--t-slow) var(--ease-settle);
 	}
+	.toast.back { opacity: calc(1 - var(--i) * 0.22); }
+	.toasts:hover .toast, .toasts:focus-within .toast {
+		transform: translateY(calc(var(--i) * -50px));
+		opacity: 1;
+	}
+	@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
 	.toast span {
 		flex: 1;
 	}
