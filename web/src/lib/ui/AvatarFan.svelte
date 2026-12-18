@@ -27,7 +27,7 @@
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0) * 100) / 100);
 	const ini = (n: string) => (n === 'You' ? 'Y' : personInitials(n));
 	const pickedAt = $derived(active ? people.findIndex((p) => p.name === active) : -1);
-	const openAt = $derived(hover ?? (pickedAt >= 0 ? pickedAt : tapped));
+	const openAt = $derived(hover ?? tapped);
 
 	function enter(e: PointerEvent, i: number) {
 		if (e.pointerType !== 'mouse') return;
@@ -118,11 +118,11 @@
 		display: inline-flex;
 		align-items: center;
 		flex: none;
-		min-height: 44px;
+		min-height: 32px;
 		border-radius: 999px;
 		background: transparent;
 		color: var(--fg);
-		margin-left: -10px;
+		margin-left: -8px;
 		position: relative;
 		z-index: calc(20 - var(--i));
 		transition: margin var(--t-slow) var(--ease-spring), background-color var(--t-fast) linear, opacity var(--t-fast) linear, transform var(--t-fast) var(--ease-settle);
@@ -155,13 +155,13 @@
 	.ring {
 		display: inline-grid;
 		place-items: center;
-		width: 38px;
-		height: 38px;
+		width: 26px;
+		height: 26px;
 		margin: 3px;
 		border-radius: 50%;
 		background: var(--c);
 		color: #fff;
-		font-size: 12px;
+		font-size: 10px;
 		font-weight: 700;
 		flex: none;
 		box-shadow: 0 0 0 2px var(--chip);
@@ -177,17 +177,19 @@
 		line-height: 1.15;
 		transition: max-width var(--t-slow) var(--ease-spring), opacity var(--t-fast) linear, padding var(--t-slow) var(--ease-spring);
 	}
+	@media (hover: hover) {
 	.card.here .tag {
-		max-width: 9rem;
+		max-width: 7rem;
 		opacity: 1;
-		padding: 0 12px 0 2px;
+		padding: 0 10px 0 2px;
+	}
 	}
 	.nm {
-		font-size: 13px;
+		font-size: 12px;
 		font-weight: 650;
 	}
 	.amt {
-		font-size: 12px;
+		font-size: 11px;
 		color: var(--dim-1);
 	}
 	@media (prefers-reduced-motion: reduce) {

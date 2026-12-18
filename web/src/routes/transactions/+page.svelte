@@ -2,6 +2,34 @@
 	import CheckDraw from '#lib/ui/CheckDraw.svelte';
 	import CopiesCard from '#lib/shell/CopiesCard.svelte';
 	let copiesOpen = $state(false);
+	// The detail pane width: drag the grip on its left edge (keys: arrows, Home resets).
+	const DW = { min: 300, max: 760, def: 400 };
+	const clampW = (v: number) => Math.round(Math.min(DW.max, Math.max(DW.min, v)));
+	let detailW = $state(
+		typeof localStorage !== 'undefined' ? clampW(Number(localStorage.getItem('pw.detailW')) || DW.def) : DW.def
+	);
+	function setW(v: number) {
+		detailW = clampW(v);
+		try { localStorage.setItem('pw.detailW', String(detailW)); } catch {}
+	}
+	function gripDown(e: PointerEvent) {
+		const el = e.currentTarget as HTMLElement;
+		el.setPointerCapture(e.pointerId);
+		const x0 = e.clientX, w0 = detailW;
+		const move = (m: PointerEvent) => setW(w0 + (x0 - m.clientX));
+		const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+		el.addEventListener('pointermove', move);
+		el.addEventListener('pointerup', up);
+		el.addEventListener('pointercancel', up);
+	}
+	function gripKey(e: KeyboardEvent) {
+		const step = e.shiftKey ? 48 : 16;
+		if (e.key === 'ArrowLeft') setW(detailW + step);
+		else if (e.key === 'ArrowRight') setW(detailW - step);
+		else if (e.key === 'Home') setW(DW.def);
+		else return;
+		e.preventDefault();
+	}
 	import { popIn, quintOut } from '#lib/motion.ts';
 	import { flip } from 'svelte/animate';
 	// Transactions: filters | search + list | details. The list scrolls in
@@ -116,7 +144,7 @@
 <svelte:head><title>Transactions · pennywise</title></svelte:head>
 
 {#if store.wide}
-	<div class="page">
+	<div class="page" style="--detail-w: {detailW}px">
 		{#if paneOpen}<button class="pane-scrim" aria-label="Close filters" onclick={closePane}></button>{/if}
 		<div class="filters" class:open={paneOpen} bind:this={paneEl}><FiltersPane /></div>
 		<section class="center" aria-label="Transactions">
@@ -157,6 +185,8 @@
 				{#if scroller}<TxnList rows={store.rows} {scroller} />{/if}
 			</div>
 		</section>
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+		<div class="grip" role="separator" aria-orientation="vertical" tabindex="0" title="Drag to resize the panel (double-click resets)" aria-label="Resize the detail panel" aria-valuenow={detailW} aria-valuemin={DW.min} aria-valuemax={DW.max} onpointerdown={gripDown} onkeydown={gripKey} ondblclick={() => setW(DW.def)}></div>
 		<aside class="detail" aria-label="Selected transaction">
 			{#if current}
 				{#key current.id + (store.editId ?? '')}
@@ -192,7 +222,8 @@
 <style>
 	.page {
 		display: grid;
-		grid-template-columns: 260px minmax(0, 1fr) minmax(320px, 400px);
+		grid-template-columns: 260px minmax(320px, 1fr) var(--detail-w, 400px);
+		position: relative;
 		gap: 20px;
 		height: 100dvh;
 		grid-template-rows: minmax(0, 1fr);
@@ -207,7 +238,7 @@
 	@media (max-width: 1240px) {
 		.page {
 			position: relative;
-			grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+			grid-template-columns: minmax(280px, 1fr) min(var(--detail-w, 360px), 62vw);
 		}
 		.filters {
 			display: none;
@@ -337,7 +368,38 @@
 		border-radius: var(--radius-card) var(--radius-card) 0 0;
 		background: var(--surface);
 	}
+	.grip {
+		position: absolute;
+		z-index: 20;
+		top: 16px;
+		bottom: 0;
+		right: calc(28px + var(--detail-w, 400px) + 6px);
+		width: 14px;
+		cursor: col-resize;
+		touch-action: none;
+		border-radius: 7px;
+	}
+	.grip::after {
+		content: '';
+		position: absolute;
+		inset: 40% 5px;
+		border-radius: 2px;
+		background: var(--dim-3, #888);
+		opacity: 0;
+		transition: opacity var(--t-fast) linear;
+	}
+	.grip:hover::after,
+	.grip:focus-visible::after,
+	.grip:active::after {
+		opacity: 0.7;
+	}
+	@media (max-width: 899px) {
+		.grip {
+			display: none;
+		}
+	}
 	.detail {
+		min-width: 0;
 		padding: 12px 4px 24px;
 		/* A tall panel scrolls inside itself: the page never scrolls, so the
 		   list keeps its full height (the list looked cut off after an edit). */
