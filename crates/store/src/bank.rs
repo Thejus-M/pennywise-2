@@ -239,6 +239,72 @@ pub fn history_from(
     Ok(out)
 }
 
+// ------------------------------------------------------------------ fetch log
+
+/// Fetches kept per bank in the log (a ring: the oldest slot is overwritten).
+pub const LOG_KEPT: i64 = 10;
+
+/// One fetch, as kept in the log (blobs.db, encrypted with the vault).
+pub struct FetchLog<'a> {
+    pub started_at: &'a str,
+    pub finished_at: &'a str,
+    pub full: bool,
+    pub outcome: &'a str,
+    pub error: Option<&'a str>,
+    /// Timestamped progress lines, for the user's eyes: never a secret.
+    pub steps: &'a [String],
+    pub warnings: &'a [String],
+    pub result: Option<&'a Value>,
+}
+
+/// Keep one fetch in the log. blobs.db refuses deletes, so the log is a ring
+/// of `LOG_KEPT` slots per bank: the newest fetch overwrites the oldest.
+pub fn log_fetch(blobs: &Connection, connector_id: &str, l: &FetchLog) -> crate::Result<()> {
+    let seq: i64 = blobs.query_row(
+        "SELECT coalesce(max(seq), 0) + 1 FROM fetch_log WHERE connector_id = ?1",
+        [connector_id],
+        |r| r.get(0),
+    )?;
+    blobs.execute(
+        "INSERT INTO fetch_log (connector_id, slot, seq, started_at, finished_at, full_read, outcome, error, steps, warnings, result) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+         ON CONFLICT (connector_id, slot) DO UPDATE SET seq = excluded.seq, started_at = excluded.started_at, \
+           finished_at = excluded.finished_at, full_read = excluded.full_read, outcome = excluded.outcome, \
+           error = excluded.error, steps = excluded.steps, warnings = excluded.warnings, result = excluded.result",
+        params![
+            connector_id,
+            seq % LOG_KEPT,
+            seq,
+            l.started_at,
+            l.finished_at,
+            l.full,
+            l.outcome,
+            l.error,
+            json!(l.steps).to_string(),
+            json!(l.warnings).to_string(),
+            l.result.map(Value::to_string),
+        ],
+    )?;
+    Ok(())
+}
+
+/// The kept fetches of one bank, newest first.
+pub fn fetch_logs(blobs: &Connection, connector_id: &str) -> crate::Result<Vec<Value>> {
+    let mut st = blobs.prepare(
+        "SELECT seq, started_at, finished_at, full_read, outcome, error, steps, warnings, result \
+         FROM fetch_log WHERE connector_id = ?1 ORDER BY seq DESC",
+    )?;
+    let parse = |s: Option<String>| s.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let rows = st.query_map([connector_id], |r| {
+        Ok(json!({
+            "seq": r.get::<_, i64>(0)?, "started_at": r.get::<_, String>(1)?, "finished_at": r.get::<_, String>(2)?,
+            "full": r.get::<_, bool>(3)?, "outcome": r.get::<_, String>(4)?, "error": r.get::<_, Option<String>>(5)?,
+            "steps": parse(r.get(6)?), "warnings": parse(r.get(7)?), "result": parse(r.get(8)?),
+        }))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 // ------------------------------------------------------------------ a read
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -475,6 +541,8 @@ pub fn import_commit(
     let (mut added, mut matched, mut held) = (0i64, 0i64, 0i64);
     let mut skipped: Vec<String> = Vec::new();
     let mut per_account: BTreeMap<String, i64> = BTreeMap::new();
+    // For the fetch log: what happened to each account's lines.
+    let mut account_stats: Vec<Value> = Vec::new();
     for a in &read.accounts {
         let (account_id, is_new) = account_for(tx, connector_id, a, read)?;
         keep_network(tx, &account_id, a)?;
@@ -502,6 +570,7 @@ pub fn import_commit(
                     )));
                 }
                 skipped.push(a.name.clone());
+                account_stats.push(json!({ "name": a.name, "read": 0, "new": 0, "already_saved": 0, "held": 0, "skipped": true }));
                 continue;
             }
         }
@@ -551,14 +620,17 @@ pub fn import_commit(
             }
         }
 
+        let (mut a_new, mut a_linked, mut a_held) = (0i64, 0i64, 0i64);
         for (l, decision) in lines.iter().zip(matcher::plan(&existing, &parsed)) {
             let (txn_id, held_ids) = match decision {
                 Decision::Link(id) => {
                     matched += 1;
+                    a_linked += 1;
                     (Some(id), None)
                 }
                 Decision::New => {
                     added += 1;
+                    a_new += 1;
                     *per_account.entry(a.name.clone()).or_default() += 1;
                     let id = new_id();
                     tx.execute(
@@ -572,6 +644,7 @@ pub fn import_commit(
                 }
                 Decision::Hold(ids) => {
                     held += 1;
+                    a_held += 1;
                     (None, Some(serde_json::to_string(&ids).unwrap_or_default()))
                 }
             };
@@ -596,6 +669,10 @@ pub fn import_commit(
             )?;
         }
 
+        account_stats.push(json!({
+            "name": a.name, "read": lines.len(), "new": a_new, "already_saved": a_linked, "held": a_held,
+            "from": lines.first().map(|l| l.posted_on.clone()), "to": lines.last().map(|l| l.posted_on.clone()),
+        }));
         if is_read_card(&a.ext_ref) && !lines.is_empty() {
             rewind_opening(tx, &account_id)?;
         }
@@ -630,6 +707,7 @@ pub fn import_commit(
     let bills = crate::bill::scan(tx)?;
     Ok(
         json!({ "run_id": run_id, "lines": read.lines.len(), "added": added, "matched": matched, "held": held, "skipped": skipped,
+                "accounts": account_stats,
                 "copies": copies, "transfers": transfers, "refunds": refunds, "bills": bills }),
     )
 }

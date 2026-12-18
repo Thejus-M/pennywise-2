@@ -1,26 +1,18 @@
 <script lang="ts">
-	// The people on a bill: a stack of round avatars with the names beside it.
-	// Tap the stack and the avatars fan out into a row with names and amounts.
-	// Tap a person to highlight what they had on the bill (it never edits).
+	// The people on a bill: a stack of round avatars at the right of the title.
+	// Mouse: move over the stack and each person pops up in a floating list with
+	// the items they had; click one to light their items on the bill. Touch: tap
+	// the stack, tap a person. The list floats, so nothing below it moves.
 	import { M } from '#lib/store.svelte.ts';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import { buzz, fanOut } from '#lib/motion.ts';
-	import { slide } from 'svelte/transition';
 
-	type P = { name: string; share: number | null; settled: boolean; items: number };
+	type P = { name: string; share: number | null; settled: boolean; items: number; names: string[] };
 	let {
 		people,
 		active = $bindable(null),
-		onmark,
-		parts = null,
-		sum = null,
-		paid = 0
+		onmark
 	}: {
-		/** The chosen person's lines, tax rows and total (splitBreakdown, with names). */
-		parts?: { lines: { line: number; name: string; amount: number; of: number }[]; extras: { label: string; amount: number }[]; adjust: number; total: number } | null;
-		/** All shares added up, and what was paid: they match. */
-		sum?: number | null;
-		paid?: number;
 		people: P[];
 		active?: string | null;
 		/** Paid back / not paid back for a person on the payment's split. */
@@ -28,108 +20,127 @@
 	} = $props();
 
 	let open = $state(false);
+	let root = $state<HTMLElement>();
+	let inTimer: ReturnType<typeof setTimeout> | undefined;
+	let outTimer: ReturnType<typeof setTimeout> | undefined;
 	const order = $derived(people.map((p) => p.name));
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0) * 100) / 100);
 	const ini = (n: string) => (n === 'You' ? 'Y' : personInitials(n));
 	const shown = $derived(people.slice(0, 4));
 	const more = $derived(people.length - 4);
-	const cur = $derived(people.find((p) => p.name === active) ?? null);
+	const itemLine = (p: P) => (p.names.length > 3 ? p.names.slice(0, 3).join(', ') + ` +${p.names.length - 3}` : p.names.join(', '));
 
-	function toggle() {
+	// Hover intent: open a moment after the pointer arrives, close a moment after
+	// it leaves, so the pointer can cross the small gap to the list.
+	function enter(e: PointerEvent) {
+		if (e.pointerType !== 'mouse') return;
+		clearTimeout(outTimer);
+		inTimer = setTimeout(() => (open = true), 60);
+	}
+	function leave(e: PointerEvent) {
+		if (e.pointerType !== 'mouse') return;
+		clearTimeout(inTimer);
+		outTimer = setTimeout(() => (open = false), 160);
+	}
+	function toggle(e: MouseEvent) {
+		// A mouse click on the stack keeps it open (hover already opened it); touch toggles.
+		if ((e as PointerEvent).pointerType === 'mouse' && open) return;
 		open = !open;
-		if (!open) active = null;
 		buzz('tap');
 	}
 	function pick(n: string) {
 		active = active === n ? null : n;
 		buzz('tap');
 	}
+	function keys(e: KeyboardEvent) {
+		if (e.key === 'Escape') {
+			open = false;
+			(root?.querySelector('.stack') as HTMLElement | null)?.focus();
+			return;
+		}
+		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+		const els = [...(root?.querySelectorAll<HTMLElement>('.person') ?? [])];
+		const at = els.indexOf(document.activeElement as HTMLElement);
+		els[(at + (e.key === 'ArrowDown' ? 1 : -1) + els.length) % els.length]?.focus();
+		e.preventDefault();
+	}
+	// Touch: a tap outside closes the list.
+	$effect(() => {
+		if (!open) return;
+		const away = (e: PointerEvent) => {
+			if (root && !root.contains(e.target as Node)) open = false;
+		};
+		addEventListener('pointerdown', away);
+		return () => removeEventListener('pointerdown', away);
+	});
 </script>
 
 {#if people.length > 0}
-	<div class="fan" class:open>
-		<button class="stack" aria-expanded={open} aria-label="{people.length} people on this bill. {open ? 'Close' : 'Show who had what'}" onclick={toggle}>
+	<div class="fan" bind:this={root} onpointerenter={enter} onpointerleave={leave} onkeydown={keys} role="presentation">
+		<button class="stack" class:lit={!!active} aria-haspopup="menu" aria-expanded={open} aria-label="{people.length} people on this bill. Show who had what" onclick={toggle}>
 			<span class="avs" aria-hidden="true">
 				{#each shown as p, i (p.name)}
 					<span class="av" style="--c: {splitColor(p.name, order)}; --i: {i}">{ini(p.name)}</span>
 				{/each}
 				{#if more > 0}<span class="av more" style="--c: var(--surface); --i: 4">+{more}</span>{/if}
 			</span>
-			<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
 		</button>
 
 		{#if open}
-			<ul class="spread" transition:slide={{ duration: 180 }}>
+			<ul class="pop" role="menu" aria-label="Who had what">
 				{#each people as p, i (p.name)}
-					<li in:fanOut={{ i }}>
-						<button class="person" class:on={active === p.name} class:dim={!!active && active !== p.name} aria-pressed={active === p.name} style="--c: {splitColor(p.name, order)}" onclick={() => pick(p.name)}>
+					<li in:fanOut={{ i, axis: 'y', gap: 10, step: 30, duration: 300 }} role="none">
+						<button class="person" role="menuitemradio" aria-checked={active === p.name} class:on={active === p.name} style="--c: {splitColor(p.name, order)}" onclick={() => pick(p.name)}>
 							<span class="ring">{ini(p.name)}</span>
-							<span class="nm">{p.name}</span>
-							<span class="amt num">{p.share != null ? rs(p.share) : `${p.items} item${p.items === 1 ? '' : 's'}`}{#if p.settled} ✓{/if}</span>
+							<span class="who">
+								<span class="nm">{p.name}</span>
+								<span class="its">{p.names.length ? itemLine(p) : 'No items'}</span>
+							</span>
+							<span class="amt num">{p.share != null ? rs(p.share) : `${p.items}`}{#if p.settled} ✓{/if}</span>
 						</button>
+						{#if onmark && p.name !== 'You' && p.share != null}
+							<button class="paid" onclick={() => onmark(p.name, !p.settled)}>{p.settled ? 'Paid back ✓ · Undo' : 'Mark paid back'}</button>
+						{/if}
 					</li>
 				{/each}
+				{#if active}<li class="clear"><button class="link" onclick={() => (active = null)}>Clear highlight</button></li>{/if}
 			</ul>
-			{#if sum != null}
-				<p class="sum" class:off={Math.abs(sum - paid) >= 0.015}>All parts added: <b class="num">{rs(sum)}</b> of <b class="num">{rs(paid)}</b> paid{#if Math.abs(sum - paid) < 0.015} ✓{/if}</p>
-			{/if}
-			{#if cur && parts}
-				<ul class="mini" transition:slide={{ duration: 160 }} aria-label="{cur.name}: line by line">
-					{#each parts.lines as l (l.line)}
-						<li><span>{l.name}{#if l.of > l.amount + 0.005}<span class="of"> · of {rs(l.of)}</span>{/if}</span><span class="num">{rs(l.amount)}</span></li>
-					{/each}
-					{#each parts.extras as x (x.label)}<li class="quiet"><span>{x.label}</span><span class="num">{rs(x.amount)}</span></li>{/each}
-					{#if Math.abs(parts.adjust) >= 0.01}<li class="quiet"><span>Typed total / rounding</span><span class="num">{rs(parts.adjust)}</span></li>{/if}
-					<li class="total"><span>{cur.name} total</span><span class="num">{rs(parts.total)}</span></li>
-				</ul>
-			{/if}
-			{#if cur}
-				<p class="detail" transition:slide={{ duration: 140 }}>
-					<b>{cur.name}</b> had {cur.items} item{cur.items === 1 ? '' : 's'}{cur.share != null ? ` · ${rs(cur.share)}` : ''}.
-					{#if onmark && cur.name !== 'You' && cur.share != null}
-						{#if cur.settled}<button class="link" onclick={() => onmark(cur.name, false)}>Paid back ✓ · Undo</button>
-						{:else}<button class="link" onclick={() => onmark(cur.name, true)}>Mark paid back</button>{/if}
-					{/if}
-					<button class="link" onclick={() => (active = null)}>Clear</button>
-				</p>
-			{/if}
 		{/if}
 	</div>
 {/if}
 
 <style>
-	/* The stack sits at the right of the title row; the fan opens under the row. */
 	.fan {
-		display: contents;
-	}
-	.spread,
-	.detail {
-		flex: 0 0 100%;
+		position: relative;
+		margin-left: auto;
 	}
 	.stack {
 		display: inline-flex;
 		align-items: center;
-		gap: 10px;
-		margin-left: auto;
+		gap: 8px;
 		min-height: 44px;
-		padding: 4px 10px 4px 6px;
+		padding: 4px 8px 4px 6px;
 		border-radius: 999px;
 		background: var(--chip);
 		color: var(--fg);
+		transition: transform var(--t-fast) var(--ease-settle);
+	}
+	.stack:active {
+		transform: scale(0.96);
+	}
+	.stack.lit {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
 	}
 	.avs {
 		display: inline-flex;
-	}
-	.avs .av {
-		width: 30px;
-		height: 30px;
 	}
 	.av,
 	.ring {
 		display: inline-grid;
 		place-items: center;
-		width: 32px;
-		height: 32px;
+		width: 30px;
+		height: 30px;
 		border-radius: 50%;
 		background: var(--c);
 		color: #fff;
@@ -149,106 +160,86 @@
 	.av.more {
 		color: var(--fg);
 	}
-	.chev {
-		width: 16px;
-		height: 16px;
-		fill: none;
-		stroke: var(--dim-2);
-		stroke-width: 2;
-		stroke-linecap: round;
-		flex: none;
-		transition: transform var(--t-slow) var(--ease-spring);
-	}
-	.fan.open .chev {
-		transform: rotate(180deg);
-	}
-	.spread {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-		list-style: none;
+	/* Floating: over the bill, never pushing it. */
+	.pop {
+		position: absolute;
+		z-index: 30;
+		top: calc(100% + 4px);
+		right: 0;
+		display: grid;
+		gap: 2px;
+		width: max-content;
+		min-width: 240px;
+		max-width: min(340px, calc(100vw - 32px));
 		margin: 0;
-		padding: 0;
+		padding: 6px;
+		list-style: none;
+		border-radius: 16px;
+		background: var(--raised);
+		box-shadow: 0 10px 30px rgb(0 0 0 / 0.4), 0 2px 6px rgb(0 0 0 / 0.25);
+		transform-origin: top right;
+	}
+	.pop::before {
+		/* bridges the gap so the pointer does not leave the fan on its way down */
+		content: '';
+		position: absolute;
+		inset: -8px 0 auto 0;
+		height: 8px;
 	}
 	.person {
-		display: inline-flex;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
 		align-items: center;
-		gap: 8px;
-		min-height: 44px;
-		padding: 4px 12px 4px 5px;
-		border-radius: 999px;
-		border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
-		background: color-mix(in srgb, var(--c) 14%, transparent);
+		gap: 10px;
+		width: 100%;
+		min-height: 48px;
+		padding: 4px 10px 4px 5px;
+		border-radius: 12px;
+		text-align: left;
 		color: var(--fg);
-		font-size: 13px;
-		transition: opacity var(--t-fast) linear, background-color var(--t-fast) linear, transform var(--t-fast) var(--ease-settle);
+		transition: background-color var(--t-fast) linear, transform var(--t-fast) var(--ease-settle);
 	}
-	.person.on {
-		background: color-mix(in srgb, var(--c) 32%, transparent);
-		border-color: var(--c);
-	}
-	.person.dim {
-		opacity: 0.45;
+	@media (hover: hover) {
+		.person:hover {
+			background: var(--press, rgb(127 127 127 / 0.12));
+		}
 	}
 	.person:active {
-		transform: scale(0.96);
+		transform: scale(0.98);
+	}
+	.person.on {
+		background: color-mix(in srgb, var(--c) 24%, transparent);
+	}
+	.who {
+		display: grid;
+		min-width: 0;
 	}
 	.nm {
+		font-size: 14px;
 		font-weight: 650;
 	}
+	.its {
+		font-size: 12px;
+		color: var(--dim-1);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.amt {
-		color: var(--dim-1);
-		font-size: 12px;
-	}
-	.detail {
-		margin: 0;
 		font-size: 13px;
 		color: var(--dim-1);
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px 12px;
-		align-items: center;
 	}
-	.sum {
-		flex: 0 0 100%;
-		margin: 0;
+	.paid,
+	.clear button {
+		margin: 0 0 4px 48px;
 		font-size: 12px;
-		color: var(--dim-2);
+		color: var(--accent-ink, var(--accent));
+		min-height: 32px;
 	}
-	.sum.off {
-		color: var(--warn);
+	.clear {
+		text-align: center;
 	}
-	.mini {
-		flex: 0 0 100%;
-		list-style: none;
+	.clear button {
 		margin: 0;
-		padding: 0;
-		border-radius: var(--r-md);
-		background: var(--surface);
-	}
-	.mini li {
-		display: flex;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 8px 12px;
-		font-size: 13px;
-		border-top: 1px solid var(--line, transparent);
-	}
-	.mini li:first-child {
-		border-top: 0;
-	}
-	.mini .of,
-	.mini .quiet {
-		color: var(--dim-2);
-	}
-	.mini .total {
-		font-weight: 700;
-		background: color-mix(in srgb, var(--accent) 10%, transparent);
-		border-radius: 0 0 var(--r-md) var(--r-md);
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.chev {
-			transition: none;
-		}
 	}
 </style>
