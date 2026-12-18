@@ -269,6 +269,11 @@ pub async fn start(
                 bank::secret(&v.blobs, &cid)?
                     .filter(|s| s.get("username").is_some())
                     .ok_or_else(|| ApiError::invalid("save the bank login first"))?
+            } else if bank::takes_login(&bank) {
+                // Optional login (HDFC): the saved one when there is one, else the QR code.
+                bank::secret(&v.blobs, &cid)?
+                    .filter(|s| s.get("username").is_some())
+                    .unwrap_or_else(|| json!({}))
             } else {
                 json!({})
             };

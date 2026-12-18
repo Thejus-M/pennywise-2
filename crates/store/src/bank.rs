@@ -28,7 +28,16 @@ pub const BANKS: &[&str] = &["sbi", "hdfc", "icici", "axis", "indmoney"];
 
 /// Banks the user logs in to by scanning a QR code with the bank's app. They
 /// keep no stored user id or password.
-pub const QR_BANKS: &[&str] = &["icici"];
+pub const QR_BANKS: &[&str] = &["hdfc", "icici"];
+
+/// QR banks that can also keep a user id and password. With a saved login the
+/// fetch types it and asks for the SMS OTP; without one it shows the QR code.
+pub const OPTIONAL_LOGIN: &[&str] = &["hdfc"];
+
+/// True when `bank` accepts a saved login (required or optional).
+pub fn takes_login(bank: &str) -> bool {
+    needs_login(bank) || OPTIONAL_LOGIN.contains(&bank)
+}
 
 /// True when a fetch needs a saved user id and password for `bank`.
 pub fn needs_login(bank: &str) -> bool {
@@ -647,6 +656,8 @@ pub struct ConnectorView {
     pub bank: String,
     pub label: String,
     pub has_login: bool,
+    /// A user id and password are saved (for an optional-login bank, has_login is always true).
+    pub login_saved: bool,
     pub accounts: Vec<Value>,
     pub last_run: Option<Value>,
     pub held: i64,
@@ -700,13 +711,14 @@ pub fn connectors(main: &Connection, blobs: &Connection) -> crate::Result<Vec<Co
             |r| r.get(0),
         )?;
         // A QR bank (and INDmoney) needs no saved login: it can always fetch.
-        let has_login =
-            !needs_login(&bank) || secret(blobs, &id)?.is_some_and(|v| v.get("username").is_some());
+        let login_saved = secret(blobs, &id)?.is_some_and(|v| v.get("username").is_some());
+        let has_login = !needs_login(&bank) || login_saved;
         out.push(ConnectorView {
             id,
             bank,
             label,
             has_login,
+            login_saved,
             accounts,
             last_run,
             held,
