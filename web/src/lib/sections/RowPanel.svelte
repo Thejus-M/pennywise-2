@@ -76,7 +76,8 @@
 		};
 		return ['You', ...names].map((n) => {
 			const sp = (split?.people ?? []).find((p: any) => p.person === n);
-			return { name: n, share: n === 'You' ? (split ? split.myShare : null) : (sp?.share ?? null), settled: !!sp?.settled, items: lines.filter((it: any) => had(it, n)).length };
+			const mine = lines.filter((it: any) => had(it, n));
+			return { name: n, share: n === 'You' ? (split ? split.myShare : null) : (sp?.share ?? null), settled: !!sp?.settled, items: mine.length, names: mine.map((it: any) => String(it.description || it.name || 'Item')) };
 		});
 	});
 	// The chosen person's part line by line: their items, their part of tax and
@@ -312,7 +313,7 @@
 			{#if receipt}
 				<div class="sect bill-first">
 					<BillBoard {receipt} txn={t} open={side ? '' : `/receipts?id=${receipt.id}`} readonly bind:active>
-						{#snippet aside()}{#if fanPeople.length > 0 && !isLeg}<AvatarFan people={fanPeople} bind:active onmark={markPaid} {parts} sum={everyoneSum} paid={Math.abs(Number(t.amount))} />{/if}{/snippet}
+						{#snippet aside()}{#if fanPeople.length > 0 && !isLeg}<AvatarFan people={fanPeople} bind:active onmark={markPaid} />{/if}{/snippet}
 					</BillBoard>
 				</div>
 			{/if}
