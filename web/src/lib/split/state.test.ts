@@ -111,4 +111,27 @@ describe('who had what on a saved split', () => {
 		const draft = S.load({ people: [{ person: 'A', share: 100 }], paid: 1000, detail: null }, L);
 		expect(S.work(draft, L, 1000).shares).toEqual({ A: 100 });
 	});
+	it("each person's line-by-line total equals their share, and all shares add up to what was paid", () => {
+		const lines: S.Line[] = [
+			{ line: 1, description: 'Mandi', amount: 330 },
+			{ line: 2, description: 'Chicken', amount: 215 },
+			{ line: 3, description: 'Pepsi', amount: 40 }
+		];
+		const paid = 650; // 585 of items + 65 of tax and charges
+		let d = S.addPerson(S.addPerson(S.load(null, lines), 'A'), 'B');
+		d = S.toggle(d, 1, 'A');
+		d = S.toggle(d, 1, 'B');
+		d = S.toggle(d, 2, 'B');
+		const r = S.work(d, lines, paid);
+		const extras = [{ label: 'Tax', amount: 65 }];
+		let sum = 0;
+		for (const n of ['You', 'A', 'B']) {
+			const bd = S.breakdown(d, lines, paid, n, extras);
+			const share = n === 'You' ? r.mine : r.shares[n];
+			expect(bd.total).toBeCloseTo(share, 2);
+			expect(bd.lines.reduce((a: number, l: any) => a + l.amount, 0) + bd.extras.reduce((a: number, x: any) => a + x.amount, 0) + bd.adjust).toBeCloseTo(bd.total, 2);
+			sum += bd.total;
+		}
+		expect(sum).toBeCloseTo(paid, 2);
+	});
 });
