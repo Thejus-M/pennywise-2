@@ -287,3 +287,9 @@ All in `web/src/lib/motion.ts`; each one is off or shortened under reduced motio
 - A picked person: their lines show their part ("216.67 of 650"), tax rows show their part, then their total and its percentage of the payment on a bar that fills to that percentage.
 - **Equal all / Percentage** (whole bill): Equal all splits every item evenly; Percentage fixes a percentage per person of the whole payment (saved as typed totals). Per-item modes (Even, Percent, Shares, Amount) stay as overrides; clubs show under a curly brace.
 - The split page has an "Only <person>" fold for the focused view.
+
+### Bill rows and circles (round 4)
+
+- Circles: the open card splits the row. Cards before it slide left, cards after it slide right, its name and amount open in the gap. Hover or click opens it; click picks.
+- Rows: logo-only category (`CatAvatar` ring + badge) | item with who has it, a part bar and name/amount | Qty | Price | Amount. Always visible. A picked person fades the other rows.
+- Logos over words: Edit, Cancel, Undo, Save, mode switches use `Icon`; words show on laptop, tooltip only on phone. Bank and card marks sit in the sheet header.
