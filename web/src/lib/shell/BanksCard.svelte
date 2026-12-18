@@ -41,6 +41,45 @@
 	let pass = $state('');
 	let answers = $state<Record<string, string>>({});
 	let busy = $state(false);
+	// The log of the last fetches of one bank (steps, and per account what was read, saved, matched or held).
+	let logOpen = $state<string | null>(null);
+	let logs = $state<any[]>([]);
+	let logSeq = $state<number | null>(null);
+	async function toggleLog(b: any) {
+		if (logOpen === b.id) {
+			logOpen = null;
+			return;
+		}
+		try {
+			logs = (await p2(`/banks/${b.id}/log`)).logs ?? [];
+			logSeq = logs[0]?.seq ?? null;
+			logOpen = b.id;
+		} catch (e) {
+			fail(e);
+		}
+	}
+	const when = (t: string) => new Date(t).toLocaleString();
+	const logText = (l: any) =>
+		[
+			`${l.full ? 'Fetch all' : 'New only'} · ${l.outcome} · ${when(l.started_at)}`,
+			l.error ? `Error: ${l.error}` : '',
+			...(l.result?.accounts ?? []).map(
+				(a: any) => `${a.name}: ${a.read} read · ${a.new} new · ${a.already_saved} already saved · ${a.held} held${a.from ? ` · ${a.from} to ${a.to}` : ''}${a.skipped ? ' · skipped (page blank)' : ''}`
+			),
+			...(l.warnings ?? []).map((w: string) => `Warning: ${w}`),
+			'',
+			...(l.steps ?? [])
+		]
+			.filter((x, i) => x !== '' || i > 0)
+			.join('\n');
+	async function copyLog(l: any) {
+		try {
+			await navigator.clipboard.writeText(logText(l));
+			store.toast('Log copied.', 'credit');
+		} catch (e) {
+			fail(e);
+		}
+	}
 	const fail = (e: unknown) => store.toast((e as Error).message, 'debit');
 
 	async function load() {
@@ -175,8 +214,29 @@
 						<span class="buttons">
 							<button class="btn" disabled={!!store.running || (needsLogin(b.bank) && !b.has_login)} onclick={() => store.startFetch(b.id)}>Test fetch</button>
 							<button class="btn" title="Reads every statement the bank keeps. Slow: run it once." disabled={!!store.running || (needsLogin(b.bank) && !b.has_login)} onclick={() => store.startFetch(b.id, true)}>Fetch all history</button>
+							<button class="btn" onclick={() => toggleLog(b)}>{logOpen === b.id ? 'Hide log' : 'Fetch log'}</button>
 							<button class="btn quiet" onclick={() => (removing = removing === b.id ? null : b.id)}>Remove</button>
 						</span>
+						{#if logOpen === b.id}
+							<div class="logs">
+								{#if logs.length === 0}<p class="cap dim2">No fetch is kept yet. Press Fetch; its log shows here.</p>{/if}
+								{#each logs as l (l.seq)}
+									<details open={l.seq === logSeq}>
+										<summary>
+											<b>{l.full ? 'Fetch all' : 'New only'}</b> · {l.outcome} · {when(l.started_at)}
+											{#if l.result}· {l.result.lines} read · {l.result.added} new · {l.result.matched} already saved{#if l.result.held} · <span class="debit">{l.result.held} need review</span>{/if}{/if}
+										</summary>
+										{#if l.error}<p class="cap debit">{l.error}</p>{/if}
+										{#each l.result?.accounts ?? [] as a (a.name)}
+											<p class="cap">{a.name}: {a.read} read · {a.new} new · {a.already_saved} already saved · {a.held} held{a.from ? ` · ${a.from} to ${a.to}` : ''}{a.skipped ? ' · skipped (page blank)' : ''}</p>
+										{/each}
+										{#each l.warnings ?? [] as w, wi (wi)}<p class="cap debit">{w}</p>{/each}
+										<pre class="steps">{(l.steps ?? []).join('\n')}</pre>
+										<button class="btn quiet" onclick={() => copyLog(l)}>Copy log</button>
+									</details>
+								{/each}
+							</div>
+						{/if}
 						{#if removing === b.id}
 							<p class="cap">Remove {b.label || NAMES[b.bank]} and forget its login? Its accounts and payments stay.</p>
 							<button class="btn danger" onclick={() => remove(b)}>Remove the bank</button>
@@ -259,6 +319,17 @@
 	}
 	.state {
 		margin-left: auto;
+	}
+	.logs {
+		display: grid;
+		gap: 6px;
+	}
+	.steps {
+		max-height: 220px;
+		overflow: auto;
+		margin: 6px 0;
+		font-size: 12px;
+		white-space: pre-wrap;
 	}
 	.bank-body {
 		padding: 0 0 12px 24px;
