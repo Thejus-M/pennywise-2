@@ -11,8 +11,16 @@
 	let {
 		people,
 		active = $bindable(null),
-		onmark
+		onmark,
+		parts = null,
+		sum = null,
+		paid = 0
 	}: {
+		/** The chosen person's lines, tax rows and total (splitBreakdown, with names). */
+		parts?: { lines: { line: number; name: string; amount: number; of: number }[]; extras: { label: string; amount: number }[]; adjust: number; total: number } | null;
+		/** All shares added up, and what was paid: they match. */
+		sum?: number | null;
+		paid?: number;
 		people: P[];
 		active?: string | null;
 		/** Paid back / not paid back for a person on the payment's split. */
@@ -62,6 +70,19 @@
 					</li>
 				{/each}
 			</ul>
+			{#if sum != null}
+				<p class="sum" class:off={Math.abs(sum - paid) >= 0.015}>All parts added: <b class="num">{rs(sum)}</b> of <b class="num">{rs(paid)}</b> paid{#if Math.abs(sum - paid) < 0.015} ✓{/if}</p>
+			{/if}
+			{#if cur && parts}
+				<ul class="mini" transition:slide={{ duration: 160 }} aria-label="{cur.name}: line by line">
+					{#each parts.lines as l (l.line)}
+						<li><span>{l.name}{#if l.of > l.amount + 0.005}<span class="of"> · of {rs(l.of)}</span>{/if}</span><span class="num">{rs(l.amount)}</span></li>
+					{/each}
+					{#each parts.extras as x (x.label)}<li class="quiet"><span>{x.label}</span><span class="num">{rs(x.amount)}</span></li>{/each}
+					{#if Math.abs(parts.adjust) >= 0.01}<li class="quiet"><span>Typed total / rounding</span><span class="num">{rs(parts.adjust)}</span></li>{/if}
+					<li class="total"><span>{cur.name} total</span><span class="num">{rs(parts.total)}</span></li>
+				</ul>
+			{/if}
 			{#if cur}
 				<p class="detail" transition:slide={{ duration: 140 }}>
 					<b>{cur.name}</b> had {cur.items} item{cur.items === 1 ? '' : 's'}{cur.share != null ? ` · ${rs(cur.share)}` : ''}.
@@ -187,6 +208,43 @@
 		flex-wrap: wrap;
 		gap: 4px 12px;
 		align-items: center;
+	}
+	.sum {
+		flex: 0 0 100%;
+		margin: 0;
+		font-size: 12px;
+		color: var(--dim-2);
+	}
+	.sum.off {
+		color: var(--warn);
+	}
+	.mini {
+		flex: 0 0 100%;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		border-radius: var(--r-md);
+		background: var(--surface);
+	}
+	.mini li {
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 8px 12px;
+		font-size: 13px;
+		border-top: 1px solid var(--line, transparent);
+	}
+	.mini li:first-child {
+		border-top: 0;
+	}
+	.mini .of,
+	.mini .quiet {
+		color: var(--dim-2);
+	}
+	.mini .total {
+		font-weight: 700;
+		background: color-mix(in srgb, var(--accent) 10%, transparent);
+		border-radius: 0 0 var(--r-md) var(--r-md);
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.chev {
