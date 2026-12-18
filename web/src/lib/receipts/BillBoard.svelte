@@ -89,6 +89,13 @@
 	const order = $derived(['You', ...names]);
 	const anyone = $derived(names.length > 0);
 	let eye = $state(true);
+	// Hide or show the category and the split on the bill (kept on this device).
+	let showSplit = $state(typeof localStorage === 'undefined' ? true : localStorage.getItem('pw.billEye') !== '0');
+	function toggleSplit() {
+		showSplit = !showSplit;
+		try { localStorage.setItem('pw.billEye', showSplit ? '1' : '0'); } catch {}
+		buzz('tap');
+	}
 	let eyeSet = false;
 	$effect(() => {
 		if (!eyeSet && anyone) {
@@ -374,6 +381,19 @@
 		const others = d.people.reduce((a, p) => a + (next[p] ?? 0), 0);
 		sd = S.setBillPercent(S.setEqualAll(d), paid, { ...next, You: Math.max(0, 100 - others) });
 	}
+	// Who carries a tax, charge, discount or round-off row: equal among the people who share an item
+	// when it is a real extra; split by what each person's items cost when the tax is in the prices.
+	function rowParts(l: { label: string; amount: number | string | null }): { name: string; amount: number }[] {
+		if (!bds) return [];
+		const amt = Math.abs(Number(l.amount) || 0);
+		if (!amt) return [];
+		const byItems = s.taxIncluded || !sharers.length;
+		const weights = Object.fromEntries(
+			order2.map((n) => [n, byItems ? bds[n].lines.reduce((a: number, x: any) => a + x.amount, 0) : sharers.includes(n) ? 1 : 0])
+		);
+		const got = S.apportion(amt, weights);
+		return order2.map((n) => ({ name: n, amount: got[n] })).filter((w) => w.amount > 0);
+	}
 	const knownPeople = $derived<string[]>((store.people ?? []).map((p: any) => p.name));
 	const clubName = (c: S.Club) => c.name || 'Together';
 	const listId = `bb-${Math.random().toString(36).slice(2, 8)}`;
@@ -411,21 +431,21 @@
 		onclick={(e) => rowClick(it.line, e)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rowClick(it.line); } }}>
 		<span class="d">
 			<span class="name">{it.description || it.name || 'Item'}</span>
-			{#if priced}
+			{#if priced && (showSplit || editable)}
 				{#if p?.me !== false && editable}
 					<button class="catbtn" aria-label="Category: {catName || 'none'}. Change" aria-expanded={picking === it.line}
 						onclick={(e) => { e.stopPropagation(); picking = picking === it.line ? null : it.line; }}>
-						<CatAvatar category={catName} sub={catSub} amount={-1} size={22} badge={false} />
+						<CatAvatar category={catName} sub={catSub} amount={-1} size={26} />
 					</button>
 				{:else}
-					<span class="catmark"><CatAvatar category={catName} sub={catSub} amount={-1} size={20} badge={false} /></span>
+					<span class="catmark"><CatAvatar category={catName} sub={catSub} amount={-1} size={26} /></span>
 				{/if}
 			{/if}
 		</span>
 		<span class="c num">{Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}</span>
 		<span class="c num">{rs(price)}</span>
 		<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}</span>
-		{#if priced}<span class="under">{@render splitRow(parts)}</span>{/if}
+		{#if priced && showSplit}<span class="under">{@render splitRow(parts)}</span>{/if}
 	</div>
 	{#if picking === it.line}
 		<div class="picker" transition:slide={{ duration: 180 }}>
@@ -442,6 +462,9 @@
 		</div>
 		{#if open}<a class="link" href={open}>Open</a>{/if}
 		{@render aside?.()}
+		{#if bds || anyone}
+			<button class="eye-btn" aria-pressed={!showSplit} aria-label={showSplit ? 'Hide category and split' : 'Show category and split'} title={showSplit ? 'Hide category and split' : 'Show category and split'} onclick={toggleSplit}><Icon name={showSplit ? 'eye' : 'eyeoff'} size={18} /></button>
+		{/if}
 		{#if canEdit}
 			{#if unlocked}
 				<button class="edit-btn on" aria-label="Cancel editing" title="Cancel" onclick={cancelEdit}><Icon name="close" size={16} /><span class="lbl">Cancel</span></button>
@@ -567,9 +590,10 @@
 		{#if s.lines.length}
 			<div class="rule thin"></div>
 			{#each s.lines as l, i (i)}
-				<div class="item extra" class:off={!!active && !!bds && sharers.some((n) => extraPart(n, l.label) != null) && extraPart(active, l.label) == null}><span class="d">{l.label}</span><span class="a">{l.note === 'free' ? 'free' : (Number(l.amount) < 0 ? '-' : '') + rs(Number(l.amount))}</span>
-					{#if bds && sharers.some((n) => extraPart(n, l.label) != null)}
-						<span class="under">{@render splitRow(sharers.map((n) => ({ name: n, amount: extraPart(n, l.label) ?? 0 })).filter((w) => w.amount > 0))}</span>
+				{@const rp = showSplit ? rowParts(l) : []}
+				<div class="item extra" class:off={!!active && rp.length > 0 && !rp.some((w) => w.name === active)}><span class="d">{l.label}</span><span class="a">{l.note === 'free' ? 'free' : (Number(l.amount) < 0 ? '-' : '') + rs(Number(l.amount))}</span>
+					{#if rp.length}
+						<span class="under">{@render splitRow(rp)}<span class="how dim3">{s.taxIncluded || !sharers.length ? 'in the prices, split by items' : 'shared equally'}</span></span>
 					{/if}
 				</div>
 			{/each}
@@ -1280,5 +1304,24 @@
 		gap: 6px;
 		justify-self: start;
 		min-height: 36px;
+	}
+	.eye-btn {
+		display: inline-grid;
+		place-items: center;
+		min-width: 44px;
+		min-height: 44px;
+		border-radius: 50%;
+		color: var(--dim-1);
+	}
+	.eye-btn[aria-pressed='true'] {
+		color: var(--accent);
+	}
+	.eye-btn:active {
+		transform: scale(0.94);
+	}
+	.how {
+		margin-left: auto;
+		font-size: 10px;
+		white-space: nowrap;
 	}
 </style>

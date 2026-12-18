@@ -308,3 +308,22 @@ export function setIncludeMe(d: Draft, on: boolean): Draft {
 		})
 	};
 }
+
+/** Split `total` by `weights` to the paisa (largest remainder), so the parts add up to `total`.
+ *  A zero weight gets nothing. All weights 0: every name gets an even part. */
+export function apportion(total: number, weights: Record<string, number>): Record<string, number> {
+	const names = Object.keys(weights);
+	const out: Record<string, number> = Object.fromEntries(names.map((n) => [n, 0]));
+	if (!names.length) return out;
+	const cents = Math.round(total * 100);
+	const sum = names.reduce((a, n) => a + Math.max(0, weights[n]), 0);
+	const w = sum > 0 ? (n: string) => Math.max(0, weights[n]) / sum : () => 1 / names.length;
+	const raw = names.map((n) => ({ n, v: cents * w(n) }));
+	let left = cents - raw.reduce((a, r) => a + Math.floor(r.v), 0);
+	const parts = Object.fromEntries(raw.map((r) => [r.n, Math.floor(r.v)]));
+	[...raw].sort((a, b) => b.v - Math.floor(b.v) - (a.v - Math.floor(a.v))).forEach((r) => {
+		if (left > 0 && w(r.n) > 0) { parts[r.n]++; left--; }
+	});
+	for (const n of names) out[n] = parts[n] / 100;
+	return out;
+}

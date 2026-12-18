@@ -27,9 +27,9 @@
 	aria-hidden="true"
 >
 	<span class="ico"><CatIcon glyph={subIcon || icon} size={Math.round(size * 0.5)} /></span>
-	{#if subIcon && badge && size >= 32}
+	{#if subIcon && badge && size >= 22}
 		<!-- The category itself, as a small circle at the bottom right. -->
-		<span class="badge ico"><CatIcon glyph={icon} size={Math.round(size * 0.28)} /></span>
+		<span class="badge ico"><CatIcon glyph={icon} size={Math.max(8, Math.round(size * 0.3))} /></span>
 	{/if}
 </span>
 
@@ -63,6 +63,6 @@
 		background: color-mix(in srgb, var(--c) 70%, var(--surface));
 		color: var(--surface);
 		font-size: calc(var(--s) * 0.24);
-		box-shadow: 0 0 0 2px var(--surface);
+		box-shadow: 0 0 0 calc(var(--s) / 22 + 0.6px) var(--surface);
 	}
 </style>

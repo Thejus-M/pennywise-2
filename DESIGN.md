@@ -300,3 +300,9 @@ All in `web/src/lib/motion.ts`; each one is off or shortened under reduced motio
 - The bill is a container: columns hide by the panel's own width (Qty under 360 px, Price under 300 px). `.slip` has one `minmax(0, 1fr)` column; without it a wide row stretched the bill past the screen.
 - Split without me: "Include me in this split" in Edit (Pennywise) and "Not me" in the widget. A line without You gives You 0; the others share the extras.
 - The detail pane on Transactions is resizable (grip on its left edge, saved in localStorage `pw.detailW`).
+
+### Round 7
+
+- Category logo: ring plus subcategory badge, drawn from 22 px up; the bill uses it at 26 px after the item name.
+- Tax, charges, discount and round-off rows show the split row. Real extras: equal among the people who share an item. Tax in the prices: split by what each person's items cost (`apportion`, to the paisa).
+- Eye button in the bill header hides or shows the category and the split rows (saved as `pw.billEye`).

@@ -182,4 +182,10 @@ describe('who had what on a saved split', () => {
 		const solo = S.load(null, lines);
 		expect(S.setIncludeMe(solo, false)).toBe(solo);
 	});
+	it('apportion adds up to the total to the paisa and skips zero weights', () => {
+		const a = S.apportion(16.19, { You: 1, Ravi: 1, Asha: 1 });
+		expect(Math.round((a.You + a.Ravi + a.Asha) * 100)).toBe(1619);
+		const b = S.apportion(10, { You: 0, Ravi: 3, Asha: 1 });
+		expect(b).toEqual({ You: 0, Ravi: 7.5, Asha: 2.5 });
+	});
 });
