@@ -1375,12 +1375,14 @@
 		opacity: 0.3;
 	}
 	.cfold .cn {
+		font-weight: 600;
 		grid-column: 1;
 		min-width: 0;
 		overflow-wrap: anywhere;
 		font-size: 13px;
 	}
 	.cfold .ceq {
+		font-variant-numeric: tabular-nums;
 		grid-column: 1;
 		font-size: 12px;
 		color: var(--dim-1);
@@ -1388,7 +1390,15 @@
 	.cfold .ceq b {
 		color: var(--credit, var(--fg));
 	}
+	.cfold:hover,
+	.cfold:focus-visible {
+		background: color-mix(in srgb, var(--chip) 80%, var(--fg) 8%);
+	}
+	.cfold:active {
+		transform: scale(0.99);
+	}
 	.cfold .chev {
+		transition: transform var(--t-slow) var(--ease-spring);
 		grid-column: 2;
 		grid-row: 1 / span 2;
 		color: var(--dim-2);
