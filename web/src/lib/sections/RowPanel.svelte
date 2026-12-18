@@ -206,11 +206,6 @@
 		</div>
 	{/if}
 
-	<!-- Who is on the bill: avatars with names; a tap highlights what they had. -->
-	{#if fanPeople.length > 0 && !isLeg}
-		<div class="fan-wrap"><AvatarFan people={fanPeople} bind:active onmark={markPaid} /></div>
-	{/if}
-
 	{#if editing}
 		<div class="edit" role="group" aria-label="Edit {name}">
 			<label class="field">
@@ -301,7 +296,9 @@
 			{/if}
 			{#if receipt}
 				<div class="sect bill-first">
-					<BillBoard {receipt} txn={t} open={side ? '' : `/receipts?id=${receipt.id}`} readonly bind:active />
+					<BillBoard {receipt} txn={t} open={side ? '' : `/receipts?id=${receipt.id}`} readonly bind:active>
+						{#snippet aside()}{#if fanPeople.length > 0 && !isLeg}<AvatarFan people={fanPeople} bind:active onmark={markPaid} />{/if}{/snippet}
+					</BillBoard>
 				</div>
 			{/if}
 			{#if note || (remark && showMore)}
@@ -798,5 +795,4 @@
 	.rec-ok { color: var(--credit); }
 	.trip-pick { display: flex; align-items: center; gap: 10px; }
 	.trip-pick select { height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; }
-	.fan-wrap { padding: 4px 0 8px; }
 </style>
