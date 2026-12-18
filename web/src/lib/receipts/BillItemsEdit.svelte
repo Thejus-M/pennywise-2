@@ -3,7 +3,7 @@
 	// and each item's name, quantity and price. Same save as the receipt page.
 	import { store } from '#lib/store.svelte.ts';
 	import BillEditor from './BillEditor.svelte';
-	import { receiptCommands, rowsFromItems, type BillRow } from './bill-lines';
+	import { receiptCommands, rowsFromItems, itemsFromRows, namedRows, parseAmount, type BillRow } from './bill-lines';
 
 	let { receipt }: { receipt: any } = $props();
 	let open = $state(false);
@@ -17,10 +17,15 @@
 		open = true;
 	}
 	async function save() {
+		const total = parseAmount(head.total);
+		if (total == null || total <= 0) throw new Error('The total must be a number above 0.');
+		for (const r of rows) {
+			if (r.q.trim() && parseAmount(r.q) == null) throw new Error(`Quantity "${r.q}" is not a number.`);
+			if (r.p.trim() && parseAmount(r.p) == null) throw new Error(`Price "${r.p}" is not a number.`);
+		}
 		const before = { merchant: receipt.merchant ?? '', date: receipt.date ?? '', total: String(receipt.total ?? '') };
-		const cmds = receiptCommands(receipt.id, rowsFromItems(receipt.items ?? []), rows, before, head);
-		const items = rows.filter((r) => r.d.trim()).map((r, i) => ({ line: r.line ?? 1000 + i, description: r.d.trim(), qty: r.q === '' ? null : Number(r.q), amount: r.p === '' ? null : Number(r.p) }));
-		await store.saveReceiptItems(receipt.id, cmds, items, { merchant: head.merchant, date: head.date, total: Number(head.total) || receipt.total });
+		const cmds = receiptCommands(receipt.id, rowsFromItems(receipt.items ?? []), namedRows(rows), before, head);
+		await store.saveReceiptItems(receipt.id, cmds, itemsFromRows(rows), { merchant: head.merchant, date: head.date, total });
 	}
 </script>
 
@@ -31,7 +36,7 @@
 			<label><span>Date</span><input type="date" bind:value={head.date} /></label>
 			<label><span>Total</span><input class="num" bind:value={head.total} inputmode="decimal" /></label>
 		</div>
-		<BillEditor bind:rows target={Number(head.total) || null} saveLabel="Save items" onsave={save} ondone={() => (open = false)} oncancel={() => (open = false)} />
+		<BillEditor bind:rows target={parseAmount(head.total)} saveLabel="Save items" onsave={save} ondone={() => (open = false)} oncancel={() => (open = false)} />
 	</div>
 {:else}
 	<button class="btn small" onclick={start}>Edit items, prices and quantities</button>

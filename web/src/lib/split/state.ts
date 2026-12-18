@@ -47,7 +47,7 @@ export function club(d: Draft, lines: Line[], picked: number[], name = ''): Draf
 	const had = new Set(d.items.filter((t) => pick.includes(t.line as number)).flatMap((t) => t.people));
 	const next: Draft = { ...d, clubs: [...clubs, { id, name: name.trim(), lines: pick }] };
 	const tk: Tick = { line: id, people: everyone(d).filter((p) => had.has(p)), mode: 'even', values: {} };
-	return { ...next, items: rows(next, lines).map((r) => (r.line === id ? tk : d.items.find((t) => t.line === r.line)!)) };
+	return { ...next, items: rows(next, lines).map((r) => (r.line === id ? tk : d.items.find((t) => t.line === r.line) ?? { line: r.line, people: everyone(d), mode: 'even' as Mode, values: {} })) };
 }
 
 /** A club back to its lines, each split evenly among the club's people. */
@@ -59,7 +59,7 @@ export function unclub(d: Draft, lines: Line[], id: string): Draft {
 	return {
 		...next,
 		items: rows(next, lines).map(
-			(r) => (c.lines.includes(r.line as number) ? { line: r.line, people: [...who], mode: 'even' as Mode, values: {} } : d.items.find((t) => t.line === r.line)!)
+			(r) => (c.lines.includes(r.line as number) ? { line: r.line, people: [...who], mode: 'even' as Mode, values: {} } : d.items.find((t) => t.line === r.line) ?? { line: r.line, people: everyone(d), mode: 'even' as Mode, values: {} })
 		)
 	};
 }

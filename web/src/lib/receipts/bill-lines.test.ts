@@ -108,3 +108,22 @@ describe('receiptNotes (QA R2-8)', () => {
 		]);
 	});
 });
+
+describe('itemsFromRows / namedRows', () => {
+	it('reads 1,200 and 2k, names a nameless priced row "Item", and never repeats a line number', async () => {
+		const { itemsFromRows, namedRows } = await import('./bill-lines');
+		const rows = [
+			{ line: 1, d: 'Tea', q: '2', p: '1,200' },
+			{ d: '', q: '', p: '2k' },
+			{ d: 'Cake', q: '', p: '50' },
+			{ d: '', q: '', p: '' }
+		];
+		expect(namedRows(rows).length).toBe(3);
+		const it = itemsFromRows(rows);
+		expect(it.map((x) => x.amount)).toEqual([1200, 2000, 50]);
+		expect(it[1].description).toBe('Item');
+		expect(new Set(it.map((x) => x.line)).size).toBe(3);
+		const again = itemsFromRows([...rows.slice(0, 1), { line: 1000, d: 'X', q: '', p: '5' }, { d: 'Y', q: '', p: '6' }]);
+		expect(again.map((x) => x.line)).toEqual([1, 1000, 1001]);
+	});
+});

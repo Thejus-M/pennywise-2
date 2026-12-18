@@ -70,8 +70,13 @@
 	const plan = $derived(receipt.plan ?? { category: '', subcategory: '', tripId: null, note: '' });
 	let pickingCat = $state(false);
 	let noteDraft = $state('');
+	let noteFor = '';
 	$effect(() => {
-		noteDraft = receipt.plan?.note ?? '';
+		const id = receipt.id;
+		const saved = receipt.plan?.note ?? '';
+		// Sync from the saved note for a new bill, or when the field is not being typed in.
+		if (id !== noteFor || document.activeElement?.id !== 'bill-note') noteDraft = saved;
+		noteFor = id;
 	});
 	function setPlan(p: Partial<typeof plan>) {
 		store.planReceipt(receipt.id, { ...plan, ...p });
@@ -155,7 +160,7 @@
 						</select>
 					</label>
 				{/if}
-				<input class="note" bind:value={noteDraft} placeholder="Note" maxlength="1000" aria-label="Note for the payment"
+				<input id="bill-note" class="note" bind:value={noteDraft} placeholder="Note" maxlength="1000" aria-label="Note for the payment"
 					onchange={() => { if (noteDraft.trim() !== (plan.note ?? '')) setPlan({ note: noteDraft.trim() }); }} />
 			</div>
 			{#if pickingCat}
