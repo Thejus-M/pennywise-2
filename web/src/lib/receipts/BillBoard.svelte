@@ -15,14 +15,21 @@
 
 	type Pick = { category: string; subcategory: string; people: string[]; me: boolean };
 
-	let { receipt, txn = null, open = '' }: { receipt: any; txn?: any; open?: string } = $props();
+	let {
+		receipt,
+		txn = null,
+		open = '',
+		readonly = false,
+		active = $bindable(null)
+	}: { receipt: any; txn?: any; open?: string; readonly?: boolean; active?: string | null } = $props();
 
 	const items = $derived<any[]>(receipt.items ?? []);
 	const s = $derived(slipLines(receipt));
 	// A bill linked to money paid out, or one still waiting for its payment
 	// (the picks wait on the bill and go onto the payment when it comes).
 	const waiting = $derived(!txn && receipt.state === 'unmatched' && items.length > 0);
-	const editable = $derived((!!txn && txn.amount < 0 && receipt.state === 'linked') || waiting);
+	// `readonly`: the bill only shows; the people are on the avatar fan above and a tap there only highlights.
+	const editable = $derived(!readonly && ((!!txn && txn.amount < 0 && receipt.state === 'linked') || waiting));
 	const split = $derived<any>(txn?.split ?? null);
 
 	// Split in the splitter (or brought with its items): that says who had what, not the bill's picks.
@@ -74,7 +81,6 @@
 			eyeSet = true;
 		}
 	});
-	let active = $state<string | null>(null);
 	let picking = $state<number | null>(null);
 	let adding = $state(false);
 	let newName = $state('');
@@ -195,7 +201,9 @@
 			<span class="dim3">{items.length} item{items.length === 1 ? '' : 's'}{receipt.date ? ' · ' + M.formatDate(receipt.date) : ''}</span>
 		</div>
 		{#if open}<a class="link" href={open}>Open</a>{/if}
-		{#if editable && !anyone && !eye}
+		{#if readonly}
+			<!-- shown by the avatar fan -->
+		{:else if editable && !anyone && !eye}
 			<button class="split-btn" onclick={startSplit}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M17 8v6M14 11h6" /></svg>
 				Split with people
@@ -213,7 +221,7 @@
 		{/if}
 	</div>
 
-	{#if eye}
+	{#if eye && !readonly}
 		<div class="people" transition:slide={{ duration: 180 }}>
 			<div class="badges" role="group" aria-label="Who shares this bill">
 				{#each order as who (who)}

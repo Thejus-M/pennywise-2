@@ -645,3 +645,16 @@ export function decodeText(node: HTMLElement, text: string) {
 		}
 	};
 }
+
+/** Avatar fan-out: each avatar slides out from the stack it sat in, one after
+ *  the other, with a small spring. `i` is its place in the row. Fade only when
+ *  motion is reduced. */
+export function fanOut(_node: Element, { i = 0, gap = 30, duration = 340, step = 36 }: { i?: number; gap?: number; duration?: number; step?: number } = {}) {
+	if (reduced()) return { duration: 120, css: (t: number) => `opacity:${t}` };
+	return {
+		delay: Math.min(i, 8) * step,
+		duration,
+		easing: springOut,
+		css: (t: number, u: number) => `opacity:${Math.min(1, t * 2.2)};transform:translateX(${-u * i * gap}px) scale(${1 - u * 0.4})`
+	};
+}
