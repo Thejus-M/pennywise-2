@@ -182,3 +182,20 @@ export function receiptNotes(r: any, slipShown: boolean): string[] {
 	}
 	return [...new Set(out)];
 }
+
+/** Rows ready to save: a row with a price but no name is called "Item"; empty rows go. */
+export function namedRows(rows: BillRow[]): BillRow[] {
+	return rows.filter((r) => r.d.trim() || r.p.trim()).map((r) => ({ ...r, d: r.d.trim() || 'Item' }));
+}
+
+/** The items to store: numbers read with parseAmount, every new row a fresh line number (never a duplicate). */
+export function itemsFromRows(rows: BillRow[]): { line: number; description: string; qty: number | null; amount: number | null }[] {
+	const named = namedRows(rows);
+	let next = Math.max(999, ...rows.map((r) => r.line ?? 0));
+	return named.map((r) => ({
+		line: r.line ?? ++next,
+		description: r.d.trim(),
+		qty: r.q === '' ? null : parseAmount(r.q),
+		amount: r.p === '' ? null : parseAmount(r.p)
+	}));
+}

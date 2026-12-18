@@ -96,13 +96,6 @@
 		try { localStorage.setItem('pw.billEye', showSplit ? '1' : '0'); } catch {}
 		buzz('tap');
 	}
-	let eyeSet = false;
-	$effect(() => {
-		if (!eyeSet && anyone) {
-			eye = true;
-			eyeSet = true;
-		}
-	});
 	let picking = $state<number | null>(null);
 	let adding = $state(false);
 	let newName = $state('');
@@ -114,7 +107,7 @@
 	const countOf = (who: string) => items.filter((it) => Number(it.amount) > 0 && on(it.line, who)).length;
 	// Saved amounts, from the server: the payment's split.
 	function savedTotal(who: string): number | null {
-		if (dirty) return null;
+		if (dirty || splitDirty) return null;
 		if (who === 'You') return split ? split.myShare : txn ? Math.abs(txn.amount) : null;
 		return (split?.people ?? []).find((p: any) => p.person === who)?.share ?? null;
 	}
@@ -190,8 +183,6 @@
 	const quick = $derived(known.slice(0, 8));
 	// Nobody on the bill yet: one clear button starts the split.
 	function startSplit() {
-		eye = true;
-		eyeSet = true;
 		adding = true;
 		buzz('tap');
 	}
@@ -228,6 +219,12 @@
 	let openKey = $state<number | string | null>(null);
 	let splitSaving = $state(false);
 	let selecting = $state<number[]>([]);
+	// Clubs are folded by default (one line: 'A + B', '330 + 650 = 980'); unfold to see each item and the brace.
+	let unfolded = $state<string[]>([]);
+	const toggleClub = (id: string) => {
+		unfolded = unfolded.includes(id) ? unfolded.filter((x) => x !== id) : [...unfolded, id];
+		buzz('tap');
+	};
 	let ch = $state<Record<string, number>>({});
 	function ensure(): S.Draft {
 		if (!sd) {
@@ -236,13 +233,22 @@
 		}
 		return sd;
 	}
+	// A new bill resets everything; a refresh of the same bill never throws away what is being typed.
+	let lastId = '';
 	$effect(() => {
-		void receipt.id;
+		const id = receipt.id;
 		void JSON.stringify(split ?? null);
-		sd = null;
-		openKey = null;
-		selecting = [];
-		unlocked = startUnlocked;
+		untrack(() => {
+			if (id !== lastId) {
+				sd = null;
+				openKey = null;
+				selecting = [];
+				unlocked = startUnlocked;
+			} else if (!splitDirty) {
+				sd = null;
+			}
+			lastId = id;
+		});
 	});
 	const dd = $derived<S.Draft | null>(sd ?? (split ? S.load({ ...split, detail: detail0 }, lines) : null));
 	const splitDirty = $derived(!!sd && JSON.stringify(sd) !== sdBase);
@@ -277,7 +283,7 @@
 			buzz('tap');
 			return;
 		}
-		if (editable && eye && active) return tapItem(line);
+		if (editable && eye && active && !split) return tapItem(line);
 		if (!splitOn) return;
 		ensure();
 		openKey = openKey === line ? null : line;
@@ -372,7 +378,13 @@
 		if (m === allMode && !(m === 'equal' && !S.isEqualAll(d))) return;
 		if (custom && !confirm('Some items have their own split. Replace them?')) return;
 		allMode = m;
-		sd = m === 'equal' ? S.setEqualAll(d) : S.setBillPercent(S.setEqualAll(d), paid, S.billPercents(d, lines, paid));
+		if (m === 'equal') sd = S.setEqualAll(d);
+		else {
+			// keep the exact amounts (no rounding from the shown percentages)
+			const base = S.setEqualAll(d);
+			const r = S.work(d, lines, paid);
+			sd = { ...base, overrides: Object.fromEntries(base.people.map((n) => [n, r.shares[n] ?? 0])) };
+		}
 		buzz('tap');
 	}
 	function setPct(n: string, v: number) {
@@ -477,7 +489,7 @@
 		{/if}
 		{#if readonly}
 			<!-- the people are the cards above -->
-		{:else if editable && !anyone && !eye}
+		{:else if editable && !anyone}
 			<button class="split-btn" onclick={startSplit}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M17 8v6M14 11h6" /></svg>
 				Split with people
@@ -568,13 +580,24 @@
 				{/if}
 			{:else}
 				{@const c = g.c}
+				{#if !unfolded.includes(c.id)}
+					{@const cp = showSplit ? shares(c.id, g.amount) : []}
+					<button class="cfold" class:off={!!active && !!dd && !whoFor(c.id).includes(active)} aria-expanded="false"
+						aria-label="{g.its.length} items together, {rs(g.amount)}. Unfold" onclick={() => toggleClub(c.id)}>
+						<span class="cn">{g.its.map((x: any) => x.description || x.name || 'Item').join(' + ')}</span>
+						<span class="ceq num">{g.its.map((x: any) => rs(x.amount)).join(' + ')} = <b>{rs(g.amount)}</b></span>
+						<span class="chev" aria-hidden="true"><Icon name="down" size={16} /></span>
+						{#if cp.length}<span class="under">{@render splitRow(cp)}</span>{/if}
+					</button>
+				{:else}
+				<button class="cfoldbtn" aria-expanded="true" onclick={() => toggleClub(c.id)}><Icon name="up" size={14} /> Fold {g.its.length} items</button>
 				<div class="club" class:open={openKey === c.id}>
 					<div class="members" bind:clientHeight={ch[c.id]}>
 						{#each g.its as it (it.line)}{@render itemRow(it)}{/each}
 					</div>
 					<span class="brace"><ClubBrace height={ch[c.id] ?? 80} /></span>
-					<button class="club-chip" aria-expanded={openKey === c.id} aria-label="Split of {clubName(c)}: {g.its.length} items together"
-						onclick={() => { ensure(); openKey = openKey === c.id ? null : c.id; buzz('tap'); }}>
+					<button class="club-chip" disabled={!splitOn} aria-expanded={openKey === c.id} aria-label="Split of {clubName(c)}: {g.its.length} items together"
+						onclick={() => { if (!splitOn) return; ensure(); openKey = openKey === c.id ? null : c.id; buzz('tap'); }}>
 						<b>{clubName(c)}</b>
 						<span class="num">{rs(g.amount)}</span>
 						<span class="who">{#each whoFor(c.id) as w (w)}<i class="pc" style="background:{splitColor(w, order)}" title={w}>{w === 'You' ? 'Y' : personInitials(w)}</i>{/each}</span>
@@ -585,6 +608,7 @@
 						</div>
 					{/if}
 				</div>
+				{/if}
 			{/if}
 		{/each}
 		{#if s.lines.length}
@@ -1126,7 +1150,7 @@
 	}
 	.pcts .val input {
 		width: 4.5em;
-		height: 40px;
+		height: 44px;
 		padding: 0 10px;
 		border-radius: var(--r-md);
 		background: var(--surface);
@@ -1197,6 +1221,14 @@
 		min-height: 32px;
 		margin: -6px -4px;
 		border-radius: 50%;
+	}
+	.catbtn::after {
+		content: '';
+		position: absolute;
+		inset: -8px;
+	}
+	.catbtn {
+		position: relative;
 	}
 	.catbtn:active {
 		transform: scale(0.94);
@@ -1323,5 +1355,54 @@
 		margin-left: auto;
 		font-size: 10px;
 		white-space: nowrap;
+	}
+	.cfold {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 4px 10px;
+		width: 100%;
+		min-height: 44px;
+		margin: 4px 0;
+		padding: 8px 10px;
+		border-radius: var(--r-md);
+		background: var(--chip);
+		color: var(--fg);
+		text-align: left;
+		transition: opacity var(--t-fast) linear;
+	}
+	.cfold.off {
+		opacity: 0.3;
+	}
+	.cfold .cn {
+		grid-column: 1;
+		min-width: 0;
+		overflow-wrap: anywhere;
+		font-size: 13px;
+	}
+	.cfold .ceq {
+		grid-column: 1;
+		font-size: 12px;
+		color: var(--dim-1);
+	}
+	.cfold .ceq b {
+		color: var(--credit, var(--fg));
+	}
+	.cfold .chev {
+		grid-column: 2;
+		grid-row: 1 / span 2;
+		color: var(--dim-2);
+	}
+	.cfold .under {
+		grid-column: 1 / -1;
+	}
+	.cfoldbtn {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 36px;
+		padding: 0 8px;
+		font-size: 12px;
+		color: var(--dim-1);
 	}
 </style>

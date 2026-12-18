@@ -5,7 +5,8 @@
 	// Same maths and saved detail as the widget's splitter (lib/split).
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { page } from '$app/state';
-	import { pushState } from '$app/navigation';
+	import { pushState, goto } from '$app/navigation';
+	import { untrack } from 'svelte';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { press } from '#lib/motion.ts';
 	import Header from '#lib/sections/Header.svelte';
@@ -24,11 +25,17 @@
 
 	let draft = $state<S.Draft>({ people: [], items: [], overrides: {} });
 	let loadedFor = '';
+	let baseJson = '';
+	// The bill has not arrived yet: saving now would store the single "Whole bill" line over an itemised split.
+	const waitingBill = $derived(!!t && !receipt && Number(t.bills ?? t.billCount ?? 0) > 0);
 	$effect(() => {
 		const key = (t?.id ?? '') + '|' + lines.map((l) => l.line).join(',');
-		if (t && key !== loadedFor) {
+		// A refresh of the same payment never replaces what is being typed.
+		const typing = untrack(() => !!loadedFor && loadedFor.split('|')[0] === (t?.id ?? '') && JSON.stringify(draft) !== baseJson);
+		if (t && key !== loadedFor && !typing) {
 			loadedFor = key;
 			draft = S.load(t.split, lines);
+			baseJson = JSON.stringify(draft);
 			// Amounts worked out from the saved split, not typed here: changing who had what frees them.
 			const typedTotals = !!t.split?.detail && !t.split.detail.derived;
 			held = !typedTotals && Object.keys(draft.overrides).length ? { items: ticks(draft), overrides: JSON.stringify(draft.overrides) } : null;
@@ -68,6 +75,7 @@
 	const totalOf = (n: string) => (n === 'You' ? (res?.mine ?? 0) : (res?.shares?.[n] ?? 0));
 	/** One person's rupees on one line (before tax and charges). */
 	function lineShare(tk: S.Tick, l: S.Row, n: string) {
+		if (n === 'You' && tk.mode === 'amount' && !tk.people.includes('You')) return Math.max(0, l.amount - tk.people.reduce((a, p) => a + (Number(tk.values[p]) || 0), 0));
 		if (!tk.people.includes(n)) return 0;
 		if (tk.mode === 'amount') return Number(tk.values[n]) || 0;
 		const w = (p: string) => (tk.mode === 'even' ? 1 : Math.max(0, Number(tk.values[p]) || 0));
@@ -175,7 +183,9 @@
 		if (!parsed) return;
 		const list = store.people.map((p: any) => p.name);
 		const m: Record<string, string> = {};
-		for (const p of parsed.people) m[p.name] = matchPersonName(p.name, list) || '';
+		// keep the names the user already chose; only new ones are guessed
+		const prev = untrack(() => names);
+		for (const p of parsed.people) m[p.name] = prev[p.name] ?? (matchPersonName(p.name, list) || '');
 		names = m;
 	});
 	let importNote = $state('');
@@ -191,16 +201,21 @@
 	// ---- save
 	const payload = $derived(t && draft.items.length ? S.savePayload(draft, lines, paid) : null);
 	function save() {
-		if (!t || !payload) return;
+		if (!t || !payload || waitingBill) return;
 		if ('unsplit' in payload) store.unsplitTxn(t.id);
 		else store.splitTxn(t.id, payload.people, payload.detail);
-		history.back();
+		goBack();
+	}
+	// Back to where the user came from; a direct link goes to the transactions page, not out of the app.
+	function goBack() {
+		if (history.length > 1 && document.referrer.startsWith(location.origin)) history.back();
+		else goto('/transactions');
 	}
 	let armRemove = $state(false);
 	function remove() {
 		if (!armRemove) { armRemove = true; setTimeout(() => (armRemove = false), 3000); return; }
 		store.unsplitTxn(t.id);
-		history.back();
+		goBack();
 	}
 	let menu = $state(false);
 	// the ⋯ menu closes on a tap anywhere else, and on Esc
@@ -341,7 +356,7 @@
 					{#if store.wide}
 						<div class="acts">
 							<button class="btn" use:press onclick={() => history.back()}>Cancel</button>
-							<button class="btn primary" use:press disabled={!payload || paidBack.length > 0} onclick={save}>Save split</button>
+							<button class="btn primary" use:press disabled={!payload || waitingBill || paidBack.length > 0} onclick={save}>Save split</button>
 						</div>
 					{/if}
 				{/if}
@@ -351,7 +366,7 @@
 		{#if res && !store.wide}
 			<div class="dock">
 				<span class="dock-fig"><span class="hint">Mine</span>{r(res.mine)}</span>
-				<button class="btn primary" disabled={!payload || paidBack.length > 0} onclick={save}>Save split</button>
+				<button class="btn primary" disabled={!payload || waitingBill || paidBack.length > 0} onclick={save}>Save split</button>
 			</div>
 		{/if}
 

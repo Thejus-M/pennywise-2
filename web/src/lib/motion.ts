@@ -414,9 +414,16 @@ export function swipeRow(node: HTMLElement, opts: SwipeOpts) {
 	function up(e: PointerEvent) {
 		if (e.pointerId !== id) return;
 		const was = mode;
+		const cancelled = e.type === 'pointercancel';
 		id = -1;
 		mode = 'idle';
 		if (was !== 'swipe') return;
+		// A cancelled gesture (the browser took it for a scroll, a call came in) only springs back.
+		if (cancelled) {
+			reset();
+			dx = 0;
+			return;
+		}
 		// The click that ends a drag must not open the row.
 		node.addEventListener('click', (c) => c.stopPropagation(), { capture: true, once: true });
 		const verdict = swipeVerdict(dx, v);
