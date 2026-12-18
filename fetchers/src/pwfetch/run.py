@@ -185,7 +185,15 @@ def _runner(bank: str):
     if bank == "sbi":
         return sbi
     if bank == "hdfc":
-        from .banks.hdfc.fetch import run
+        from .banks import guard
+        from .banks.hdfc.fetch import run as hdfc_run
+
+        def run_hdfc(ch, hello, workdir):
+            # The SMS OTP of a saved login goes out as `need_otp`.
+            guard.ASK = _ask(ch, workdir, "HDFC")
+            return hdfc_run(ch, hello, workdir)
+
+        return run_hdfc
     elif bank == "icici":
         from .banks.icici.fetch import run
     elif bank == "axis":
