@@ -3,12 +3,13 @@
 	// one shows its options in a row under the buttons (not a floating list), so
 	// it never covers the other buttons. A picked option closes the row.
 	import { store } from '#lib/store.svelte.ts';
-	import { press } from '#lib/motion.ts';
+	import { press, glide, popIn } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
 	import { quintOut } from '#lib/motion.ts';
 
 	type Part = { part: string; title: string; hint?: string; options: { value: string; label: string }[] };
 
+	let originX = $state(0);
 	const f = $derived(store.filter);
 	const cashew = $derived(store.developer && !!store.modules?.cashew);
 	const parts: Part[] = $derived([
@@ -68,7 +69,12 @@
 				aria-expanded={openPart === p.part}
 				aria-controls="show-opts"
 				title={p.hint}
-				onclick={() => (openPart = openPart === p.part ? '' : p.part)}
+				onclick={(e) => {
+					const b = e.currentTarget as HTMLElement;
+					const h = b.closest('.show')!.getBoundingClientRect();
+					originX = b.getBoundingClientRect().left + b.offsetWidth / 2 - h.left;
+					openPart = openPart === p.part ? '' : p.part;
+				}}
 				oncontextmenu={(e) => {
 					e.preventDefault();
 					store.setFilterPart(p.part, 'any');
@@ -82,7 +88,7 @@
 		{/each}
 	</div>
 	{#if openP}
-		<div id="show-opts" class="opts" role="radiogroup" aria-label={openP.title} transition:slide={{ duration: 160, easing: quintOut }}>
+		<div id="show-opts" class="opts" role="radiogroup" aria-label={openP.title} style="transform-origin: {originX}px 0" transition:popIn={{ duration: 220, scale: 0.9 }} use:glide={{ active: 'button.on', bg: 'var(--accent-container)', radius: 'var(--r-md)' }}>
 			{#each [{ value: 'any', label: 'Any' }, ...openP.options] as o (o.value)}
 				{@const on = val(openP.part) === o.value}
 				<button role="radio" aria-checked={on} class:on onclick={() => pick(openP.part, o.value)}>{o.label}</button>
@@ -161,7 +167,7 @@
 		background: var(--fill-hover);
 	}
 	.opts button.on {
-		background: var(--accent-container);
+		background: transparent;
 		color: var(--accent-text);
 	}
 	@media (pointer: coarse) {

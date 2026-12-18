@@ -11,7 +11,7 @@
 	let { i = 1 }: { i?: number } = $props();
 
 	const NAMES: Record<string, string> = { sbi: 'SBI', hdfc: 'HDFC', icici: 'ICICI', axis: 'Axis', indmoney: 'INDmoney' };
-	const QR = ['hdfc', 'icici'];
+	const QR = ['icici'];
 	const needsLogin = (b: string) => !QR.includes(b) && b !== 'indmoney';
 	// SBI's ten security questions (crates/server/src/api.rs SBI_QUESTIONS).
 	const QUESTIONS: [string, string][] = [

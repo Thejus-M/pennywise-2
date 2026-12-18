@@ -101,7 +101,7 @@
 		(n < 0 ? '-' : n > 0 ? '+' : '') + M.currencySymbol(cur || 'INR') + M.formatGrouped(Math.abs(n));
 </script>
 
-<div class="list" bind:this={listEl} style="height: {$virtualizer.getTotalSize()}px">
+<div class="list" class:ready={!!store.snap} bind:this={listEl} style="height: {$virtualizer.getTotalSize()}px">
 	{#each $virtualizer.getVirtualItems() as item (item.key)}
 		{@const r = rows[item.index]}
 		{#if r}
@@ -170,4 +170,7 @@
 		color: var(--accent-text);
 		font-weight: 700;
 	}
+.list { opacity: 0; transform: translateY(6px); transition: opacity 320ms var(--ease-out), transform 320ms var(--ease-out); }
+	.list.ready { opacity: 1; transform: none; }
+	@media (prefers-reduced-motion: reduce) { .list { transition: none; transform: none; } }
 </style>

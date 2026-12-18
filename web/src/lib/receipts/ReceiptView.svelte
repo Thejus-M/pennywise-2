@@ -2,7 +2,7 @@
 	// One receipt: the photo (click to zoom), what was read from it, the
 	// payment it is linked to, and what to do with it.
 	import { store, M } from '#lib/store.svelte.ts';
-	import { replay, holdConfirm } from '#lib/motion.ts';
+	import { replay, holdConfirm, decodeText, velocityTilt } from '#lib/motion.ts';
 	import LinkPicker from './LinkPicker.svelte';
 	import BillEditor from './BillEditor.svelte';
 	import BillSlip from './BillSlip.svelte';
@@ -101,7 +101,7 @@
 	<header>
 		<CatAvatar category={receipt.category?.category} amount={-1} size={40} />
 		<div class="ttl">
-			<h2>{title}</h2>
+			<h2 use:decodeText={title}>{title}</h2>
 			<span class="sub">{receipt.date ? M.formatDate(receipt.date) : 'No date'}{receipt.time ? ' · ' + M.formatClock(receipt.time) : ''}{receipt.platform ? ' · ' + receipt.platform : ''}</span>
 		</div>
 		<div class="tot">
@@ -194,7 +194,7 @@
 
 	<div class="body" class:nophoto={!hasPhoto}>
 		{#if hasPhoto}
-			<button class="photo" class:zoom onclick={() => (zoom = !zoom)} aria-label={zoom ? 'Zoom out' : 'Zoom in'}>
+			<button class="photo" class:zoom use:velocityTilt onclick={() => (zoom = !zoom)} aria-label={zoom ? 'Zoom out' : 'Zoom in'}>
 				<img src={store.photoUrl(receipt.id)} alt="The receipt" loading="lazy" />
 			</button>
 		{/if}
