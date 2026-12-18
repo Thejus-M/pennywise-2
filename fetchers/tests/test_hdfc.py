@@ -157,3 +157,31 @@ def test_cancel_during_the_qr_wait_stops_at_once(page, tmp_path):
 
     with pytest.raises(Cancelled):
         login.qr_login(page, QrSender(lambda *a, **k: None, 60), tick, lambda s, m: None)
+
+
+def test_another_login_popup_is_proceeded_not_cancelled():
+    from pwfetch.banks.hdfc import popups
+
+    clicked = []
+
+    class Button:
+        def count(self): return 1
+        @property
+        def first(self): return self
+        def evaluate(self, js): clicked.append(js)
+
+    class Dialog:
+        def count(self): return 1
+        @property
+        def first(self): return self
+        def is_visible(self): return True
+        def get_by_role(self, role, name=None):
+            assert role == "button" and name.search("Proceed Here") and not name.search("Cancel")
+            return Button()
+
+    class Page:
+        def locator(self, sel): return Dialog()
+        def wait_for_timeout(self, ms): pass
+
+    assert popups.proceed_other_login(Page()) is True
+    assert clicked
