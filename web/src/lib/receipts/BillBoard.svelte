@@ -13,6 +13,7 @@
 	import * as S from '#lib/split/state.ts';
 	import { billExtras } from '#lib/split/share.ts';
 	import ItemSplit from './ItemSplit.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import ClubBrace from './ClubBrace.svelte';
 	import CheckDraw from '#lib/ui/CheckDraw.svelte';
@@ -443,9 +444,9 @@
 		{@render aside?.()}
 		{#if canEdit}
 			{#if unlocked}
-				<button class="edit-btn on" onclick={cancelEdit}>Cancel</button>
+				<button class="edit-btn on" aria-label="Cancel editing" title="Cancel" onclick={cancelEdit}><Icon name="close" size={16} /><span class="lbl">Cancel</span></button>
 			{:else}
-				<button class="edit-btn" onclick={() => { unlocked = true; buzz('tap'); }}>Edit</button>
+				<button class="edit-btn" aria-label="Edit this bill" title="Edit" onclick={() => { unlocked = true; buzz('tap'); }}><Icon name="pencil" size={16} /><span class="lbl">Edit</span></button>
 			{/if}
 		{/if}
 		{#if readonly}
@@ -512,8 +513,8 @@
 	{#if splitOn && dd && dd.people.length}
 		<div class="whole" role="group" aria-label="Split the whole bill">
 			<div class="modes" role="radiogroup" aria-label="Split all" use:glide={{ active: 'button.on', bg: 'var(--accent-container)', radius: 'var(--r-md)' }}>
-				<button role="radio" aria-checked={allMode === 'equal'} class:on={allMode === 'equal'} onclick={() => chooseAll('equal')}>Equal all</button>
-				<button role="radio" aria-checked={allMode === 'percent'} class:on={allMode === 'percent'} onclick={() => chooseAll('percent')}>Percentage</button>
+				<button role="radio" aria-checked={allMode === 'equal'} class:on={allMode === 'equal'} title="Equal all" onclick={() => chooseAll('equal')}><Icon name="equals" size={16} /> Equal all</button>
+				<button role="radio" aria-checked={allMode === 'percent'} class:on={allMode === 'percent'} title="Percentage" onclick={() => chooseAll('percent')}><Icon name="percent" size={16} /> Percentage</button>
 			</div>
 			{#if allMode === 'percent' && sd}
 				<ul class="pcts">
@@ -583,7 +584,7 @@
 				{#if Math.abs(me.adjust) >= 0.01}<div class="prow quiet"><span>Rounding / typed total</span><span class="num">{rs(me.adjust)}</span></div>{/if}
 				<div class="prow big"><span>{active === 'You' ? 'Your' : active.split(' ')[0] + "'s"} total</span><span class="num">{rs(me.total)} <span class="pct">{mePct}% of {rs(paid)}</span></span></div>
 				{#if meSplit && onmark}
-					<button class="link" onclick={() => onmark!(active!, !meSplit.settled)}>{meSplit.settled ? 'Paid back ✓ · Undo' : 'Mark paid back'}</button>
+					<button class="link" onclick={() => onmark!(active!, !meSplit.settled)}><Icon name="checkcircle" size={16} /> {meSplit.settled ? 'Paid back · Undo' : 'Mark paid back'}</button>
 				{/if}
 			</div>
 		{/if}
@@ -607,8 +608,8 @@
 	{:else if splitDirty}
 		<div class="savebar" transition:slide={{ duration: 160 }}>
 			<span class="dim2" class:warn={check && !check.ok}>{check && !check.ok ? 'Some item does not add up yet' : 'Split not saved yet'}</span>
-			<button class="btn" onclick={() => { sd = null; openKey = null; }}>Undo</button>
-			<button class="btn primary" disabled={splitSaving || !check?.ok} onclick={saveSplit}>{splitSaving ? 'Saving…' : 'Save split'}</button>
+			<button class="btn iconbtn" aria-label="Undo changes" title="Undo" onclick={() => { sd = null; openKey = null; }}><Icon name="undo" size={16} /><span class="lbl">Undo</span></button>
+			<button class="btn primary" disabled={splitSaving || !check?.ok} onclick={saveSplit}>{#if splitSaving}Saving…{:else}<Icon name="check" size={16} /><span class="lbl">Save split</span>{/if}</button>
 		</div>
 	{/if}
 
@@ -655,8 +656,11 @@
 		font-size: 12px;
 	}
 	.edit-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
 		min-height: 44px;
-		padding: 0 16px;
+		padding: 0 14px;
 		border-radius: 999px;
 		border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
 		background: none;
@@ -1046,6 +1050,9 @@
 		background: var(--chip);
 	}
 	.whole .modes button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
 		min-height: 40px;
 		padding: 0 14px;
 		border-radius: var(--r-sm);
@@ -1204,6 +1211,22 @@
 		}
 		.row5 .c:nth-of-type(1) {
 			display: none;
+		}
+	}
+	.iconbtn {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	/* Phone: icon only (the word stays as the tooltip and the label). */
+	@media (max-width: 520px) {
+		.edit-btn .lbl,
+		.iconbtn .lbl,
+		.savebar .btn .lbl {
+			display: none;
+		}
+		.edit-btn {
+			padding: 0 12px;
 		}
 	}
 </style>
