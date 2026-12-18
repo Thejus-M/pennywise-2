@@ -263,7 +263,7 @@
 				<div class="field">
 					<span class="label">Bill</span>
 					<BillItemsEdit {receipt} />
-					<BillBoard {receipt} txn={t} bind:active />
+					<BillBoard {receipt} txn={t} bind:active startUnlocked />
 					{#if split}<a class="link cap" href="/split/{t.id}">Exact amounts, percent and shares</a>{/if}
 				</div>
 			{/if}
@@ -298,8 +298,8 @@
 			{/if}
 			{#if receipt}
 				<div class="sect bill-first">
-					<BillBoard {receipt} txn={t} open={side ? '' : `/receipts?id=${receipt.id}`} readonly bind:active>
-						{#snippet aside()}{#if fanPeople.length > 0 && !isLeg}<AvatarFan people={fanPeople} bind:active onmark={markPaid} />{/if}{/snippet}
+					<BillBoard {receipt} txn={t} open={side ? '' : `/receipts?id=${receipt.id}`} readonly bind:active onmark={markPaid}>
+						{#snippet aside()}{#if fanPeople.length > 0 && !isLeg}<AvatarFan people={fanPeople} bind:active />{/if}{/snippet}
 					</BillBoard>
 				</div>
 			{/if}
