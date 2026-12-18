@@ -379,6 +379,14 @@
 	const listId = `bb-${Math.random().toString(36).slice(2, 8)}`;
 </script>
 
+{#snippet chip(who: string, part: number, pct: number, note: string)}
+	<span class="chip" style="--c: {splitColor(who, order)}; --pct: {Math.min(100, pct)}%">
+		<i class="pc" style="background:{splitColor(who, order)}">{who === 'You' ? 'Y' : personInitials(who)}</i>
+		<span class="ct num">{who === 'You' ? 'You' : who.split(' ')[0]} {rs(part)} · {note || pct + '%'}</span>
+		<span class="cb" aria-hidden="true"></span>
+	</span>
+{/snippet}
+
 {#snippet itemRow(it: any)}
 	{@const p = draft[it.line]}
 	{@const q = Number(it.qty) || 1}
@@ -421,11 +429,15 @@
 						{/if}
 					{/if}
 				</span>
+				{#if active && has}
+					{@const mine = linePart(it.line, Number(it.amount))}
+					{#if mine != null}{@render chip(active, mine, Number(it.amount) > 0 ? Math.round((mine / Number(it.amount)) * 1000) / 10 : 0, '')}{/if}
+				{/if}
 			{/if}
 		</span>
 		<span class="c num">{Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}</span>
 		<span class="c num">{rs(price)}</span>
-		<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}{#if active && has}{@const mine = linePart(it.line, Number(it.amount))}{#if mine != null && mine < Number(it.amount) - 0.005}<span class="mine num">{rs(mine)}</span>{/if}{/if}</span>
+		<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}</span>
 	</div>
 	{#if picking === it.line}
 		<div class="picker" transition:slide={{ duration: 180 }}>
@@ -448,6 +460,9 @@
 			{:else}
 				<button class="edit-btn" aria-label="Edit this bill" title="Edit" onclick={() => { unlocked = true; buzz('tap'); }}><Icon name="pencil" size={16} /><span class="lbl">Edit</span></button>
 			{/if}
+		{/if}
+		{#if me && active}
+			<p class="picked" style="--c: {splitColor(active, order)}"><i class="pc" style="background:{splitColor(active, order)}">{active === 'You' ? 'Y' : personInitials(active)}</i><b>{active === 'You' ? 'You' : active.split(' ')[0]}</b><span class="num">{rs(me.total)} · {mePct}% of {rs(paid)}</span></p>
 		{/if}
 		{#if readonly}
 			<!-- the people are the cards above -->
@@ -563,8 +578,11 @@
 		{#if s.lines.length}
 			<div class="rule thin"></div>
 			{#each s.lines as l, i (i)}
-				<div class="item extra"><span class="d">{l.label}</span><span class="a">{l.note === 'free' ? 'free' : (Number(l.amount) < 0 ? '-' : '') + rs(Number(l.amount))}</span>
-					{#if bds && sharers.some((n) => extraPart(n, l.label) != null)}
+				<div class="item extra" class:off={!!active && !!bds && extraPart(active, l.label) == null}><span class="d">{l.label}</span><span class="a">{l.note === 'free' ? 'free' : (Number(l.amount) < 0 ? '-' : '') + rs(Number(l.amount))}</span>
+					{#if active && bds && extraPart(active, l.label) != null}
+						{@const v = extraPart(active, l.label)!}
+						<span class="under">{@render chip(active, v, Number(l.amount) ? Math.round((v / Math.abs(Number(l.amount))) * 1000) / 10 : 0, sharers.length > 1 ? 'equal share' : '')}</span>
+					{:else if !active && bds && sharers.some((n) => extraPart(n, l.label) != null)}
 						<span class="under parts">{#each sharers as n (n)}{@const v = extraPart(n, l.label)}{#if v != null}<span class="pp" class:dim={!!active && active !== n}><i class="pc" style="background:{splitColor(n, order)}">{n === 'You' ? 'Y' : personInitials(n)}</i><span class="num">{rs(v)}</span></span>{/if}{/each}</span>
 					{/if}
 				</div>
@@ -627,20 +645,81 @@
 		display: grid;
 		gap: 8px;
 		min-width: 0;
+		max-width: 100%;
 	}
+	/* One row: title left, small people circles and Edit right. Never wraps. */
 	.bar {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 8px 10px;
+		gap: 4px 8px;
 	}
-	/* Phone: the title and Edit on top, the people cards on their own line. */
-	@media (max-width: 520px) {
-		.bar > :global(.fan) {
-			order: 5;
-			flex: 1 1 100%;
-			justify-self: stretch;
-		}
+	.bar > :global(.fan) {
+		flex: none;
+		max-width: 55%;
+		margin-left: auto;
+	}
+	.picked {
+		order: 9;
+		flex: 1 1 100%;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0;
+		font-size: 12px;
+		min-width: 0;
+	}
+	.picked .pc {
+		margin: 0;
+		width: 18px;
+		height: 18px;
+		font-size: 9px;
+	}
+	.picked .num {
+		color: var(--dim-1);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.chip {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		max-width: 100%;
+		padding: 2px 8px 5px 2px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--c) 14%, transparent);
+		font-size: 11px;
+		color: var(--fg);
+		overflow: hidden;
+	}
+	.chip .pc {
+		margin: 0;
+		width: 18px;
+		height: 18px;
+		font-size: 9px;
+		flex: none;
+	}
+	.chip .ct {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* The thin bar fills to the person's percentage of the line. */
+	.chip .cb {
+		position: absolute;
+		left: 0;
+		bottom: 0;
+		height: 3px;
+		width: var(--pct);
+		background: var(--c);
+		border-radius: 0 2px 2px 0;
+		transition: width var(--t-slow) var(--ease-spring);
+	}
+	.under .chip {
+		margin-left: auto;
 	}
 	.ttl {
 		flex: 1;
@@ -794,6 +873,8 @@
 	}
 	.slip {
 		position: relative;
+		min-width: 0;
+		container-type: inline-size;
 		margin-top: 6px;
 		padding: 14px 12px 10px;
 		border-radius: 0 0 12px 12px;
@@ -994,6 +1075,7 @@
 	/* The person's total sits on a bar that fills to their part of the payment. */
 	.person {
 		position: relative;
+		min-width: 0;
 		display: grid;
 		gap: 2px;
 		margin-top: 8px;
@@ -1012,8 +1094,10 @@
 	}
 	.prow {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: space-between;
-		gap: 12px;
+		gap: 0 12px;
+		min-width: 0;
 		font-size: 13px;
 	}
 	.prow.quiet {
@@ -1124,9 +1208,18 @@
 	}
 	/* The widget's bill: logo | item and who has it | Qty | Price | Amount. */
 	.row5 {
-		grid-template-columns: 34px minmax(0, 1fr) 2.2em 4.6em 5.4em;
+		grid-template-columns: 30px minmax(0, 1fr) auto auto auto;
 		align-items: start;
 		column-gap: 8px;
+	}
+	.row5 .c:nth-of-type(1) {
+		min-width: 1.6em;
+	}
+	.row5 .c:nth-of-type(2) {
+		min-width: 3.6em;
+	}
+	.row5 .a {
+		min-width: 4.4em;
 	}
 	.row5.head {
 		color: var(--dim-3);
@@ -1154,11 +1247,6 @@
 		justify-items: end;
 		color: var(--credit, var(--fg));
 		font-weight: 600;
-	}
-	.row5 .mine {
-		font-size: 11px;
-		color: var(--fg);
-		font-weight: 700;
 	}
 	.catbtn {
 		display: grid;
@@ -1205,11 +1293,14 @@
 	.item.off {
 		opacity: 0.3;
 	}
-	@media (max-width: 420px) {
-		.row5 {
-			grid-template-columns: 34px minmax(0, 1fr) 4.4em 5em;
-		}
+	/* Narrow panel: fewer columns, from the panel's own width not the screen's. */
+	@container (max-width: 400px) {
 		.row5 .c:nth-of-type(1) {
+			display: none;
+		}
+	}
+	@container (max-width: 320px) {
+		.row5 .c:nth-of-type(2) {
 			display: none;
 		}
 	}
