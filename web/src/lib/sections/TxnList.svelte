@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Odometer from '#lib/ui/Odometer.svelte';
 	import { replay } from '#lib/motion.ts';
 	// The transaction list as one virtual list: day headers and rows, only
 	// the visible ones in the DOM. With `scroller` it scrolls inside that
@@ -113,7 +114,7 @@
 				{#if r.sectionFirst}
 					<div class="day">
 						<span>{r.sectionLabel}</span>
-						{#if Math.round(r.sectionTotal * 100) !== 0}<span class="num">{money(r.sectionTotal, r.sectionCurrency)}</span>{/if}
+						{#if Math.round(r.sectionTotal * 100) !== 0}<span class="num"><Odometer value={r.sectionTotal} currency={r.sectionCurrency} signed /></span>{/if}
 					</div>
 				{/if}
 				{#if r.isPending}<PendingRow p={r} />{:else if r.isTransfer}<TransferRow x={r} />{:else}<TxnRow t={r} />{/if}
