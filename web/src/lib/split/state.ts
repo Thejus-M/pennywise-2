@@ -11,7 +11,8 @@ export type Club = { id: string; name: string; lines: number[] };
 /** What the splitter shows: a bill line, or a club of lines as one row. */
 export type Row = { line: number | string; description: string; amount: number; qty?: number | null; rate?: number | null; members?: number[]; parts?: string[] };
 export type Tick = { line: number | string; people: string[]; mode: Mode; values: Record<string, number> };
-export type Draft = { people: string[]; items: Tick[]; overrides: Record<string, number>; clubs?: Club[] };
+export type Extras = { mode: 'equal' | 'percent'; pct: Record<string, number> };
+export type Draft = { people: string[]; items: Tick[]; overrides: Record<string, number>; clubs?: Club[]; extras?: Extras };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const everyone = (d: Draft) => ['You', ...d.people];
@@ -116,6 +117,7 @@ export function load(split: any, lines: Line[]): Draft {
 		people: [...people],
 		overrides: { ...(saved?.overrides ?? {}) },
 		clubs,
+		...(saved?.extras ? { extras: { mode: saved.extras.mode === 'percent' ? 'percent' : 'equal', pct: { ...(saved.extras.pct ?? {}) } } as Extras } : {}),
 		items: rows({ clubs }, lines).map((l) => {
 			const t = byLine[l.line];
 			return t
@@ -325,5 +327,22 @@ export function apportion(total: number, weights: Record<string, number>): Recor
 		if (left > 0 && w(r.n) > 0) { parts[r.n]++; left--; }
 	});
 	for (const n of names) out[n] = parts[n] / 100;
+	return out;
+}
+
+/** Tax and extras: Equal (default) or Percentage (one % per other person; You keep the rest). */
+export function setExtras(d: Draft, mode: 'equal' | 'percent', pct?: Record<string, number>): Draft {
+	if (mode === 'equal') {
+		const { extras: _drop, ...rest } = d;
+		return rest as Draft;
+	}
+	return { ...d, extras: { mode, pct: { ...(d.extras?.pct ?? {}), ...(pct ?? {}) } } };
+}
+
+/** The extras percentages now, for each person (You = the rest). Equal mode: an even part of those who share. */
+export function extrasPercents(d: Draft, lines: Line[], paid: number): Record<string, number> {
+	const r = work(d, lines, paid);
+	const out: Record<string, number> = {};
+	for (const n of ['You', ...d.people]) out[n] = r.extras ? Math.round(((r.extraOf?.[n] ?? 0) / r.extras) * 1000) / 10 : 0;
 	return out;
 }
