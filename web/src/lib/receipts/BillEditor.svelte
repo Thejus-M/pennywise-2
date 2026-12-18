@@ -4,14 +4,33 @@
 	import { M } from '#lib/store.svelte.ts';
 	import { billSum, billValid, parseAmount, type BillRow } from './bill-lines';
 	import Icon from '#lib/ui/Icon.svelte';
+	import CheckDraw from '#lib/ui/CheckDraw.svelte';
+	import { buzz, reduced } from '#lib/motion.ts';
 
 	let {
 		rows = $bindable(),
 		target = null,
 		saveLabel = 'Save bill',
 		onsave,
+		ondone,
 		oncancel
-	}: { rows: BillRow[]; target?: number | null; saveLabel?: string; onsave: () => void; oncancel: () => void } = $props();
+	}: { rows: BillRow[]; target?: number | null; saveLabel?: string; onsave: () => void | Promise<unknown>; ondone?: () => void; oncancel: () => void } = $props();
+
+	// Button to progress: the label turns into a spinner while saving, then a check.
+	let st = $state<'idle' | 'work' | 'done'>('idle');
+	async function go() {
+		if (st !== 'idle') return;
+		st = 'work';
+		try {
+			await onsave();
+		} catch {
+			st = 'idle';
+			return;
+		}
+		st = 'done';
+		buzz('success');
+		setTimeout(() => { ondone?.(); st = 'idle'; }, reduced() ? 150 : 700);
+	}
 
 	const sum = $derived(billSum(rows));
 	const valid = $derived(billValid(rows));
@@ -64,7 +83,10 @@
 		</span>
 	</div>
 	<div class="buttons">
-		<button class="btn primary" disabled={!valid} onclick={onsave}>{saveLabel}</button>
+		<button class="btn primary prog" class:work={st === 'work'} class:done={st === 'done'} disabled={!valid || st !== 'idle'} onclick={go} aria-busy={st === 'work'}>
+			<span class="lab">{saveLabel}</span>
+			{#if st === 'work'}<span class="spin" aria-label="Saving"></span>{:else if st === 'done'}<span class="ok"><CheckDraw size={18} /></span>{/if}
+		</button>
 		<button class="btn" onclick={oncancel}>Cancel</button>
 	</div>
 </div>
@@ -170,4 +192,12 @@
 	.btn:disabled {
 		opacity: 0.45;
 	}
+	.prog { position: relative; transition: min-width var(--t-slow) var(--ease-spring), border-radius var(--t-slow) var(--ease-spring); }
+	.prog.work, .prog.done { border-radius: 999px; }
+	.prog.work .lab, .prog.done .lab { opacity: 0; }
+	.prog .lab { transition: opacity var(--t-fast) linear; }
+	.spin, .ok { position: absolute; inset: 0; display: grid; place-items: center; }
+	.spin::before { content: ''; width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; animation: prog-spin 700ms linear infinite; }
+	@keyframes prog-spin { to { transform: rotate(360deg); } }
+	@media (prefers-reduced-motion: reduce) { .spin::before { animation-duration: 1800ms; } }
 </style>

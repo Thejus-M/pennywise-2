@@ -38,12 +38,11 @@
 		head = { merchant: receipt.merchant ?? '', date: receipt.date ?? '', total: String(receipt.total ?? '') };
 		editing = true;
 	}
-	function saveEdit() {
+	async function saveEdit() {
 		const before = { merchant: receipt.merchant ?? '', date: receipt.date ?? '', total: String(receipt.total ?? '') };
 		const cmds = receiptCommands(receipt.id, rowsFromItems(receipt.items ?? []), rows, before, head);
 		const items = rows.filter((r) => r.d.trim()).map((r, i) => ({ line: r.line ?? 1000 + i, description: r.d.trim(), qty: r.q === '' ? null : Number(r.q), amount: r.p === '' ? null : Number(r.p) }));
-		store.saveReceiptItems(receipt.id, cmds, items, { merchant: head.merchant, date: head.date, total: Number(head.total) || receipt.total });
-		editing = false;
+		await store.saveReceiptItems(receipt.id, cmds, items, { merchant: head.merchant, date: head.date, total: Number(head.total) || receipt.total });
 	}
 	let linking = $state(false);
 	let armed = $state(false);
@@ -206,7 +205,7 @@
 					<label><span>Date</span><input type="date" bind:value={head.date} /></label>
 					<label><span>Total</span><input class="num" bind:value={head.total} inputmode="decimal" /></label>
 				</div>
-				<BillEditor bind:rows target={Number(head.total) || null} saveLabel="Save changes" onsave={saveEdit} oncancel={() => (editing = false)} />
+				<BillEditor bind:rows target={Number(head.total) || null} saveLabel="Save changes" onsave={saveEdit} ondone={() => (editing = false)} oncancel={() => (editing = false)} />
 			{:else if slip && txn}
 				<BillBoard {receipt} {txn} />
 			{:else if slip && waiting && hasItems}
