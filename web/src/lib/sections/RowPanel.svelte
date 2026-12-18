@@ -14,6 +14,9 @@
 	import { shareModel } from '#lib/split/share.ts';
 	import ShareSheet from '#lib/split/ShareSheet.svelte';
 	import RefundSect from './RefundSect.svelte';
+	import AvatarFan from '#lib/ui/AvatarFan.svelte';
+	import BillItemsEdit from '#lib/receipts/BillItemsEdit.svelte';
+	import { whoHad } from '#lib/split/state.ts';
 
 	let { t, side = false }: { t: any; side?: boolean } = $props();
 
@@ -53,6 +56,31 @@
 		end.setDate(end.getDate() + 60);
 		const until = end.toISOString().slice(0, 10);
 		return store.transactions.find((x: any) => x.amount > 0 && x.date >= t.date && x.date <= until && Math.abs(x.amount - share) < 1) ?? null;
+	}
+	// The avatar fan: everyone on the split or picked on the bill, "You" first.
+	let active = $state<string | null>(null);
+	const fanPeople = $derived.by(() => {
+		const names: string[] = [];
+		const add = (n: string) => n && n !== 'You' && !names.some((x) => x.toLowerCase() === n.toLowerCase()) && names.push(n);
+		for (const p of split?.people ?? []) add(p.person);
+		for (const a of Object.values(receipt?.assign ?? {}) as any[]) for (const n of a.people ?? []) add(n);
+		if (names.length === 0) return [];
+		const exact = !!split?.detail && !split.detail.derived;
+		const lines = (receipt?.items ?? []).filter((it: any) => Number(it.amount) > 0);
+		const had = (it: any, who: string) => {
+			if (exact) return (whoHad(split.detail, it.line) ?? []).includes(who);
+			const a = receipt?.assign?.[it.line];
+			return who === 'You' ? a?.me !== false : (a?.people ?? []).includes(who);
+		};
+		return ['You', ...names].map((n) => {
+			const sp = (split?.people ?? []).find((p: any) => p.person === n);
+			return { name: n, share: n === 'You' ? (split ? split.myShare : null) : (sp?.share ?? null), settled: !!sp?.settled, items: lines.filter((it: any) => had(it, n)).length };
+		});
+	});
+	function markPaid(who: string, settled: boolean) {
+		const share = (split?.people ?? []).find((p: any) => p.person === who)?.share ?? 0;
+		if (settled) store.settleSplit(t.id, who, creditFor(share)?.id ?? '');
+		else store.unsettleSplit(t.id, who);
 	}
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.round((Number(n) || 0) * 100) / 100);
 
@@ -178,27 +206,9 @@
 		</div>
 	{/if}
 
-	<!-- Review: you checked this row's name and category (R on desktop). -->
-	{#if store.cashewTracks && !store.wide}
-		<!-- phone: the mark on the row says it -->
-	{:else if store.cashewTracks}
-		<!-- in Cashew or not is found by the sync, never set by hand -->
-		<div class="rev" class:done={t.inCashew === true}>
-			{#if t.inCashew === true}<span class="rev-ok">✓ In Cashew</span>
-			{:else if t.cashewEdited}<span class="rev-q">Changed after it went to Cashew{t.cashewEdited === 'changed' ? ': Cashew still has the old rows' : ': the next sync sends the change'}</span>
-			{:else if t.cashewMissing}<span class="rev-q">Cashew does not have it: the widget's check sends it again</span>
-			{:else}<span class="rev-q">Not in Cashew yet: the next sync sends it</span>{/if}
-		</div>
-	{:else}
-	<div class="rev" class:done={t.tracked}>
-		{#if t.tracked}
-			<span class="rev-ok">✓ Reviewed</span>
-			<button class="link quiet-rev" onclick={() => store.setReviewed([t.id], false)}>Undo</button>
-		{:else}
-			<span class="rev-q">Name and category look right?</span>
-			<button class="rev-btn" onclick={() => (store.reviewRun && store.openId === t.id ? store.reviewNext(t.id) : store.setReviewed([t.id], true))}>Mark reviewed</button>
-		{/if}
-	</div>
+	<!-- Who is on the bill: avatars with names; a tap highlights what they had. -->
+	{#if fanPeople.length > 0 && !isLeg}
+		<div class="fan-wrap"><AvatarFan people={fanPeople} bind:active onmark={markPaid} /></div>
 	{/if}
 
 	{#if editing}
@@ -252,6 +262,14 @@
 					}}
 				></textarea>
 			</label>
+			{#if receipt}
+				<div class="field">
+					<span class="label">Bill</span>
+					<BillItemsEdit {receipt} />
+					<BillBoard {receipt} txn={t} bind:active />
+					{#if split}<a class="link cap" href="/split/{t.id}">Exact amounts, percent and shares</a>{/if}
+				</div>
+			{/if}
 			<div class="buttons">
 				<button class="btn primary" onclick={saveEdit}>Save</button>
 				<button class="btn" onclick={() => (store.editId = null)}>Cancel</button>
@@ -283,7 +301,7 @@
 			{/if}
 			{#if receipt}
 				<div class="sect bill-first">
-					<BillBoard {receipt} txn={t} open={side ? '' : `/receipts?id=${receipt.id}`} />
+					<BillBoard {receipt} txn={t} open={side ? '' : `/receipts?id=${receipt.id}`} readonly bind:active />
 				</div>
 			{/if}
 			{#if note || (remark && showMore)}
@@ -301,23 +319,6 @@
 							<span class="acts"><button class="link" onclick={() => (sharing = true)}>Share</button><a class="link" href="/split/{t.id}">Edit split</a></span>
 						</div>
 						<p class="split-line">mine <b class="num">{rs(split.myShare)}</b> of {rs(split.paid)}{#if split.owed > 0.005} · <span class="owed">{rs(split.owed)} owed</span>{:else} · all paid back ✓{/if}</p>
-						{#if true}
-							<ul class="shares" aria-label="Who shares">
-								{#each split.people as p (p.person)}
-									{@const c = p.settled ? null : creditFor(p.share)}
-									<li>
-										<span class="pc" style="background:{splitColor(p.person, splitOrder)}">{personInitials(p.person)}</span>
-										<span class="sh-nm">{p.person}</span>
-										<span class="num">{rs(p.share)}</span>
-										{#if p.settled}
-											<span class="sh-st ok">paid back ✓</span><button class="link sh-act" onclick={() => store.unsettleSplit(t.id, p.person)}>Undo</button>
-										{:else}
-											<span class="sh-st">owes</span><button class="link sh-act" title={c ? 'The credit on ' + M.formatShortDate(c.date) : 'Paid in cash'} onclick={() => store.settleSplit(t.id, p.person, c?.id ?? '')}>{c ? `Paid back ${M.formatShortDate(c.date)}?` : 'Mark paid'}</button>
-										{/if}
-									</li>
-								{/each}
-							</ul>
-						{/if}
 					{/if}
 				</div>
 			{/if}
@@ -795,21 +796,7 @@
 	.split-ic svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 	.split-ic.inline { order: 9; margin: 0 0 0 auto; }
 	.rec-ok { color: var(--credit); }
-	.shares { list-style: none; margin: 6px 0 0; padding: 0; }
-	.shares li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; min-height: 34px; border-top: 1px solid var(--sep); font-size: 13px; }
-	.shares .pc { margin: 0; cursor: default; }
-	.sh-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.sh-st { color: var(--dim-2); font-size: 11px; }
-	.sh-st.ok { color: var(--credit); }
-	.sh-act { font-size: 12px; }
 	.trip-pick { display: flex; align-items: center; gap: 10px; }
 	.trip-pick select { height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; }
-	.rev { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0 2px; padding: 6px 6px 6px 12px; border-radius: var(--r-md); background: var(--accent-container); }
-	.rev.done { background: none; padding: 0; margin: 6px 0 0; }
-	.rev-q { font-size: 13px; color: var(--accent-text); }
-	.rev-ok { font-size: 12px; font-weight: 600; color: var(--credit); }
-	.rev-btn { min-height: 40px; padding: 0 14px; border: 0; border-radius: var(--r-md); background: var(--accent); color: var(--on-accent, #1d1305); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
-	.quiet-rev { color: var(--dim-2) !important; font-weight: 600; }
-	.pc { box-sizing: border-box; line-height: 1; vertical-align: middle; flex: none; padding: 0; cursor: pointer; transition: transform .12s; display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: -4px; border-radius: 50%; border: 2px solid var(--bg, #111); color: #111; font-size: 10px; font-weight: 700; }
-	.pc:hover { transform: translateY(-2px) scale(1.15); z-index: 1; }
+	.fan-wrap { padding: 4px 0 8px; }
 </style>

@@ -11,7 +11,9 @@
 	let { i = 1 }: { i?: number } = $props();
 
 	const NAMES: Record<string, string> = { sbi: 'SBI', hdfc: 'HDFC', icici: 'ICICI', axis: 'Axis', indmoney: 'INDmoney' };
-	const QR = ['icici'];
+	const QR = ['hdfc', 'icici'];
+	// QR banks that may also keep a login (the fetch then uses it with an SMS OTP).
+	const OPTIONAL = ['hdfc'];
 	const needsLogin = (b: string) => !QR.includes(b) && b !== 'indmoney';
 	// SBI's ten security questions (crates/server/src/api.rs SBI_QUESTIONS).
 	const QUESTIONS: [string, string][] = [
@@ -119,7 +121,7 @@
 		}
 	}
 	const stateText = (b: any) =>
-		!needsLogin(b.bank) ? (b.bank === 'indmoney' ? 'ready · signs in on its page' : 'ready · QR login') : b.has_login ? 'ready · OTP login' : 'login needed';
+		!needsLogin(b.bank) ? (b.bank === 'indmoney' ? 'ready · signs in on its page' : OPTIONAL.includes(b.bank) && b.login_saved ? 'ready · OTP login' : 'ready · QR login') : b.has_login ? 'ready · OTP login' : 'login needed';
 </script>
 
 <section class="card stagger-in" style="--i: {i}">
@@ -158,7 +160,17 @@
 								</label>
 							{/if}
 						{:else}
-							<p class="cap dim1">{NAMES[b.bank]} logs in with a QR scan in its app when you fetch. Nothing to type here.</p>
+							{#if OPTIONAL.includes(b.bank)}
+								<p class="cap dim1">{b.login_saved ? `${NAMES[b.bank]} logs in with the saved login and an SMS OTP.` : `${NAMES[b.bank]} logs in with a QR scan in its app. Save a login to use a password and an SMS OTP instead.`}</p>
+								<form class="stack" onsubmit={(e) => (e.preventDefault(), saveLogin(b))}>
+									<span class="label">{b.login_saved ? 'Change the login' : 'Login (optional)'}</span>
+									<input bind:value={user} placeholder="Customer ID" autocomplete="off" spellcheck="false" />
+									<input type="password" bind:value={pass} placeholder="Password" autocomplete="new-password" />
+									<button class="btn primary" disabled={busy || !user || !pass}>Save login</button>
+								</form>
+							{:else}
+								<p class="cap dim1">{NAMES[b.bank]} logs in with a QR scan in its app when you fetch. Nothing to type here.</p>
+							{/if}
 						{/if}
 						<span class="buttons">
 							<button class="btn" disabled={!!store.running || (needsLogin(b.bank) && !b.has_login)} onclick={() => store.startFetch(b.id)}>Test fetch</button>
