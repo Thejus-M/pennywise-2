@@ -598,18 +598,9 @@ async fn read_lines(
                 let mut asks = 0;
                 job.set(|v| {
                     v.status = "need_otp";
-<<<<<<< HEAD
-                    v.asks += 1;
-                    asks = v.asks;
-                    v.need = Some(json!({
-                        "kind": "otp", "digits": m.get("digits"), "hint": m.get("hint"),
-                        "clipboard": job.clipboard.is_some(),
-                    }));
-=======
                     v.need = Some(
                         json!({ "kind": "otp", "digits": m.get("digits"), "hint": m.get("hint") }),
                     );
->>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
                 });
                 if let Some(argv) = job.clipboard.clone() {
                     let digits = m.get("digits").and_then(Value::as_u64).unwrap_or(6) as usize;

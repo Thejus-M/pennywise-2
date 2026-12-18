@@ -51,57 +51,10 @@
 			<BankMark bank={runBank.txdb} size={20} />
 			<h2 id="login-title">{runBank.label} {cardStep ? 'credit card' : 'login'}</h2>
 		</header>
-<<<<<<< HEAD
-		{#if cardStep}
-			<p class="lead">Next is the credit card. Use the browser on the Pennywise PC:</p>
-			<ol class="steps">
-				<li>Log in to {runBank.label}.</li>
-				<li>Open your credit card, then <b>Unbilled Transactions</b>.</li>
-				<li>Scroll slowly to the end. Pennywise reads along and saves by itself.</li>
-			</ol>
-		{:else if ask}
-			<form onsubmit={(e) => { e.preventDefault(); send(); }}>
-				{#if ask.kind === 'otp'}
-					<label class="lead" for="bank-answer">Type the code {runBank.label} sent to your phone.</label>
-					<!-- One real input over drawn cells: paste, the phone's SMS
-					     suggestion and typing all work the same way. -->
-					<div class="code" class:focused style:--n={len}>
-						<div class="cells" aria-hidden="true">
-							{#each { length: len } as _, i (i)}
-								<span class:on={focused && !sent && i === Math.min(value.length, len - 1)}>{value[i] ?? ''}</span>
-							{/each}
-						</div>
-						<input
-							id="bank-answer"
-							bind:this={box}
-							{value}
-							inputmode="numeric"
-							autocomplete="one-time-code"
-							readonly={sent}
-							oninput={typed}
-							onpaste={pasted}
-							onfocus={() => (focused = true)}
-							onblur={() => (focused = false)}
-						/>
-					</div>
-					{#if ask.clipboard}<p class="hint">Or copy the code on the Pennywise PC: it fills in by itself.</p>{/if}
-				{:else}
-					<label class="lead" for="bank-answer">
-						{ask.kind === 'captcha' ? `Type the letters and numbers ${runBank.label} shows.` : ask.kind === 'oauth' ? 'Sign in on the page below, then paste the full address it ends on.' : `${runBank.label} asks a question.`}
-					</label>
-					{#if ask.kind === 'captcha'}
-						<div class="picture">
-							{#if ask.picture}<img src={ask.picture} alt="CAPTCHA from {runBank.label}" />{:else}The picture did not come. Ask for a new one.{/if}
-						</div>
-					{:else if ask.url}
-						<a class="link" href={ask.url} target="_blank" rel="noopener noreferrer">Open the sign-in page</a>
-					{/if}
-=======
 		{#if needsOtp}
 			<p class="lead">Type the code {runBank.label} sent to your phone.</p>
 			<div class="boxes" role="group" aria-label="One-time code">
 				{#each digits as d, i (i)}
->>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
 					<input
 						bind:this={boxes[i]}
 						value={d}
@@ -123,13 +76,8 @@
 			<div class="qr"><img src={status?.qr} alt="Login QR for {runBank.label}" /></div>
 			<p class="hint">On the phone itself? Open pennywise on the PC to scan.</p>
 		{/if}
-<<<<<<< HEAD
-		<p class="status" role="status">{ask && sent ? (ask.kind === 'otp' ? 'Checking the code…' : 'Checking…') : status?.message}</p>
-		<footer><button class="btn" onclick={() => store.cancelFetch()}>{cardStep ? 'Skip card' : 'Cancel fetch'}</button></footer>
-=======
 		<p class="status">{status?.message}</p>
 		<footer><button class="btn" onclick={() => store.cancelFetch()}>Cancel fetch</button></footer>
->>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
 	{/if}
 </dialog>
 
@@ -160,30 +108,8 @@
 		color: var(--dim-1);
 		font-size: 15px;
 	}
-<<<<<<< HEAD
-	.lead {
-		display: block;
-		margin: 16px 0;
-	}
-	.steps {
-		margin: 0 0 16px;
-		padding-left: 22px;
-		display: grid;
-		gap: 8px;
-		font-size: 15px;
-	}
-	.code {
-		position: relative;
-		width: min(100%, calc(var(--n) * 54px - 8px));
-		margin: 0 auto;
-	}
-	.cells {
-		display: grid;
-		grid-template-columns: repeat(var(--n), 1fr);
-=======
 	.boxes {
 		display: flex;
->>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
 		gap: 8px;
 		justify-content: center;
 	}

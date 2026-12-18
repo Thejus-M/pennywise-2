@@ -198,9 +198,6 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
             login.login(page)
 
             ch.send("progress", stage="savings", msg="Reading your Axis account…")
-<<<<<<< HEAD
-            counts, warnings = _read_all(ch, page, window_from)
-=======
             _open_accounts(page)
             last4 = account.account_last4(page)
             balance = account.current_balance(page)
@@ -220,7 +217,6 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
                 # Every window was read whole and its balances add up.
                 ch.send("window", ext_ref=ref, **{"from": first_day.isoformat(), "to": today}, complete=True)
             warnings = [] if balance is not None else ["The Axis balance could not be read."]
->>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
         finally:
             if logged_in:
                 from ...logout import log_out
@@ -233,8 +229,4 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
     state = profile.pack(profile_dir)
     if state:
         ch.send("session_state", b64=state)
-<<<<<<< HEAD
-    return {"counts": counts, "warnings": warnings}
-=======
     return {"counts": {"savings": len(rows)}, "warnings": warnings}
->>>>>>> parent of 9942148 (Bank login: the owner types the CAPTCHA, one OTP box that takes any paste, SBI form checked before it is sent; Axis lists its cards; axis-all and axis-update scripts)
