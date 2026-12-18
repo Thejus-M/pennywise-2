@@ -67,7 +67,21 @@ export function splitShares(items, detail, paid) {
   var on = everyone.filter(function (n) { return sharing[n] })
   if (!on.length) on = ["You"]
   var each = extras / on.length
-  on.forEach(function (n) { c[n] += each })
+  // extras can be split by percent instead of equally: detail.extras = {mode: "percent", pct: {name: %}}, You take the rest
+  var exMode = (detail && detail.extras && detail.extras.mode) === "percent" ? "percent" : "equal"
+  var exPct = {}, exErr = false, extraOf = {}
+  if (exMode === "percent") {
+    var pp = detail.extras.pct || {}, sumO = 0
+    people.forEach(function (n) { exPct[n] = Math.max(0, Number(pp[n]) || 0); sumO += exPct[n] })
+    if (sumO > 100.0001) exErr = true
+    exPct.You = Math.max(0, 100 - sumO)
+    on = everyone.filter(function (n) { return exPct[n] > 0 })
+    if (!on.length) on = ["You"]
+    everyone.forEach(function (n) { extraOf[n] = extras * (exPct[n] || 0) / 100; c[n] += extraOf[n] })
+    each = 0
+  } else {
+    on.forEach(function (n) { c[n] += each; extraOf[n] = each })
+  }
   var computed = {}
   everyone.forEach(function (n) { computed[n] = Math.round(c[n]) / 100 })
   // overrides: fixed amounts; the rest spread over the others in proportion to what they had
@@ -91,11 +105,13 @@ export function splitShares(items, detail, paid) {
   return {
     shares: shares, mine: mine / 100, computed: computed, unassigned: unassigned,
     extras: extras / 100, extraEach: Math.round(each) / 100, sharing: on,
+    extrasMode: exMode, extrasPct: exPct, extrasError: exErr,
+    extraOf: (function () { var o = {}; everyone.forEach(function (n) { o[n] = Math.round(extraOf[n] || 0) / 100 }); return o })(),
     lineErrors: lineErrors, total: (mine + others) / 100,
     // when every other person has a fixed amount (an imported split), the lines only explain it: a line
     // that does not add up changes no amount, so it is shown but never blocks saving
     allFixed: people.length > 0 && people.every(function (n) { return fixed[n] !== undefined }),
-    ok: rest >= 0 && mine >= 0 && (Object.keys(lineErrors).length === 0
+    ok: !exErr && rest >= 0 && mine >= 0 && (Object.keys(lineErrors).length === 0
       || (people.length > 0 && people.every(function (n) { return fixed[n] !== undefined })))
   }
 }
@@ -175,7 +191,7 @@ export function splitBreakdown(items, detail, paid, name, extraLines) {
     else parts.forEach(function (p) { if (p.name === name) a = p.amount })
     if (a > 0) { lines.push({ line: it.line, members: it.members || null, amount: a, of: Number(it.amount) || 0 }); sumP += Math.round(a * 100) }
   })
-  var eachP = r.sharing.indexOf(name) >= 0 ? Math.round(r.extras * 100 / r.sharing.length) : 0
+  var eachP = Math.round(((r.extraOf || {})[name] || 0) * 100)
   var extras = []
   var xs = (extraLines || []).filter(function (x) { return x && Math.round((Number(x.amount) || 0) * 100) !== 0 })
   var xsP = 0
