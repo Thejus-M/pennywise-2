@@ -1150,3 +1150,55 @@ fn split_pick_rows_follow_the_splitter_and_an_undo() {
     assert_eq!(n(&v, "SELECT count(*) FROM d_split_item"), 0);
     v.healthy();
 }
+
+#[test]
+fn a_split_payments_own_lines_take_the_bills_category() {
+    let mut v = bill_vault();
+    let kirana = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, Some(&kirana));
+    v.run(
+        "bill.edit",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+                "details": { "manual": true,
+                  "category": { "category": "Groceries", "subcategory": "" },
+                  "items": [
+                    { "description": "Dal", "qty": 1, "amount": 200.0 },
+                    { "description": "Soap", "qty": 1, "amount": 100.0 },
+                    { "description": "Chips", "qty": 1, "amount": 100.0 } ] } }),
+    )
+    .unwrap();
+    // No category picked on the items: my lines get the bill's, the lent line none.
+    v.run(
+        "bill.assign",
+        json!({ "id": id, "items": [
+            { "line": 0, "people": ["Asha"] },
+            { "line": 1 },
+            { "line": 2, "people": ["Ravi"], "me": false } ] }),
+    )
+    .unwrap();
+    let got = lines(&v, &kirana);
+    let name = |id: &str| -> String {
+        v.v.main
+            .query_row("SELECT name FROM category WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let mine: Vec<_> = got.iter().filter(|(_, _, f)| f.is_none()).collect();
+    assert_eq!(mine.len(), 1, "{got:?}");
+    assert!(
+        ["Groceries", "Provisions"]
+            .contains(&name(mine[0].1.as_deref().expect("my part has a category")).as_str())
+    );
+    assert!(
+        got.iter()
+            .all(|(_, c, f)| f.as_deref() != Some("lent") || c.is_none()),
+        "{got:?}"
+    );
+    // the list row shows it too
+    let f = pennywise_store::views::TxnFilter::default();
+    let rows = pennywise_store::views::txns(&v.v.main, &f).unwrap();
+    let row = rows.iter().find(|r| r.id == kirana).unwrap();
+    assert!(row.category_id.is_some(), "the row has a category");
+    v.healthy();
+}
