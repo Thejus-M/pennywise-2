@@ -11,13 +11,14 @@ export type Cond = {
 	rails: string[];
 	day_from: string | null;
 	day_to: string | null;
+	added_after: string | null; // set by the server for "new payments only"
 };
 export type Act = { category_id: string | null; trip_id: string | null; flow: string | null; income_source_id: string | null; reviewed: boolean };
 export type Rule = { cond: Cond; act: Act };
 export type Names = { accounts: Record<string, string>; categories: Record<string, string>; trips: Record<string, string> };
 
 export const emptyRule = (): Rule => ({
-	cond: { account_ids: [], direction: null, payee_contains: [], text_contains: [], amount_min: null, amount_max: null, rails: [], day_from: null, day_to: null },
+	cond: { account_ids: [], direction: null, payee_contains: [], text_contains: [], amount_min: null, amount_max: null, rails: [], day_from: null, day_to: null, added_after: null },
 	act: { category_id: null, trip_id: null, flow: null, income_source_id: null, reviewed: false }
 });
 

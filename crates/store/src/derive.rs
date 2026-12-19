@@ -567,6 +567,14 @@ fn rebuild_txn(
         let shown = payee_name
             .map(str::to_string)
             .or_else(|| pennywise_core::payee::parse(&text).map(|p| p.name));
+        // When the payment was first saved, read only when a rule cares ("from now on").
+        let added_at: String = if ctx.rules.iter().any(|(_, r)| r.cond.added_after.is_some()) {
+            tx.query_row("SELECT created_at FROM txn WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })?
+        } else {
+            String::new()
+        };
         let facts = pennywise_core::rule::Facts {
             account_id: &account,
             amount_minor: amount,
@@ -574,6 +582,7 @@ fn rebuild_txn(
             payee: shown.as_deref().unwrap_or(""),
             rail: &rail,
             date: &booked,
+            added_at: &added_at,
         };
         ctx.rules
             .iter()

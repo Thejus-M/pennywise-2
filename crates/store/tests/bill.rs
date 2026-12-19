@@ -1480,3 +1480,29 @@ fn a_trip_rule_puts_a_payment_in_the_trip_and_taking_it_out_wins() {
     let trip = trips.iter().find(|x| x.id == tid).unwrap();
     assert!(trip.txns.iter().any(|x| x.id == other && x.how == "remove"));
 }
+
+#[test]
+fn a_from_now_rule_leaves_old_payments_alone_and_an_all_rule_does_not() {
+    let mut v = bill_vault();
+    let other = v.txn_id(OTHER);
+    let shopping = cat_id(&v, "shopping");
+    let before = rcat(&v, &other);
+    v.run(
+        "rule.add",
+        json!({ "name": "later", "from_now": true, "cond": { "direction": "out" }, "act": { "category_id": shopping } }),
+    )
+    .unwrap();
+    assert_eq!(rcat(&v, &other), before, "old payments are not touched");
+    let stored: String =
+        v.v.main
+            .query_row("SELECT cond FROM custom_rule", [], |r| r.get(0))
+            .unwrap();
+    assert!(stored.contains("added_after"), "{stored}");
+    v.run(
+        "rule.add",
+        json!({ "name": "all", "from_now": false, "cond": { "direction": "out" }, "act": { "category_id": shopping } }),
+    )
+    .unwrap();
+    // the first rule is above and does not match old payments, so the second decides
+    assert_eq!(rcat(&v, &other).as_deref(), Some(shopping.as_str()));
+}
