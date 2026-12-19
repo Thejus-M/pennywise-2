@@ -308,17 +308,52 @@ def sim(a: str, b: str) -> float:
     return SequenceMatcher(None, (a or "").lower(), (b or "").lower()).ratio()
 
 
-def match_all(api: Api, bank: str, rows: list[dict]) -> tuple[dict, list, list]:
-    """Old id -> new payment. One new payment takes at most one old one."""
+def _match_cache_path(api: Api, bank: str):
+    base = os.environ.get("PW_IMPORT_STATE") or os.path.expanduser("~/.local/state/pennywise-2")
+    host = api.base.split("://")[-1].replace(":", "_").replace("/", "_")
+    return os.path.join(base, f"match-cache-{bank.lower()}-{host}.json")
+
+
+def match_all(api: Api, bank: str, rows: list[dict], fresh: bool = False) -> tuple[dict, list, list]:
+    """Old id -> new payment. One new payment takes at most one old one.
+
+    The candidates the server gave for each old payment are kept on disk (the key holds the
+    bank, kind, last 4 digits, date and amount), so a run again does not ask 1000 times.
+    Only answers with at least one candidate are kept: a payment that was missing is asked
+    again, because a later fetch may have brought it. `fresh=True` (--fresh-match) asks all again."""
     found, missing, unsure, taken = {}, [], [], set()
     cands = {}
+    path = _match_cache_path(api, bank)
+    cache: dict = {}
+    if not fresh and os.path.exists(path):
+        try:
+            cache = json.load(open(path))
+        except (OSError, ValueError):
+            cache = {}
+    used = asked = 0
     for k, r in enumerate(rows, 1):
-        sleep(0.07)
-        print(f"\r  matching {k}/{len(rows)}", end="", flush=True)
         q = {"bank": bank.lower(), "kind": KINDS[r["account_type"]], "last4": r["last4"],
              "date": r["date"], "amount_minor": r["amount_paise"]}
-        cands[r["id"]] = api.call("POST", "/api/v1/enrich/match", q)["matches"]
+        key = json.dumps(q, sort_keys=True)
+        if key in cache and cache[key]:
+            cands[r["id"]] = cache[key]
+            used += 1
+        else:
+            sleep(0.07)
+            cands[r["id"]] = api.call("POST", "/api/v1/enrich/match", q)["matches"]
+            asked += 1
+            if cands[r["id"]]:
+                cache[key] = cands[r["id"]]
+        print(f"\r  matching {k}/{len(rows)} ({used} from the saved matches)", end="", flush=True)
     print()
+    if asked:
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + ".tmp"
+            json.dump(cache, open(tmp, "w"))
+            os.replace(tmp, path)
+        except OSError:
+            pass
     # rows with one candidate (or an exact date) claim their payment first
     order = sorted(rows, key=lambda r: (
         not any(m["date"] == r["date"] for m in cands[r["id"]]), len(cands[r["id"]])))
@@ -411,6 +446,8 @@ def run(bank: str):
     ap.add_argument("--server", default="http://192.168.29.144:8640")
     ap.add_argument("--user", required=True)
     ap.add_argument("--apply", action="store_true", help="write (default: dry run, counts only)")
+    ap.add_argument("--fresh-match", action="store_true",
+                    help="ask the server for every match again (the saved matches are ignored)")
     ap.add_argument("--skip-missing", action="store_true",
                     help="list payments not in Pennywise, then apply the rest anyway")
     a = ap.parse_args()
@@ -421,7 +458,7 @@ def run(bank: str):
         return
     api = Api(a.server)
     api.login(a.user)
-    found, missing, unsure = match_all(api, bank, rows)
+    found, missing, unsure = match_all(api, bank, rows, fresh=a.fresh_match)
     print(f"matched {len(found)}, not in Pennywise {len(missing)}, unsure {len(unsure)}")
     if missing or unsure:
         print("(unsure ones are applied to the closest payment)")
