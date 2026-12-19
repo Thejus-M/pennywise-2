@@ -124,6 +124,9 @@ async fn start_session(
         })
         .await?;
     body["csrf"] = json!(csrf);
+    if let Some(u) = body["username"].as_str() {
+        crate::widget_import::after_unlock(state, u, &token, &csrf);
+    }
     let mut headers = HeaderMap::new();
     headers.insert(header::SET_COOKIE, session_cookie(state, &token));
     Ok((headers, Json(body)).into_response())
@@ -207,6 +210,7 @@ pub async fn unlock(
             st.system(|s| Ok(s.login_succeeded(&who)?))
         })
         .await?;
+    crate::widget_import::after_unlock(&state, &a.session.username, &a.token, &a.session.csrf);
     Ok(Json(json!({ "unlocked": true })))
 }
 
