@@ -86,17 +86,18 @@
 		}, 350);
 	});
 
-	async function save() {
+	// Always asked on save: all payments (old ones too), or only payments saved from now on.
+	async function save(fromNow: boolean) {
 		if (why) return;
 		busy = true;
 		try {
-			const b = toBody(current, name);
+			const b = { ...toBody(current, name), from_now: fromNow };
 			if (editing === 'new') await command('rule.add', b);
 			else await command('rule.update', { id: editing, ...b });
 			editing = null;
 			await load();
 			await store.refresh(true);
-			store.toast('Rule saved. Payments follow it now.', 'credit');
+			store.toast(fromNow ? 'Rule saved for new payments from now on.' : 'Rule saved. All payments follow it now.', 'credit');
 		} catch (e) {
 			store.toast(`Could not save: ${(e as Error).message}`, 'debit');
 		} finally {
@@ -134,7 +135,7 @@
 				<b>{r.name}</b>
 				<span class="cap dim1">When {whenText(r.rule.cond, names) || '…'}</span>
 				<span class="cap">Then {doText(r.rule.act, names)}</span>
-				<span class="cap dim1">{r.enabled ? `Decides ${r.matches} payment${r.matches === 1 ? '' : 's'}` : 'Switched off'}</span>
+				<span class="cap dim1">{r.rule.cond.added_after ? 'New payments only' : 'All payments'} · {r.enabled ? `decides ${r.matches} now` : 'switched off'}</span>
 			</div>
 			<div class="ctl">
 				<button class="cbtn" use:press aria-label="Move up" disabled={i === 0} onclick={() => act('rule.move', { id: r.id, by: -1 })}>↑</button>
@@ -152,7 +153,7 @@
 {#if editing === null}
 	<span class="buttons"><button class="cbtn" use:press onclick={() => open()}>Add a rule</button></span>
 {:else}
-	<form class="edit" onsubmit={(e) => { e.preventDefault(); save(); }}>
+	<form class="edit" onsubmit={(e) => e.preventDefault()}>
 		<label>Name<input bind:value={name} placeholder="Gifts from Ravi" maxlength="80" /></label>
 
 		<h3>When a payment…</h3>
@@ -197,8 +198,16 @@
 			{:else}<span class="dim1">Checking…</span>{/if}
 		</p>
 		<div class="buttons">
-			<button class="cbtn primary" type="submit" use:press disabled={busy || !!why}>{busy ? 'Saving…' : 'Save rule'}</button>
 			<button class="cbtn" type="button" use:press onclick={() => (editing = null)}>Cancel</button>
+		</div>
+		<p class="ask">Where should this rule work?</p>
+		<div class="scope">
+			<button class="cbtn primary" type="button" use:press disabled={busy || !!why} onclick={() => save(false)}>
+				All payments<small>Old ones too, now</small>
+			</button>
+			<button class="cbtn primary" type="button" use:press disabled={busy || !!why} onclick={() => save(true)}>
+				New payments only<small>From now on</small>
+			</button>
 		</div>
 	</form>
 {/if}
@@ -310,6 +319,28 @@
 		background: var(--accent);
 		border-color: var(--accent);
 		color: var(--on-accent, #fff);
+	}
+	.ask {
+		margin: 6px 0 0;
+		font-size: 13px;
+		font-weight: 700;
+	}
+	.scope {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 8px;
+	}
+	.scope .cbtn {
+		display: grid;
+		gap: 2px;
+		min-height: 52px;
+		padding: 6px 10px;
+		text-align: center;
+	}
+	.scope small {
+		font-weight: 500;
+		font-size: 11px;
+		opacity: 0.85;
 	}
 	.prev {
 		margin: 4px 0 0;

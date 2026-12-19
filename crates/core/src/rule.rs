@@ -20,6 +20,8 @@ pub struct Facts<'a> {
     pub rail: &'a str,
     /// `YYYY-MM-DD`.
     pub date: &'a str,
+    /// When Pennywise first saved the payment (`YYYY-MM-DDTHH:MM:SS…Z`); empty when unknown.
+    pub added_at: &'a str,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +40,8 @@ pub struct Cond {
     pub rails: Vec<String>,
     pub day_from: Option<String>,
     pub day_to: Option<String>,
+    /// Only payments Pennywise saved after this moment ("from now on"). Set by the server.
+    pub added_after: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +143,9 @@ impl Rule {
         if !c.rails.is_empty() && !c.rails.iter().any(|r| r.eq_ignore_ascii_case(f.rail)) {
             return false;
         }
+        if c.added_after.as_deref().is_some_and(|t| f.added_at < t) {
+            return false;
+        }
         if c.day_from.as_deref().is_some_and(|d| f.date < d)
             || c.day_to.as_deref().is_some_and(|d| f.date > d)
         {
@@ -165,6 +172,7 @@ mod tests {
             payee: "Ravi Kumar",
             rail: "upi",
             date: "2026-12-10",
+            added_at: "2026-12-11T00:00:00Z",
         }
     }
 
@@ -229,6 +237,19 @@ mod tests {
         f.date = "2026-12-05";
         f.rail = "neft";
         assert!(!r.matches(&f));
+    }
+
+    #[test]
+    fn from_now_on_skips_payments_saved_before() {
+        let r = rule(Cond {
+            direction: Some("in".into()),
+            added_after: Some("2026-12-12T00:00:00Z".into()),
+            ..Cond::default()
+        });
+        assert!(!r.matches(&facts()));
+        let mut f = facts();
+        f.added_at = "2026-12-13T00:00:00Z";
+        assert!(r.matches(&f));
     }
 
     #[test]

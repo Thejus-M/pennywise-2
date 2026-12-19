@@ -19,6 +19,9 @@ fn rejected(m: &str) -> CmdError {
 #[derive(Debug, Deserialize)]
 pub struct Fields {
     pub name: String,
+    /// true: the rule works on payments saved from now on; false: on all payments, old ones too.
+    #[serde(default)]
+    pub from_now: bool,
     #[serde(flatten)]
     pub rule: Rule,
 }
@@ -101,17 +104,23 @@ fn check(tx: &Transaction, f: &Fields) -> R<String> {
     Ok(name)
 }
 
-fn json_of(r: &Rule) -> R<(String, String)> {
+fn json_of(tx: &Transaction, f: &Fields) -> R<(String, String)> {
+    let mut cond = f.rule.cond.clone();
+    cond.added_after = if f.from_now {
+        Some(tx.query_row(&format!("SELECT {NOW_SQL}"), [], |r| r.get::<_, String>(0))?)
+    } else {
+        None
+    };
     Ok((
-        serde_json::to_string(&r.cond)?,
-        serde_json::to_string(&r.act)?,
+        serde_json::to_string(&cond)?,
+        serde_json::to_string(&f.rule.act)?,
     ))
 }
 
 /// `rule.add`: at the end of the list.
 pub fn add(tx: &Transaction, f: &Fields) -> R<Value> {
     let name = check(tx, f)?;
-    let (cond, act) = json_of(&f.rule)?;
+    let (cond, act) = json_of(tx, f)?;
     let pos: i64 = tx.query_row(
         "SELECT coalesce(max(position) + 1, 0) FROM custom_rule WHERE deleted_at IS NULL",
         [],
@@ -131,7 +140,7 @@ pub fn add(tx: &Transaction, f: &Fields) -> R<Value> {
 /// `rule.update`.
 pub fn update(tx: &Transaction, a: &Update) -> R<Value> {
     let name = check(tx, &a.f)?;
-    let (cond, act) = json_of(&a.f.rule)?;
+    let (cond, act) = json_of(tx, &a.f)?;
     let n = tx.execute(
         &format!(
             "UPDATE custom_rule SET name = ?2, cond = ?3, act = ?4, updated_at = {NOW_SQL} \
@@ -338,6 +347,7 @@ pub fn preview(conn: &Connection, rule: &Rule) -> R<Preview> {
             payee: &payee,
             rail: &rail,
             date: &on,
+            added_at: "",
         };
         if !rule.matches(&f) {
             continue;
