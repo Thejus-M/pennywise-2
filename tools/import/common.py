@@ -269,12 +269,19 @@ class Api:
             req.add_header("x-pw-csrf", self.csrf)
         if self.cookie:
             req.add_header("cookie", self.cookie)
-        try:
-            with self.op.open(req, timeout=120) as r:
-                return json.loads(r.read() or b"{}")
-        except urllib.error.HTTPError as e:
-            msg = e.read()[:300].decode(errors="replace")
-            raise SystemExit(f"{method} {path.split('?')[0]}: HTTP {e.code} {msg}") from None
+        # The server allows 600 requests a minute for each address. A long run waits and goes on
+        # when it hits that (429), instead of stopping half way.
+        for attempt in range(40):
+            try:
+                with self.op.open(req, timeout=120) as r:
+                    return json.loads(r.read() or b"{}")
+            except urllib.error.HTTPError as e:
+                msg = e.read()[:300].decode(errors="replace")
+                if e.code == 429 and attempt < 39:
+                    print(f"\r  server asks to slow down; waiting 20 s (try {attempt + 1})   ", end="", flush=True)
+                    sleep(20)
+                    continue
+                raise SystemExit(f"{method} {path.split('?')[0]}: HTTP {e.code} {msg}") from None
 
     def login(self, user: str):
         if self.cookie:
