@@ -15,6 +15,7 @@
 //! - [`views`]: read models for the web app.
 //! - [`system`]: logins, key slots and vault provisioning in `system.db`.
 
+pub mod activity;
 pub mod bank;
 pub mod bill;
 pub mod card;

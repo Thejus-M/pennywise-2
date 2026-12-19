@@ -594,6 +594,30 @@ pub async fn goods(db: UserDb) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "goods": g })))
 }
 
+#[derive(Deserialize)]
+pub struct ActivityQ {
+    before: Option<i64>,
+    limit: Option<usize>,
+    txn: Option<String>,
+}
+
+/// `GET /api/v1/views/activity[?before=<seq>&limit=50&txn=<id>]`: every saved change to
+/// payments, newest first, in words. Read from the command log and history, which are
+/// never deleted.
+pub async fn activity(db: UserDb, Query(q): Query<ActivityQ>) -> ApiResult<Json<Value>> {
+    let entries = db
+        .with(move |v| {
+            Ok(pennywise_store::activity::list(
+                &v.main,
+                q.before,
+                q.limit.unwrap_or(50),
+                q.txn.as_deref(),
+            )?)
+        })
+        .await?;
+    Ok(Json(json!({ "entries": entries })))
+}
+
 /// `GET /api/v1/views/trips[?today=YYYY-MM-DD]`: trips with their payments, and
 /// with `today` where each one stands (days left, budget left per day).
 pub async fn trips(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value>> {
