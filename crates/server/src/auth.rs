@@ -168,7 +168,8 @@ pub struct UnlockReq {
 /// `GET /api/v1/auth/demo`: the demo login, when the server offers one (R14).
 /// The password is public on purpose: the vault holds made-up data only.
 pub async fn demo(State(state): State<AppState>) -> Json<serde_json::Value> {
-    if state.cfg().demo {
+    // Offered only once the demo vault is filled (it is built after the server starts listening).
+    if state.cfg().demo && state.demo_ready() {
         Json(json!({
             "enabled": true,
             "username": pennywise_store::system::DEMO_USER,

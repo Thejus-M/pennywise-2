@@ -777,7 +777,7 @@ async fn qr_bank_shows_each_code_then_saves() {
     assert_eq!(r.body["banks"][0]["label"], json!("HDFC"), "{}", r.raw);
     assert_eq!(r.body["banks"][0]["has_login"], json!(true), "{}", r.raw);
     assert_eq!(r.body["banks"][0]["login_saved"], json!(false), "{}", r.raw);
-    // ICICI is QR only and takes no login; HDFC may keep one (optional).
+    // ICICI and HDFC are QR banks that may keep a login (optional).
     let r = t
         .call(
             "POST",
@@ -795,7 +795,7 @@ async fn qr_bank_shows_each_code_then_saves() {
             Some(json!({"username": "u", "password": "p"})),
         )
         .await;
-    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
 
     let r = t
         .call(

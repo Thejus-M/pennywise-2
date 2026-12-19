@@ -464,6 +464,14 @@ impl System {
     /// this function made (its vault folder holds the `.demo` mark) is ever
     /// removed; a real user with the same name stops it instead.
     pub fn reset_demo(&mut self, today: pennywise_core::calendar::Date) -> Result<()> {
+        let mut v = self.reset_demo_start()?;
+        Self::reset_demo_fill(&mut v, today)
+    }
+
+    /// The first, short part of [`reset_demo`]: the new demo user and an empty
+    /// vault. It needs the system database, so a caller holds its lock only for
+    /// this. The slow part (the made-up data) is [`reset_demo_fill`], which does not.
+    pub fn reset_demo_start(&mut self) -> Result<crate::vault::Vault> {
         let old: Option<(String, String)> = self
             .db
             .query_row(
@@ -496,9 +504,17 @@ impl System {
         let dir = self.root.join("vaults").join(&made.vault_id);
         std::fs::write(dir.join(".demo"), b"made-up data, rebuilt at each start\n")?;
         let who = self.unlock_with_password(DEMO_USER, DEMO_PASSWORD)?;
-        let mut v = self.open_vault(&who)?;
+        self.open_vault(&who)
+    }
+
+    /// The slow part of [`reset_demo`]: seed and fill the demo vault. Does not
+    /// touch the system database.
+    pub fn reset_demo_fill(
+        v: &mut crate::vault::Vault,
+        today: pennywise_core::calendar::Date,
+    ) -> Result<()> {
         crate::ledger::seed(&mut v.main).map_err(|e| Error::Invalid(e.to_string()))?;
-        crate::demo::fill(&mut v, today)?;
+        crate::demo::fill(v, today)?;
         Ok(())
     }
 

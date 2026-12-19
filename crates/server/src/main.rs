@@ -234,17 +234,20 @@ async fn main() -> std::process::ExitCode {
              client shares one rate-limit bucket; set PW_TRUSTED_PROXY=127.0.0.1"
         );
     }
-    if state.cfg().demo {
-        match state.reset_demo() {
-            Ok(()) => tracing::info!("demo login ready"),
-            Err(e) => tracing::error!(error = %e, "demo login is off"),
-        }
-    }
     state.spawn_idle_sweeper();
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .expect("cannot bind PW_BIND");
     tracing::info!(%bind, "listening");
+    // The demo vault is rebuilt after the server listens (it took about 20 s before):
+    // the demo login shows up when it is ready.
+    if state.cfg().demo {
+        let st = state.clone();
+        tokio::task::spawn_blocking(move || match st.reset_demo() {
+            Ok(()) => tracing::info!("demo login ready"),
+            Err(e) => tracing::error!(error = %e, "demo login is off"),
+        });
+    }
     let app = router(state.clone());
     // More addresses (PW_BIND as a list): the same app on each.
     for extra in binds.iter().skip(1).copied() {

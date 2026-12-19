@@ -63,6 +63,8 @@ pub(crate) struct Inner {
     pub registry: Registry,
     /// At most two Argon2 runs at once (64 MiB each).
     pub kdf: Semaphore,
+    /// R14: the demo vault is filled (set once, after the server is listening).
+    pub demo_ready: std::sync::atomic::AtomicBool,
     pub limiter: Limiter,
     changes: Mutex<HashMap<String, broadcast::Sender<i64>>>,
     pub jobs: crate::jobs::Jobs,
@@ -84,6 +86,7 @@ impl AppState {
                 sys: Mutex::new(sys),
                 registry: Registry::default(),
                 kdf: Semaphore::new(2),
+                demo_ready: std::sync::atomic::AtomicBool::new(false),
                 limiter: Limiter::default(),
                 changes: Mutex::new(HashMap::new()),
                 jobs: Default::default(),
@@ -105,7 +108,26 @@ impl AppState {
         let days = (secs + 19_800) / 86_400;
         let today = pennywise_core::calendar::Date::from_days(days)
             .ok_or_else(|| pennywise_store::Error::Invalid("clock".into()))?;
-        self.system(|s| s.reset_demo(today))
+        // The system database is locked only while the demo user and its empty vault
+        // are made; the made-up data (the slow part) is filled in without the lock,
+        // so a real login is never held up behind it.
+        let mut v = self.system(|s| s.reset_demo_start())?;
+        pennywise_store::system::System::reset_demo_fill(&mut v, today)?;
+        self.set_demo_ready();
+        Ok(())
+    }
+
+    /// The demo login is offered only once its vault is filled (after a start).
+    pub fn demo_ready(&self) -> bool {
+        self.inner
+            .demo_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn set_demo_ready(&self) {
+        self.inner
+            .demo_ready
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     pub fn cfg(&self) -> &Config {

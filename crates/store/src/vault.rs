@@ -139,7 +139,7 @@ impl Vault {
                 // Copy into a temporary name, then rename: a crash never leaves a
                 // half-written copy under the final name.
                 let tmp = backups.join(format!("{name}.partial-{}", crate::new_id()));
-                v.backup_to(&tmp, dek)?;
+                v.backup_copy(&tmp)?;
                 std::fs::rename(&tmp, &done)?;
             }
         }
@@ -184,6 +184,38 @@ impl Vault {
 
     /// Write an encrypted copy of both files into `dest` (same keys).
     /// Uses `ATTACH … KEY` + `sqlcipher_export` (see `tests/sqlcipher_spike.rs`).
+    /// The fast copy taken before a migration: the two files as they are on disk
+    /// (already encrypted with this vault's key, so nothing is decrypted or
+    /// re-encrypted), after the WAL is folded in. Only the open lock holder calls it,
+    /// so nothing writes meanwhile. `backup_to` rewrote every page through SQLCipher
+    /// with a disk sync each, which took 30 s or more for 100 MB on the external drive.
+    pub fn backup_copy(&self, dest: &Path) -> Result<()> {
+        private_dir(dest)?;
+        for (db, file) in [(&self.main, MAIN_FILE), (&self.blobs, BLOBS_FILE)] {
+            let target = dest.join(file);
+            if target.metadata().is_ok_and(|m| m.len() > 0) {
+                return Err(Error::Invalid(format!(
+                    "{} already exists",
+                    target.display()
+                )));
+            }
+            db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+            let source = self.dir.join(file);
+            crate::db::create_private_file(&target)?;
+            let mut from = std::fs::File::open(&source)?;
+            let mut to = std::fs::OpenOptions::new().write(true).open(&target)?;
+            let copied = std::io::copy(&mut from, &mut to)?;
+            to.sync_all()?;
+            if copied != source.metadata()?.len() {
+                return Err(Error::Invalid(format!(
+                    "{} was not copied whole",
+                    target.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub fn backup_to(&self, dest: &Path, dek: &Dek) -> Result<()> {
         private_dir(dest)?;
         for (db, label, file) in [
