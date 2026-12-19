@@ -1202,3 +1202,36 @@ fn a_split_payments_own_lines_take_the_bills_category() {
     assert!(row.category_id.is_some(), "the row has a category");
     v.healthy();
 }
+
+#[test]
+fn the_activity_log_tells_each_saved_change_and_keeps_undone_ones() {
+    let mut v = bill_vault();
+    let t = v.txn_id(KIRANA);
+    let groceries = cat_id(&v, "groceries");
+    v.run("txn.note", json!({"id": t, "note": "for the party"}))
+        .unwrap();
+    let (c, _) = v
+        .run("txn.categorise", json!({"id": t, "category_id": groceries}))
+        .unwrap();
+    v.run("undo", json!({"target": c})).unwrap();
+    let all = pennywise_store::activity::list(&v.v.main, None, 50, None).unwrap();
+    let text: Vec<String> = all.iter().flat_map(|e| e.lines.clone()).collect();
+    assert!(text.iter().any(|l| l == "Note: for the party"), "{text:?}");
+    assert!(text.iter().any(|l| l.starts_with("Category: ")), "{text:?}");
+    // the undo is its own entry, and the entry it undid is marked, not removed
+    assert!(all.iter().any(|e| e.is_undo));
+    assert!(all.iter().any(|e| e.cmd_id == c && e.undone));
+    // only this payment, and a payment with no changes has none
+    let mine = pennywise_store::activity::list(&v.v.main, None, 50, Some(&t)).unwrap();
+    assert!(
+        mine.iter()
+            .any(|e| e.lines.iter().any(|l| l == "Note: for the party"))
+    );
+    let other = v.txn_id(OTHER);
+    let theirs = pennywise_store::activity::list(&v.v.main, None, 50, Some(&other)).unwrap();
+    assert!(
+        theirs
+            .iter()
+            .all(|e| e.lines.iter().all(|l| l != "Note: for the party"))
+    );
+}
