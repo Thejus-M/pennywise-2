@@ -493,7 +493,7 @@ def run(bank: str):
     sys.path.insert(0, WIDGET)
     from txdb import receipts as wr  # noqa: E402
     parts = wr.category_parts(conn, {r["id"]: (r["category"], r["subcategory"]) for r in rows}) or {}
-    n = dict(category=0, multi=0, kept_hand=0, name=0, note=0, split=0, paid_back=0, bill=0, trip=0)
+    n = dict(category=0, multi=0, kept_hand=0, kept_lines=0, name=0, note=0, split=0, paid_back=0, bill=0, trip=0)
     renamed = set()
     total = len(rows)
     for k, r in enumerate(rows, 1):
@@ -525,7 +525,16 @@ def run(bank: str):
                         if m.get("split"):
                             # my part takes the category the payment has when it is split
                             api.cmd("split.remove", {"txn_id": tid})
-                        api.cmd("txn.categorise", {"id": tid, "category_id": cid})
+                        try:
+                            api.cmd("txn.categorise", {"id": tid, "category_id": cid})
+                        except SystemExit as e:
+                            # The payment already has its own category lines (a bill split by item).
+                            # Those are the user's work: leave them, do not stop the run.
+                            if "split into categories" not in str(e):
+                                raise
+                            n["category"] -= 1
+                            n["kept_lines"] += 1
+                            cat_set = False
         if r["name"] and m.get("payee_id") and m["payee_id"] not in renamed:
             renamed.add(m["payee_id"])
             n["name"] += 1
