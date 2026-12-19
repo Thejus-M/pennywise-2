@@ -242,7 +242,11 @@ pub fn project_split(conn: &Connection, split_id: &str) -> rusqlite::Result<()> 
 }
 
 /// Fill the tables for bills that have none yet (a vault opened after migration 24).
+///
+/// One transaction for all of it: a row at a time meant one disk sync per row, which
+/// held a first unlock for a minute or more on the external drive.
 pub fn backfill(conn: &Connection) -> rusqlite::Result<usize> {
+    let tx = conn.unchecked_transaction()?;
     let ids: Vec<String> = conn
         .prepare(
             "SELECT id FROM bill WHERE deleted_at IS NULL AND details IS NOT NULL \
@@ -266,6 +270,7 @@ pub fn backfill(conn: &Connection) -> rusqlite::Result<usize> {
     for id in &splits {
         project_split(conn, id)?;
     }
+    tx.commit()?;
     Ok(ids.len() + splits.len())
 }
 
