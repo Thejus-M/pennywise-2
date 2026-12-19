@@ -3,6 +3,8 @@
 //! Environment:
 //! - `PW_DATA` data folder (default `data`)
 //! - `PW_BIND` listen address (default `127.0.0.1:8640`); a comma list listens on each
+//! - `PW_TLS_BIND` HTTPS listen address(es), a comma list (needs `PW_TLS_CERT` and `PW_TLS_KEY`,
+//!   PEM files). Browsers install the app and keep it offline only on HTTPS or localhost
 //! - `PW_ORIGIN` the exact browser origin, e.g. `https://pw.example.in` (required);
 //!   a comma list allows each (e.g. the LAN address and `http://localhost:8640`)
 //! - `PW_INSECURE_COOKIES=1` plain-HTTP development only (no `Secure` cookie)
@@ -254,6 +256,27 @@ async fn main() -> std::process::ExitCode {
         tokio::spawn(async move {
             let _ = axum::serve(l, app.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
+    }
+    if let (Some(cert), Some(key), Some(tls_bind)) =
+        (env("PW_TLS_CERT"), env("PW_TLS_KEY"), env("PW_TLS_BIND"))
+    {
+        let rustls = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key)
+            .await
+            .expect("PW_TLS_CERT / PW_TLS_KEY must be readable PEM files");
+        for b in tls_bind.split(',') {
+            let addr: SocketAddr = b
+                .trim()
+                .parse()
+                .expect("PW_TLS_BIND must be addresses like 192.168.1.5:8641");
+            tracing::info!(bind = %addr, "listening (https)");
+            let app = app.clone();
+            let rustls = rustls.clone();
+            tokio::spawn(async move {
+                let _ = axum_server::bind_rustls(addr, rustls)
+                    .serve(app.into_make_service_with_connect_info::<SocketAddr>())
+                    .await;
+            });
+        }
     }
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
