@@ -664,7 +664,7 @@ pub fn guess_scan(tx: &Transaction) -> R<Value> {
         .prepare(
             "SELECT DISTINCT b.txn_id FROM bill b JOIN d_txn d ON d.txn_id = b.txn_id \
              WHERE b.deleted_at IS NULL AND b.state = 'read' AND b.link_state = 'linked' \
-             AND (d.category_id IS NULL OR d.cat_source = 'guess')",
+             AND ((d.category_id IS NULL AND coalesce(d.flow, '') <> 'lent') OR d.cat_source = 'guess')",
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;

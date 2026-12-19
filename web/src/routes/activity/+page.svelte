@@ -8,16 +8,22 @@
 	import Header from '#lib/sections/Header.svelte';
 	import { press } from '#lib/motion.ts';
 
-	type Entry = { cmd_id: string; seq: number; at: string; client: string; name: string; lines: string[]; txn_id: string | null; undone: boolean; is_undo: boolean };
+	type Entry = { cmd_id: string; seq: number; at: string; client: string; name: string; lines: string[]; txn_id: string | null; undone: boolean; is_undo: boolean; manual: boolean };
 	let entries = $state<Entry[]>([]);
 	let loading = $state(true);
 	let more = $state(true);
 	let error = $state('');
+	let kind = $state<'all' | 'manual' | 'auto'>('all');
+	function pick(k: typeof kind) {
+		kind = k;
+		entries = [];
+		load();
+	}
 
 	async function load(before?: number) {
 		loading = true;
 		try {
-			const r = await p2<{ entries: Entry[] }>(`/api/v1/views/activity?limit=50${before ? `&before=${before}` : ''}`);
+			const r = await p2<{ entries: Entry[] }>(`/views/activity?limit=50&kind=${kind}${before ? `&before=${before}` : ''}`);
 			entries = before ? [...entries, ...r.entries] : r.entries;
 			more = r.entries.length === 50;
 			error = '';
@@ -62,6 +68,11 @@
 		<h1>Activity</h1>
 		<p class="lead">Every change saved to your payments. Nothing is removed: an undo adds a line.</p>
 	</header>
+	<div class="seg" role="tablist" aria-label="Filter">
+		{#each [['all', 'All'], ['manual', 'My changes'], ['auto', 'Automatic']] as [k, label] (k)}
+			<button role="tab" aria-selected={kind === k} class:on={kind === k} use:press onclick={() => pick(k as typeof kind)}>{label}</button>
+		{/each}
+	</div>
 	{#if error}<p class="err">{error}</p>{/if}
 	{#each groups as g (g.day)}
 		<section class="day">
@@ -74,6 +85,7 @@
 						<span class="what">
 							{#if t}<b>{t.name || t.text}</b>{/if}
 							{#each e.lines as l (l)}<span class="line">{l}</span>{/each}
+							{#if !e.manual}<span class="line dim">Automatic</span>{/if}
 							{#if e.is_undo}<span class="line dim">Took back an earlier change</span>{/if}
 							{#if e.undone}<span class="line dim">Undone later</span>{/if}
 						</span>
@@ -103,6 +115,22 @@
 	.lead {
 		color: var(--dim-1);
 		margin: 4px 0 18px;
+	}
+	.seg {
+		display: flex;
+		gap: 6px;
+		margin-bottom: 8px;
+	}
+	.seg button {
+		min-height: 36px;
+		padding: 0 14px;
+		border-radius: 999px;
+		background: var(--surface);
+		font-size: 13px;
+	}
+	.seg button.on {
+		background: var(--accent);
+		color: var(--on-accent, #fff);
 	}
 	.day h2 {
 		font-size: 13px;

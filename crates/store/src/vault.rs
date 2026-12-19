@@ -7,6 +7,7 @@ use crate::db::Db;
 use crate::migrate::{self, Kind};
 use crate::{Error, Result};
 use pennywise_crypto::Dek;
+use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 
 pub const MAIN_LABEL: &str = "pw2/main";
@@ -128,7 +129,9 @@ impl Vault {
             std::fs::remove_file(&marker)?;
             return Ok(v);
         }
+        let t0 = std::time::Instant::now();
         let mut v = Self::open_unmigrated(root, vault_id, dek)?;
+        let t_keyed = t0.elapsed().as_millis() as u64;
         let ver = v.versions()?;
         if ver.pending() {
             let backups = v.dir.join("backups");
@@ -143,10 +146,34 @@ impl Vault {
                 std::fs::rename(&tmp, &done)?;
             }
         }
+        let t1 = std::time::Instant::now();
         migrate::migrate(&mut v.main, Kind::Main)?;
         migrate::migrate(&mut v.blobs, Kind::Blobs)?;
-        // Bills read before migration 24 get their item rows.
-        crate::items::backfill(&v.main)?;
+        let t_migrate = t1.elapsed().as_millis() as u64;
+        // Bills read before migration 24 get their item rows. Once: later bills get
+        // their rows when they are saved, and `pw vault check` reports any gap.
+        let t2 = std::time::Instant::now();
+        let done: Option<String> = v
+            .main
+            .query_row(
+                "SELECT value FROM vault_meta WHERE key = 'items_backfilled'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if done.is_none() {
+            crate::items::backfill(&v.main)?;
+            v.main.execute(
+                "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('items_backfilled', '1')",
+                [],
+            )?;
+        }
+        tracing::info!(
+            keyed_ms = t_keyed,
+            migrate_ms = t_migrate,
+            backfill_ms = t2.elapsed().as_millis() as u64,
+            "vault open steps"
+        );
         Ok(v)
     }
 
