@@ -499,8 +499,8 @@ def run(bank: str):
                     det = json.loads(r["split_detail"]) if r["split_detail"] else None
                 except ValueError:
                     pass
-                made = api.cmd("split.set", {"txn_id": tid, "shares": r["shares"], "detail": det}) or {}
-                m["shares"] = [dict(sh, settled=False) for sh in made.get("shares", [])]
+                put = api.cmd("split.set", {"txn_id": tid, "shares": r["shares"], "detail": det}) or {}
+                m["shares"] = [dict(sh, settled=False) for sh in put.get("shares", [])]
         # Who already paid back in the widget (cash or a credit): mark it here too.
         if r.get("paid_back"):
             now = m.get("shares") or []

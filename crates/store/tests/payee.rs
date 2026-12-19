@@ -269,3 +269,31 @@ fn teach_merge_and_the_users_word_wins() {
     assert_eq!(counted(&v, RAVI1).1, "none");
     v.healthy();
 }
+
+/// The widget import sets `people.split_paid` on money in and `misc.unknown`
+/// on both sides; every one of them must stay on the payment.
+#[test]
+fn import_categories_stick_on_money_in_and_out() {
+    let mut v = payee_vault();
+    for (text, key) in [
+        (
+            "BY TRANSFER-NEFT*HDFC0000123*N1234*ACME SALARY--",
+            "people.split_paid",
+        ),
+        (
+            "BY TRANSFER-NEFT*HDFC0000123*N1234*ACME SALARY--",
+            "misc.unknown",
+        ),
+        (RAVI1, "people.split_paid"),
+        (RAVI1, "misc.unknown"),
+    ] {
+        let c = cat(&v, key);
+        v.run(
+            "txn.categorise",
+            json!({ "id": v.txn_id(text), "category_id": c }),
+        )
+        .unwrap();
+        assert_eq!(counted(&v, text), (Some(key.into()), "txn".into()), "{key}");
+    }
+    v.healthy();
+}
