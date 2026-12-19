@@ -34,6 +34,7 @@ pub mod guess;
 pub mod held;
 pub mod history;
 pub mod insights;
+pub mod items;
 pub mod ledger;
 pub mod lock;
 pub mod migrate;

@@ -183,6 +183,7 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         ),
         params![a.id, merchant, day.map(|d| d.to_string()), total, minor(a.tax_total), details],
     )?;
+    crate::items::project(tx, &a.id)?;
     if link_state == "linked" {
         return Ok(json!({ "id": a.id, "link": "kept" }));
     }
@@ -911,6 +912,7 @@ pub fn edit(tx: &Transaction, a: &Read) -> R<Value> {
             params![a.id, s],
         )?;
     }
+    crate::items::project(tx, &a.id)?;
     tx.execute(
         &format!("UPDATE bill SET updated_at = {NOW_SQL} WHERE id = ?1"),
         [&a.id],

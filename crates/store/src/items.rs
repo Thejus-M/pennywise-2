@@ -1,0 +1,205 @@
+//! A bill's items and charges as rows (`d_bill_item`, `d_bill_charge`).
+//!
+//! `bill.details` (JSON) is still the stored truth. These tables are a derived
+//! copy, so every screen and query reads one shape (qty, rate, amount,
+//! category) instead of parsing the JSON its own way. [`project`] rebuilds one
+//! bill's rows (an upsert: unchanged rows are not touched); [`backfill`] does
+//! it for every bill the first time a vault opens with these tables;
+//! [`mismatches`] is the check that the copy still equals the JSON.
+
+use rusqlite::{Connection, params};
+use serde_json::Value;
+
+fn minor(v: Option<&Value>) -> Option<i64> {
+    v.and_then(Value::as_f64)
+        .filter(|r| r.is_finite() && r.abs() < 1e9)
+        .map(|r| (r * 100.0).round() as i64)
+}
+
+fn str_of(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+type Item = (
+    i64,
+    String,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+/// (kind, label, rate_bps, amount_minor, waived)
+type Charge = (&'static str, String, Option<i64>, i64, bool);
+
+/// The items and charges a bill's JSON holds.
+pub fn parse(details: &Value) -> (Vec<Item>, Vec<Charge>) {
+    let mut items = Vec::new();
+    for (i, it) in details
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let name = str_of(it.get("description").or_else(|| it.get("name")))
+            .unwrap_or_else(|| "Item".into());
+        let qty = it
+            .get("qty")
+            .and_then(Value::as_f64)
+            .filter(|q| q.is_finite() && *q > 0.0 && *q < 1e6)
+            .map(|q| (q * 1e6).round() as i64);
+        let cat = it.get("category");
+        items.push((
+            i as i64,
+            name.chars().take(200).collect(),
+            qty,
+            minor(it.get("rate")),
+            minor(it.get("amount")),
+            str_of(it.get("unit")),
+            str_of(cat.and_then(|c| c.get("category"))),
+            str_of(cat.and_then(|c| c.get("subcategory"))),
+        ));
+    }
+    let mut charges: Vec<Charge> = Vec::new();
+    if let Some(d) = minor(details.get("discount")).filter(|d| *d != 0) {
+        charges.push(("discount", "Discount".into(), None, -d.abs(), false));
+    }
+    for f in details
+        .get("fees")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let waived = f.get("waived").and_then(Value::as_bool).unwrap_or(false);
+        let amount = minor(f.get("amount")).unwrap_or(0);
+        if waived || amount != 0 {
+            let label = str_of(f.get("label")).unwrap_or_else(|| "Charge".into());
+            charges.push(("fee", label, None, if waived { 0 } else { amount }, waived));
+        }
+    }
+    let slabs: Vec<&Value> = details
+        .get("taxes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut any_slab = false;
+    for t in slabs {
+        let bps = t
+            .get("rate")
+            .and_then(Value::as_f64)
+            .filter(|r| *r > 0.0)
+            .map(|r| (r * 100.0).round() as i64);
+        for (key, label) in [
+            ("cgst", "CGST"),
+            ("sgst", "SGST"),
+            ("igst", "IGST"),
+            ("cess", "Cess"),
+        ] {
+            if let Some(a) = minor(t.get(key)).filter(|a| *a != 0) {
+                any_slab = true;
+                charges.push(("tax", label.into(), bps, a, false));
+            }
+        }
+    }
+    if !any_slab && let Some(a) = minor(details.get("tax")).filter(|a| *a != 0) {
+        charges.push(("tax", "GST".into(), None, a, false));
+    }
+    if let Some(a) =
+        minor(details.get("roundOff").or_else(|| details.get("round_off"))).filter(|a| *a != 0)
+    {
+        charges.push(("round", "Round off".into(), None, a, false));
+    }
+    (items, charges)
+}
+
+/// Rebuild one bill's rows from its JSON.
+pub fn project(conn: &Connection, bill_id: &str) -> rusqlite::Result<()> {
+    let details: Option<String> = conn
+        .query_row("SELECT details FROM bill WHERE id = ?1", [bill_id], |r| {
+            r.get(0)
+        })
+        .ok()
+        .flatten();
+    let d = details
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .filter(Value::is_object)
+        .unwrap_or(Value::Null);
+    let (items, charges) = parse(&d);
+    conn.execute("DELETE FROM d_bill_item WHERE bill_id = ?1", [bill_id])?;
+    conn.execute("DELETE FROM d_bill_charge WHERE bill_id = ?1", [bill_id])?;
+    for (line, name, qty, rate, amount, unit, cat, sub) in items {
+        conn.execute(
+            "INSERT INTO d_bill_item (id, bill_id, line, name, qty_e6, rate_minor, amount_minor, unit, category, subcategory) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![format!("{bill_id}:{line}"), bill_id, line, name, qty, rate, amount, unit, cat, sub],
+        )?;
+    }
+    for (pos, (kind, label, bps, amount, waived)) in charges.into_iter().enumerate() {
+        conn.execute(
+            "INSERT INTO d_bill_charge (id, bill_id, pos, kind, label, rate_bps, amount_minor, waived) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![format!("{bill_id}:c{pos}"), bill_id, pos as i64, kind, label, bps, amount, waived as i64],
+        )?;
+    }
+    Ok(())
+}
+
+/// Fill the tables for bills that have none yet (a vault opened after migration 24).
+pub fn backfill(conn: &Connection) -> rusqlite::Result<usize> {
+    let ids: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM bill WHERE deleted_at IS NULL AND details IS NOT NULL \
+             AND id NOT IN (SELECT bill_id FROM d_bill_item) \
+             AND id NOT IN (SELECT bill_id FROM d_bill_charge)",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in &ids {
+        project(conn, id)?;
+    }
+    Ok(ids.len())
+}
+
+/// Bills whose rows differ from what their JSON holds (should be none).
+pub fn mismatches(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let rows: Vec<(String, String)> = conn
+        .prepare("SELECT id, details FROM bill WHERE deleted_at IS NULL AND details IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut bad = Vec::new();
+    for (id, text) in rows {
+        let Ok(d) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let (items, charges) = parse(&d);
+        let have_items: i64 = conn.query_row(
+            "SELECT count(*) FROM d_bill_item WHERE bill_id = ?1",
+            [&id],
+            |r| r.get(0),
+        )?;
+        let have_sum: i64 = conn.query_row(
+            "SELECT coalesce(sum(amount_minor), 0) FROM d_bill_item WHERE bill_id = ?1",
+            [&id],
+            |r| r.get(0),
+        )?;
+        let have_charges: i64 = conn.query_row(
+            "SELECT count(*) FROM d_bill_charge WHERE bill_id = ?1",
+            [&id],
+            |r| r.get(0),
+        )?;
+        let want_sum: i64 = items.iter().filter_map(|i| i.4).sum();
+        if have_items != items.len() as i64
+            || have_sum != want_sum
+            || have_charges != charges.len() as i64
+        {
+            bad.push(id);
+        }
+    }
+    Ok(bad)
+}
