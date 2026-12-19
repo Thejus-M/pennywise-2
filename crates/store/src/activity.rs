@@ -9,6 +9,8 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
+type Hist = (String, String, Option<String>, Option<String>, String);
+
 /// Tables whose changes are about payments.
 const TABLES: &[&str] = &[
     "txn",
@@ -233,7 +235,7 @@ pub fn list(
         }
         for (cmd_id, name, client, at, from, to) in &batch {
             cursor = *to;
-            let hist: Vec<(String, String, Option<String>, Option<String>, String)> = rows
+            let hist: Vec<Hist> = rows
                 .query_map(params![from, to], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
                 })?
