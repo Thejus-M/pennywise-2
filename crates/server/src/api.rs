@@ -599,6 +599,7 @@ pub struct ActivityQ {
     before: Option<i64>,
     limit: Option<usize>,
     txn: Option<String>,
+    kind: Option<String>,
 }
 
 /// `GET /api/v1/views/activity[?before=<seq>&limit=50&txn=<id>]`: every saved change to
@@ -612,6 +613,7 @@ pub async fn activity(db: UserDb, Query(q): Query<ActivityQ>) -> ApiResult<Json<
                 q.before,
                 q.limit.unwrap_or(50),
                 q.txn.as_deref(),
+                q.kind.as_deref().unwrap_or("all"),
             )?)
         })
         .await?;

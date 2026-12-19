@@ -258,7 +258,7 @@ fn refunds_of(tx: &Transaction, purchase: &str) -> Result<Vec<String>> {
 /// The category the payment's linked receipt gives: worked out from the
 /// receipt each time, never stored, so a link, an unlink, an edit or an undo
 /// of any of them always shows at once and nothing can be forgotten.
-fn bill_category(tx: &Transaction, txn_id: &str) -> Result<Option<String>> {
+pub(crate) fn bill_category(tx: &Connection, txn_id: &str) -> Result<Option<String>> {
     let details: Vec<String> = tx
         .prepare_cached(
             "SELECT details FROM bill WHERE txn_id = ?1 AND link_state = 'linked' AND state = 'read' \

@@ -176,47 +176,72 @@ pub(crate) fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
     let t_open = t0.elapsed().as_millis() as u64;
     ledger::seed(&mut vault.main)?;
     let t_seed = t0.elapsed().as_millis() as u64 - t_open;
-    match check::ledger(&vault.main) {
-        Ok(p) if !p.is_empty() => tracing::warn!(problems = p.len(), "vault check found problems"),
-        Ok(_) => {}
-        Err(e) => tracing::error!(error = %e, "vault check failed"),
-    }
-    let t_check = t0.elapsed().as_millis() as u64 - t_open - t_seed;
-    let t1 = Instant::now();
-    // Transfers found by newer rules show at once, not only after the next fetch.
-    if let Err(e) = UserDb::server_cmd(&mut vault, "transfer.scan", &serde_json::json!({})) {
-        tracing::warn!(error = ?e, "transfer scan at unlock failed");
-    }
-    let t_scan = t1.elapsed().as_millis() as u64;
-    let t2 = Instant::now();
-    // Once: totals that were read as items. Not again, so an undo of it stays.
-    let dropped = vault.main.query_row(
-        "SELECT count(*) > 0 FROM command_log WHERE name = 'bill.drop_totals' AND outcome = 'ok'",
-        [],
-        |r| r.get::<_, bool>(0),
-    );
-    if matches!(dropped, Ok(false))
-        && let Err(e) = UserDb::server_cmd(&mut vault, "bill.drop_totals", &serde_json::json!({}))
-    {
-        tracing::warn!(error = ?e, "dropping receipt totals at unlock failed");
-    }
-    let t_drop = t2.elapsed().as_millis() as u64;
-    let t3 = Instant::now();
-    // Payments take the category of their linked receipt (linked earlier too).
-    if let Err(e) = UserDb::server_cmd(&mut vault, "bill.guess_scan", &serde_json::json!({})) {
-        tracing::warn!(error = ?e, "bill category scan at unlock failed");
-    }
-    tracing::info!(
-        open_ms = t_open,
-        seed_ms = t_seed,
-        check_ms = t_check,
-        scan_ms = t_scan,
-        drop_ms = t_drop,
-        guess_ms = t3.elapsed().as_millis() as u64,
-        total_ms = t0.elapsed().as_millis() as u64,
-        "vault opened"
-    );
+    tracing::info!(open_ms = t_open, seed_ms = t_seed, "vault opened");
     Ok(vault)
+}
+
+/// The slow work after an unlock, off the login path: the ledger check, transfers
+/// found by newer rules, receipt totals, and categories from linked receipts. Each step
+/// takes the vault by itself, so the first screens are not held back. Started after a
+/// short wait, so the first snapshot is built before this begins.
+pub(crate) fn after_unlock(st: &AppState, vault_id: String) {
+    let st = st.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(6));
+        let run = |name: &str, f: &mut dyn FnMut(&mut Vault)| {
+            let Some(e) = st.inner.registry.get(&vault_id) else {
+                return;
+            };
+            let mut g = e.vault.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(v) = g.as_mut() else { return };
+            let t = Instant::now();
+            f(v);
+            tracing::info!(
+                step = name,
+                ms = t.elapsed().as_millis() as u64,
+                "after unlock"
+            );
+        };
+        run("check", &mut |v| match check::ledger(&v.main) {
+            Ok(p) if !p.is_empty() => {
+                tracing::warn!(problems = p.len(), "vault check found problems")
+            }
+            Ok(_) => {}
+            Err(e) => tracing::error!(error = %e, "vault check failed"),
+        });
+        run("transfer.scan", &mut |v| {
+            if let Err(e) = UserDb::auto_cmd(v, "transfer.scan", &serde_json::json!({})) {
+                tracing::warn!(error = ?e, "transfer scan after unlock failed");
+            }
+        });
+        run("drop_totals", &mut |v| {
+            // Once: totals that were read as items. Not again, so an undo of it stays.
+            let dropped = v.main.query_row(
+                "SELECT count(*) > 0 FROM command_log WHERE name = 'bill.drop_totals' AND outcome = 'ok'",
+                [],
+                |r| r.get::<_, bool>(0),
+            );
+            if matches!(dropped, Ok(false))
+                && let Err(e) = UserDb::auto_cmd(v, "bill.drop_totals", &serde_json::json!({}))
+            {
+                tracing::warn!(error = ?e, "dropping receipt totals failed");
+            }
+        });
+        run("guess_scan", &mut |v| {
+            if let Err(e) = UserDb::auto_cmd(v, "bill.guess_scan", &serde_json::json!({})) {
+                tracing::warn!(error = ?e, "bill category scan failed");
+            }
+        });
+        // Tell the open screens the scans may have changed something.
+        if let Some(seq) = st
+            .inner
+            .registry
+            .peek(&vault_id, |v| settings::last_seq(&v.main).ok())
+            .flatten()
+        {
+            st.notify(&vault_id, seq);
+        }
+    });
 }
 
 // ---------------------------------------------------------------- extractors
@@ -444,6 +469,20 @@ impl UserDb {
 
     pub async fn last_seq(&self) -> ApiResult<i64> {
         self.with(|v| Ok(settings::last_seq(&v.main)?)).await
+    }
+
+    /// A command the server runs by itself (a scan): logged as `server`, so the
+    /// activity log can tell it from the person's own changes.
+    pub(crate) fn auto_cmd(v: &mut Vault, name: &str, args: &Value) -> ApiResult<Value> {
+        let cmd = Command::parse(name, args).map_err(|_| ApiError::invalid("bad request"))?;
+        let id = format!("srv-{}", uuid::Uuid::now_v7());
+        let meta = CmdMeta {
+            cmd_id: &id,
+            name,
+            args,
+            client: "server",
+        };
+        Ok(cmd::run(&mut v.main, &meta, cmd)?.result)
     }
 
     pub(crate) fn server_cmd(v: &mut Vault, name: &str, args: &Value) -> ApiResult<Value> {

@@ -111,7 +111,9 @@ async fn start_session(
         .blocking(move |st| {
             let vault = crate::tenancy::open_vault(st, &who)?;
             crate::feed::refresh(st, &vault);
+            let vid = vault.id.clone();
             st.inner.registry.insert(vault);
+            crate::tenancy::after_unlock(st, vid);
             st.system(|s| -> ApiResult<(String, String)> {
                 s.login_succeeded(&who)?;
                 if let Some(old) = old {
@@ -199,7 +201,9 @@ pub async fn unlock(
         .blocking(move |st| {
             let vault = crate::tenancy::open_vault(st, &who)?;
             crate::feed::refresh(st, &vault);
+            let vid = vault.id.clone();
             st.inner.registry.insert(vault);
+            crate::tenancy::after_unlock(st, vid);
             st.system(|s| Ok(s.login_succeeded(&who)?))
         })
         .await?;
@@ -534,7 +538,9 @@ pub async fn passcode_unlock(
                 Ok(who) => {
                     let vault = crate::tenancy::open_vault(st, &who)?;
                     crate::feed::refresh(st, &vault);
+                    let vid = vault.id.clone();
                     st.inner.registry.insert(vault);
+                    crate::tenancy::after_unlock(st, vid);
                     st.system(|s| s.login_succeeded(&who))?;
                     Ok(Ok(()))
                 }

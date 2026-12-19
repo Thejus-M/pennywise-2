@@ -156,7 +156,7 @@ export function buildSnapshot(v: Views): Any {
 	const dupes: string[][] = [];
 	const transactions = v.txns.map((r: Any) => {
 		const a = L.accounts.get(r.account_id);
-		const { category, subcategory } = catNames(L, r.split_lines > 0 ? r.my_category_id : r.category_id);
+		const { category, subcategory } = catNames(L, (r.split_lines > 0 ? r.my_category_id : r.category_id) ?? r.bill_category_id);
 		if (r.note) txnNotes[r.id] = r.note;
 		const t: Any = {
 			id: r.id,

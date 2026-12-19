@@ -1214,7 +1214,7 @@ fn the_activity_log_tells_each_saved_change_and_keeps_undone_ones() {
         .run("txn.categorise", json!({"id": t, "category_id": groceries}))
         .unwrap();
     v.run("undo", json!({"target": c})).unwrap();
-    let all = pennywise_store::activity::list(&v.v.main, None, 50, None).unwrap();
+    let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all").unwrap();
     let text: Vec<String> = all.iter().flat_map(|e| e.lines.clone()).collect();
     assert!(text.iter().any(|l| l == "Note: for the party"), "{text:?}");
     assert!(text.iter().any(|l| l.starts_with("Category: ")), "{text:?}");
@@ -1222,16 +1222,46 @@ fn the_activity_log_tells_each_saved_change_and_keeps_undone_ones() {
     assert!(all.iter().any(|e| e.is_undo));
     assert!(all.iter().any(|e| e.cmd_id == c && e.undone));
     // only this payment, and a payment with no changes has none
-    let mine = pennywise_store::activity::list(&v.v.main, None, 50, Some(&t)).unwrap();
+    let mine = pennywise_store::activity::list(&v.v.main, None, 50, Some(&t), "all").unwrap();
     assert!(
         mine.iter()
             .any(|e| e.lines.iter().any(|l| l == "Note: for the party"))
     );
     let other = v.txn_id(OTHER);
-    let theirs = pennywise_store::activity::list(&v.v.main, None, 50, Some(&other)).unwrap();
+    let theirs = pennywise_store::activity::list(&v.v.main, None, 50, Some(&other), "all").unwrap();
     assert!(
         theirs
             .iter()
             .all(|e| e.lines.iter().all(|l| l != "Note: for the party"))
     );
+}
+
+#[test]
+fn a_payment_made_for_others_still_shows_its_bills_category_on_the_row() {
+    let mut v = bill_vault();
+    let kirana = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, Some(&kirana));
+    v.run(
+        "bill.edit",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+                "details": { "manual": true,
+                  "category": { "category": "Groceries", "subcategory": "" },
+                  "items": [ { "description": "Dal", "qty": 1, "amount": 402.0 } ] } }),
+    )
+    .unwrap();
+    // Everything is for Ravi: none of it is my spending.
+    v.run(
+        "bill.assign",
+        json!({ "id": id, "items": [ { "line": 0, "people": ["Ravi"], "me": false } ] }),
+    )
+    .unwrap();
+    let rows =
+        pennywise_store::views::txns(&v.v.main, &pennywise_store::views::TxnFilter::default())
+            .unwrap();
+    let row = rows.iter().find(|r| r.id == kirana).unwrap();
+    assert!(
+        row.category_id.is_some() || row.bill_category_id.is_some(),
+        "the row names a category"
+    );
+    v.healthy();
 }

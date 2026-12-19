@@ -38,6 +38,8 @@ pub struct Entry {
     pub undone: bool,
     /// This entry is an undo.
     pub is_undo: bool,
+    /// Made by the person (web app or CLI), not by a fetch, an import or a scan.
+    pub manual: bool,
 }
 
 fn obj(s: Option<String>) -> serde_json::Map<String, Value> {
@@ -196,6 +198,7 @@ pub fn list(
     before: Option<i64>,
     limit: usize,
     txn: Option<&str>,
+    kind: &str,
 ) -> crate::Result<Vec<Entry>> {
     let limit = limit.clamp(1, 200);
     let undone: BTreeSet<String> = conn
@@ -304,6 +307,10 @@ pub fn list(
             if lines.is_empty() {
                 continue;
             }
+            let manual = matches!(client.as_str(), "web" | "cli");
+            if (kind == "manual" && !manual) || (kind == "auto" && manual) {
+                continue;
+            }
             if let Some(t) = txn
                 && !txns.contains(t)
             {
@@ -321,6 +328,7 @@ pub fn list(
                     .flatten(),
                 undone: undone.contains(cmd_id),
                 is_undo: name == "undo",
+                manual,
             });
             if out.len() >= limit {
                 return Ok(out);

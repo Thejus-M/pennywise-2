@@ -225,6 +225,9 @@ pub struct TxnRow {
     pub my_category_id: Option<String>,
     /// The people it is split with.
     pub people: Vec<String>,
+    /// The category of its linked receipt, only when the payment has none of its own
+    /// (shown on the row; it never counts as spending).
+    pub bill_category_id: Option<String>,
     /// Its payee has a live recurring series.
     pub recurring: bool,
     /// The bank code of its account (SBI, HDFC, AXIS, ICICI or "").
@@ -402,11 +405,23 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
                         .map(|s| s.split('\u{1f}').map(str::to_string).collect())
                         .unwrap_or_default(),
                     recurring: r.get(27)?,
+                    bill_category_id: None,
                 })
             },
         )?
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(rows.into_iter().map(with_shown).collect())
+    let mut rows: Vec<TxnRow> = rows.into_iter().map(with_shown).collect();
+    for r in rows.iter_mut().filter(|r| r.bills > 0) {
+        let own = if r.split_lines > 0 {
+            &r.my_category_id
+        } else {
+            &r.category_id
+        };
+        if own.is_none() {
+            r.bill_category_id = crate::derive::bill_category(conn, &r.id).ok().flatten();
+        }
+    }
+    Ok(rows)
 }
 
 #[derive(Debug, Serialize)]
