@@ -592,3 +592,49 @@ fn the_fetch_log_keeps_the_last_ten_fetches_of_each_bank() {
     assert_eq!(logs[1]["result"]["accounts"][0]["held"], json!(2));
     assert_eq!(bank::fetch_logs(&t.v.blobs, "c2").unwrap().len(), 1);
 }
+
+#[test]
+fn hdfc_savings_payments_without_a_note_default_to_friend_split_paid() {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "hdfc" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let mut rd = read(
+        vec![
+            line(
+                "2026-12-01",
+                -250_00,
+                "UPI-RAVI KUMAR-ravi@okhdfc-HDFC0001-412345678901-NO REMARK",
+                100_00,
+                0,
+            ),
+            line(
+                "2026-12-02",
+                -90_00,
+                "UPI-RAVI KUMAR-ravi@okhdfc-HDFC0001-412345678902-DINNER",
+                10_00,
+                1,
+            ),
+        ],
+        10_00,
+        "2026-12-02",
+    );
+    rd.accounts[0].ext_ref = SAV.into();
+    t.import(&conn, &rd).unwrap();
+    let cat = |t: &V, num: &str| -> Option<String> {
+        t.v.main
+            .query_row(
+                "SELECT d.cat_source || ':' || coalesce(c.key, '') FROM d_txn d JOIN txn x ON x.id = d.txn_id \
+                 LEFT JOIN category c ON c.id = d.category_id WHERE x.text LIKE ?1",
+                [format!("%{num}%")],
+                |r| r.get(0),
+            )
+            .ok()
+    };
+    let none = cat(&t, "412345678901").unwrap();
+    assert!(none.starts_with("default:"), "{none}");
+    let with = cat(&t, "412345678902").unwrap();
+    assert!(
+        !with.starts_with("default:"),
+        "a remark means no default: {with}"
+    );
+}
