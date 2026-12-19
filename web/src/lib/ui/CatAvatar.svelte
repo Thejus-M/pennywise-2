@@ -15,7 +15,19 @@
 
 	const cat = $derived(category ? store.categories.find((c: any) => c.name === category) : null);
 	const color = $derived(transfer ? 'var(--accent)' : cat?.color || (amount < 0 ? 'var(--debit)' : 'var(--credit)'));
-	const icon = $derived(transfer ? '⇄' : cat ? M.categoryIcon(category, store.categories) : amount < 0 ? '↓' : '↑');
+	// Miscellaneous and unknown have their own glyphs (a grid, a question mark), not a dot or an arrow.
+	const named = $derived(category.toLowerCase());
+	const icon = $derived(
+		transfer
+			? '⇄'
+			: /^(unknown|uncategori[sz]ed)/.test(named)
+				? '?'
+				: /^(misc|other)/.test(named)
+					? '⊞'
+					: cat
+						? M.categoryIcon(category, store.categories)
+						: '?'
+	);
 	const subIcon = $derived(cat && sub ? M.subcategoryIcon(category, sub, store.categories) : '');
 </script>
 

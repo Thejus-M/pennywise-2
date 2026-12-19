@@ -8,7 +8,9 @@
 	import Header from '#lib/sections/Header.svelte';
 	import { press } from '#lib/motion.ts';
 
-	type Entry = { cmd_id: string; seq: number; at: string; client: string; name: string; lines: string[]; txn_id: string | null; undone: boolean; is_undo: boolean; manual: boolean };
+	type Change = { label: string; from: string | null; to: string | null; text: string | null };
+	type Item = { txn_id: string; name: string; amount: string; date: string; account: string; changes: Change[] };
+	type Entry = { cmd_id: string; seq: number; at: string; client: string; name: string; title: string; items: Item[]; more: number; txn_id: string | null; undone: boolean; is_undo: boolean; manual: boolean };
 	let entries = $state<Entry[]>([]);
 	let loading = $state(true);
 	let first = $state(true);
@@ -52,7 +54,7 @@
 		return () => io.disconnect();
 	});
 
-	const txnOf = (id: string | null) => (id ? store.transactions.find((t: any) => t.id === id) : null);
+	const dateLabel = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString([], { day: 'numeric', month: 'short' });
 	const day = (at: string) => at.slice(0, 10);
 	const time = (at: string) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 	const dayLabel = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' });
@@ -107,14 +109,26 @@
 			<h2>{dayLabel(g.day)}</h2>
 			<ul>
 				{#each g.items as e (e.cmd_id)}
-					{@const t = txnOf(e.txn_id)}
 					<li class:undone={e.undone} class:isundo={e.is_undo}>
 						<span class="when">{time(e.at)}</span>
 						<span class="what">
-							{#if t}<b>{t.name || t.text}</b>{/if}
-							{#each e.lines as l (l)}<span class="line">{l}</span>{/each}
-							{#if !e.manual}<span class="line dim">Automatic</span>{/if}
-							{#if e.is_undo}<span class="line dim">Took back an earlier change</span>{/if}
+							<span class="head"><b>{e.title}</b><span class="src">{e.manual ? 'You' : 'Automatic'}</span></span>
+							{#each e.items as it (it.txn_id)}
+								<span class="pay">
+									<span class="pname">{it.name}</span>
+									{#if it.amount}<span class="pamt">{it.amount}</span>{/if}
+									<span class="pmeta">{[it.date && dateLabel(it.date), it.account].filter(Boolean).join(' · ')}</span>
+								</span>
+								{#each it.changes as c, k (k)}
+									<span class="chg">
+										<span class="lab">{c.label}</span>
+										{#if c.from !== null && c.to !== null}
+											<span class="from">{c.from}</span><span class="arrow" aria-hidden="true">→</span><span class="to">{c.to}</span>
+										{:else}<span class="to">{c.text}</span>{/if}
+									</span>
+								{/each}
+							{/each}
+							{#if e.more > 0}<span class="line dim">and {e.more} more payment{e.more === 1 ? '' : 's'}</span>{/if}
 							{#if e.undone}<span class="line dim">Undone later</span>{/if}
 						</span>
 						{#if !e.undone && !e.is_undo}<button class="link" use:press onclick={() => undo(e)}>Undo</button>{/if}
@@ -209,6 +223,62 @@
 	.dim {
 		color: var(--dim-2);
 		font-size: 12px;
+	}
+	.head {
+		display: flex;
+		gap: 8px;
+		align-items: baseline;
+		flex-wrap: wrap;
+	}
+	.src {
+		font-size: 11px;
+		color: var(--dim-2);
+		border: 1px solid var(--line, #ffffff1f);
+		border-radius: 999px;
+		padding: 0 7px;
+	}
+	.pay {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 2px 8px;
+		align-items: baseline;
+		margin-top: 8px;
+	}
+	.pname {
+		font-weight: 600;
+		font-size: 14px;
+	}
+	.pamt {
+		font-family: var(--mono);
+		font-size: 13px;
+	}
+	.pmeta {
+		color: var(--dim-2);
+		font-size: 12px;
+	}
+	.chg {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 2px 8px;
+		align-items: baseline;
+		font-size: 14px;
+		padding-left: 10px;
+		border-left: 2px solid var(--line, #ffffff1f);
+	}
+	.lab {
+		color: var(--dim-2);
+		font-size: 12px;
+		min-width: 64px;
+	}
+	.from {
+		color: var(--dim-2);
+		text-decoration: line-through;
+	}
+	.arrow {
+		color: var(--dim-2);
+	}
+	.to {
+		font-weight: 500;
 	}
 	li.undone .what {
 		opacity: 0.55;
