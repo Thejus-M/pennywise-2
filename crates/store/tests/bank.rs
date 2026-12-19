@@ -594,11 +594,11 @@ fn the_fetch_log_keeps_the_last_ten_fetches_of_each_bank() {
 }
 
 #[test]
-fn hdfc_savings_payments_without_a_note_default_to_friend_split_paid() {
+fn a_no_note_rule_on_hdfc_savings_files_friend_split_paid() {
     let mut t = vault();
     let (_, r) = t.run("bank.add", json!({ "bank": "hdfc" })).unwrap();
     let conn = r["id"].as_str().unwrap().to_string();
-    let mut rd = read(
+    let rd = read(
         vec![
             line(
                 "2026-12-01",
@@ -618,23 +618,40 @@ fn hdfc_savings_payments_without_a_note_default_to_friend_split_paid() {
         10_00,
         "2026-12-02",
     );
-    rd.accounts[0].ext_ref = SAV.into();
     t.import(&conn, &rd).unwrap();
-    let cat = |t: &V, num: &str| -> Option<String> {
+    let acc: String =
         t.v.main
             .query_row(
-                "SELECT d.cat_source || ':' || coalesce(c.key, '') FROM d_txn d JOIN txn x ON x.id = d.txn_id \
-                 LEFT JOIN category c ON c.id = d.category_id WHERE x.text LIKE ?1",
+                "SELECT id FROM account WHERE kind = 'savings' AND deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    let friend: String =
+        t.v.main
+            .query_row(
+                "SELECT id FROM category WHERE key = 'people.split_paid'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    t.run(
+        "rule.add",
+        json!({ "name": "HDFC friends", "cond": { "account_ids": [acc], "no_note": true }, "act": { "category_id": friend } }),
+    )
+    .unwrap();
+    let src = |t: &V, num: &str| -> String {
+        t.v.main
+            .query_row(
+                "SELECT d.cat_source || ':' || coalesce(d.category_id, '') FROM d_txn d JOIN txn x ON x.id = d.txn_id WHERE x.text LIKE ?1",
                 [format!("%{num}%")],
                 |r| r.get(0),
             )
-            .ok()
+            .unwrap()
     };
-    let none = cat(&t, "412345678901").unwrap();
-    assert!(none.starts_with("default:"), "{none}");
-    let with = cat(&t, "412345678902").unwrap();
+    assert_eq!(src(&t, "412345678901"), format!("custom:{friend}"));
     assert!(
-        !with.starts_with("default:"),
-        "a remark means no default: {with}"
+        !src(&t, "412345678902").starts_with("custom:"),
+        "a remark means the rule does not match"
     );
 }

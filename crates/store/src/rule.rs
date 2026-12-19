@@ -6,7 +6,7 @@
 use crate::command::CmdError;
 use crate::{NOW_SQL, new_id};
 use pennywise_core::rule::{Facts, Rule};
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -340,6 +340,14 @@ pub fn preview(conn: &Connection, rule: &Rule) -> R<Preview> {
         } else {
             payee
         };
+        let note: String = conn
+            .query_row(
+                "SELECT coalesce(note, '') FROM txn_user WHERE txn_id = ?1 AND deleted_at IS NULL",
+                [&id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_default();
         let f = Facts {
             account_id: &account,
             amount_minor: amount,
@@ -348,6 +356,7 @@ pub fn preview(conn: &Connection, rule: &Rule) -> R<Preview> {
             rail: &rail,
             date: &on,
             added_at: "",
+            note: &note,
         };
         if !rule.matches(&f) {
             continue;

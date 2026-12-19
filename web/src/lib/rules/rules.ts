@@ -11,6 +11,7 @@ export type Cond = {
 	rails: string[];
 	day_from: string | null;
 	day_to: string | null;
+	no_note: boolean;
 	added_after: string | null; // set by the server for "new payments only"
 };
 export type Act = { category_id: string | null; trip_id: string | null; flow: string | null; income_source_id: string | null; reviewed: boolean };
@@ -18,7 +19,7 @@ export type Rule = { cond: Cond; act: Act };
 export type Names = { accounts: Record<string, string>; categories: Record<string, string>; trips: Record<string, string> };
 
 export const emptyRule = (): Rule => ({
-	cond: { account_ids: [], direction: null, payee_contains: [], text_contains: [], amount_min: null, amount_max: null, rails: [], day_from: null, day_to: null, added_after: null },
+	cond: { account_ids: [], direction: null, payee_contains: [], text_contains: [], amount_min: null, amount_max: null, rails: [], day_from: null, day_to: null, no_note: false, added_after: null },
 	act: { category_id: null, trip_id: null, flow: null, income_source_id: null, reviewed: false }
 });
 
@@ -51,6 +52,7 @@ export function whenText(c: Cond, n: Names): string {
 	else if (c.amount_min != null) out.push(`at least ${rs(c.amount_min)}`);
 	else if (c.amount_max != null) out.push(`at most ${rs(c.amount_max)}`);
 	if (c.rails.length) out.push(`by ${list(c.rails)}`);
+	if (c.no_note) out.push('has no note');
 	if (c.day_from || c.day_to) out.push(`${c.day_from ?? 'start'} to ${c.day_to ?? 'now'}`);
 	return out.join(' · ');
 }
@@ -68,7 +70,7 @@ export function doText(a: Act, n: Names): string {
 /** Why the draft cannot be saved yet, in plain words ('' when it can). */
 export function problem(r: Rule, name: string): string {
 	const c = r.cond;
-	const hasWhen = c.account_ids.length || c.direction || c.payee_contains.length || c.text_contains.length || c.amount_min != null || c.amount_max != null || c.rails.length || c.day_from || c.day_to;
+	const hasWhen = c.account_ids.length || c.direction || c.payee_contains.length || c.text_contains.length || c.amount_min != null || c.amount_max != null || c.rails.length || c.day_from || c.day_to || c.no_note;
 	if (!name.trim()) return 'Give the rule a name.';
 	if (!hasWhen) return 'Add at least one condition.';
 	if (!(r.act.category_id || r.act.trip_id || r.act.flow || r.act.reviewed)) return 'Choose what the rule does.';
@@ -89,6 +91,7 @@ export function toBody(r: Rule, name: string) {
 	if (c.rails.length) cond.rails = c.rails;
 	if (c.day_from) cond.day_from = c.day_from;
 	if (c.day_to) cond.day_to = c.day_to;
+	if (c.no_note) cond.no_note = true;
 	const a = r.act;
 	const act: Record<string, unknown> = {};
 	if (a.category_id) act.category_id = a.category_id;
