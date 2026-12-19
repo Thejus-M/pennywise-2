@@ -347,17 +347,7 @@ export function buildSnapshot(v: Views): Any {
 			plan: d.plan
 				? { ...catNames(L, d.plan.category_id), tripId: d.plan.trip_id ?? null, note: d.plan.note ?? '' }
 				: null,
-			items: (d.items ?? []).map((x: Any, i: number) => ({
-				line: i + 1,
-				name: x.description ?? '',
-				description: x.description ?? '',
-				amount: x.amount ?? 0,
-				qty: x.qty ?? null,
-				unit: x.unit ?? '',
-				original: x.original,
-				category: x.category?.category ?? '',
-				subcategory: x.category?.subcategory ?? ''
-			})),
+			...billRows(b, d, rupees),
 			imageSaved: b.source !== 'manual',
 			storedPath: b.source !== 'manual' ? b.id : '',
 			thumbPath: b.source !== 'manual' ? b.id : ''
@@ -540,4 +530,55 @@ function bareName(name: string | null | undefined, last4: string | null | undefi
 	const n = String(name ?? '');
 	if (!last4) return n;
 	return n.replace(new RegExp(`\\s*(?:••|\\*+|x+|X+)?\\s*${last4}\\s*$`), '').trim();
+}
+
+/** One shape for a bill's items and charges, from the rows the server sends (d_bill_item, d_bill_charge).
+ *  A server that sends no rows yet (an older one) falls back to the bill's JSON. */
+export function billRows(b: Any, d: Any, rupees: (m: number) => number): Any {
+	const r = (m: number | null | undefined) => (m == null ? null : rupees(m));
+	if (!Array.isArray(b.items) || (!b.items.length && (d.items ?? []).length)) {
+		return {
+			items: (d.items ?? []).map((x: Any, i: number) => ({
+				line: i + 1, name: x.description ?? x.name ?? '', description: x.description ?? x.name ?? '', amount: x.amount ?? 0,
+				qty: x.qty ?? null, rate: x.rate ?? null, unit: x.unit ?? '', original: x.original,
+				category: x.category?.category ?? '', subcategory: x.category?.subcategory ?? ''
+			})),
+			fees: d.fees ?? [], taxes: d.taxes ?? [], discount: d.discount ?? 0, roundOff: d.round_off ?? d.roundOff ?? 0,
+			subtotal: d.subtotal ?? null, printedTotal: d.printed_total ?? null
+		};
+	}
+	const ch: Any[] = b.charges ?? [];
+	const taxes: Any[] = [];
+	let plainTax = 0;
+	for (const c of ch.filter((x) => x.kind === 'tax')) {
+		if (c.rate_bps == null && c.label === 'GST') {
+			plainTax += rupees(c.amount_minor);
+			continue;
+		}
+		const rate = c.rate_bps == null ? 0 : c.rate_bps / 100;
+		let slab = taxes.find((t) => t.rate === rate && t[c.label.toLowerCase()] == null);
+		if (!slab) taxes.push((slab = { rate }));
+		slab[c.label.toLowerCase()] = rupees(c.amount_minor);
+	}
+	return {
+		items: b.items.map((x: Any) => ({
+			line: x.line + 1,
+			name: x.name,
+			description: x.name,
+			amount: r(x.amount_minor) ?? 0,
+			qty: x.qty_e6 == null ? null : x.qty_e6 / 1e6,
+			rate: r(x.rate_minor),
+			unit: x.unit ?? '',
+			original: d.items?.[x.line]?.original,
+			category: x.category ?? '',
+			subcategory: x.subcategory ?? ''
+		})),
+		fees: ch.filter((x) => x.kind === 'fee').map((x, i) => ({ label: x.label, amount: rupees(x.amount_minor), waived: !!x.waived, line: i })),
+		taxes,
+		tax: plainTax || undefined,
+		discount: Math.abs(rupees(ch.filter((x) => x.kind === 'discount').reduce((a, x) => a + x.amount_minor, 0))),
+		roundOff: rupees(ch.filter((x) => x.kind === 'round').reduce((a, x) => a + x.amount_minor, 0)),
+		subtotal: d.subtotal ?? null,
+		printedTotal: d.printed_total ?? null
+	};
 }

@@ -150,6 +150,97 @@ pub fn project(conn: &Connection, bill_id: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn e6(v: &Value) -> Option<i64> {
+    v.as_f64()
+        .filter(|x| x.is_finite() && x.abs() < 1e9)
+        .map(|x| (x * 1e6).round() as i64)
+}
+
+/// Rebuild one split's rows (who had which item, clubs, fixed parts) from `split.detail`.
+pub fn project_split(conn: &Connection, split_id: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM d_split_item WHERE split_id = ?1", [split_id])?;
+    conn.execute("DELETE FROM d_split_club WHERE split_id = ?1", [split_id])?;
+    conn.execute(
+        "DELETE FROM d_split_override WHERE split_id = ?1",
+        [split_id],
+    )?;
+    let detail: Option<String> = conn
+        .query_row(
+            "SELECT detail FROM split WHERE id = ?1 AND deleted_at IS NULL",
+            [split_id],
+            |r| r.get(0),
+        )
+        .ok()
+        .flatten();
+    let Some(d) = detail.and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+        return Ok(());
+    };
+    for (pos, t) in d
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let line = match t.get("line") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => continue,
+        };
+        let mode = str_of(t.get("mode")).unwrap_or_else(|| "even".into());
+        for p in t
+            .get("people")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(person) = p.as_str() else { continue };
+            let value = t.get("values").and_then(|v| v.get(person)).and_then(e6);
+            conn.execute(
+                "INSERT OR REPLACE INTO d_split_item (split_id, pos, line, person, mode, value_e6) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![split_id, pos as i64, line, person, mode, value],
+            )?;
+        }
+    }
+    for c in d
+        .get("clubs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let (Some(id), name) = (
+            str_of(c.get("id")),
+            str_of(c.get("name")).unwrap_or_default(),
+        ) else {
+            continue;
+        };
+        for l in c
+            .get("lines")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(n) = l.as_i64() {
+                conn.execute(
+                    "INSERT OR REPLACE INTO d_split_club (split_id, club_id, name, line) VALUES (?1, ?2, ?3, ?4)",
+                    params![split_id, id, name, n],
+                )?;
+            }
+        }
+    }
+    if let Some(o) = d.get("overrides").and_then(Value::as_object) {
+        for (person, v) in o {
+            if let Some(m) = minor(Some(v)) {
+                conn.execute(
+                    "INSERT OR REPLACE INTO d_split_override (split_id, person, amount_minor) VALUES (?1, ?2, ?3)",
+                    params![split_id, person, m],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Fill the tables for bills that have none yet (a vault opened after migration 24).
 pub fn backfill(conn: &Connection) -> rusqlite::Result<usize> {
     let ids: Vec<String> = conn
@@ -163,7 +254,19 @@ pub fn backfill(conn: &Connection) -> rusqlite::Result<usize> {
     for id in &ids {
         project(conn, id)?;
     }
-    Ok(ids.len())
+    let splits: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM split WHERE deleted_at IS NULL AND detail IS NOT NULL \
+             AND id NOT IN (SELECT split_id FROM d_split_item) \
+             AND id NOT IN (SELECT split_id FROM d_split_club) \
+             AND id NOT IN (SELECT split_id FROM d_split_override)",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in &splits {
+        project_split(conn, id)?;
+    }
+    Ok(ids.len() + splits.len())
 }
 
 /// Bills whose rows differ from what their JSON holds (should be none).

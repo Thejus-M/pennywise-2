@@ -183,7 +183,6 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         ),
         params![a.id, merchant, day.map(|d| d.to_string()), total, minor(a.tax_total), details],
     )?;
-    crate::items::project(tx, &a.id)?;
     if link_state == "linked" {
         return Ok(json!({ "id": a.id, "link": "kept" }));
     }
@@ -742,6 +741,10 @@ pub struct BillView {
     pub source: Option<String>,
     pub txn: Option<Value>,
     pub created_at: String,
+    /// The items as rows (`d_bill_item`): the one shape every screen reads.
+    pub items: Vec<Value>,
+    /// Discount, fees, tax and round-off as rows (`d_bill_charge`).
+    pub charges: Vec<Value>,
 }
 
 const BILL_SQL: &str = "SELECT b.id, b.state, b.error, b.merchant, b.bill_on, b.total_minor, b.tax_minor, b.details, \
@@ -774,21 +777,60 @@ fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
         source: r.get(10)?,
         created_at: r.get(11)?,
         txn,
+        items: Vec::new(),
+        charges: Vec::new(),
     })
+}
+
+/// Put each bill's item and charge rows on it.
+fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
+    let mut items = conn.prepare_cached(
+        "SELECT line, name, qty_e6, rate_minor, amount_minor, unit, category, subcategory \
+         FROM d_bill_item WHERE bill_id = ?1 ORDER BY line",
+    )?;
+    let mut charges = conn.prepare_cached(
+        "SELECT kind, label, rate_bps, amount_minor, waived FROM d_bill_charge WHERE bill_id = ?1 ORDER BY pos",
+    )?;
+    for b in bills {
+        b.items = items
+            .query_map([&b.id], |r| {
+                Ok(json!({
+                    "line": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?,
+                    "qty_e6": r.get::<_, Option<i64>>(2)?, "rate_minor": r.get::<_, Option<i64>>(3)?,
+                    "amount_minor": r.get::<_, Option<i64>>(4)?, "unit": r.get::<_, Option<String>>(5)?,
+                    "category": r.get::<_, Option<String>>(6)?, "subcategory": r.get::<_, Option<String>>(7)?,
+                }))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        b.charges = charges
+            .query_map([&b.id], |r| {
+                Ok(json!({
+                    "kind": r.get::<_, String>(0)?, "label": r.get::<_, String>(1)?,
+                    "rate_bps": r.get::<_, Option<i64>>(2)?, "amount_minor": r.get::<_, i64>(3)?,
+                    "waived": r.get::<_, i64>(4)? == 1,
+                }))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+    }
+    Ok(())
 }
 
 pub fn list(conn: &Connection) -> crate::Result<Vec<BillView>> {
     let mut st = conn.prepare(&format!("{BILL_SQL} ORDER BY b.created_at DESC LIMIT 500"))?;
-    Ok(st.query_map([], bill_row)?.collect::<Result<Vec<_>, _>>()?)
+    let mut out = st.query_map([], bill_row)?.collect::<Result<Vec<_>, _>>()?;
+    attach(conn, &mut out)?;
+    Ok(out)
 }
 
 pub fn of_txn(conn: &Connection, txn_id: &str) -> crate::Result<Vec<BillView>> {
     let mut st = conn.prepare_cached(&format!(
         "{BILL_SQL} AND b.txn_id = ?1 AND b.link_state IN ('linked', 'suggested') ORDER BY b.created_at"
     ))?;
-    Ok(st
+    let mut out = st
         .query_map([txn_id], bill_row)?
-        .collect::<Result<Vec<_>, _>>()?)
+        .collect::<Result<Vec<_>, _>>()?;
+    attach(conn, &mut out)?;
+    Ok(out)
 }
 
 /// The categories the reader's prompt lists (`[{name, type, subcategories}]`):
@@ -912,7 +954,6 @@ pub fn edit(tx: &Transaction, a: &Read) -> R<Value> {
             params![a.id, s],
         )?;
     }
-    crate::items::project(tx, &a.id)?;
     tx.execute(
         &format!("UPDATE bill SET updated_at = {NOW_SQL} WHERE id = ?1"),
         [&a.id],

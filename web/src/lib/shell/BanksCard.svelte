@@ -13,7 +13,7 @@
 	const NAMES: Record<string, string> = { sbi: 'SBI', hdfc: 'HDFC', icici: 'ICICI', axis: 'Axis', indmoney: 'INDmoney' };
 	const QR = ['hdfc', 'icici'];
 	// QR banks that may also keep a login (the fetch then uses it with an SMS OTP).
-	const OPTIONAL = ['hdfc'];
+	const OPTIONAL = ['hdfc', 'icici'];
 	const needsLogin = (b: string) => !QR.includes(b) && b !== 'indmoney';
 	// SBI's ten security questions (crates/server/src/api.rs SBI_QUESTIONS).
 	const QUESTIONS: [string, string][] = [
@@ -160,7 +160,7 @@
 		}
 	}
 	const stateText = (b: any) =>
-		!needsLogin(b.bank) ? (b.bank === 'indmoney' ? 'ready · signs in on its page' : OPTIONAL.includes(b.bank) && b.login_saved ? 'ready · OTP login' : 'ready · QR login') : b.has_login ? 'ready · OTP login' : 'login needed';
+		!needsLogin(b.bank) ? (b.bank === 'indmoney' ? 'ready · signs in on its page' : OPTIONAL.includes(b.bank) && b.login_saved ? (b.bank === 'icici' ? 'ready · saved login' : 'ready · OTP login') : 'ready · QR login') : b.has_login ? 'ready · OTP login' : 'login needed';
 </script>
 
 <section class="card stagger-in" style="--i: {i}">
@@ -200,10 +200,10 @@
 							{/if}
 						{:else}
 							{#if OPTIONAL.includes(b.bank)}
-								<p class="cap dim1">{b.login_saved ? `${NAMES[b.bank]} logs in with the saved login and an SMS OTP.` : `${NAMES[b.bank]} logs in with a QR scan in its app. Save a login to use a password and an SMS OTP instead.`}</p>
+								<p class="cap dim1">{b.login_saved ? (b.bank === 'icici' ? 'ICICI logs in with the saved login. If it asks for an OTP or a CAPTCHA, you scan a QR code instead.' : `${NAMES[b.bank]} logs in with the saved login and an SMS OTP.`) : `${NAMES[b.bank]} logs in with a QR scan in its app. Save a login to use a password ${b.bank === 'icici' ? 'instead' : 'and an SMS OTP instead'}.`}</p>
 								<form class="stack" onsubmit={(e) => (e.preventDefault(), saveLogin(b))}>
 									<span class="label">{b.login_saved ? 'Change the login' : 'Login (optional)'}</span>
-									<input bind:value={user} placeholder="Customer ID" autocomplete="off" spellcheck="false" />
+									<input bind:value={user} placeholder={b.bank === 'icici' ? 'User ID' : 'Customer ID'} autocomplete="off" spellcheck="false" />
 									<input type="password" bind:value={pass} placeholder="Password" autocomplete="new-password" />
 									<button class="btn primary" disabled={busy || !user || !pass}>Save login</button>
 								</form>

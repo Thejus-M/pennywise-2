@@ -31,8 +31,9 @@ pub const BANKS: &[&str] = &["sbi", "hdfc", "icici", "axis", "indmoney"];
 pub const QR_BANKS: &[&str] = &["hdfc", "icici"];
 
 /// QR banks that can also keep a user id and password. With a saved login the
-/// fetch types it and asks for the SMS OTP; without one it shows the QR code.
-pub const OPTIONAL_LOGIN: &[&str] = &["hdfc"];
+/// fetch types it (HDFC then asks for the SMS OTP; ICICI falls back to the QR
+/// code when it asks for an OTP or a CAPTCHA); without one it shows the QR code.
+pub const OPTIONAL_LOGIN: &[&str] = &["hdfc", "icici"];
 
 /// True when `bank` accepts a saved login (required or optional).
 pub fn takes_login(bank: &str) -> bool {

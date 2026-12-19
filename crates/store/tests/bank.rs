@@ -257,7 +257,9 @@ fn every_bank_can_be_added_and_qr_banks_need_no_login() {
         assert_eq!(v.has_login, !login, "{bank}");
     }
     assert!(bank::QR_BANKS.contains(&"hdfc") && bank::QR_BANKS.contains(&"icici"));
-    assert!(bank::takes_login("hdfc") && !bank::takes_login("icici"));
+    assert!(
+        bank::takes_login("hdfc") && bank::takes_login("icici") && !bank::takes_login("indmoney")
+    );
 }
 
 #[test]
@@ -333,7 +335,7 @@ fn migration_17_widens_the_banks_and_keeps_every_row() {
 
     let v = Vault::open(dir.path(), &id, &dek).unwrap();
     assert!(!v.versions().unwrap().pending());
-    assert_eq!(migrate::version(&v.main).unwrap(), 25);
+    assert_eq!(migrate::version(&v.main).unwrap(), 26);
     for (q, n) in before {
         assert_eq!(count(&v.main, q), n, "{q}");
     }
