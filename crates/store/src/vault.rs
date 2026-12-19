@@ -145,6 +145,8 @@ impl Vault {
         }
         migrate::migrate(&mut v.main, Kind::Main)?;
         migrate::migrate(&mut v.blobs, Kind::Blobs)?;
+        // Bills read before migration 24 get their item rows.
+        crate::items::backfill(&v.main)?;
         Ok(v)
     }
 
