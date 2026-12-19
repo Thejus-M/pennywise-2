@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '#lib/tokens.css';
 	import { onMount } from 'svelte';
+	import { version } from '$app/env';
 	import { afterNavigate } from '$app/navigation';
 	import { reduced } from '#lib/motion.ts';
 	import { store } from '#lib/store.svelte.ts';
@@ -43,7 +44,7 @@
 		if (!el) return;
 		// let the logo finish its one play (the p draws, the balloon lifts: about 1.1 s from page start),
 		// even when the data is ready sooner
-		const wait = reduced() ? 0 : Math.max(0, 1150 - performance.now());
+		const wait = reduced() || el.classList.contains('quiet') ? 0 : Math.max(0, 1150 - performance.now());
 		setTimeout(() => {
 			el.classList.add('gone');
 			setTimeout(() => el.remove(), 400);
@@ -61,16 +62,58 @@
 		}
 	}
 
+	// A page saved by the service worker from an older build asks for files the new build no longer
+	// has. Drop the saved shell and load the new page, once per tab.
+	function staleBuild() {
+		try {
+			if (sessionStorage.getItem('pw:staleReload')) return;
+			sessionStorage.setItem('pw:staleReload', '1');
+		} catch {
+			/* no storage: reload anyway */
+		}
+		const done = () => location.reload();
+		if ('caches' in window) caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('pw-shell')).map((k) => caches.delete(k)))).then(done, done);
+		else done();
+	}
+	async function checkBuild() {
+		try {
+			const res = await fetch('/_app/version.json', { cache: 'no-store' });
+			if (!res.ok) return;
+			const v = (await res.json()).version;
+			if (v && v !== version) {
+				const regs = (await navigator.serviceWorker?.getRegistrations?.()) ?? [];
+				await Promise.all(regs.map((r) => r.unregister()));
+				staleBuild();
+			}
+		} catch {
+			/* offline: keep the saved page */
+		}
+	}
+
 	onMount(async () => {
 		applyPrefs();
 		setUnauthorizedHandler(() => (auth = 'out'));
+		window.addEventListener('vite:preloadError', (e) => {
+			e.preventDefault();
+			staleBuild();
+		});
+		checkBuild();
+		// Data saved on this device: draw it at once, and check the session in parallel.
+		let early = false;
+		try {
+			early = !!localStorage.getItem('pw.cachedAt');
+		} catch {
+			/* no storage */
+		}
+		if (early) start();
 		try {
 			const s = await api.get<{ loggedIn: boolean }>('/session');
-			if (s.loggedIn) start();
-			else auth = 'out';
+			if (s.loggedIn) {
+				if (!early) start();
+			} else auth = 'out';
 		} catch {
 			// Server not reachable: show the cached data read-only.
-			start();
+			if (!early) start();
 			store.offline = true;
 		}
 	});

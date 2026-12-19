@@ -5,7 +5,7 @@ const sw = self as unknown as ServiceWorkerGlobalScope;
 // The app shell and the files the page loads first are stored at install,
 // so a cold start on the phone opens from the cache. Hashed build files
 // change names on each build, so old ones are simply never asked for.
-const CACHE = 'pw-shell-v4';
+const CACHE = 'pw-shell-v5';
 
 /** The page and every /_app/ file it names (scripts, styles, preloads). */
 async function shellFiles(): Promise<string[]> {
@@ -52,7 +52,17 @@ sw.addEventListener('fetch', (event) => {
 		return res;
 	};
 	if (req.mode === 'navigate') {
-		event.respondWith(fetch(req).then(put).catch(async () => (await caches.match('/')) ?? Response.error()));
+		// Cache first: the page opens at once; a fresh copy is fetched behind it for the next launch.
+		event.respondWith(
+			caches.match('/').then((hit) => {
+				const net = fetch(req).then(put);
+				if (hit) {
+					net.catch(() => undefined);
+					return hit;
+				}
+				return net.catch(() => Response.error());
+			})
+		);
 		return;
 	}
 	// Hashed build files never change; others are refreshed in the background.

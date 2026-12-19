@@ -24,7 +24,24 @@
 			</svg>
 			<span>pennywise</span>
 		</div>
+		<script>
+			// The logo plays when the app is opened. A reload (same tab or installed app) with data saved
+			// shows no logo, only the page colour for a few frames.
+			try {
+				var reload = sessionStorage.getItem('pw.opened') === '1';
+				sessionStorage.setItem('pw.opened', '1');
+				if (reload && localStorage.getItem('pw.cachedAt')) {
+					var sp = document.getElementById('splash');
+					var t = localStorage.getItem('pw.theme') || 'system';
+					var light = t === 'light' || (t === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+					sp.classList.add('quiet');
+					sp.style.background = light ? '#f4f4f1' : '#0f1012';
+				}
+			} catch (e) {}
+		</script>
 		<style>
+			#splash.quiet > * { display: none; }
+			#splash.quiet.gone { transition-duration: 120ms, 0s; transition-delay: 0s, 120ms; }
 			#splash { position: fixed; inset: 0; z-index: 1000; display: grid; place-content: center; justify-items: center; gap: 18px; background: #0f1012; transition: opacity 280ms cubic-bezier(.22,1,.36,1), visibility 0s linear 280ms; }
 			#splash svg { width: 96px; height: 96px; overflow: visible; }
 			#splash span { font: 600 14px/1 system-ui, sans-serif; letter-spacing: .04em; color: #a39889; opacity: 0; animation: sp-in 400ms 380ms ease-out forwards; }
