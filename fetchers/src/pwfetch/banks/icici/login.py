@@ -1,5 +1,6 @@
-"""ICICI login by QR code only (scan with the ICICI app). No user id,
-password, OTP or CAPTCHA is ever typed.
+"""ICICI login: the saved user id and password first (when the bank has a
+saved login), else, or when ICICI asks for a CAPTCHA or an OTP, a QR code
+scanned with the ICICI app. A CAPTCHA or OTP is never answered here.
 
 ICICI draws its code into a <canvas> on the login form's "QR code" tab. The
 canvas is read every couple of seconds and each new code goes to the user's
@@ -17,7 +18,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from ...qr import QrSender
 from ..guard import FetchError, fail
-from . import config, popups, reader
+from . import config, password_login, popups, reader
 
 
 def is_logged_in(page) -> bool:
@@ -84,3 +85,20 @@ def qr_login(page, qr: QrSender, tick: Callable[[], None], status: Callable[[str
             qr.show(shot)
         time.sleep(1.0)
     raise FetchError(f"The QR wasn't scanned within {config.LOGIN_TIMEOUT / 60:.0f} minutes. Fetch again.")
+
+
+def credentials_login(page, user_id: str, password: str, status: Callable[[str, str], None]) -> bool:
+    """Tries the saved login once. True when logged in. False (with the reason
+    sent to the status line) when the QR login must be used instead. A refused
+    password is never tried again in the same run."""
+    page.goto(config.LOGIN_URL, wait_until="domcontentloaded")
+    page.wait_for_timeout(4000)
+    popups.dismiss(page)
+    status("login", "Logging in to ICICI with the saved login…")
+    state = password_login.password_login(page, user_id, password, is_logged_in)
+    if state == "in":
+        status("login", "Logged in. Opening your cards…")
+        page.wait_for_timeout(2500)  # let the dashboard settle
+        return True
+    status("login", password_login.MESSAGES.get(state, "The saved login did not work. Scan the QR instead."))
+    return False

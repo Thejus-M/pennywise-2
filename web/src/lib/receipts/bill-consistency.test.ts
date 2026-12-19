@@ -1,9 +1,9 @@
 // Guards the bill table's consistency: a bill with items always shows the same table (header,
 // Qty/Price/Amount columns, category badges, split bars), whether or not its payment is loaded.
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
+const files = import.meta.glob('./*.svelte', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const src = (f: string) => files[f] ?? '';
 
 describe('bill table consistency', () => {
 	it('ReceiptView picks the table by items, never by the payment being loaded', () => {

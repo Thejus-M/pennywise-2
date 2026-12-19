@@ -1,5 +1,5 @@
-"""Settings for one ICICI fetch. ICICI logs in only by a QR code scanned
-with the ICICI app: there is no user id or password here."""
+"""Settings for one ICICI fetch. It logs in with the saved user id and
+password when there is one, else by a QR code scanned with the ICICI app."""
 from pathlib import Path
 
 LOGIN_URL = ("https://retailnetbanking.icici.bank.in/login-page"

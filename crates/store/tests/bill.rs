@@ -1059,3 +1059,94 @@ fn a_total_saved_as_an_item_is_dropped_once_and_can_come_back() {
     assert!(Command::parse_client("bill.drop_totals", &json!({})).is_err());
     v.healthy();
 }
+
+#[test]
+fn item_rows_follow_a_read_an_edit_and_an_undo() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    let items = |v: &V| -> i64 {
+        v.v.main
+            .query_row(
+                "SELECT count(*) FROM d_bill_item WHERE bill_id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(items(&v), 0);
+    let two = json!({"items": [
+        {"description": "Tea", "qty": 2, "rate": 10.0, "amount": 20.0},
+        {"description": "Bun", "qty": 1, "amount": 15.0}
+    ], "fees": [{"label": "Packing", "amount": 5.0}]});
+    let (c, _) = v
+        .run("bill.read", json!({"id": id, "merchant": "Cafe", "date": "2026-12-10", "total": 40.0, "details": two}))
+        .unwrap();
+    assert_eq!(items(&v), 2);
+    let charges: i64 =
+        v.v.main
+            .query_row(
+                "SELECT count(*) FROM d_bill_charge WHERE bill_id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(charges, 1);
+    assert!(
+        pennywise_store::items::mismatches(&v.v.main)
+            .unwrap()
+            .is_empty()
+    );
+    // the bill the screen gets carries the rows
+    let b = pennywise_store::bill::list(&v.v.main).unwrap();
+    assert_eq!(b[0].items.len(), 2);
+    assert_eq!(b[0].items[0]["rate_minor"], 1000);
+    // undo the read: the rows go with it
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(items(&v), 0);
+    assert!(
+        pennywise_store::items::mismatches(&v.v.main)
+            .unwrap()
+            .is_empty()
+    );
+    v.healthy();
+}
+
+#[test]
+fn split_pick_rows_follow_the_splitter_and_an_undo() {
+    let mut v = bill_vault();
+    let t = v.txn_id(KIRANA);
+    let detail = json!({
+        "people": ["Asha"],
+        "items": [
+            {"line": 1, "people": ["You", "Asha"], "mode": "even", "values": {}},
+            {"line": "club-1", "people": ["You", "Asha"], "mode": "shares", "values": {"You": 2, "Asha": 1}}
+        ],
+        "clubs": [{"id": "club-1", "name": "Mandi", "lines": [2, 3]}],
+        "overrides": {"Asha": 50}
+    });
+    let (c, _) = v
+        .run("split.set", json!({"txn_id": t, "shares": [{"name": "Asha", "amount_minor": 5000}], "detail": detail}))
+        .unwrap();
+    fn n(v: &V, q: &str) -> i64 {
+        v.v.main.query_row(q, [], |r| r.get(0)).unwrap()
+    }
+    assert_eq!(n(&v, "SELECT count(*) FROM d_split_item"), 4);
+    assert_eq!(n(&v, "SELECT count(*) FROM d_split_club"), 2);
+    assert_eq!(
+        n(
+            &v,
+            "SELECT amount_minor FROM d_split_override WHERE person = 'Asha'"
+        ),
+        5000
+    );
+    assert_eq!(
+        n(
+            &v,
+            "SELECT value_e6 FROM d_split_item WHERE person = 'You' AND line = 'club-1'"
+        ),
+        2_000_000
+    );
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(n(&v, "SELECT count(*) FROM d_split_item"), 0);
+    v.healthy();
+}

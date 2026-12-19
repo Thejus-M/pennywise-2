@@ -40,6 +40,7 @@ const MAIN: &[&str] = &[
     include_str!("../migrations/main/0023_run_notes.sql"),
     include_str!("../migrations/main/0024_bill_items.sql"),
     include_str!("../migrations/main/0025_coming.sql"),
+    include_str!("../migrations/main/0026_split_items.sql"),
 ];
 const BLOBS: &[&str] = &[
     include_str!("../migrations/blobs/0001_blobs.sql"),

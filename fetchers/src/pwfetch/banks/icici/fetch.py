@@ -1,6 +1,6 @@
-"""ICICI: QR login, then every credit card on the card page, written as
-protocol lines (docs/PROTOCOL.md). Ported from the old
-icici-statement-fetcher; its user id and password path is gone.
+"""ICICI: the saved login (user id and password) or a QR login, then every
+credit card on the card page, written as protocol lines (docs/PROTOCOL.md).
+Ported from the old icici-statement-fetcher.
 
 The old fetcher read credit cards only (the profile it was written for has
 no savings account at ICICI), so this one does too.
@@ -223,7 +223,10 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
         try:
             # Set first: a cancel just after the scan still tries the logout.
             logged_in = True
-            login.qr_login(page, qr, ch.poll, status)
+            creds = hello.get("credentials") or {}
+            user_id, password = creds.get("username", ""), creds.get("password", "")
+            if not (user_id and password and login.credentials_login(page, user_id, password, status)):
+                login.qr_login(page, qr, ch.poll, status)
             _open_card_page(ch, page)
             seen: set[str] = set()
             first_day: dict[str, str] = {}

@@ -33,10 +33,6 @@ pub struct Good {
     pub spent_minor: i64,
 }
 
-fn rupees(v: &Value) -> Option<i64> {
-    v.as_f64().map(|r| (r * 100.0).round() as i64)
-}
-
 fn setting_map(conn: &Connection, key: &str) -> Result<BTreeMap<String, String>> {
     let v: Option<String> = conn
         .query_row(
@@ -72,57 +68,51 @@ fn merged(map: &BTreeMap<String, String>, key: String) -> String {
 pub fn list(conn: &Connection) -> Result<Vec<Good>> {
     let merges = setting_map(conn, "goods.merge")?;
     let picked = setting_map(conn, "goods.category")?;
+    // One row per bill item (d_bill_item), oldest bill first.
     let mut st = conn.prepare(
-        "SELECT id, bill_on, merchant, details FROM bill \
-         WHERE deleted_at IS NULL AND details IS NOT NULL ORDER BY bill_on, created_at",
+        "SELECT b.id, b.bill_on, b.merchant, i.name, i.amount_minor, i.qty_e6, i.rate_minor, i.unit, \
+         coalesce(nullif(i.subcategory, ''), i.category) \
+         FROM d_bill_item i JOIN bill b ON b.id = i.bill_id \
+         WHERE b.deleted_at IS NULL ORDER BY b.bill_on, b.created_at, i.line",
     )?;
+    type Row = (
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        Option<i64>,
+        Option<f64>,
+        Option<i64>,
+        String,
+        Option<String>,
+    );
     let rows = st.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, Option<String>>(1)?,
-            r.get::<_, Option<String>>(2)?,
-            r.get::<_, String>(3)?,
+        Ok::<Row, _>((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get::<_, Option<i64>>(5)?.map(|q| q as f64 / 1e6),
+            r.get(6)?,
+            r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+            r.get(8)?,
         ))
     })?;
     let mut goods: BTreeMap<String, Good> = BTreeMap::new();
     for row in rows {
-        let (id, date, shop, details) = row?;
-        let Ok(d) = serde_json::from_str::<Value>(&details) else {
-            continue;
-        };
-        let Some(items) = d.get("items").and_then(Value::as_array) else {
-            continue;
-        };
-        for it in items {
-            let printed = it
-                .get("description")
-                .or_else(|| it.get("name"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+        let (id, date, shop, printed, amount, qty, rate, unit, cat) = row?;
+        {
             let key = merged(&merges, name_key(&printed));
             if key.is_empty() {
                 continue;
             }
-            let amount = it.get("amount").and_then(rupees);
-            let qty = it.get("qty").and_then(Value::as_f64);
-            let rate = it.get("rate").and_then(rupees);
-            let unit = it.get("unit").and_then(Value::as_str).unwrap_or_default();
-            let (Some(p), base) = unit_price(amount, qty, rate, unit) else {
+            let (Some(p), base) = unit_price(amount, qty, rate, &unit) else {
                 continue;
             };
             if p <= 0 {
                 continue;
             }
-            let cat = it
-                .get("category")
-                .and_then(|c| {
-                    c.get("subcategory")
-                        .filter(|s| s.as_str() != Some(""))
-                        .or(c.get("category"))
-                })
-                .and_then(Value::as_str)
-                .map(str::to_string);
             let g = goods.entry(key.clone()).or_insert_with(|| Good {
                 key,
                 name: printed.clone(),

@@ -6,7 +6,8 @@ a database and never decides what is new: the server's matcher does that.
 
 Banks (`hello.connector`):
 - `sbi`: user id and password, a CAPTCHA, one OTP (savings and card);
-- `hdfc`, `icici`: a QR code scanned with the bank's app (`qr` messages);
+- `hdfc`: a QR code scanned with the bank's app (`qr` messages), or a saved login and an OTP;
+- `icici`: a saved login (user id and password), else a QR code (`qr` messages);
 - `axis`: customer id and password, one OTP (savings and cards);
 - `indmoney`: a one-time sign-in on INDmoney's own page (`need_input` kind
   `oauth`), then a token kept in `session_state` (the portfolio as balances).

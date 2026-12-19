@@ -134,6 +134,17 @@ pub fn apply(tx: &Transaction, before: i64) -> std::result::Result<(), CmdError>
     if touched.is_empty() || !ledger {
         return Ok(()); // nothing changed, or a vault not yet migrated to the ledger
     }
+    // The row copies of a bill's items and a split's picks follow every change (an undo too).
+    for (tbl, key) in &touched {
+        let first = serde_json::from_str::<serde_json::Value>(key)
+            .ok()
+            .and_then(|k| k.get(0).and_then(|v| v.as_str()).map(str::to_string));
+        match (tbl.as_str(), first) {
+            ("bill", Some(id)) => crate::items::project(tx, &id)?,
+            ("split", Some(id)) => crate::items::project_split(tx, &id)?,
+            _ => {}
+        }
+    }
     if touched
         .iter()
         .any(|(t, _)| REBUILD_ALL.contains(&t.as_str()))

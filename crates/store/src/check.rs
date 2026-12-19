@@ -232,5 +232,8 @@ pub fn derived(db: &mut crate::db::Db) -> crate::Result<Vec<String>> {
             problems.push(format!("{t}: {differ} rows differ from a recompute"));
         }
     }
+    for id in crate::items::mismatches(db)? {
+        problems.push(format!("bill {id}: item rows differ from the bill's JSON"));
+    }
     Ok(problems)
 }
