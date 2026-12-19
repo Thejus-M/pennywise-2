@@ -267,11 +267,12 @@ pub fn list_on(
     let mut st = conn.prepare(
         "SELECT t.id, t.booked_on, t.amount_minor, t.text, \
          (SELECT d.category_id FROM d_txn d WHERE d.txn_id = t.id AND coalesce(d.flow, '') <> 'lent' ORDER BY d.line_no LIMIT 1), \
-         m.mode, \
+         coalesce(m.mode, CASE WHEN h.trip_id IS NOT NULL THEN 'rule' END), \
          EXISTS (SELECT 1 FROM d_txn d WHERE d.txn_id = t.id AND d.flow = 'transfer') \
          FROM txn t LEFT JOIN trip_member m ON m.trip_id = ?1 AND m.txn_id = t.id AND m.deleted_at IS NULL \
+         LEFT JOIN d_rule_hit h ON h.txn_id = t.id AND h.trip_id = ?1 \
          WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' AND t.amount_minor < 0 \
-         AND ((t.booked_on BETWEEN ?2 AND ?3) OR m.mode = 'add') \
+         AND ((t.booked_on BETWEEN ?2 AND ?3) OR m.mode = 'add' OR h.trip_id IS NOT NULL) \
          ORDER BY t.booked_on, t.id",
     )?;
     let mut out = Vec::new();
@@ -295,6 +296,7 @@ pub fn list_on(
         for (tid, day, amt, text, cat, mode, transfer) in rows {
             let how = match mode.as_deref() {
                 Some("add") => "add",
+                Some("rule") => "rule",
                 Some("remove") => "remove",
                 _ if transfer || cat.as_ref().is_some_and(|c| never.contains(c)) => continue,
                 _ => "date",

@@ -45,12 +45,8 @@ pub struct Cond {
 pub struct Act {
     pub category_id: Option<String>,
     pub trip_id: Option<String>,
-    pub tag: Option<String>,
     pub flow: Option<String>,
     pub income_source_id: Option<String>,
-    /// The name the list shows for the payee.
-    pub payee_name: Option<String>,
-    pub note: Option<String>,
     /// Skip the review queue.
     pub reviewed: bool,
 }
@@ -114,21 +110,6 @@ impl Rule {
         }
         if words.into_iter().any(|w| w.chars().count() > 60) {
             return Err("A word to look for is too long.");
-        }
-        if a.note.as_deref().is_some_and(|n| n.chars().count() > 200) {
-            return Err("The note is too long.");
-        }
-        if a.payee_name
-            .as_deref()
-            .is_some_and(|n| n.trim().is_empty() || n.chars().count() > 60)
-        {
-            return Err("The name must be 1 to 60 letters.");
-        }
-        if a.tag
-            .as_deref()
-            .is_some_and(|n| n.trim().is_empty() || n.chars().count() > 40)
-        {
-            return Err("The tag must be 1 to 40 letters.");
         }
         Ok(())
     }

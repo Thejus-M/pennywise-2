@@ -13,7 +13,14 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::{BTreeSet, HashMap};
 
 /// Changes to these tables can alter every line, so they rebuild everything.
-const REBUILD_ALL: &[&str] = &["category", "payee", "payee_key", "income_source", "setting"];
+const REBUILD_ALL: &[&str] = &[
+    "category",
+    "payee",
+    "payee_key",
+    "income_source",
+    "setting",
+    "custom_rule",
+];
 
 struct Cat {
     name: String,
@@ -33,6 +40,11 @@ struct Ctx {
     /// Use the local model's guess when nothing else gives a category
     /// (setting `guess.auto`, on unless set to false).
     guess_auto: bool,
+    /// The user's custom rules, enabled ones in their order.
+    rules: Vec<(String, pennywise_core::rule::Rule)>,
+    income_sources: std::collections::HashSet<String>,
+    /// False in a vault older than migration 27 (a test makes one).
+    has_rules_table: bool,
 }
 
 /// The category a linked transfer shows when the user set none.
@@ -87,11 +99,26 @@ fn load_ctx(conn: &Connection) -> Result<Ctx> {
             ))
         })?
         .collect::<std::result::Result<HashMap<_, _>, _>>()?;
+    let has_rules: bool = conn.query_row(
+        "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'custom_rule'",
+        [],
+        |r| r.get(0),
+    )?;
     Ok(Ctx {
         cats,
         keys,
         payees,
         fy_start: fy_start_month(conn)?,
+        has_rules_table: has_rules,
+        rules: if has_rules {
+            crate::rule::load(conn)?
+        } else {
+            Vec::new()
+        },
+        income_sources: conn
+            .prepare("SELECT id FROM income_source WHERE deleted_at IS NULL")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<_, _>>()?,
         guess_auto: conn
             .query_row(
                 "SELECT value FROM setting WHERE key = 'guess.auto' AND deleted_at IS NULL",
@@ -331,6 +358,9 @@ pub fn rebuild_all(tx: &Transaction) -> Result<()> {
         "DELETE FROM d_txn; DELETE FROM d_month; DELETE FROM d_month_category; DELETE FROM d_balance;",
     )?;
     let ctx = load_ctx(tx)?;
+    if ctx.has_rules_table {
+        tx.execute_batch("DELETE FROM d_rule_hit")?;
+    }
     let ids: Vec<String> = {
         let mut st = tx.prepare("SELECT id FROM txn ORDER BY id")?;
         st.query_map([], |r| r.get(0))?
@@ -388,6 +418,9 @@ fn rebuild_txn(
         }
     }
     tx.execute("DELETE FROM d_txn WHERE txn_id = ?1", [id])?;
+    if ctx.has_rules_table {
+        tx.execute("DELETE FROM d_rule_hit WHERE txn_id = ?1", [id])?;
+    }
 
     type Facts = (
         String,
@@ -529,6 +562,43 @@ fn rebuild_txn(
     let payee_name = named.map(|(_, _, n)| n.as_str());
     let payee_rule = named.and_then(|(_, c, _)| c.clone());
 
+    // The user's own rules: the first that fits decides (never over a pick on this payment).
+    let rule_hit = {
+        let shown = payee_name
+            .map(str::to_string)
+            .or_else(|| pennywise_core::payee::parse(&text).map(|p| p.name));
+        let facts = pennywise_core::rule::Facts {
+            account_id: &account,
+            amount_minor: amount,
+            text: &text,
+            payee: shown.as_deref().unwrap_or(""),
+            rail: &rail,
+            date: &booked,
+        };
+        ctx.rules
+            .iter()
+            .find(|(_, r)| r.matches(&facts))
+            .map(|(id, r)| (id.clone(), r.act.clone()))
+    };
+    let rule_cat = rule_hit
+        .as_ref()
+        .and_then(|(_, a)| a.category_id.clone())
+        .filter(|c| ctx.cats.contains_key(c));
+    if let Some((rid, act)) = &rule_hit
+        && link.is_none()
+        && act.trip_id.is_some()
+    {
+        tx.execute(
+            "INSERT INTO d_rule_hit (txn_id, rule_id, trip_id) VALUES (?1, ?2, ?3)",
+            params![id, rid, act.trip_id],
+        )?;
+    } else if let Some((rid, _)) = &rule_hit {
+        tx.execute(
+            "INSERT INTO d_rule_hit (txn_id, rule_id, trip_id) VALUES (?1, ?2, NULL)",
+            params![id, rid],
+        )?;
+    }
+
     let basis = if origin == "import" {
         "verified"
     } else {
@@ -541,7 +611,20 @@ fn rebuild_txn(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
          ?20, ?21, ?22, ?23)",
     )?;
+    let (rule_flow, rule_source, rule_reviewed) = match (&rule_hit, split) {
+        (Some((_, a)), false) => (
+            a.flow.as_deref().and_then(|f| f.parse::<Flow>().ok()),
+            a.income_source_id
+                .clone()
+                .filter(|s| ctx.income_sources.contains(s)),
+            a.reviewed,
+        ),
+        (Some((_, a)), true) => (None, None, a.reviewed),
+        _ => (None, None, false),
+    };
     for l in &lines {
+        let lflow = l.flow.or(rule_flow);
+        let lsource = l.income_source.clone().or_else(|| rule_source.clone());
         let mut cat_id = l.category.clone();
         let mut source = if split {
             "alloc"
@@ -570,7 +653,10 @@ fn rebuild_txn(
             && link.is_none()
             && refund_of.is_none()
         {
-            if let Some(c) = &payee_rule {
+            if let Some(c) = &rule_cat {
+                cat_id = Some(c.clone());
+                source = "custom";
+            } else if let Some(c) = &payee_rule {
                 cat_id = Some(c.clone());
                 source = "payee";
             } else if let Some(c) =
@@ -600,7 +686,7 @@ fn rebuild_txn(
         let flow = match (&link, &refund_of) {
             (Some(_), _) => Some(Flow::Transfer),
             (None, Some(_)) => Some(Flow::Refund),
-            (None, None) => Flow::resolve(l.flow, cat.and_then(|c| c.flow), l.amount),
+            (None, None) => Flow::resolve(lflow, cat.and_then(|c| c.flow), l.amount),
         };
         let mut totals = flow.map(|f| f.totals(l.amount)).unwrap_or_default();
         if let Some((_, Some(fee), true)) = &link
@@ -637,7 +723,7 @@ fn rebuild_txn(
             category,
             source,
             payee,
-            l.income_source,
+            lsource,
             rail,
             cat.and_then(|c| c.nature.clone()),
             cat.and_then(|c| c.fixity.clone()),
@@ -646,7 +732,7 @@ fn rebuild_txn(
             totals.expense,
             totals.moved,
             basis,
-            reviewed,
+            reviewed || rule_reviewed,
             search.to_lowercase(),
         ])?;
     }

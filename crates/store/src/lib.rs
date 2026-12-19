@@ -43,6 +43,7 @@ pub mod payee;
 pub mod plan;
 pub mod recurring;
 pub mod refund;
+pub mod rule;
 pub mod settings;
 pub mod split;
 pub mod system;

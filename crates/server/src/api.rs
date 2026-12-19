@@ -594,6 +594,28 @@ pub async fn goods(db: UserDb) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "goods": g })))
 }
 
+/// `GET /api/v1/views/rules`: the user's custom rules in order, with how many payments each decides.
+pub async fn rules(db: UserDb) -> ApiResult<Json<Value>> {
+    let r = db
+        .with(|v| Ok(pennywise_store::rule::list(&v.main)?))
+        .await?;
+    Ok(Json(json!({ "rules": r })))
+}
+
+/// `POST /api/v1/views/rules/preview`: what a draft rule would match. Reads only.
+pub async fn rules_preview(
+    db: UserDb,
+    Json(rule): Json<pennywise_core::rule::Rule>,
+) -> ApiResult<Json<Value>> {
+    let p = db
+        .with(move |v| {
+            pennywise_store::rule::preview(&v.main, &rule)
+                .map_err(|e| crate::error::ApiError::invalid(e.to_string()))
+        })
+        .await?;
+    Ok(Json(json!(p)))
+}
+
 #[derive(Deserialize)]
 pub struct ActivityQ {
     before: Option<i64>,
