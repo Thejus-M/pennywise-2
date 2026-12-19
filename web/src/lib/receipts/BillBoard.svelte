@@ -591,8 +591,8 @@
 					<button class="cfold" class:off={!!active && !!dd && !whoFor(c.id).includes(active)} aria-expanded="false"
 						aria-label="{g.its.length} items together, {rs(g.amount)}. Unfold" onclick={() => toggleClub(c.id)}>
 						<span class="cn"><span class="cname">{g.its.map((x: any) => x.description || x.name || 'Item').join(' + ')}</span><span class="chev" aria-hidden="true"><Icon name="down" size={16} /></span></span>
-						<span class="cq num">{g.its.map((x: any) => Number(x.qty) || 1).join(' + ')}</span>
-						<span class="cp num">{g.its.map((x: any) => M.formatGrouped(Math.round((Number(x.rate) || Number(x.amount) / (Number(x.qty) || 1)) * 100) / 100)).join(' + ')}</span>
+						<span class="cq num">{#each g.its as x (x.line)}<span class="ln">{Number(x.qty) || 1}</span>{/each}</span>
+						<span class="cp num">{#each g.its as x (x.line)}<span class="ln">{rs(Number(x.rate) || Number(x.amount) / (Number(x.qty) || 1))}</span>{/each}</span>
 						<span class="ca num">{rs(g.amount)}</span>
 						<span class="ceq num">{g.its.map((x: any) => rs(x.amount)).join(' + ')} = {rs(g.amount)}</span>
 						{#if cp.length}<span class="under">{@render splitRow(cp)}</span>{/if}
@@ -1210,13 +1210,14 @@
 	}
 	/* The bill's rows: name + small category badge | Qty | Price | Amount, then who has it. */
 	.slip {
+		--cols: minmax(0, 1fr) 3.2em 5.6em 5.6em;
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.slip > * {
 		min-width: 0;
 	}
 	.row5 {
-		grid-template-columns: minmax(0, 1fr) 3.4em 6.6em 5.4em;
+		grid-template-columns: var(--cols);
 		align-items: baseline;
 		column-gap: 10px;
 		row-gap: 4px;
@@ -1224,7 +1225,19 @@
 	.row5.head {
 		color: var(--dim-3);
 		font-size: 11px;
-		padding-bottom: 2px;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		padding-bottom: 6px;
+		border-bottom: 1px solid var(--line, color-mix(in srgb, var(--fg) 10%, transparent));
+		margin-bottom: 4px;
+	}
+	.row5.head .c,
+	.row5.head .a {
+		text-align: right;
+		font-family: inherit;
+	}
+	.row5.head .a {
+		color: var(--credit, var(--accent));
 	}
 	.row5 .d {
 		display: flex;
@@ -1261,22 +1274,39 @@
 		transform: scale(0.94);
 	}
 	.row5 .c,
-	.cfold .cq {
+	.row5 .a,
+	.cfold .cq,
+	.cfold .cp,
+	.cfold .ca {
 		text-align: right;
-		color: var(--dim-1);
-		font-size: 12px;
-		width: 3.4em;
+		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+		font-size: 13px;
+		white-space: nowrap;
 	}
-	.row5 .c + .c,
+	.row5 .c,
+	.cfold .cq,
 	.cfold .cp {
-		width: 6.6em;
+		color: var(--dim-1);
 	}
 	.row5 .a,
 	.cfold .ca {
-		text-align: right;
-		width: 5.4em;
 		color: var(--credit, var(--fg));
 		font-weight: 600;
+	}
+	.cfold .cq,
+	.cfold .cp {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 2px;
+	}
+	.cfold .ca,
+	.cfold .cn {
+		align-self: start;
+	}
+	.cfold .ln {
+		display: block;
 	}
 	.row5 .under {
 		grid-column: 1 / -1;
@@ -1312,7 +1342,8 @@
 		opacity: 0.25;
 	}
 	.split .pct {
-		flex: 0 1 auto;
+		flex: 0 0 7em;
+		text-align: right;
 		min-width: 0;
 		font-size: 11px;
 		color: var(--dim-1);
@@ -1379,7 +1410,7 @@
 	/* A folded club keeps the bill's columns: Item (A + B) | Qty (1 + 1) | Price (330 + 650) | Amount (980). */
 	.cfold {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 3.4em 6.6em 5.4em;
+		grid-template-columns: var(--cols);
 		align-items: baseline;
 		column-gap: 10px;
 		row-gap: 4px;
@@ -1418,10 +1449,6 @@
 	.cfold .chev {
 		flex: none;
 		color: var(--dim-2);
-	}
-	.cfold .cq,
-	.cfold .cp {
-		white-space: nowrap;
 	}
 	.cfold .ca {
 		font-weight: 600;
