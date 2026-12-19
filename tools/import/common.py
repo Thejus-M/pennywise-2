@@ -441,8 +441,7 @@ def tidy(api: Api, apply: bool):
         print(f"old import categories {'hidden' if apply else 'to hide'}: {', '.join(sorted(done))}")
 
 
-def run(bank: str):
-    ap = argparse.ArgumentParser(description=f"Import the widget's {bank} details into Pennywise 2.0")
+def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--server", default="http://192.168.29.144:8640")
     ap.add_argument("--user", required=True)
     ap.add_argument("--apply", action="store_true", help="write (default: dry run, counts only)")
@@ -450,14 +449,23 @@ def run(bank: str):
                     help="ask the server for every match again (the saved matches are ignored)")
     ap.add_argument("--skip-missing", action="store_true",
                     help="list payments not in Pennywise, then apply the rest anyway")
-    a = ap.parse_args()
+
+
+def run(bank: str, a: argparse.Namespace | None = None, api: "Api | None" = None):
+    """One bank. From a terminal it reads its own arguments and asks for the password;
+    `import_all.py` passes the arguments and one logged-in `Api` for every bank."""
+    if a is None:
+        ap = argparse.ArgumentParser(description=f"Import the widget's {bank} details into Pennywise 2.0")
+        add_args(ap)
+        a = ap.parse_args()
 
     rows, conn = widget_rows(bank)
     print(f"{bank}: {len(rows)} payments in the widget")
     if not rows:
         return
-    api = Api(a.server)
-    api.login(a.user)
+    if api is None:
+        api = Api(a.server)
+        api.login(a.user)
     found, missing, unsure = match_all(api, bank, rows, fresh=a.fresh_match)
     print(f"matched {len(found)}, not in Pennywise {len(missing)}, unsure {len(unsure)}")
     if missing or unsure:
