@@ -1328,3 +1328,155 @@ fn the_activity_log_names_people_amounts_and_bills() {
     assert!(said.iter().any(|l| l.contains("Added Asha")), "{said:?}");
     assert!(said.iter().any(|l| l.starts_with("Lines ")), "{said:?}");
 }
+
+fn rcat(v: &V, txn: &str) -> Option<String> {
+    v.v.main
+        .query_row(
+            "SELECT category_id FROM d_txn WHERE txn_id = ?1 ORDER BY line_no LIMIT 1",
+            [txn],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_custom_rule_sets_the_category_in_order_and_never_over_a_hand_pick() {
+    let mut v = bill_vault();
+    let (kirana, other) = (v.txn_id(KIRANA), v.txn_id(OTHER));
+    let account: String =
+        v.v.main
+            .query_row("SELECT account_id FROM txn WHERE id = ?1", [&kirana], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let (groceries, shopping) = (cat_id(&v, "groceries"), cat_id(&v, "shopping"));
+    let when = json!({ "account_ids": [account], "direction": "out", "amount_min": 10_000 });
+    // a rule must say what it does and when
+    assert!(
+        v.run(
+            "rule.add",
+            json!({ "name": "x", "cond": {}, "act": { "category_id": groceries } })
+        )
+        .is_err()
+    );
+    assert!(
+        v.run("rule.add", json!({ "name": "x", "cond": when, "act": {} }))
+            .is_err()
+    );
+    let (c1, r1) = v
+        .run(
+            "rule.add",
+            json!({ "name": "Out: groceries", "cond": when, "act": { "category_id": groceries } }),
+        )
+        .unwrap();
+    // an older payment follows a new rule at once
+    assert_eq!(rcat(&v, &kirana).as_deref(), Some(groceries.as_str()));
+    assert_eq!(rcat(&v, &other).as_deref(), Some(groceries.as_str()));
+    // second rule below: the first still wins; moved up, it wins
+    let (_, r2) = v
+        .run(
+            "rule.add",
+            json!({ "name": "Out: shopping", "cond": when, "act": { "category_id": shopping } }),
+        )
+        .unwrap();
+    assert_eq!(rcat(&v, &other).as_deref(), Some(groceries.as_str()));
+    v.run("rule.move", json!({ "id": r2["id"], "by": -1 }))
+        .unwrap();
+    assert_eq!(rcat(&v, &other).as_deref(), Some(shopping.as_str()));
+    // a pick made by hand stays
+    v.run(
+        "txn.categorise",
+        json!({ "id": kirana, "category_id": groceries }),
+    )
+    .unwrap();
+    v.run("rule.move", json!({ "id": r1["id"], "by": -1 }))
+        .unwrap();
+    assert_eq!(rcat(&v, &kirana).as_deref(), Some(groceries.as_str()));
+    // off: the rule stops; undo of the add takes the rule away
+    v.run("rule.enable", json!({ "id": r2["id"], "enabled": false }))
+        .unwrap();
+    v.run("rule.enable", json!({ "id": r1["id"], "enabled": false }))
+        .unwrap();
+    assert_ne!(rcat(&v, &other).as_deref(), Some(shopping.as_str()));
+    v.run("rule.enable", json!({ "id": r1["id"], "enabled": true }))
+        .unwrap();
+    assert_eq!(rcat(&v, &other).as_deref(), Some(groceries.as_str()));
+    v.run("undo", json!({ "target": c1 })).unwrap_or_default();
+    let list = pennywise_store::rule::list(&v.v.main).unwrap();
+    assert_eq!(list.len(), 2, "{} rules", list.len());
+    v.healthy();
+}
+
+#[test]
+fn a_custom_rule_preview_counts_without_writing_and_a_rule_can_join_a_trip() {
+    let mut v = bill_vault();
+    let other = v.txn_id(OTHER);
+    let (_, t) = v
+        .run(
+            "trip.add",
+            json!({ "name": "Goa", "start_on": "2026-12-01", "end_on": "2026-12-02" }),
+        )
+        .unwrap();
+    let rule: pennywise_core::rule::Rule = serde_json::from_value(json!({
+        "cond": { "direction": "out", "amount_min": 14_000, "amount_max": 16_000 },
+        "act": { "trip_id": t["id"] }
+    }))
+    .unwrap();
+    let p = pennywise_store::rule::preview(&v.v.main, &rule).unwrap();
+    assert_eq!(p.matches, 2);
+    assert_eq!(p.protected, 0);
+    let before: i64 =
+        v.v.main
+            .query_row("SELECT count(*) FROM custom_rule", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(before, 0);
+    v.run(
+        "rule.add",
+        json!({ "name": "Goa", "cond": rule.cond, "act": rule.act }),
+    )
+    .unwrap();
+    let hit: Option<String> =
+        v.v.main
+            .query_row(
+                "SELECT trip_id FROM d_rule_hit WHERE txn_id = ?1",
+                [&other],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(hit, Some(t["id"].as_str().unwrap().to_string()));
+}
+
+#[test]
+fn a_trip_rule_puts_a_payment_in_the_trip_and_taking_it_out_wins() {
+    let mut v = bill_vault();
+    let other = v.txn_id(OTHER);
+    // the trip's dates do not cover the payments; only the rule does
+    let (_, t) = v
+        .run(
+            "trip.add",
+            json!({ "name": "Goa", "start_on": "2026-01-01", "end_on": "2026-01-02" }),
+        )
+        .unwrap();
+    let tid = t["id"].as_str().unwrap().to_string();
+    v.run(
+        "rule.add",
+        json!({ "name": "Goa", "cond": { "direction": "out", "amount_min": 14_000, "amount_max": 16_000 },
+                "act": { "trip_id": tid } }),
+    )
+    .unwrap();
+    let (trips, _) = pennywise_store::trip::list(&v.v.main).unwrap();
+    let trip = trips.iter().find(|x| x.id == tid).unwrap();
+    assert!(
+        trip.txns.iter().any(|x| x.id == other && x.how == "rule"),
+        "{:?}",
+        trip.txns.len()
+    );
+    v.run(
+        "trip.member",
+        json!({ "trip_id": tid, "txn_id": other, "mode": "remove" }),
+    )
+    .unwrap();
+    let (trips, _) = pennywise_store::trip::list(&v.v.main).unwrap();
+    let trip = trips.iter().find(|x| x.id == tid).unwrap();
+    assert!(trip.txns.iter().any(|x| x.id == other && x.how == "remove"));
+}

@@ -18,6 +18,7 @@ use crate::lock;
 use crate::payee;
 use crate::recurring;
 use crate::refund;
+use crate::rule;
 use crate::settings;
 use crate::split;
 use crate::transfer;
@@ -202,6 +203,16 @@ pub enum Command {
     TripNever(trip::Never),
     #[serde(rename = "txn.not_duplicate")]
     TxnNotDuplicate(refund::TxnId),
+    #[serde(rename = "rule.add")]
+    RuleAdd(rule::Fields),
+    #[serde(rename = "rule.update")]
+    RuleUpdate(rule::Update),
+    #[serde(rename = "rule.remove")]
+    RuleRemove(rule::Id),
+    #[serde(rename = "rule.enable")]
+    RuleEnable(rule::Enable),
+    #[serde(rename = "rule.move")]
+    RuleMove(rule::Move),
     #[serde(rename = "txn.hide_duplicate")]
     TxnHideDuplicate(refund::TxnId),
     #[serde(rename = "txn.merge_copies")]
@@ -212,6 +223,11 @@ pub enum Command {
 /// bank only (the user's choice): the rest stay for the store's own use and
 /// its tests.
 pub const CLIENT_COMMANDS: &[&str] = &[
+    "rule.add",
+    "rule.update",
+    "rule.remove",
+    "rule.enable",
+    "rule.move",
     "setting.set",
     "setting.remove",
     "undo",
@@ -403,6 +419,11 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::TripRemove(a) => command::execute(db, meta, |tx| trip::remove(tx, &a)),
         Command::TripMember(a) => command::execute(db, meta, |tx| trip::member(tx, &a)),
         Command::TripNever(a) => command::execute(db, meta, |tx| trip::never(tx, &a)),
+        Command::RuleAdd(a) => command::execute(db, meta, |tx| rule::add(tx, &a)),
+        Command::RuleUpdate(a) => command::execute(db, meta, |tx| rule::update(tx, &a)),
+        Command::RuleRemove(a) => command::execute(db, meta, |tx| rule::remove(tx, &a)),
+        Command::RuleEnable(a) => command::execute(db, meta, |tx| rule::enable(tx, &a)),
+        Command::RuleMove(a) => command::execute(db, meta, |tx| rule::move_by(tx, &a)),
         Command::GoalAdd(a) => command::execute(db, meta, |tx| goal::add(tx, &a)),
         Command::GoalUpdate(a) => command::execute(db, meta, |tx| goal::update(tx, &a)),
         Command::GoalRemove(a) => command::execute(db, meta, |tx| goal::remove(tx, &a)),

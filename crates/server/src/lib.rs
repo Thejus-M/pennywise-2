@@ -84,6 +84,8 @@ routes! {
     GET "/api/v1/views/bills" Vault bills::list;
     GET "/api/v1/views/goods" Vault api::goods;
     GET "/api/v1/views/activity" Vault api::activity;
+    GET "/api/v1/views/rules" Vault api::rules;
+    POST "/api/v1/views/rules/preview" Vault api::rules_preview;
     GET "/api/v1/views/trips" Vault api::trips;
     GET "/api/v1/views/envelopes" Vault api::envelopes;
     POST "/api/v1/bills" Vault bills::upload;
