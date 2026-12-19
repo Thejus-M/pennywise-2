@@ -560,7 +560,16 @@ def run(bank: str, a: argparse.Namespace | None = None, api: "Api | None" = None
                     det = json.loads(r["split_detail"]) if r["split_detail"] else None
                 except ValueError:
                     pass
-                put = api.cmd("split.set", {"txn_id": tid, "shares": r["shares"], "detail": det}) or {}
+                try:
+                    put = api.cmd("split.set", {"txn_id": tid, "shares": r["shares"], "detail": det}) or {}
+                except SystemExit as e:
+                    # The payment is already split into category lines (the user's own work, or a
+                    # bill split by item): keep them and go on with the next payment.
+                    if "split into categories" not in str(e):
+                        raise
+                    n["split"] -= 1
+                    n["kept_lines"] += 1
+                    put = {}
                 m["shares"] = [dict(sh, settled=False) for sh in put.get("shares", [])]
         # Who already paid back in the widget (cash or a credit): mark it here too.
         if r.get("paid_back"):

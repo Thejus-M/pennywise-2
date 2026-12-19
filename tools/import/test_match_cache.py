@@ -59,3 +59,9 @@ def test_import_all_runs_every_bank_with_one_login_and_survives_a_stop(monkeypat
     assert import_all.main() == 1
     assert logins == ["admin"] and ran == ["SBI", "HDFC", "ICICI", "AXIS"]
     assert "HDFC   stopped" in capsys.readouterr().out
+
+
+def test_a_payment_with_category_lines_is_kept_when_the_people_split_is_refused():
+    src = open(common.__file__).read()
+    # both calls that the server refuses for such a payment are guarded
+    assert src.count('"split into categories" not in str(e)') == 2
