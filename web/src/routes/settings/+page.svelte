@@ -5,6 +5,7 @@
 	import { onMount } from 'svelte';
 	import { store } from '#lib/store.svelte.ts';
 	import CopiesCard from '#lib/shell/CopiesCard.svelte';
+	import RulesCard from '#lib/shell/RulesCard.svelte';
 	import { api } from '#lib/api.ts';
 	import { getPref, setPref, setThemeAnimated } from '#lib/prefs.ts';
 	import Header from '#lib/sections/Header.svelte';
@@ -128,6 +129,10 @@
 
 	<section class="card stagger-in" style="--i: 2">
 		<CopiesCard transfers />
+	</section>
+
+	<section class="card stagger-in" style="--i: 2">
+		<RulesCard />
 	</section>
 
 	<section class="card stagger-in" style="--i: 2">
