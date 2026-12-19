@@ -14,6 +14,8 @@ use std::collections::{BTreeSet, HashMap};
 
 type Hist = (String, String, Option<String>, Option<String>, String);
 type Row = Map<String, Value>;
+type PayRow = (String, i64, String, String, Option<String>, Option<String>);
+type AllocLine = (Option<String>, i64, Option<String>);
 
 /// Most payments an entry lists; the rest are counted in `more`.
 const SHOWN: usize = 4;
@@ -215,7 +217,7 @@ impl<'a> Lookup<'a> {
         if let Some(p) = self.pays.get(id) {
             return p.clone();
         }
-        let got: Option<(String, i64, String, String, Option<String>, Option<String>)> = self
+        let got: Option<PayRow> = self
             .conn
             .query_row(
                 "SELECT t.text, t.amount_minor, t.booked_on, t.account_id, \
@@ -346,8 +348,7 @@ pub fn list(
             let mut fetched = 0usize;
             let mut fetch_account = String::new();
             // alloc rows: last state of each line, by payment
-            let mut lines: HashMap<String, HashMap<String, (Option<String>, i64, Option<String>)>> =
-                HashMap::new();
+            let mut lines: HashMap<String, HashMap<String, AllocLine>> = HashMap::new();
             let mut line_order: Vec<String> = Vec::new();
             for (tbl, op, old, new, _) in hist {
                 let (o, n) = (obj(old), obj(new));
