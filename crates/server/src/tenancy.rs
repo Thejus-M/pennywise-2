@@ -182,10 +182,13 @@ pub(crate) fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
         Err(e) => tracing::error!(error = %e, "vault check failed"),
     }
     let t_check = t0.elapsed().as_millis() as u64 - t_open - t_seed;
+    let t1 = Instant::now();
     // Transfers found by newer rules show at once, not only after the next fetch.
     if let Err(e) = UserDb::server_cmd(&mut vault, "transfer.scan", &serde_json::json!({})) {
         tracing::warn!(error = ?e, "transfer scan at unlock failed");
     }
+    let t_scan = t1.elapsed().as_millis() as u64;
+    let t2 = Instant::now();
     // Once: totals that were read as items. Not again, so an undo of it stays.
     let dropped = vault.main.query_row(
         "SELECT count(*) > 0 FROM command_log WHERE name = 'bill.drop_totals' AND outcome = 'ok'",
@@ -197,6 +200,8 @@ pub(crate) fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
     {
         tracing::warn!(error = ?e, "dropping receipt totals at unlock failed");
     }
+    let t_drop = t2.elapsed().as_millis() as u64;
+    let t3 = Instant::now();
     // Payments take the category of their linked receipt (linked earlier too).
     if let Err(e) = UserDb::server_cmd(&mut vault, "bill.guess_scan", &serde_json::json!({})) {
         tracing::warn!(error = ?e, "bill category scan at unlock failed");
@@ -205,6 +210,10 @@ pub(crate) fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
         open_ms = t_open,
         seed_ms = t_seed,
         check_ms = t_check,
+        scan_ms = t_scan,
+        drop_ms = t_drop,
+        guess_ms = t3.elapsed().as_millis() as u64,
+        total_ms = t0.elapsed().as_millis() as u64,
         "vault opened"
     );
     Ok(vault)
