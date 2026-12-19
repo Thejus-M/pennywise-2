@@ -6,6 +6,7 @@ payee names you set, notes, splits, and bills (photo, items, taxes, fees,
 item photos, bill category). It can never add a payment.
 
     cd tools/import
+    uv run --no-project python import_all.py --user <you> --apply   # every bank in one run, one login
     uv run --no-project python plan.py --user <you>            # envelopes and trips first (dry run)
     uv run --no-project python sbi.py  --user <you>            # dry run: counts only
     uv run --no-project python sbi.py  --user <you> --apply    # write

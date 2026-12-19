@@ -32,3 +32,30 @@ def test_second_run_uses_saved_matches_but_asks_again_for_missing(tmp_path, monk
     assert list(found) == ["o1"]
     common.match_all(api, "HDFC", ROWS, fresh=True)
     assert api.asked == 5
+
+
+def test_import_all_runs_every_bank_with_one_login_and_survives_a_stop(monkeypatch, capsys):
+    import sys
+
+    import import_all
+
+    logins, ran = [], []
+
+    class A:
+        def __init__(self, base):
+            self.base = base
+
+        def login(self, user):
+            logins.append(user)
+
+    def fake_run(bank, a, api):
+        ran.append(bank)
+        if bank == "HDFC":
+            raise SystemExit("ERROR: some payments are not in Pennywise 2.0.")
+
+    monkeypatch.setattr(common, "Api", A)
+    monkeypatch.setattr(common, "run", fake_run)
+    monkeypatch.setattr(sys, "argv", ["import_all.py", "--user", "admin"])
+    assert import_all.main() == 1
+    assert logins == ["admin"] and ran == ["SBI", "HDFC", "ICICI", "AXIS"]
+    assert "HDFC   stopped" in capsys.readouterr().out
