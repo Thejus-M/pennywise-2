@@ -1241,14 +1241,25 @@
 	}
 	.row5 .d {
 		display: flex;
-		align-items: center;
+		align-items: flex-start;
 		flex-wrap: nowrap;
 		gap: 2px 6px;
 		min-width: 0;
 	}
 	.row5 .name {
+		flex: 1 1 auto;
 		min-width: 0;
 		overflow-wrap: anywhere;
+		line-height: 26px;
+	}
+	.row5 .catmark,
+	.row5 .catbtn {
+		margin: 0;
+		width: 26px;
+		height: 26px;
+		min-width: 26px;
+		min-height: 26px;
+		margin-left: auto;
 	}
 	.catmark,
 	.catbtn {
