@@ -253,6 +253,9 @@ class Api:
     def __init__(self, base: str):
         self.base = base.rstrip("/")
         self.csrf = ""
+        # The server runs the importer after an unlock and hands over that session
+        # (no password is typed or kept). Not set when run from a terminal.
+        self.cookie = os.environ.get("PW_SESSION_COOKIE", "")
         self.op = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
@@ -264,6 +267,8 @@ class Api:
         req.add_header("origin", self.base)
         if self.csrf:
             req.add_header("x-pw-csrf", self.csrf)
+        if self.cookie:
+            req.add_header("cookie", self.cookie)
         try:
             with self.op.open(req, timeout=120) as r:
                 return json.loads(r.read() or b"{}")
@@ -272,6 +277,9 @@ class Api:
             raise SystemExit(f"{method} {path.split('?')[0]}: HTTP {e.code} {msg}") from None
 
     def login(self, user: str):
+        if self.cookie:
+            self.csrf = os.environ.get("PW_CSRF", "")
+            return
         pw = getpass.getpass(f"Pennywise password for {user}: ")
         body = {"username": user, "password": pw}
         try:

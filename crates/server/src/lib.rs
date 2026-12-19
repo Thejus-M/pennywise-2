@@ -14,6 +14,7 @@ pub mod state;
 pub mod tenancy;
 mod totp;
 mod web;
+mod widget_import;
 
 pub use state::{AppState, Config};
 

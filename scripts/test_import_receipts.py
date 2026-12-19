@@ -62,3 +62,12 @@ def test_a_split_the_user_made_or_settled_stays():
         api = Api(now)
         assert imp.put_split(api, "b1", WANT, LINKED) == "kept"
         assert api.sent == []
+
+
+def test_session_cookie_login_does_not_ask_for_a_password(monkeypatch):
+    monkeypatch.setenv("PW_SESSION_COOKIE", "pw=abc")
+    monkeypatch.setenv("PW_CSRF", "tok")
+    monkeypatch.setattr("getpass.getpass", lambda *_: (_ for _ in ()).throw(AssertionError("asked")))
+    api = imp.common.Api("http://127.0.0.1:1")
+    api.login("admin")
+    assert api.csrf == "tok" and api.cookie == "pw=abc"
