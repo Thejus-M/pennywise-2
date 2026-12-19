@@ -11,12 +11,16 @@
 	type Entry = { cmd_id: string; seq: number; at: string; client: string; name: string; lines: string[]; txn_id: string | null; undone: boolean; is_undo: boolean; manual: boolean };
 	let entries = $state<Entry[]>([]);
 	let loading = $state(true);
+	let first = $state(true);
+	let sentinel = $state<HTMLElement>();
 	let more = $state(true);
 	let error = $state('');
 	let kind = $state<'all' | 'manual' | 'auto'>('all');
 	function pick(k: typeof kind) {
 		kind = k;
 		entries = [];
+		first = true;
+		more = true;
 		load();
 	}
 
@@ -31,9 +35,22 @@
 			error = store.offline ? 'Offline: the activity log needs the server.' : (e as Error).message;
 		} finally {
 			loading = false;
+			first = false;
 		}
 	}
 	onMount(() => load());
+	// Lazy load: the next 50 come when the end of the list is near.
+	$effect(() => {
+		if (!sentinel) return;
+		const io = new IntersectionObserver(
+			(hit) => {
+				if (hit[0].isIntersecting && more && !loading && entries.length) load(entries[entries.length - 1].seq);
+			},
+			{ rootMargin: '400px 0px' }
+		);
+		io.observe(sentinel);
+		return () => io.disconnect();
+	});
 
 	const txnOf = (id: string | null) => (id ? store.transactions.find((t: any) => t.id === id) : null);
 	const day = (at: string) => at.slice(0, 10);
@@ -74,6 +91,17 @@
 		{/each}
 	</div>
 	{#if error}<p class="err">{error}</p>{/if}
+	{#if first && loading}
+		<div class="sk" role="status" aria-live="polite" aria-label="Loading activity">
+			{#each [0, 1, 2, 3, 4, 5] as i (i)}
+				<div class="skrow" style="--i:{i}">
+					<span class="skbar t"></span>
+					<span class="sktext"><span class="skbar w1"></span><span class="skbar w2"></span></span>
+				</div>
+			{/each}
+			<p class="skhint">Reading your history…</p>
+		</div>
+	{/if}
 	{#each groups as g (g.day)}
 		<section class="day">
 			<h2>{dayLabel(g.day)}</h2>
@@ -95,9 +123,18 @@
 			</ul>
 		</section>
 	{:else}
-		{#if !loading && !error}<p class="empty">No changes yet.</p>{/if}
+		{#if !loading && !error}<p class="empty">{kind === 'all' ? 'No changes yet.' : 'Nothing here yet. Try another filter.'}</p>{/if}
 	{/each}
-	{#if more && entries.length}<button class="btn" use:press disabled={loading} onclick={() => load(entries[entries.length - 1].seq)}>{loading ? 'Loading…' : 'Older changes'}</button>{/if}
+	{#if entries.length}
+		{#if loading}
+			<div class="skrow more" role="status" aria-label="Loading older changes"><span class="skbar t"></span><span class="sktext"><span class="skbar w1"></span><span class="skbar w2"></span></span></div>
+		{:else if more}
+			<div bind:this={sentinel} class="sentinel"></div>
+			<button class="btn" use:press onclick={() => load(entries[entries.length - 1].seq)}>Older changes</button>
+		{:else}
+			<p class="end">That is everything.</p>
+		{/if}
+	{/if}
 </main>
 
 <style>
@@ -185,6 +222,68 @@
 		color: var(--accent-text, var(--accent));
 		font-size: 13px;
 		font-weight: 600;
+	}
+	.sk {
+		display: grid;
+		gap: 6px;
+		margin-top: 18px;
+	}
+	.skrow {
+		display: grid;
+		grid-template-columns: 54px 1fr;
+		gap: 10px;
+		padding: 12px;
+		border-radius: var(--r-md);
+		background: var(--surface);
+	}
+	.sktext {
+		display: grid;
+		gap: 8px;
+	}
+	.skbar {
+		display: block;
+		height: 12px;
+		border-radius: 6px;
+		background: linear-gradient(90deg, var(--line, #ffffff14) 25%, var(--surface-2, #ffffff22) 50%, var(--line, #ffffff14) 75%);
+		background-size: 200% 100%;
+	}
+	.skbar.t {
+		width: 40px;
+	}
+	.skbar.w1 {
+		width: 70%;
+	}
+	.skbar.w2 {
+		width: 45%;
+	}
+	.skhint {
+		text-align: center;
+		color: var(--dim-2);
+		font-size: 13px;
+		margin: 8px 0 0;
+	}
+	.skrow.more {
+		margin-top: 6px;
+	}
+	.sentinel {
+		height: 1px;
+	}
+	.end {
+		text-align: center;
+		color: var(--dim-2);
+		font-size: 13px;
+		margin: 18px 0 0;
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.skbar {
+			animation: sk-shimmer 1.4s linear infinite;
+			animation-delay: calc(var(--i, 0) * 90ms);
+		}
+		@keyframes sk-shimmer {
+			to {
+				background-position: -200% 0;
+			}
+		}
 	}
 	.err,
 	.empty {
