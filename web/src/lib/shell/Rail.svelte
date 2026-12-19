@@ -94,6 +94,16 @@
 		gap: 18px;
 		padding: 18px 0;
 		background: var(--sunken);
+		/* A short window: the rail scrolls inside itself. Its items used to spill out of the
+		   100dvh box, make the whole document taller than the window, and let the page scroll
+		   away under the list (a blank screen with the list cut off). */
+		overflow-x: hidden;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		scrollbar-width: none;
+	}
+	.rail::-webkit-scrollbar {
+		display: none;
 	}
 	.logo img {
 		display: block;
