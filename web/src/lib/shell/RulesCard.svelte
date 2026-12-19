@@ -168,6 +168,10 @@
 				<button type="button" class="chip" class:on={draft.cond.direction === v} onclick={() => (draft.cond.direction = v as any)}>{l}</button>
 			{/each}
 		</div>
+		<div class="chips" role="group" aria-label="Note">
+			<button type="button" class="chip" class:on={draft.cond.no_note} onclick={() => (draft.cond.no_note = !draft.cond.no_note)}>Has no note</button>
+		</div>
+		<span class="cap dim1">No note: you wrote none and the bank text has no remark.</span>
 		<label>From / to (name has any of these words)<input bind:value={payeeText} placeholder="Ravi, Asha" /></label>
 		<label>Narration has any of these words<input bind:value={narrText} placeholder="salary, rent" /></label>
 		<div class="two">

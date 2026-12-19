@@ -285,37 +285,6 @@ fn refunds_of(tx: &Transaction, purchase: &str) -> Result<Vec<String>> {
 /// The category the payment's linked receipt gives: worked out from the
 /// receipt each time, never stored, so a link, an unlink, an edit or an undo
 /// of any of them always shows at once and nothing can be forgotten.
-/// HDFC savings default (the widget's rule): a payment with no note of mine and no remark in the
-/// bank text, and nothing else that sets a category, is Friend Settlement > Split Paid.
-fn hdfc_friend_default(
-    tx: &Connection,
-    account: &str,
-    text: &str,
-    note: Option<&str>,
-) -> Result<Option<&'static str>> {
-    if note.is_some_and(|n| !n.trim().is_empty()) {
-        return Ok(None);
-    }
-    // HDFC UPI text: UPI-<name>-<vpa>-<ifsc>-<ref>-<remark>; the remark is after the fifth dash.
-    let parts: Vec<&str> = text.split('-').collect();
-    if parts.len() > 5 {
-        let remark = parts[5..].join("-");
-        let r = remark.trim();
-        if !r.is_empty() && !r.eq_ignore_ascii_case("no remark") && !r.eq_ignore_ascii_case("upi") {
-            return Ok(None);
-        }
-    }
-    let hit: bool = tx
-        .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM account a \
-             JOIN connector_account ca ON ca.account_id = a.id AND ca.deleted_at IS NULL \
-             JOIN connector c ON c.id = ca.connector_id AND c.deleted_at IS NULL \
-             WHERE a.id = ?1 AND a.kind = 'savings' AND c.bank = 'hdfc')",
-        )?
-        .query_row([account], |r| r.get(0))?;
-    Ok(hit.then_some("people.split_paid"))
-}
-
 pub(crate) fn bill_category(tx: &Connection, txn_id: &str) -> Result<Option<String>> {
     let details: Vec<String> = tx
         .prepare_cached(
@@ -614,6 +583,7 @@ fn rebuild_txn(
             rail: &rail,
             date: &booked,
             added_at: &added_at,
+            note: note.as_deref().unwrap_or(""),
         };
         ctx.rules
             .iter()
@@ -707,12 +677,6 @@ fn rebuild_txn(
             } else if let Some(c) = bill_category(tx, id)?.filter(|c| ctx.cats.contains_key(c)) {
                 cat_id = Some(c);
                 source = "bill";
-            } else if let Some(c) = hdfc_friend_default(tx, &account, &text, note.as_deref())?
-                .and_then(|k| ctx.keys.get(k))
-            {
-                // An HDFC savings payment with no note and nothing else to go on: a friend payment.
-                cat_id = Some(c.clone());
-                source = "default";
             } else if ctx.guess_auto {
                 // Last: the local model's guess (category_guess is its cache).
                 let g: Option<String> = tx

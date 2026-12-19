@@ -22,6 +22,8 @@ pub struct Facts<'a> {
     pub date: &'a str,
     /// When Pennywise first saved the payment (`YYYY-MM-DDTHH:MM:SS…Z`); empty when unknown.
     pub added_at: &'a str,
+    /// The note the user wrote on the payment (empty when none).
+    pub note: &'a str,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +44,8 @@ pub struct Cond {
     pub day_to: Option<String>,
     /// Only payments Pennywise saved after this moment ("from now on"). Set by the server.
     pub added_after: Option<String>,
+    /// Only payments with no note of the user and no remark in the bank text.
+    pub no_note: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +76,18 @@ impl Act {
     pub fn is_empty(&self) -> bool {
         *self == Act::default()
     }
+}
+
+/// The bank text carries a remark the payer typed. HDFC UPI text is
+/// `UPI-<name>-<vpa>-<ifsc>-<ref>-<remark>`; "NO REMARK" and "UPI" mean none.
+pub fn has_remark(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    if parts.len() <= 5 {
+        return false;
+    }
+    let r = parts[5..].join("-");
+    let r = r.trim();
+    !(r.is_empty() || r.eq_ignore_ascii_case("no remark") || r.eq_ignore_ascii_case("upi"))
 }
 
 fn day_ok(s: &Option<String>) -> bool {
@@ -143,6 +159,9 @@ impl Rule {
         if !c.rails.is_empty() && !c.rails.iter().any(|r| r.eq_ignore_ascii_case(f.rail)) {
             return false;
         }
+        if c.no_note && (!f.note.trim().is_empty() || has_remark(f.text)) {
+            return false;
+        }
         if c.added_after.as_deref().is_some_and(|t| f.added_at < t) {
             return false;
         }
@@ -173,6 +192,7 @@ mod tests {
             rail: "upi",
             date: "2026-12-10",
             added_at: "2026-12-11T00:00:00Z",
+            note: "",
         }
     }
 
@@ -237,6 +257,23 @@ mod tests {
         f.date = "2026-12-05";
         f.rail = "neft";
         assert!(!r.matches(&f));
+    }
+
+    #[test]
+    fn no_note_skips_a_note_or_a_remark() {
+        let r = rule(Cond {
+            no_note: true,
+            ..Cond::default()
+        });
+        let mut f = facts();
+        assert!(r.matches(&f));
+        f.note = "dinner";
+        assert!(!r.matches(&f));
+        f.note = "";
+        f.text = "UPI-RAVI-r@okhdfc-HDFC0001-4123-DINNER";
+        assert!(!r.matches(&f));
+        f.text = "UPI-RAVI-r@okhdfc-HDFC0001-4123-NO REMARK";
+        assert!(r.matches(&f));
     }
 
     #[test]
