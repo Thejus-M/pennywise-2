@@ -1215,24 +1215,51 @@ fn the_activity_log_tells_each_saved_change_and_keeps_undone_ones() {
         .unwrap();
     v.run("undo", json!({"target": c})).unwrap();
     let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all").unwrap();
-    let text: Vec<String> = all.iter().flat_map(|e| e.lines.clone()).collect();
-    assert!(text.iter().any(|l| l == "Note: for the party"), "{text:?}");
-    assert!(text.iter().any(|l| l.starts_with("Category: ")), "{text:?}");
+    let text = |e: &pennywise_store::activity::Entry| -> Vec<String> {
+        e.items
+            .iter()
+            .flat_map(|i| i.changes.iter())
+            .map(|c| match (&c.from, &c.to, &c.text) {
+                (Some(a), Some(b), _) => format!("{}: {a} -> {b}", c.label),
+                (_, _, Some(t)) => format!("{}: {t}", c.label),
+                _ => c.label.clone(),
+            })
+            .collect()
+    };
+    let lines: Vec<String> = all.iter().flat_map(text).collect();
+    assert!(
+        lines.iter().any(|l| l == "Note: “for the party”"),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("Category: No category -> ")),
+        "{lines:?}"
+    );
+    // the entry names the payment
+    let e = all.iter().find(|e| e.cmd_id == c).unwrap();
+    assert_eq!(e.title, "Changed a category");
+    assert!(
+        !e.items[0].name.is_empty() && e.items[0].amount.contains("402"),
+        "{:?}",
+        e.items[0]
+    );
     // the undo is its own entry, and the entry it undid is marked, not removed
     assert!(all.iter().any(|e| e.is_undo));
     assert!(all.iter().any(|e| e.cmd_id == c && e.undone));
-    // only this payment, and a payment with no changes has none
+    // only this payment
     let mine = pennywise_store::activity::list(&v.v.main, None, 50, Some(&t), "all").unwrap();
     assert!(
         mine.iter()
-            .any(|e| e.lines.iter().any(|l| l == "Note: for the party"))
+            .any(|e| text(e).iter().any(|l| l.starts_with("Note")))
     );
     let other = v.txn_id(OTHER);
     let theirs = pennywise_store::activity::list(&v.v.main, None, 50, Some(&other), "all").unwrap();
     assert!(
         theirs
             .iter()
-            .all(|e| e.lines.iter().all(|l| l != "Note: for the party"))
+            .all(|e| text(e).iter().all(|l| !l.contains("for the party")))
     );
 }
 
@@ -1264,4 +1291,40 @@ fn a_payment_made_for_others_still_shows_its_bills_category_on_the_row() {
         "the row names a category"
     );
     v.healthy();
+}
+
+#[test]
+fn the_activity_log_names_people_amounts_and_bills() {
+    let mut v = bill_vault();
+    let kirana = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, Some(&kirana));
+    v.run(
+        "bill.edit",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+                "details": { "manual": true, "items": [
+                    { "description": "Dal", "qty": 1, "amount": 200.0 },
+                    { "description": "Soap", "qty": 1, "amount": 202.0 } ] } }),
+    )
+    .unwrap();
+    v.run(
+        "bill.assign",
+        json!({ "id": id, "items": [ { "line": 0, "people": ["Asha"] }, { "line": 1 } ] }),
+    )
+    .unwrap();
+    let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all").unwrap();
+    let said: Vec<String> = all
+        .iter()
+        .flat_map(|e| e.items.iter())
+        .flat_map(|i| i.changes.iter())
+        .map(|c| {
+            format!(
+                "{} {} {:?}",
+                c.label,
+                c.text.clone().unwrap_or_default(),
+                c.to
+            )
+        })
+        .collect();
+    assert!(said.iter().any(|l| l.contains("Added Asha")), "{said:?}");
+    assert!(said.iter().any(|l| l.starts_with("Lines ")), "{said:?}");
 }

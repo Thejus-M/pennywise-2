@@ -30,7 +30,7 @@ const BY_KEY: Record<string, string> = {
 	fees: '🏦',
 	loan_cost: '🏦',
 	tax: '🧮',
-	misc: '•',
+	misc: '⊞',
 	transfer: '⇄',
 	invest: '📊',
 	people: '👥',
@@ -65,7 +65,7 @@ const GLYPH_ICON: Record<string, string> = {
 	'💼': 'work', '🏪': 'store', '📈': 'chart', '🏠': 'house', '🎁': 'gift', '➕': 'plus', '↩': 'back',
 	'🧾': 'receipt', '💡': 'bulb', '🛒': 'cart', '🍽': 'food', '🚌': 'bus', '🚗': 'car', '💊': 'pill',
 	'🛡': 'shield', '🧴': 'bottle', '🏋': 'gym', '🔁': 'repeat', '🛍': 'bag', '🎬': 'film', '✈': 'plane',
-	'🎓': 'cap', '👪': 'family', '🏦': 'bank', '🧮': 'calc', '•': 'dot', '⇄': 'swap', '📊': 'chart',
+	'🎓': 'cap', '👪': 'family', '🏦': 'bank', '🧮': 'calc', '•': 'dot', '⊞': 'grid', '?': 'help', '⇄': 'swap', '📊': 'chart',
 	'👥': 'people', '±': 'pm', '🌙': 'moon', '☕': 'coffee', '🚲': 'bike', '📱': 'phone', '📶': 'wifi',
 	'⚡': 'bolt', '❤': 'heart', '📘': 'book', '↓': 'down', '↑': 'up'
 };

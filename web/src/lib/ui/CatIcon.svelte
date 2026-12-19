@@ -43,6 +43,8 @@
 		bike: 'M6 17a3 3 0 1 0 0-.01M18 17a3 3 0 1 0 0-.01M6 17l4-8h5l3 8M9 6h3M12 17l-2-8',
 		people: 'M9 8a3 3 0 1 0 0-.01M3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 6',
 		pm: 'M12 4v8M8 8h8M8 19h8',
+		grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+		help: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.7 9.5a2.4 2.4 0 1 1 3.4 2.2c-.7.4-1.1.9-1.1 1.7M12 17h.01',
 		dot: 'M12 12h.01'
 	};
 	const name = $derived(glyphIcon(glyph));

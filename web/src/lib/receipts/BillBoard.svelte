@@ -448,10 +448,10 @@
 				{#if p?.me !== false && editable}
 					<button class="catbtn" aria-label="Category: {catName || 'none'}. Change" aria-expanded={picking === it.line}
 						onclick={(e) => { e.stopPropagation(); picking = picking === it.line ? null : it.line; }}>
-						<CatAvatar category={catName} sub={catSub} amount={-1} size={26} />
+						<CatAvatar category={catName} sub={catSub} amount={-1} size={22} />
 					</button>
 				{:else}
-					<span class="catmark"><CatAvatar category={catName} sub={catSub} amount={-1} size={26} /></span>
+					<span class="catmark"><CatAvatar category={catName} sub={catSub} amount={-1} size={22} /></span>
 				{/if}
 			{/if}
 		</span>
@@ -1255,10 +1255,10 @@
 	.row5 .catmark,
 	.row5 .catbtn {
 		margin: 0;
-		width: 26px;
-		height: 26px;
-		min-width: 26px;
-		min-height: 26px;
+		width: 22px;
+		height: 22px;
+		min-width: 22px;
+		min-height: 22px;
 		margin-left: auto;
 	}
 	.catmark,
