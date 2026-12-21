@@ -1,19 +1,21 @@
 // One rule for the category filter: the list (store.filtered) and the counts
 // in CategoryFilter use the same functions, so they always agree.
 // A transfer between your own accounts has no category and is never in a
-// category, not even Uncategorized. A row with no category and a row whose
-// category is the word "Uncategorized" are both Uncategorized.
+// category, not even Uncategorized. A row with no category is "No category";
+// a row whose category is the word "Uncategorized" is "Other categories".
 
 type Row = { category?: string; subcategory?: string; transferId?: string; transferSelf?: unknown };
 
 export const UNCATEGORIZED = 'Uncategorized';
+/** A row with nothing set. The filter has two tiles: this one, and the Uncategorized category. */
+export const NO_CATEGORY = 'No category';
 /** What a filter shows for it (the key above stays, so saved filters and counts still agree). */
 export const UNCATEGORIZED_LABEL = 'Other categories';
 /** Subcategory key for a row with no subcategory. */
 export const NO_SUB = '(none)';
 
 export const isTransferRow = (t: Row): boolean => !!(t.transferId || t.transferSelf);
-export const catOf = (t: Row): string => t.category || UNCATEGORIZED;
+export const catOf = (t: Row): string => t.category || NO_CATEGORY;
 export const subOf = (t: Row): string => t.subcategory || NO_SUB;
 
 /** True when row `t` is in category `c` (and subcategory `s`, '' = any). */

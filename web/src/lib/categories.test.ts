@@ -14,12 +14,13 @@ const rows = [
 const ids = (r: { id: string }[]) => r.map((t) => t.id);
 
 describe('category filter', () => {
-	it('Uncategorized: rows with no category or the word, never transfers', () => {
-		expect(ids(filterByCategory(rows, 'Uncategorized'))).toEqual(['3', '4', '8']);
+	it('No category: rows with nothing set; Uncategorized: rows with the word; never transfers', () => {
+		expect(ids(filterByCategory(rows, 'No category'))).toEqual(['3', '8']);
+		expect(ids(filterByCategory(rows, 'Uncategorized'))).toEqual(['4']);
 	});
 	it('subcategory narrows, Uncategorized too', () => {
 		expect(ids(filterByCategory(rows, 'Uncategorized', 'Miscellaneous'))).toEqual(['4']);
-		expect(ids(filterByCategory(rows, 'Uncategorized', '(none)'))).toEqual(['3', '8']);
+		expect(ids(filterByCategory(rows, 'No category', '(none)'))).toEqual(['3', '8']);
 		expect(ids(filterByCategory(rows, 'Food', 'Lunch'))).toEqual(['1']);
 		expect(ids(filterByCategory(rows, 'Food', '(none)'))).toEqual(['2']);
 	});
@@ -33,7 +34,8 @@ describe('category filter', () => {
 			expect(filterByCategory(rows, c.name)).toHaveLength(c.n);
 			for (const [s, n] of c.subs) expect(filterByCategory(rows, c.name, s)).toHaveLength(n);
 		}
-		expect(counts.find((c) => c.name === 'Uncategorized')?.n).toBe(3);
+		expect(counts.find((c) => c.name === 'No category')?.n).toBe(2);
+		expect(counts.find((c) => c.name === 'Uncategorized')?.n).toBe(1);
 		expect(counts.reduce((s, c) => s + c.n, 0)).toBe(5); // 3 transfer rows left out
 	});
 	it('the current pick stays in the list with 0', () => {
