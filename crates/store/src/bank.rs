@@ -727,6 +727,38 @@ pub fn commit(
     })
 }
 
+/// `import.commit` for payments copied from Pennywise 1 (`legacy-lines`). The
+/// same matcher runs, so a payment the ledger already has is linked and never
+/// added twice. Copied payments can be older than an account's opening date:
+/// the opening moves back before them, so the balance after it stays the same.
+pub fn legacy_commit(
+    db: &mut Db,
+    meta: &CmdMeta,
+    connector_id: &str,
+    started_at: &str,
+    read: &Read,
+) -> Result<Outcome, CmdError> {
+    command::execute(db, meta, |tx| {
+        let out = import_commit(tx, connector_id, started_at, read)?;
+        for a in &read.accounts {
+            if !read.lines.iter().any(|l| l.ext_ref == a.ext_ref) {
+                continue;
+            }
+            let id: Option<String> = tx
+                .query_row(
+                    "SELECT account_id FROM connector_account WHERE connector_id = ?1 AND ext_ref = ?2 AND deleted_at IS NULL",
+                    params![connector_id, a.ext_ref],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(id) = id {
+                rewind_opening(tx, &id)?;
+            }
+        }
+        Ok(out)
+    })
+}
+
 // ------------------------------------------------------------------ views
 
 #[derive(Debug, Serialize)]

@@ -405,6 +405,29 @@ pub async fn bank_card_lines(
     ))
 }
 
+/// Payments copied once from Pennywise 1 (the owner's account only).
+pub async fn bank_legacy_lines(
+    State(st): State<AppState>,
+    auth: Authed,
+    db: UserDb,
+    Path(id): Path<String>,
+    body: axum::body::Body,
+) -> ApiResult<Json<Value>> {
+    let owner = std::env::var("PW_IMPORT_USER").unwrap_or_else(|_| "admin".into());
+    if !auth.session.username.eq_ignore_ascii_case(&owner) {
+        return Err(crate::error::ApiError::invalid("only the owner can copy old payments"));
+    }
+    let bytes = axum::body::to_bytes(body, 8 * 1024 * 1024)
+        .await
+        .map_err(|_| crate::error::ApiError::invalid("the list is larger than 8 MB"))?;
+    db.bank_of(id.clone()).await?;
+    let lines = serde_json::from_slice(&bytes)
+        .map_err(|_| crate::error::ApiError::invalid("send cmd_id, accounts and lines"))?;
+    Ok(Json(
+        crate::jobs::save_legacy_lines(&st, db, id, lines).await?,
+    ))
+}
+
 /// Remove a bank and forget its login. Its accounts and payments stay.
 pub async fn bank_remove(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     db.bank_remove(id).await?;
