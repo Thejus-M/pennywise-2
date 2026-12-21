@@ -106,6 +106,7 @@ routes! {
     POST "/api/v1/banks/{id}/options" Vault api::bank_options;
     POST "/api/v1/banks/{id}/card-fetch" Vault api::bank_card_fetch;
     POST "/api/v1/banks/{id}/card-lines" Vault api::bank_card_lines;
+    POST "/api/v1/banks/{id}/legacy-lines" Vault api::bank_legacy_lines;
     POST "/api/v1/banks/{id}/remove" Vault api::bank_remove;
     POST "/api/v1/banks/{id}/fetch" Vault api::bank_fetch;
     GET "/api/v1/banks/{id}/log" Vault api::bank_log;

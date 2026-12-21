@@ -1066,6 +1066,132 @@ fn card_read(b: CardLines) -> ApiResult<Read> {
     Ok(read)
 }
 
+/// One payment copied from Pennywise 1.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LegacyLine {
+    ext_ref: String,
+    posted_on: String,
+    text: String,
+    amount_minor: i64,
+    ordinal: i64,
+}
+
+/// One account of the copy: `ext_ref` is `<bank>:savings:<last4>` or `<bank>:card:<last4>`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LegacyAccount {
+    ext_ref: String,
+    name: String,
+    #[serde(default)]
+    network: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LegacyLines {
+    cmd_id: String,
+    accounts: Vec<LegacyAccount>,
+    lines: Vec<LegacyLine>,
+}
+
+fn legacy_read(bank: &str, b: LegacyLines) -> ApiResult<Read> {
+    let bad = |m: &str| Err(ApiError::invalid(m));
+    if b.lines.is_empty() || b.lines.len() > MAX_CARD_LINES || b.accounts.is_empty() || b.accounts.len() > 20 {
+        return bad("lines: 1-5000 payments, accounts: 1-20");
+    }
+    let today = pennywise_core::calendar::Date::parse(&chrono_like_now()[..10]);
+    let latest = today.and_then(|d| d.add_days(1));
+    let mut accounts = Vec::new();
+    for a in &b.accounts {
+        let mut p = a.ext_ref.split(':');
+        let (bk, kind, last4) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
+        let kind = match kind {
+            "savings" => "savings",
+            "card" => "credit_card",
+            _ => return bad("accounts: ext_ref as bank:savings:1234 or bank:card:1234"),
+        };
+        if bk != bank || p.next().is_some() || last4.len() != 4 || !last4.bytes().all(|c| c.is_ascii_digit()) {
+            return bad("accounts: ext_ref of this bank, with the last 4 digits");
+        }
+        accounts.push(ReadAccount {
+            ext_ref: a.ext_ref.clone(),
+            kind: kind.into(),
+            last4: Some(last4.into()),
+            name: a.name.chars().take(60).collect(),
+            network: a.network.clone(),
+            quiet: false,
+        });
+    }
+    let mut lines = Vec::new();
+    for l in b.lines {
+        if !accounts.iter().any(|a| a.ext_ref == l.ext_ref) {
+            return bad("lines: a line for an account that is not named");
+        }
+        let ok_day = pennywise_core::calendar::Date::parse(&l.posted_on)
+            .is_some_and(|d| l.posted_on.as_str() >= "2000-01-01" && latest.is_none_or(|x| d <= x));
+        if !ok_day {
+            return bad("posted_on: a day as YYYY-MM-DD, not in the future");
+        }
+        if l.text.trim().is_empty() || l.text.chars().count() > 500 || l.text.chars().any(char::is_control) {
+            return bad("text: 1-500 characters");
+        }
+        if l.amount_minor == 0 || l.amount_minor.unsigned_abs() > MAX_CARD_MINOR as u64 {
+            return bad("amount_minor: not zero, and a possible amount");
+        }
+        lines.push(ReadLine {
+            ext_ref: l.ext_ref,
+            posted_on: l.posted_on,
+            text: l.text.trim().to_string(),
+            amount_minor: l.amount_minor,
+            balance_minor: None,
+            ordinal: l.ordinal,
+        });
+    }
+    Ok(Read { accounts, lines, balances: Vec::new(), notes: vec!["copied from Pennywise 1".into()] })
+}
+
+/// Copy payments from Pennywise 1 once (tools/import/legacy_lines.py). Only the
+/// owner's account may do it (`PW_IMPORT_USER`, default `admin`). Payments the
+/// ledger has are matched, never added twice; the copy has history and undo.
+pub async fn save_legacy_lines(
+    state: &AppState,
+    db: UserDb,
+    connector_id: String,
+    body: LegacyLines,
+) -> ApiResult<Value> {
+    let bank = db.bank_of(connector_id.clone()).await?;
+    if running(state, db.vault_id()) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "busy",
+            "a fetch is running: wait for its end",
+        ));
+    }
+    crate::tenancy::check_cmd_id(&body.cmd_id)?;
+    let cmd_id = format!("legacy-{}", body.cmd_id);
+    let read = legacy_read(&bank, body)?;
+    let started = chrono_like_now();
+    let (o, seq) = db
+        .with(move |v| {
+            let args = json!({ "connector_id": connector_id, "legacy": true });
+            let meta = CmdMeta {
+                cmd_id: &cmd_id,
+                name: "import.commit",
+                args: &args,
+                client: "legacy",
+            };
+            let o = bank::legacy_commit(&mut v.main, &meta, &connector_id, &started, &read)?;
+            Ok((o, settings::last_seq(&v.main)?))
+        })
+        .await?;
+    if o.seq.is_some() {
+        state.notify(db.vault_id(), seq);
+    }
+    crate::guess::kick(state.clone(), db);
+    Ok(o.result)
+}
+
 /// Save Axis card payments the owner read from their own screen
 /// (scripts/axis-card.py). The card's site refuses automated browsers, so no
 /// fetch reads it. Payments saved before are matched, never added twice.
