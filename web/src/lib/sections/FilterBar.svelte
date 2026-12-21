@@ -3,7 +3,7 @@
 	import { fyOf, periodRange } from '#lib/insights.ts';
 	import { popIn, quintOut } from '#lib/motion.ts';
 	import { flip } from 'svelte/animate';
-	import CategoryFilter from './CategoryFilter.svelte';
+	import CategoryList from './CategoryList.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import RangeCalendar from '#lib/ui/RangeCalendar.svelte';
 	import { untrack } from 'svelte';
@@ -38,7 +38,25 @@
 	let panelOpen = $state(false);
 	const active = $derived(store.filterCount);
 
-	let showAllCats = $state(false);
+	type Tab = 'date' | 'show' | 'accounts' | 'amount' | 'category';
+	const TABS: { id: Tab; name: string }[] = [
+		{ id: 'date', name: 'Date' },
+		{ id: 'show', name: 'Show' },
+		{ id: 'accounts', name: 'Accounts' },
+		{ id: 'amount', name: 'Amount' },
+		{ id: 'category', name: 'Category' }
+	];
+	let tab = $state<Tab>('date');
+	const SHOW_PARTS = ['dir', 'tracked', 'transfers', 'pending', 'bill', 'refund'];
+	/** A dot on a tab whose group has a value. */
+	function tabSet(t: Tab): boolean {
+		const f = store.filter;
+		if (t === 'date') return !!(f.month || f.from || f.to);
+		if (t === 'show') return SHOW_PARTS.some((p) => (f[p] || 'any') !== 'any');
+		if (t === 'accounts') return f.accounts.length > 0;
+		if (t === 'amount') return f.min != null || f.max != null;
+		return !!store.category;
+	}
 
 	const monthLabel = $derived(
 		store.filter.month === '30d' ? 'Last 30 days' : store.filter.month ? M.monthLabel(store.filter.month) : 'All months'
@@ -125,22 +143,12 @@
 			{#if active}<button class="reset" onclick={() => store.clearFilters()}>Reset</button>{/if}
 			<button class="done top" onclick={() => (panelOpen = false)}>Done</button>
 		</div>
-		<div class="group">
-			<span class="label">Show</span>
-			<ShowFilters />
+		<div class="tabs" role="tablist" aria-label="Filter groups">
+			{#each TABS as t (t.id)}
+				<button role="tab" class="tab" class:on={tab === t.id} class:set={tabSet(t.id)} aria-selected={tab === t.id} onclick={() => (tab = t.id)}>{t.name}{#if tabSet(t.id)}<i aria-hidden="true"></i>{/if}</button>
+			{/each}
 		</div>
-		<div class="group">
-			<span class="label">Accounts</span>
-			<AccountStrip />
-		</div>
-		<div class="group">
-			<span class="label gh">Category <button class="link cap" aria-expanded={showAllCats} onclick={() => (showAllCats = !showAllCats)}>{showAllCats ? 'Collapse' : 'Show all'}</button></span>
-			<CategoryFilter compact bind:showAll={showAllCats} />
-		</div>
-		<div class="group">
-			<span class="label">Amount</span>
-			<AmountFilter />
-		</div>
+		{#if tab === 'date'}
 		<div class="group">
 			<span class="label">Date</span>
 			<div class="wrap">
@@ -162,9 +170,32 @@
 				</div>
 			{/if}
 		</div>
-		<div class="foot cap dim1">
-			<span>{store.filtered.length} of {store.transactions.length} rows shown</span>
-			<button class="done" onclick={() => (panelOpen = false)}>Done</button>
+		{/if}
+		{#if tab === 'show'}
+		<div class="group">
+			<span class="label">Show</span>
+			<ShowFilters />
+		</div>
+		{/if}
+		{#if tab === 'accounts'}
+		<div class="group">
+			<span class="label">Accounts</span>
+			<AccountStrip />
+		</div>
+		{/if}
+		{#if tab === 'amount'}
+		<div class="group">
+			<span class="label">Amount</span>
+			<AmountFilter />
+		</div>
+		{/if}
+		{#if tab === 'category'}
+		<div class="group">
+			<CategoryList ondone={() => (panelOpen = false)} />
+		</div>
+		{/if}
+		<div class="foot">
+			<button class="results" onclick={() => (panelOpen = false)}>Show {store.filtered.length} {store.filtered.length === 1 ? 'result' : 'results'}</button>
 		</div>
 	</div>
 	</div>
@@ -304,11 +335,6 @@
 		gap: calc(5 * var(--dp));
 		align-items: center;
 	}
-	.gh {
-		display: flex;
-		justify-content: space-between;
-		align-items: baseline;
-	}
 	.stepper {
 		display: inline-flex;
 		align-items: center;
@@ -330,10 +356,53 @@
 		min-width: calc(80 * var(--dp));
 		text-align: center;
 	}
-	.foot {
+	.tabs {
 		display: flex;
-		justify-content: space-between;
-		align-items: center;
+		gap: 2px;
+		overflow-x: auto;
+		scrollbar-width: none;
+		border-bottom: 1px solid var(--sep);
+	}
+	.tabs::-webkit-scrollbar {
+		display: none;
+	}
+	.tab {
+		position: relative;
+		flex: none;
+		min-height: 40px;
+		padding: 0 12px;
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--dim-1);
+	}
+	.tab.on {
+		color: var(--accent-text);
+		box-shadow: inset 0 -2px 0 var(--accent);
+	}
+	.tab i {
+		display: inline-block;
+		width: 6px;
+		height: 6px;
+		margin-left: 5px;
+		border-radius: 50%;
+		background: var(--accent);
+		vertical-align: middle;
+	}
+	.foot {
+		position: sticky;
+		bottom: 0;
+		display: flex;
+		padding-top: 8px;
+		background: var(--bg);
+	}
+	.results {
+		flex: 1;
+		min-height: 44px;
+		border-radius: var(--r-lg);
+		background: var(--accent);
+		color: var(--bg);
+		font-weight: 700;
+		font-size: 14px;
 	}
 	.done {
 		color: var(--accent);
