@@ -16,7 +16,12 @@
 	// `compact` is accepted for older callers; the strip is compact on every screen.
 	let { showAll = $bindable(false) }: { compact?: boolean; showAll?: boolean } = $props();
 
-	const cats = $derived(categoryCounts(store.beforeCategory, store.category, store.subcategory));
+	// The two "nothing chosen" tiles are always listed (with 0 when no row is in them), first.
+	const base = $derived(categoryCounts(store.beforeCategory, store.category, store.subcategory));
+	const cats = $derived([
+		...[NO_CATEGORY, UNCATEGORIZED].map((n) => base.find((c) => c.name === n) ?? { name: n, n: 0, subs: [] as [string, number][] }),
+		...base.filter((c) => c.name !== NO_CATEGORY && c.name !== UNCATEGORIZED)
+	]);
 	const picked = $derived(cats.find((c) => c.name === store.category) ?? null);
 	const subs = $derived(
 		picked && (picked.subs.length > 1 || (picked.subs.length === 1 && picked.subs[0][0] !== '(none)')) ? picked.subs : []
