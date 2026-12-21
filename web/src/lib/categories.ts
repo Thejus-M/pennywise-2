@@ -1,5 +1,5 @@
 // One rule for the category filter: the list (store.filtered) and the counts
-// in CategoryFilter use the same functions, so they always agree.
+// in the category list use the same functions, so they always agree.
 // A transfer between your own accounts has no category and is never in a
 // category, not even Uncategorized. A row with no category is "No category";
 // a row whose category is the word "Uncategorized" is "Other categories".
