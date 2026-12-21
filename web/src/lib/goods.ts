@@ -27,6 +27,8 @@ export type Good = {
 };
 
 export const UNCATEGORIZED = 'Uncategorized';
+/** What a filter shows for it; the key stays. */
+export const UNCATEGORIZED_LABEL = 'Other categories';
 
 export const goodCategory = (g: Good): string => g.category || UNCATEGORIZED;
 
