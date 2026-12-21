@@ -9,7 +9,7 @@
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import TileStrip from '#lib/ui/TileStrip.svelte';
 	import FilterTile from '#lib/ui/FilterTile.svelte';
-	import { categoryCounts } from '#lib/categories.ts';
+	import { categoryCounts, UNCATEGORIZED_LABEL } from '#lib/categories.ts';
 	import { slide } from 'svelte/transition';
 	import { quintOut } from '#lib/motion.ts';
 
@@ -34,8 +34,8 @@
 			{@const on = store.category === c.name}
 			{@const none = c.name === 'Uncategorized'}
 			<FilterTile
-				label={none ? 'None' : c.name}
-				title={none ? `Uncategorized · ${c.n}` : `${c.name} · ${c.n}`}
+				label={none ? UNCATEGORIZED_LABEL : c.name}
+				title={none ? `${UNCATEGORIZED_LABEL} · ${c.n}` : `${c.name} · ${c.n}`}
 				count={c.n}
 				active={on}
 				onclick={() => store.pickCategory(on ? '' : c.name)}

@@ -13,6 +13,7 @@
 	import {
 		SORTS,
 		UNCATEGORIZED,
+		UNCATEGORIZED_LABEL,
 		allShops,
 		categoryList,
 		filterGoods,
@@ -189,7 +190,7 @@
 			{/each}
 			{#if tree.uncategorized}
 				<Chip active={params.category === UNCATEGORIZED} title="Items with no category" onclick={() => catChip(UNCATEGORIZED)}>
-					Uncategorized <span class="n">{tree.uncategorized}</span>
+					{UNCATEGORIZED_LABEL} <span class="n">{tree.uncategorized}</span>
 				</Chip>
 			{/if}
 		</div>
@@ -302,7 +303,7 @@
 				<label class="field">
 					<span class="cap">Category</span>
 					<select value={g.category ?? ''} onchange={(e) => setCategory(g, (e.currentTarget as HTMLSelectElement).value)}>
-						<option value="">{UNCATEGORIZED}</option>
+						<option value="">{UNCATEGORIZED_LABEL}</option>
 						{#each tree.categories as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
 					</select>
 				</label>

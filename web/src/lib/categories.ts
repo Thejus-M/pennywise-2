@@ -7,6 +7,8 @@
 type Row = { category?: string; subcategory?: string; transferId?: string; transferSelf?: unknown };
 
 export const UNCATEGORIZED = 'Uncategorized';
+/** What a filter shows for it (the key above stays, so saved filters and counts still agree). */
+export const UNCATEGORIZED_LABEL = 'Other categories';
 /** Subcategory key for a row with no subcategory. */
 export const NO_SUB = '(none)';
 
