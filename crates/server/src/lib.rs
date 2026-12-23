@@ -91,6 +91,7 @@ routes! {
     POST "/api/v1/bills" Vault bills::upload;
     POST "/api/v1/bills/{id}/read" Vault bills::reread;
     GET "/api/v1/bills/{id}/photo" Vault bills::photo;
+    GET "/api/v1/bills/{id}/photo/info" Vault bills::photo_info;
     GET "/api/v1/bills/{id}/live" Vault bills::live;
     GET "/api/v1/views/guesses" Vault guess::view;
     POST "/api/v1/guess/run" Vault guess::start;
