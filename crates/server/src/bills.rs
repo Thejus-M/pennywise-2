@@ -250,6 +250,120 @@ pub async fn photo_info(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Va
     })))
 }
 
+/// `GET /api/v1/bills/{id}/items/{line}/photo`.
+pub async fn item_photo(db: UserDb, Path((id, line)): Path<(String, String)>) -> ApiResult<Response> {
+    // A line that is not a number is just a photo that is not there.
+    let line: i64 = line.parse().unwrap_or(-1);
+    let (mime, bytes) = db
+        .with(move |v| bill::item_photo(&v.main, &v.blobs, &id, line)?.ok_or_else(ApiError::not_found))
+        .await?;
+    let mut h = HeaderMap::new();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("image/png")),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=3600"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    Ok((h, bytes).into_response())
+}
+
+/// `POST /api/v1/bills/{id}/item-photos`: cut a photo of each item out of the
+/// bill photo. The cropper runs in the sandbox; the bill goes in on stdin and
+/// the pictures come back on stdout, so nothing is written outside the vault.
+pub async fn item_photos(State(st): State<AppState>, db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let id2 = id.clone();
+    let (photo, items) = db
+        .with(move |v| {
+            let p = bill::photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found)?;
+            Ok((p, bill::items_for_crop(&v.main, &id2)?))
+        })
+        .await?;
+    if items.is_empty() {
+        return Err(ApiError::invalid("this bill has no items"));
+    }
+    let Some((prog, args)) = st.cfg().cropper.split_first() else {
+        return Err(ApiError::invalid("cropping product photos is not set up on this server"));
+    };
+    let mut cmd = Command::new(prog);
+    cmd.args(args)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    for k in ["PATH", "HOME", "LANG"] {
+        if let Ok(v) = std::env::var(k) {
+            cmd.env(k, v);
+        }
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|_| ApiError::invalid("the cropper could not start"))?;
+    let req = json!({
+        "name": "bill",
+        "image_b64": data_encoding::BASE64.encode(&photo.1),
+        "mime": photo.0,
+        "items": items.iter().map(|(_, d, q, a)| json!({ "description": d, "qty": q, "amount": a })).collect::<Vec<_>>(),
+    })
+    .to_string();
+    drop(photo);
+    let mut stdin = child.stdin.take().expect("piped");
+    let mut stdout = child.stdout.take().expect("piped");
+    tokio::spawn(async move {
+        let _ = stdin.write_all(req.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    });
+    let mut buf = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(150), async {
+        (&mut stdout).take(40 * 1024 * 1024).read_to_end(&mut buf).await
+    })
+    .await;
+    let _ = child.kill().await;
+    if !matches!(read, Ok(Ok(_))) {
+        return Err(ApiError::invalid("the cropper did not finish"));
+    }
+    let out: Value = serde_json::from_slice(&buf).map_err(|_| ApiError::invalid("the cropper sent something unreadable"))?;
+    if let Some(e) = out.get("error").and_then(Value::as_str) {
+        return Err(ApiError::invalid(e.chars().take(120).collect::<String>()));
+    }
+    let crops: Vec<(usize, Vec<u8>, Value)> = out
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| {
+                    let i = c.get("i")?.as_u64()? as usize;
+                    let png = data_encoding::BASE64.decode(c.get("png_b64")?.as_str()?.as_bytes()).ok()?;
+                    (i < items.len() && png.starts_with(b"\x89PNG") && png.len() < 4_000_000)
+                        .then(|| (i, png, c.clone()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let lines: Vec<i64> = items.iter().map(|x| x.0).collect();
+    let id3 = id.clone();
+    let photos = db
+        .with(move |v| {
+            let mut out = Vec::new();
+            for (i, png, c) in crops {
+                let blob = bill::put_photo(&v.blobs, &png, "image/png")?;
+                let crop = c.get("crop").cloned().unwrap_or(Value::Null);
+                out.push(json!({
+                    "line": lines[i], "blob_id": blob,
+                    "x": crop.get("x"), "y": crop.get("y"), "w": crop.get("w"), "h": crop.get("h"),
+                    "confidence": c.get("confidence"),
+                }));
+            }
+            Ok(out)
+        })
+        .await?;
+    let n = photos.len();
+    let args = json!({ "id": id3, "photos": photos });
+    db.with(move |v| UserDb::server_cmd(v, "bill.item_photos", &args)).await?;
+    db.changed().await;
+    Ok(Json(json!({ "id": id, "found": n, "lines": items.len() })))
+}
+
 /// `GET /api/v1/views/bills`.
 pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
     let bills = db.with(|v| Ok(bill::list(&v.main)?)).await?;

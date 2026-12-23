@@ -8,6 +8,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { slipLines } from './bill-lines.ts';
 	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
+	import ItemThumb from '#lib/ui/ItemThumb.svelte';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import { whoHad } from '#lib/split/state.ts';
 	import * as S from '#lib/split/state.ts';
@@ -450,6 +451,7 @@
 		onpointerdown={(e) => rowDown(e, it.line)} onpointerup={rowUp} onpointerleave={rowUp} onpointercancel={rowUp}
 		onclick={(e) => rowClick(it.line, e)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rowClick(it.line); } }}>
 		<span class="d">
+			{#if it.photo}<ItemThumb id={receipt.id} line={it.line} size={32} />{/if}
 			<span class="name">{it.description || it.name || 'Item'}</span>
 			{#if priced && (showSplit || editable)}
 				{#if p?.me !== false && editable}

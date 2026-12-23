@@ -127,7 +127,22 @@ fn helper(dir: &str, module: &str, sandbox: bool) -> Vec<String> {
         "--setenv".into(),
         "PLAYWRIGHT_BROWSERS_PATH".into(),
         browsers,
+        "--setenv".into(),
+        "PW_SANDBOXED".into(),
+        "1".into(),
     ]);
+    // PW_PRODCROP: the program that cuts product photos out of a bill photo
+    // (only the cropper uses it); it is bound read only.
+    if let Some(p) = env("PW_PRODCROP") {
+        a.extend([
+            "--ro-bind-try".into(),
+            p.clone(),
+            p.clone(),
+            "--setenv".into(),
+            "PRODCROP".into(),
+            p,
+        ]);
+    }
     // PW_PROBE_DIR (off by default): where the fetcher writes the labels of a
     // bank page's date controls (fetchers/src/pwfetch/probe.py).
     if let Some(dir) = env("PW_PROBE_DIR") {
@@ -209,6 +224,16 @@ async fn main() -> std::process::ExitCode {
             "pwread.run",
             sandbox,
         ),
+        // The cropper needs the prodcrop program (PW_PRODCROP); without it, no re-crop.
+        cropper: if env("PW_PRODCROP").is_some_and(|p| std::path::Path::new(&p).is_file()) {
+            helper(
+                &env("PW_READER_DIR").unwrap_or_else(|| "readers".into()),
+                "pwread.crop",
+                sandbox,
+            )
+        } else {
+            Vec::new()
+        },
     };
     let binds: Vec<SocketAddr> = env("PW_BIND")
         .unwrap_or_else(|| "127.0.0.1:8640".into())

@@ -32,6 +32,8 @@ pub struct Config {
     pub fetcher: Vec<String>,
     /// The bill reader's argv (readers/, pwread); empty: no bill reading.
     pub reader: Vec<String>,
+    /// The product-photo cropper's argv (readers/, pwread.crop); empty: no re-crop.
+    pub cropper: Vec<String>,
     /// The argv that prints this PC's clipboard (an admin's fetch may take a
     /// bank's OTP from it); empty: never read.
     pub clipboard: Vec<String>,

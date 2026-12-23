@@ -356,6 +356,101 @@ pub fn failed(tx: &Transaction, a: &Failed) -> R<Value> {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ItemPhoto {
+    pub line: i64,
+    pub blob_id: String,
+    #[serde(default)]
+    pub x: Option<i64>,
+    #[serde(default)]
+    pub y: Option<i64>,
+    #[serde(default)]
+    pub w: Option<i64>,
+    #[serde(default)]
+    pub h: Option<i64>,
+    #[serde(default)]
+    pub confidence: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemPhotos {
+    pub id: String,
+    pub photos: Vec<ItemPhoto>,
+}
+
+/// `bill.item_photos` (the server): the product photos of a bill, replacing
+/// the ones made before. The pictures are in blobs.db already.
+pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
+    if a.photos.len() > 200 {
+        return Err(rejected("too many photos"));
+    }
+    let live: bool = tx.query_row(
+        "SELECT count(*) > 0 FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+        [&a.id],
+        |r| r.get(0),
+    )?;
+    if !live {
+        return Err(rejected("no such bill"));
+    }
+    tx.execute("DELETE FROM d_bill_item_photo WHERE bill_id = ?1", [&a.id])?;
+    for p in &a.photos {
+        if p.blob_id.len() != 64 || !p.blob_id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(rejected("bad photo id"));
+        }
+        tx.execute(
+            &format!(
+                "INSERT OR REPLACE INTO d_bill_item_photo (id, bill_id, line, blob_id, x, y, w, h, confidence, made_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, {NOW_SQL})"
+            ),
+            params![format!("{}:{}", a.id, p.line), a.id, p.line, p.blob_id, p.x, p.y, p.w, p.h, p.confidence],
+        )?;
+    }
+    Ok(json!({ "id": a.id, "n": a.photos.len() }))
+}
+
+/// What the cropper needs: each item's line, name, quantity and amount.
+pub fn items_for_crop(conn: &Connection, bill_id: &str) -> crate::Result<Vec<(i64, String, Option<f64>, Option<f64>)>> {
+    let mut st = conn.prepare(
+        "SELECT line, name, qty_e6, amount_minor FROM d_bill_item WHERE bill_id = ?1 ORDER BY line",
+    )?;
+    let rows = st
+        .query_map([bill_id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?.map(|q| q as f64 / 1e6),
+                r.get::<_, Option<i64>>(3)?.map(|m| m as f64 / 100.0),
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// One item's photo: (mime, bytes).
+pub fn item_photo(
+    main: &Connection,
+    blobs: &Connection,
+    bill_id: &str,
+    line: i64,
+) -> crate::Result<Option<(String, Vec<u8>)>> {
+    let blob: Option<String> = main
+        .query_row(
+            "SELECT p.blob_id FROM d_bill_item_photo p JOIN bill b ON b.id = p.bill_id \
+             WHERE p.bill_id = ?1 AND p.line = ?2 AND b.deleted_at IS NULL",
+            params![bill_id, line],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(blob) = blob else { return Ok(None) };
+    Ok(blobs
+        .query_row("SELECT mime, bytes FROM blob WHERE id = ?1", [blob], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Link {
     pub id: String,
     pub txn_id: String,
@@ -785,7 +880,8 @@ fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
 /// Put each bill's item and charge rows on it.
 fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
     let mut items = conn.prepare_cached(
-        "SELECT line, name, qty_e6, rate_minor, amount_minor, unit, category, subcategory \
+        "SELECT line, name, qty_e6, rate_minor, amount_minor, unit, category, subcategory, \
+         EXISTS (SELECT 1 FROM d_bill_item_photo p WHERE p.bill_id = d_bill_item.bill_id AND p.line = d_bill_item.line) \
          FROM d_bill_item WHERE bill_id = ?1 ORDER BY line",
     )?;
     let mut charges = conn.prepare_cached(
@@ -799,6 +895,7 @@ fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
                     "qty_e6": r.get::<_, Option<i64>>(2)?, "rate_minor": r.get::<_, Option<i64>>(3)?,
                     "amount_minor": r.get::<_, Option<i64>>(4)?, "unit": r.get::<_, Option<String>>(5)?,
                     "category": r.get::<_, Option<String>>(6)?, "subcategory": r.get::<_, Option<String>>(7)?,
+                    "photo": r.get::<_, i64>(8)? == 1,
                 }))
             })?
             .collect::<Result<Vec<_>, _>>()?;

@@ -491,6 +491,19 @@ export async function rereadBill(id: string): Promise<void> {
 	}
 }
 
+/** Cut a photo of each item out of the bill's photo (the server's cropper). Returns how many it found. */
+export async function cropBill(id: string): Promise<{ found: number; lines: number }> {
+	try {
+		const r = await p2(`/bills/${encodeURIComponent(id)}/item-photos`, { body: {} });
+		invalidate();
+		emit('snapshot', {});
+		return { found: r.found ?? 0, lines: r.lines ?? 0 };
+	} catch (e) {
+		if (e instanceof TypeError) throw new BridgeError(0, `Could not reach pennywise at ${location.host}.`);
+		throw asBridge(e);
+	}
+}
+
 /** Where a bill's photo is (Pennywise 1 used /api/receipts/{id}/image). */
 export let billPhoto = (id: string) => `/api/v1/bills/${encodeURIComponent(id)}/photo`;
 export function setBillPhoto(f: (id: string) => string) {

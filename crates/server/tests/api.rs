@@ -147,6 +147,7 @@ fn setup(auth_per_minute: u32) -> T {
         api_per_minute: 10_000,
         fetcher: vec!["sh".into(), fake_fetcher(dir.path())],
         reader: vec!["sh".into(), fake_reader(dir.path())],
+        cropper: Vec::new(),
         demo: true,
         card_helper: vec!["sh".into(), fake_card(dir.path())],
         // The test's own "clipboard": a file.
