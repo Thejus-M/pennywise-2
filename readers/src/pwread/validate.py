@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 TOLERANCE_PAISE = 100          # a rupee: bills round their own totals
 NEAR_PAISE = 5                 # what counts as an exact hit
+NO_TOTAL = "no grand total could be read"
 
 
 def paise(value: float | None) -> int | None:
@@ -70,6 +71,9 @@ class Parse:
     category: dict | None = None         # {"category", "subcategory"} as the model chose it
     item_categories: list[dict] = field(default_factory=list)  # [{line, category, subcategory}], 1-based lines
     parts_ok: bool | None = None         # None: not checkable; False: parts do not add up to the printed total
+    kind: str | None = None              # what the photo is (kinds.py)
+    kind_sure: bool = True
+    ticket: dict | None = None           # a movie ticket's film, show and seats
     raw_text: str = ""
     meta: dict = field(default_factory=dict)      # what the photo file knows (src/meta.py)
     checks_passed: list[str] = field(default_factory=list)
@@ -139,7 +143,8 @@ def valid_tax_mode(value) -> str | None:
 
 
 def referee(candidates: dict, items_by_layout: dict[str, list[list[dict]]],
-            anchor: float | None = None, tax_mode: str | None = None) -> Parse:
+            anchor: float | None = None, tax_mode: str | None = None,
+            printed: frozenset[int] = frozenset()) -> Parse:
     """Choose the reading of each figure that makes the bill add up.
 
     `candidates` holds lists of possible values per field, best-guess first;
@@ -152,6 +157,10 @@ def referee(candidates: dict, items_by_layout: dict[str, list[list[dict]]],
     subtotal and the tax still adds up, and a 2,550 rupee bill was filed as
     2.50. Nothing inside the arithmetic can catch that - only a figure the
     bill printed in full can.
+
+    `printed` (paise) are the amounts the bill prints with their decimals. A
+    total among them was not misread by a factor of ten, so the anchor has no
+    say in it: a bill with a big discount prints its MRP too.
 
     `tax_mode` ("inclusive": item_total already includes GST, tax is never
     added; "additive": tax is a separate charge on top of item_total; None:
@@ -198,7 +207,7 @@ def referee(candidates: dict, items_by_layout: dict[str, list[list[dict]]],
         t, s, d, r = (paise(total), paise(subtotal), paise(discount), paise(round_off))
         if t is None or t <= 0:
             continue
-        if floor is not None and total < floor:
+        if floor is not None and total < floor and t not in printed:
             continue        # the bill prints a larger figure than this total
         if s is not None and (s <= 0 or s > t * 12):
             continue
@@ -300,7 +309,7 @@ def referee(candidates: dict, items_by_layout: dict[str, list[list[dict]]],
             cgst=_first(candidates.get("cgst")), sgst=_first(candidates.get("sgst")),
             igst=_first(candidates.get("igst")), cess=_first(candidates.get("cess")),
             tax_total=_first(candidates.get("tax_total")),
-            fees=fees, warnings=["no grand total could be read"],
+            fees=fees, warnings=[_why_unsure(candidates, anchor)],
             taxes=[t for t in (candidates.get("tax_slabs") or []) if isinstance(t, dict)],
             tax_mode=tax_mode)
         all_row_sets = [rows for row_sets in items_by_layout.values() for rows in row_sets]
@@ -328,6 +337,16 @@ def referee(candidates: dict, items_by_layout: dict[str, list[list[dict]]],
     _check_gst_breakdown(parse, candidates)
     check_parts(parse)
     return parse
+
+
+def _why_unsure(candidates: dict, anchor: float | None) -> str:
+    """The warning for a reading no combination could back up."""
+    total = _first(candidates.get("total"))
+    if total is None:
+        return NO_TOTAL
+    if anchor and total < anchor * 0.5:
+        return f"the total was read as {total:.2f}, but the bill prints a much larger amount ({anchor:.2f})"
+    return f"the total {total:.2f} could not be checked against the rest of the bill"
 
 
 _TAX_KEYS = ("tax_total", "cgst", "sgst", "igst", "cess")
@@ -515,8 +534,8 @@ def score_confidence(parse: Parse, ocr_confidence: float) -> int:
 def add_warnings(parse: Parse) -> None:
     """Say plainly what did not add up, so a bill is never filed as certain
     when it is not."""
-    if parse.total is None:
-        parse.warnings.append("no grand total could be read")
+    if parse.total is None and NO_TOTAL not in parse.warnings:
+        parse.warnings.append(NO_TOTAL)
     if parse.items and parse.total is not None:
         items_sum = sum(paise(i["amount"]) or 0 for i in parse.items)
         target = paise(parse.subtotal) if parse.subtotal is not None else paise(parse.total)

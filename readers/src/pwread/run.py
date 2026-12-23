@@ -19,8 +19,8 @@ METHOD = "H-vision-llm-gemma"
 MAX_BYTES = 15 * 1024 * 1024
 FIELDS = (
     "merchant", "date", "time", "gstin", "invoice_no", "total", "subtotal", "discount", "round_off",
-    "tax_total", "items", "fees", "taxes", "platform", "order_id", "payment_method", "printed_total",
-    "saved", "category", "confidence", "warnings", "method",
+    "tax_total", "items", "fees", "taxes", "platform", "order_id", "delivery_date", "payment_method", "printed_total",
+    "saved", "category", "confidence", "warnings", "method", "kind", "kind_sure", "ticket",
 )
 
 
@@ -127,16 +127,19 @@ def main() -> int:
         path.write_bytes(data)
         out(t="progress", msg="Reading the bill")
         from .meta import photo_metadata
-        from .parse import parse_file
+        from .parse import read_photo
 
         # The temporary copy's file date is "now": only the camera's own date
         # counts. Without one, the date printed on the bill is used.
         meta = {k: v for k, v in photo_metadata(path).items() if k != "modified"}
         try:
-            parse, seconds = parse_file(path, method=METHOD, meta=meta, on_chunk=chunk)
+            parse, seconds = read_photo(path, METHOD, on_chunk=chunk, meta=meta, kind=req.get("kind"))
         except Exception as e:  # noqa: BLE001 - one bill must never crash the server's job
             out(t="error", msg=f"the bill could not be read ({type(e).__name__})")
             return 1
+        if isinstance(parse, dict):
+            out(t="bill", seconds=round(seconds, 1), **parse)
+            return 0
         use_printed(parse)
         out(t="bill", seconds=round(seconds, 1), **bill_json(parse))
         return 0

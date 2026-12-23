@@ -240,7 +240,10 @@ Rules.
   column printed on that line, else null.
 - Money is a plain number of rupees (456.00), never a string, never with a rupee sign.
 - An item with a struck-through price: "original" is the struck price, "amount" the price
-  shown after it (0 for FREE). Otherwise "original" is null.
+  shown after it (0 for FREE). A bill with an MRP column and a lower price: "original" is the
+  MRP of one piece. Otherwise "original" is null.
+- A line such as "Total savings on MRP" goes in "saved", never in "discount", when the item
+  amounts already are the lower prices.
 - "is_cart" is true only for an unpaid checkout screen ("Place Order" / "Pay" button).
 - A movie/cinema ticket: "merchant" is the THEATRE (hall + location, e.g. "Cinepolis: MOT,
   Trivandrum"), never the film title and never the booking app if it differs. The film goes in
@@ -589,7 +592,7 @@ class JsonDict(dict):
 def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
                   timeout: int = READ_TIMEOUT, on_chunk=None, num_predict: int = NUM_PREDICT,
                   image_sizes: list[tuple[int, int]] | None = None, retries: int = 1,
-                  kind: str = "read") -> dict:
+                  kind: str = "read", think: bool = True) -> dict:
     """One call, JSON out. {} on any failure: no model, no connection, no
     parseable reply.
 
@@ -634,7 +637,7 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
               # default (5 minutes) unloads it, so the next scan pays a full load.
               "keep_alive": KEEP_ALIVE}
     if thinks(model):
-        payload["think"] = True
+        payload["think"] = think
     if images:
         payload["images"] = [base64.b64encode(b).decode("ascii") for b in images]
     attempts = 1 + max(retries, 0)
@@ -760,11 +763,11 @@ def structure_from_text(raw_text: str, model: str = TEXT_MODEL, timeout: int = R
 
 def structure_from_image(color_image: np.ndarray, model: str = DEFAULT_VISION_MODEL,
                          timeout: int = READ_TIMEOUT, on_chunk=None, photo_meta: dict | None = None,
-                         feedback: str | None = None, max_width: int | None = None) -> dict:
+                         feedback: str | None = None, max_width: int | None = None, extra: str = "") -> dict:
     """Hand the photo itself to a vision model. Slower, and not bounded by
     whatever OCR already got wrong. The photo goes at `max_width` (MAX_WIDTH)."""
     prompt = (VISION_PROMPT.replace("<<<PHOTO_META>>>", prompt_context(photo_meta))
-              .replace("<<<FEEDBACK>>>", _feedback(feedback)))
+              .replace("<<<FEEDBACK>>>", _feedback(feedback))) + extra
     image, size = _encode(color_image, max_width)
     # The feedback call is a second chance already: it gets no retry of its own.
     return generate_json(model, prompt, images=[image], image_sizes=[size], timeout=timeout,

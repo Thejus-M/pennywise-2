@@ -157,12 +157,25 @@ def read(page: Page, engine: str, variant: str) -> Reading:
                    seconds=seconds, candidates=candidates, items_by_layout=items)
 
 
+# Lines whose amounts say nothing about how much was paid: the price before the
+# discount, what was saved, the cash handed over and its change, points, and ids.
+_NOT_PAID = re.compile(
+    r"\b(?:m\.?r\.?p|sav(?:ed|ings?)|you save|tender(?:ed)?|cash (?:received|given|paid)|change|balance|"
+    r"points?|limit|gstin?(?:in)?\s*(?:no|:)|fssai|cin|phone|mobile|mob|tel|(?:txn|transaction|order|invoice|bill|utr|rrn|ref)"
+    r"\.?\s*(?:id|no|number)?\s*[:#])", re.I)
+
+
+def _printed_amounts(text: str) -> frozenset[int]:
+    """Every amount `text` prints with both decimals, in paise."""
+    return frozenset(round(float(m.replace(",", "")) * 100) for m in re.findall(r"(?<![\d.,])\d[\d,]*\.\d{2}(?![\d.])", text))
+
+
 def _anchor_in_text(text: str) -> float | None:
-    """The largest amount printed in full (with a rupee mark or decimals)
-    anywhere in `text`. It is the only defence against a scale error, which
-    the bill's own arithmetic cannot see."""
+    """The largest amount printed in full (with a rupee mark or decimals) on a
+    line of `text` that can be about the amount paid. It is the only defence
+    against a scale error, which the bill's own arithmetic cannot see."""
     best = 0.0
-    for match in F.MONEY_RE.finditer(text):
+    for match in F.MONEY_RE.finditer("\n".join(ln for ln in text.splitlines() if not _NOT_PAID.search(ln))):
         token = match.group(0)
         # A rupee sign misread as %/£/¥ with a decimal-less run of 4+ digits is
         # most likely a dropped decimal ("%1798" for 17.98): it must not
@@ -323,18 +336,27 @@ def _drop_totals(data: dict) -> dict:
 def _discount_in_items(data: dict) -> dict:
     """An online order often shows each item at its price after the discount (a struck MRP
     beside it, a free gift at 0) while its summary still prints the item total BEFORE the
-    discount and the discount itself. Read as is, the discount would count twice. When the
+    discount and the discount itself. A supermarket bill does the same with its MRP savings. Read as is, the discount would count twice. When the
     items add up to item_total - discount (and not to item_total), the discount is already in
     the items: item_total becomes their sum and the discount 0, so each item's own saving
     (original - amount) shows instead."""
     items = [i for i in (data.get("items") or []) if isinstance(i, dict)]
     amounts = [_num(i.get("amount")) for i in items]
     item_total, discount = _num(data.get("item_total")), _num(data.get("discount"))
+    if amounts and None not in amounts and not item_total:
+        item_total = round(sum(amounts), 2)
+        data = {**data, "item_total": item_total} if discount else data
     if not items or None in amounts or not item_total or not discount:
         return data
     s = sum(amounts)
     if abs(s - item_total) > 1 and abs(s - (item_total - abs(discount))) <= 1:
-        return {**data, "item_total": round(s, 2), "discount": 0}
+        return {**data, "item_total": round(s, 2), "discount": 0, "saved": data.get("saved") or abs(discount)}
+    # The items reach the total without the discount: the "discount" is what the prices already save.
+    total = _num(data.get("total"))
+    if total and abs(s - item_total) <= 1 and discount:
+        without = _dict_gap({**data, "discount": 0})
+        if without is not None and without <= TOLERANCE_PAISE:
+            return {**data, "discount": 0, "saved": data.get("saved") or abs(discount)}
     return data
 
 
@@ -402,7 +424,8 @@ def _build_llm_parse(page: Page, kind: str, model: str, quick_text: str, data: d
     merged = _discount_in_items(_drop_totals(_combine(app, data)))
     candidates, items_by_layout = _llm_candidates(merged)
     anchor = app["total"] if app and app["ok"] and app.get("total") else _anchor_in_text(quick_text)
-    parse = referee(candidates, items_by_layout, anchor=anchor, tax_mode=merged.get("tax_mode"))
+    parse = referee(candidates, items_by_layout, anchor=anchor, tax_mode=merged.get("tax_mode"),
+                    printed=_printed_amounts(quick_text))
     parse.method = f"{kind}-llm:{model}"
     parse.rotation = page.rotation
     parse.raw_text = quick_text
@@ -437,7 +460,7 @@ def _build_llm_parse(page: Page, kind: str, model: str, quick_text: str, data: d
 
 def parse_page_llm(page: Page, kind: str, model: str, quick_text: str = "",
                    on_chunk=None, photo_meta: dict | None = None,
-                   source: str = "this bill") -> tuple[Parse, float]:
+                   source: str = "this bill", ask_more: str = "") -> tuple[Parse, float]:
     """Run one LLM method over an already-prepared page.
 
     `quick_text` is a fast tesseract pass taken regardless of `kind`: a text
@@ -466,7 +489,7 @@ def parse_page_llm(page: Page, kind: str, model: str, quick_text: str = "",
         extra = {"feedback": feedback} if feedback else {}
         if kind == "vision":
             return (llm.structure_from_image(page.color, model=model, on_chunk=on_chunk,
-                                             photo_meta=photo_meta, **extra)
+                                             photo_meta=photo_meta, extra=ask_more, **extra)
                     if page.color is not None else {})
         return llm.structure_from_text(quick_text, model=model, on_chunk=on_chunk,
                                        photo_meta=photo_meta, **extra)
@@ -536,8 +559,43 @@ def classify(parse: Parse, model: str, on_chunk=None, clock: str | None = None) 
                              != (bill.get("category"), bill.get("subcategory") or "")]
 
 
+def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None = None,
+               kind: str | None = None):
+    """A photo of any kind: (reading, seconds). A shop bill or movie ticket gives a
+    Parse, every other kind the finished bill line (kinds.read). `kind`: the
+    user said what it is, so it is not looked for."""
+    from . import kinds
+
+    path = Path(path)
+    started = time.monotonic()
+    _, model = LLM_METHODS[method]
+    page = prepare(path)
+    text = text_of(page, "tess-psm6", "gray")
+    sure = kind in kinds.KINDS
+    if not sure:
+        with llm.timing(path.name):
+            kind, sure = kinds.find(text, page.color, model, on_chunk)
+    if kind in kinds.AS_BILL:
+        parse, seconds = parse_file(path, method, on_chunk, meta, page=page, quick_text=text,
+                                    ask_more=kinds.MOVIE_EXTRA if kind == kinds.MOVIE else "")
+        parse.kind, parse.kind_sure = kind, sure
+        if kind == kinds.MOVIE:
+            raw = llm.extract_json(parse.llm_json or "")
+            parse.ticket = kinds.movie(raw["ticket"]) if isinstance(raw.get("ticket"), dict) else None
+        return parse, seconds
+    out = kinds.read(kind, page.color, text, model, path.name, on_chunk)
+    out["kind_sure"] = sure
+    meta = meta or {}
+    # A dashboard shows no date: the camera's own is the only one.
+    if kind == kinds.PETROL:
+        out["date"] = creation_date(meta)[0]
+        out["time"] = out["time"] or creation_time(meta)
+    return out, time.monotonic() - started
+
+
 def parse_file(path: str | Path, method: str = "E-consensus", on_chunk=None,
-               meta: dict | None = None) -> tuple[Parse, float]:
+               meta: dict | None = None, page: Page | None = None, quick_text: str | None = None,
+               ask_more: str = "") -> tuple[Parse, float]:
     """Photo in, one reading out. The receipt's date is the photo's creation date.
 
     `on_chunk` only has an effect for an LLM method; it is ignored by the
@@ -551,13 +609,13 @@ def parse_file(path: str | Path, method: str = "E-consensus", on_chunk=None,
     # `meta`: the metadata saved when the photo was first imported. A re-read from the compressed copy in
     # the database has lost the camera's EXIF, so the bill keeps the date and time it always had.
     meta = dict(meta) if meta is not None else photo_metadata(path)
-    page = prepare(path)
+    page = page or prepare(path)
     if method in LLM_METHODS:
         kind, model = LLM_METHODS[method]
-        quick_text = text_of(page, "tess-psm6", "gray")
+        quick_text = quick_text if quick_text is not None else text_of(page, "tess-psm6", "gray")
         with llm.timing(path.name) as calls:
             parse, _ = parse_page_llm(page, kind, model, quick_text=quick_text, on_chunk=on_chunk,
-                                      photo_meta=meta, source=path.name)
+                                      photo_meta=meta, source=path.name, ask_more=ask_more)
             # the time printed on the bill decides the meal; the photo's own time only when none is printed
             # (a photo or screenshot taken later gave a late bill's lunch as dinner)
             classify(parse, model, on_chunk=on_chunk, clock=bill_clock(parse.time) or creation_time(meta))

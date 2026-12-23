@@ -1,0 +1,313 @@
+"""What a photo is, and the reader for each kind that is not a shop bill.
+
+A shop bill (and a movie ticket, which is one with a few more fields) is read by
+parse.py. A UPI screen, a salary slip, a train ticket and a petrol dashboard
+each have their own short question here, so the model is asked only for what
+such a photo can show.
+
+The kind is found from the quick OCR text when its words are sure, which costs
+no model time. Else the model gets one short question with a small picture. A
+photo nobody is sure about is a shop bill.
+
+Never asked for and never returned: PAN, UAN, employee numbers, bank account
+numbers. Checks that need arithmetic are in crates/core/src/bill_kind.rs; here
+only the shape of a value is judged.
+"""
+from __future__ import annotations
+
+import re
+
+from . import fields as F
+from . import llm
+
+BILL, MOVIE, UPI, TRAIN, SALARY, PETROL = "bill", "movie", "upi", "train", "salary", "petrol"
+KINDS = (BILL, MOVIE, UPI, TRAIN, SALARY, PETROL)
+# Read by the shop-bill reader.
+AS_BILL = (BILL, MOVIE)
+
+# (kind, pattern, points). Three points make a kind sure.
+_SIGNS: tuple[tuple[str, str, int], ...] = (
+    (SALARY, r"\b(?:pay\s*slip|salary\s*slip|payslip|wage\s*slip)\b", 3),
+    (SALARY, r"\bnet\s*(?:pay|salary)\b", 2),
+    (SALARY, r"\b(?:gross\s*(?:earnings|pay|salary)|total\s*deductions?)\b", 2),
+    (SALARY, r"\b(?:provident\s*fund|professional\s*tax|basic\s*(?:pay|salary)|house\s*rent\s*allowance|hra|epf)\b", 1),
+    (TRAIN, r"\bpnr\b", 2),
+    (TRAIN, r"\b(?:indian\s*railways?|irctc|unreserved|uts)\b", 2),
+    (TRAIN, r"\b(?:journey|second\s*class|superfast|mail\s*/?\s*exp|adult|coach|berth)\b", 1),
+    (MOVIE, r"\b(?:cinemas?|cinepolis|multiplex|theatre|screen\s*\d|audi\s*\d|bookmyshow)\b", 2),
+    (MOVIE, r"\b(?:seats?|show\s*time|movie|film|ua\s*1[36]\+?|2d|3d|imax)\b", 1),
+    (UPI, r"\bupi\s*(?:transaction|ref(?:erence)?|txn|id|lite)\b", 2),
+    (UPI, r"\b(?:utr|google\s*pay|phonepe|bhim|transaction\s*id)\b", 1),
+    (UPI, r"[\w.\-]{2,}@(?:ok\w+|ybl|ibl|axl|upi|paytm|pt\w+|sbi|apl)\b", 2),
+    (UPI, r"\b(?:paid\s*to|paid\s*successfully|payment\s*successful|transaction\s*successful|money\s*sent)\b", 1),
+)
+# Words only a shop's own bill prints. A bill that shows how it was paid also
+# prints a UPI number, so these beat the UPI signs.
+_BILL_SIGNS = re.compile(
+    r"\b(?:gstin|tax\s*invoice|cgst|sgst|fssai|hsn|qty|sub\s*total|item\s*total|bill\s*no|invoice\s*no|m\.?r\.?p)\b", re.I)
+
+
+def detect(text: str) -> tuple[str, bool]:
+    """(kind, sure) from the quick OCR text alone."""
+    points: dict[str, int] = {}
+    for kind, pattern, worth in _SIGNS:
+        if re.search(pattern, text or "", re.I):
+            points[kind] = points.get(kind, 0) + worth
+    marks = len({m.group(0).lower() for m in _BILL_SIGNS.finditer(text or "")})
+    if marks:
+        points.pop(UPI, None)
+    ranked = sorted(points.items(), key=lambda p: -p[1])
+    if ranked and ranked[0][1] >= 3 and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]):
+        kind = ranked[0][0]
+        # A canteen bill can say "movie"; a ticket never lists a quantity column.
+        if kind in (MOVIE, TRAIN) or not marks or ranked[0][1] >= 5:
+            return kind, True
+    if marks >= 2:
+        return BILL, True
+    return BILL, False
+
+
+KIND_PROMPT = """What is this photo? Choose one:
+"petrol": the instrument panel of a scooter, motorcycle or car (speed, km, fuel bars, clock)
+"upi": a phone screen of one UPI payment (paid to a name or UPI ID, a transaction ID)
+"salary": a salary slip (earnings, deductions, net pay)
+"train": a train ticket
+"movie": a cinema ticket or its booking
+"bill": a shop, restaurant or online order bill, or anything else
+Reply with only JSON: {"kind": "..."}"""
+
+
+def ask_kind(image, model: str, on_chunk=None) -> tuple[str, bool]:
+    """One short question with a small picture. (bill, False) when unanswered."""
+    if image is None:
+        return BILL, False
+    data, size = llm._encode(image, 512, 300_000)
+    reply = llm.generate_json(model, KIND_PROMPT, images=[data], image_sizes=[size], num_predict=300,
+                              retries=0, kind="kind", think=False)
+    kind = str(reply.get("kind") or "").strip().lower()
+    return (kind, True) if kind in KINDS else (BILL, False)
+
+
+def find(text: str, image, model: str, on_chunk=None) -> tuple[str, bool]:
+    kind, sure = detect(text)
+    if sure:
+        return kind, True
+    return ask_kind(image, model, on_chunk)
+
+
+# ---------------------------------------------------------------- questions
+
+_RULES = """Reply with nothing but one JSON object with exactly these keys. Copy what is printed.
+Use null for anything you cannot read clearly; never guess. Money is a plain number of rupees.
+"""
+
+UPI_PROMPT = """This is a phone screen of ONE UPI payment. """ + _RULES + """
+{"payee": who was paid, "upi_id": the UPI ID of who was paid, like name@bank,
+ "ref": the 12 digit UPI transaction ID or UTR, as a string of digits,
+ "amount": number, "date": "YYYY-MM-DD", "time": "HH:MM" (24 hour),
+ "app": the app's name, "status": "success" or "failed" or "pending",
+ "remark": the remark, note or message the payer typed,
+ "remark_is": "item" if the remark names a thing that was bought ("1kg chicken"), else "note"}"""
+
+SALARY_PROMPT = """This is a salary slip. """ + _RULES + """
+{"employee": the person's name, "employer": the company,
+ "month": "YYYY-MM" the slip is for, "pay_date": "YYYY-MM-DD" or null,
+ "earnings": [{"label": string, "amount": number}],
+ "deductions": [{"label": string, "amount": number}],
+ "gross": total earnings, "total_deductions": number, "net": the net pay,
+ "days_paid": number or null}
+Take the month's own column, never the year-to-date column. A total is not one of the earnings or
+deductions. Leave out PAN, UAN, employee number, PF number and bank account."""
+
+TRAIN_PROMPT = """This is an Indian train ticket (reserved, or an unreserved UTS ticket; the print can be faint).
+""" + _RULES + """
+{"from": the station it starts at, "to": the station it goes to, "via": string or null,
+ "journey_date": "YYYY-MM-DD", "departs": "HH:MM" or null, "booked_on": "YYYY-MM-DD" or null,
+ "class": string, "train_no": string or null, "train_name": string or null,
+ "pnr": the 10 digit PNR or null, "uts_no": the UTS number of an unreserved ticket or null,
+ "coach": string or null, "seats": string or null,
+ "adults": number or null, "children": number or null, "km": number or null,
+ "fare": the total paid, a number}"""
+
+PETROL_PROMPT = """This is the instrument panel of a scooter, motorcycle or car.
+""" + _RULES + """
+{"time": the clock on the panel as "HH:MM" or null,
+ "trip": the digits of the TRIP reading exactly as shown, as a string, with the decimal point only if you see one,
+ "trip_point": true if you clearly see a decimal point in it, else false,
+ "odometer": the total km (ODO) as a string of digits, or null,
+ "fuel_bars": how many fuel blocks are lit, or null,
+ "fuel_max": how many fuel blocks the gauge has, or null}"""
+
+_PROMPTS = {UPI: UPI_PROMPT, SALARY: SALARY_PROMPT, TRAIN: TRAIN_PROMPT, PETROL: PETROL_PROMPT}
+
+# Asked at the end of the shop-bill question when the photo is a cinema ticket.
+MOVIE_EXTRA = """
+This photo is a cinema ticket. Add one more key, "ticket":
+{"film": the film's name without its rating, "rating": "UA16+" or null, "date": "YYYY-MM-DD" of the show,
+ "time": "HH:MM" of the show, "screen": string or null, "seats": string or null, "tickets": number or null,
+ "format": "2D", "3D", "IMAX" or null, "language": string or null, "booking_id": string or null}
+The ticket price is an item; a convenience or booking fee is one of the "charges"."""
+
+
+# ---------------------------------------------------------------- answers
+
+def _text(v, most: int = 120) -> str | None:
+    v = " ".join(str(v).split()) if isinstance(v, (str, int)) and not isinstance(v, bool) else ""
+    return v[:most] if v and v.lower() not in ("null", "none", "n/a", "-") else None
+
+
+def _paise(v) -> int | None:
+    if isinstance(v, str):
+        v = F.money_value(v)
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 <= v < 1e8:
+        return None
+    return round(v * 100)
+
+
+def _count(v, most: int) -> int | None:
+    if isinstance(v, str) and v.strip().isdigit():
+        v = int(v)
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= most else None
+
+
+def _digits(v, n: int) -> str | None:
+    d = re.sub(r"\D", "", str(v or ""))
+    return d if len(d) == n else None
+
+
+def _date(v) -> str | None:
+    return F.parse_date(v) if isinstance(v, str) and v else None
+
+
+def _clock(v) -> str | None:
+    from .parse import bill_clock
+    return bill_clock(v)
+
+
+def _near(text: str, value: str | None) -> bool:
+    """The digits of `value` are in the OCR text too: two readings agree."""
+    return bool(value) and value in re.sub(r"\D", "", text or "")
+
+
+def upi(d: dict, text: str) -> dict:
+    vpa = _text(d.get("upi_id"), 80)
+    ref = _digits(d.get("ref"), 12)
+    if not _near(text, ref):
+        # The OCR's own 12 digits, when they are the only ones, beat the model's.
+        found = {m for m in re.findall(r"(?<!\d)\d{12}(?!\d)", text or "")}
+        ref = found.pop() if len(found) == 1 else ref
+    remark = _text(d.get("remark"), 200)
+    return {"payee": _text(d.get("payee")), "vpa": vpa if vpa and "@" in vpa else None, "ref": ref,
+            "amount": _paise(d.get("amount")), "date": _date(d.get("date")), "time": _clock(d.get("time")),
+            "app": _text(d.get("app"), 40), "status": _text(d.get("status"), 20), "remark": remark,
+            "remark_is": ("item" if d.get("remark_is") == "item" else "note") if remark else None}
+
+
+# Words that would put a number we never keep on a line of the slip.
+_PRIVATE = re.compile(r"\b(?:pan|uan|account|a/c|acc|pf\s*no|esi\s*no|emp(?:loyee)?\s*(?:id|no|code))\b", re.I)
+_TOTAL = re.compile(r"^(?:total|gross|net)\b", re.I)
+
+
+def _lines(rows) -> list[dict]:
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        label, amount = _text(r.get("label"), 60), _paise(r.get("amount"))
+        if label and amount and not _TOTAL.match(label) and not _PRIVATE.search(label):
+            out.append({"label": label, "amount": amount})
+    return out[:40]
+
+
+def salary(d: dict, text: str) -> dict:
+    month = re.match(r"^(20\d\d)-(0[1-9]|1[0-2])", str(d.get("month") or ""))
+    return {"employee": _text(d.get("employee")), "employer": _text(d.get("employer")),
+            "month": month.group(0) if month else None, "pay_date": _date(d.get("pay_date")),
+            "earnings": _lines(d.get("earnings")), "deductions": _lines(d.get("deductions")),
+            "gross": _paise(d.get("gross")), "total_deductions": _paise(d.get("total_deductions")),
+            "net": _paise(d.get("net")), "days_paid": _count(d.get("days_paid"), 31)}
+
+
+def train(d: dict, text: str) -> dict:
+    return {"type": "train", "from": _text(d.get("from"), 60), "to": _text(d.get("to"), 60), "via": _text(d.get("via"), 60),
+            "date": _date(d.get("journey_date")), "time": _clock(d.get("departs")), "booked_on": _date(d.get("booked_on")),
+            "class": _text(d.get("class"), 40), "train_no": _digits(d.get("train_no"), 5), "train_name": _text(d.get("train_name"), 60),
+            "pnr": _digits(d.get("pnr"), 10), "uts_no": _text(d.get("uts_no"), 20),
+            "coach": _text(d.get("coach"), 10), "seats": _text(d.get("seats"), 40),
+            "adults": _count(d.get("adults"), 20), "children": _count(d.get("children"), 20),
+            "km": _count(d.get("km"), 5000), "fare": _paise(d.get("fare"))}
+
+
+def movie(d: dict) -> dict:
+    return {"type": "movie", "film": _text(d.get("film")), "rating": _text(d.get("rating"), 10), "date": _date(d.get("date")),
+            "time": _clock(d.get("time")), "screen": _text(d.get("screen"), 40), "seats": _text(d.get("seats"), 80),
+            "tickets": _count(d.get("tickets"), 50), "format": _text(d.get("format"), 20),
+            "language": _text(d.get("language"), 30), "booking_id": _text(d.get("booking_id"), 40)}
+
+
+def petrol(d: dict, text: str) -> dict:
+    """The trip in tenths of a km. A trip meter shows one decimal, and its point
+    is easy to miss: without it the value is kept as read, marked not sure."""
+    raw = re.sub(r"[^\d.]", "", str(d.get("trip") or ""))
+    tenths, sure = None, False
+    if re.fullmatch(r"\d{1,4}\.\d", raw):
+        tenths, sure = int(raw.replace(".", "")), d.get("trip_point") is True
+    elif re.fullmatch(r"\d{1,5}", raw):
+        tenths = int(raw)
+    bars, most = _count(d.get("fuel_bars"), 20), _count(d.get("fuel_max"), 20)
+    if bars is not None and most is not None and bars > most:
+        bars = most = None
+    odo = re.sub(r"\D", "", str(d.get("odometer") or ""))
+    return {"time": _clock(d.get("time")), "trip_tenths": tenths, "trip_sure": sure,
+            "odometer_km": int(odo) if 0 < len(odo) <= 6 else None, "fuel_bars": bars, "fuel_max": most}
+
+
+def read(kind: str, image, text: str, model: str, source: str, on_chunk=None) -> dict:
+    """One photo of `kind`, as the bill line the server stores."""
+    if image is None:
+        raise llm.no_answer(model, source)
+    data, size = llm._encode(image)
+    reply = llm.generate_json(model, _PROMPTS[kind], images=[data], image_sizes=[size], on_chunk=on_chunk)
+    if not reply:
+        raise llm.no_answer(model, source)
+    out: dict = {"kind": kind, "items": [], "warnings": [], "confidence": 80, "method": "kind-" + kind}
+    rupees = lambda p: None if p is None else p / 100                      # noqa: E731
+    if kind == UPI:
+        u = upi(reply, text)
+        out.update(upi=u, merchant=u["payee"] or u["vpa"], date=u["date"], time=u["time"], total=rupees(u["amount"]),
+                   payment_method="UPI")
+        if u["remark_is"] == "item" and u["amount"]:
+            out["items"] = [{"description": u["remark"], "amount": rupees(u["amount"])}]
+        if not u["ref"]:
+            out["warnings"].append("the UPI transaction ID could not be read")
+        if u["amount"] is None:
+            out["warnings"].append("no grand total could be read")
+        if u["status"] and u["status"].lower().startswith("fail"):
+            out["warnings"].append("this payment failed")
+    elif kind == SALARY:
+        s = salary(reply, text)
+        out.update(salary=s, merchant=s["employer"], date=s["pay_date"])
+        if s["net"] is None:
+            out["warnings"].append("the net pay could not be read")
+    elif kind == TRAIN:
+        t = train(reply, text)
+        # An unreserved ticket is bought on the day; a reserved one weeks before.
+        paid = t["booked_on"] or (t["date"] if not t["pnr"] else None)
+        out.update(ticket=t, merchant="Indian Railways", date=paid, total=rupees(t["fare"]))
+        if t["fare"] is None:
+            out["warnings"].append("no grand total could be read")
+    else:
+        p = petrol(reply, text)
+        out.update(trip=p, merchant=None, time=p["time"])
+        if p["trip_tenths"] is None:
+            out["warnings"].append("the trip distance could not be read")
+        elif not p["trip_sure"]:
+            out["warnings"].append("the decimal point of the trip distance is not clear")
+    out["warnings"].extend(_missing(kind, out))
+    return out
+
+
+def _missing(kind: str, out: dict) -> list[str]:
+    if kind == TRAIN and not (out["ticket"]["from"] and out["ticket"]["to"]):
+        return ["the stations could not be read"]
+    return []
