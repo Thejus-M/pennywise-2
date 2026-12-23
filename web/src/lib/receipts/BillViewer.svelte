@@ -144,6 +144,17 @@
 		const s = slipLines(receipt);
 		store.toast(sumsHold(receipt) ? 'Checked: the bill adds up.' : checkLine(s).text + '.', sumsHold(receipt) ? 'credit' : 'debit', undefined, 'bill');
 	}
+	/** The two ways to ask the reader again. */
+	const again = $derived<MenuItem[]>(
+		!receipt
+			? []
+			: [
+					...(items.length ? [{ icon: 'tag' as const, label: 'Find the categories again', run: () => void store.findCategories(receipt.id) }] : []),
+					...(hasPhoto ? [{ icon: 'image' as const, label: 'Read the photo again', ask: 'Your edits will be replaced. Read again?', run: () => void store.rereadReceipt(receipt.id) }] : [])
+				]
+	);
+	const finding = $derived(!!receipt && store.finding.includes(receipt.id));
+	const noCats = $derived(!!receipt && items.length > 0 && !cat?.category && !items.some((i: any) => i.category || receipt.assign?.[i.line]?.category));
 	const more = $derived<MenuItem[]>(
 		!receipt
 			? []
@@ -154,7 +165,7 @@
 					...(receipt.state !== 'cash' && receipt.state !== 'linked' ? [{ icon: 'cash' as const, label: 'Paid in cash', run: () => store.receiptCash(receipt.id) }] : []),
 					...(receipt.state !== 'ignored' && receipt.state !== 'linked' ? [{ icon: 'ban' as const, label: 'Not a bill', run: () => store.receiptIgnore(receipt.id) }] : []),
 					...(hasPhoto && items.length ? [{ icon: 'crop' as const, label: store.cropping ? 'Cutting product photos…' : 'Cut product photos again', run: () => store.recropPhotos(receipt.id), disabled: store.cropping }] : []),
-					...(hasPhoto ? [{ icon: 'refresh' as const, label: 'Read the photo again', ask: 'Your edits will be replaced. Read again?', run: () => store.rereadReceipt(receipt.id), disabled: receipt.scanning }] : []),
+					...(wide ? [] : again.map((m) => ({ ...m, disabled: receipt.scanning || finding }))),
 					{ icon: 'trash' as const, label: 'Remove', ask: 'Tap again to remove it', danger: true, run: remove }
 				]
 	);
@@ -402,6 +413,7 @@
 								{#if canSplit}<IconBtn icon="users" label="Split with people" on={splitting} onclick={toggleSplit} />{/if}
 								<IconBtn icon="pencil" label={arrange ? 'Done adding and removing' : 'Add or remove lines'} on={arrange} disabled={receipt.scanning} onclick={toggleArrange} />
 								<IconBtn icon="calculator" label="Check the sums" disabled={!items.length} onclick={recalc} />
+								{#if again.length}<BillMenu icon="refresh" label="Read again" items={again} disabled={receipt.scanning || finding} />{/if}
 								<span class="sp"></span>
 								{#if hasPhoto && !folded}<IconBtn icon="billside" label="Hide the bill" tip="left" onclick={() => (folded = 'bill')} />{/if}
 								<BillMenu items={more} />
@@ -435,6 +447,12 @@
 										</div>
 									{:else}
 										<BillPaper {receipt} {txn} editable={!receipt.scanning} {arrange} bind:active onsplit={toggleSplit} />
+									{/if}
+
+									{#if finding}
+										<p class="hint quiet" role="status"><Icon name="clock" size={15} /><span>Finding the categories. This takes a few minutes; you can go on.</span></p>
+									{:else if noCats && !receipt.scanning && !splitting}
+										<p class="hint quiet"><Icon name="question" size={15} /><span>This bill has no categories yet.</span><button type="button" onclick={() => void store.findCategories(receipt.id)}>Find them</button></p>
 									{/if}
 
 									{#if receipt.state !== 'ignored' && !receipt.scanning}
@@ -544,6 +562,7 @@
 	.bottom .btn { min-height: 46px; padding: 0 18px; }
 	.after { display: flex; flex-wrap: wrap; gap: 8px; }
 	.hint { margin: 0; display: flex; align-items: center; gap: 9px; padding: 8px 8px 8px 13px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13px; font-weight: 600; }
+	.hint.quiet { background: var(--surface); color: var(--dim-1); }
 	.hint span { flex: 1; }
 	.hint button { min-height: 32px; padding: 0 11px; border-radius: var(--r-sm); font-weight: 750; background: rgb(var(--fg-rgb) / 0.09); }
 

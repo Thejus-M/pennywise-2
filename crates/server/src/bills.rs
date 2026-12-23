@@ -89,17 +89,22 @@ pub async fn live(
         }
         spawn_read(st.clone(), db.clone(), id.clone());
     }
-    let m = st
+    let mut m = st
         .inner
         .bill_live
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(l) = m.get(&id).filter(|l| l.vault == db.vault_id()) else {
+    let Some(l) = m.get(&id).filter(|l| l.vault == db.vault_id()).cloned() else {
         return Err(ApiError::not_found());
     };
+    if l.stage == "failed" {
+        // Told once: the next search starts clean.
+        m.remove(&id);
+        return Ok(Json(json!({ "stage": "failed", "text": l.text })));
+    }
     let mine: Vec<u64> = m
         .values()
-        .filter(|o| o.vault == l.vault)
+        .filter(|o| o.vault == l.vault && o.stage != "failed")
         .map(|o| o.order)
         .collect();
     let place = mine.iter().filter(|o| **o <= l.order).count();
@@ -168,14 +173,21 @@ pub async fn reread(
     db: UserDb,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let busy = st
+    let stage = st
         .inner
         .bill_live
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains_key(&id);
-    if busy {
-        return Ok(Json(json!({ "id": id, "state": "reading" })));
+        .get(&id)
+        .map(|l| l.stage);
+    match stage {
+        Some("categories") => {
+            return Err(ApiError::invalid(
+                "the categories of this bill are being found; try again in a few minutes",
+            ));
+        }
+        Some("failed") | None => {}
+        Some(_) => return Ok(Json(json!({ "id": id, "state": "reading" }))),
     }
     let id2 = id.clone();
     db.with(move |v| {
@@ -211,6 +223,66 @@ pub async fn reread(
     db.changed().await;
     spawn_read(st, db, id.clone());
     Ok(Json(json!({ "id": id, "state": "reading" })))
+}
+
+/// `POST /api/v1/bills/{id}/categories`: find the categories of the bill and
+/// its items from their names. No photo is read and nothing else on the bill
+/// changes. `live` tells how it goes: gone when done, `failed` with the reason.
+pub async fn categories(
+    State(st): State<AppState>,
+    db: UserDb,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id2 = id.clone();
+    let mut req = db
+        .with(move |v| {
+            let mut r = bill::to_classify(&v.main, &id2)?.ok_or_else(ApiError::not_found)?;
+            r["categories"] = bill::reader_categories(&v.main)?;
+            Ok(r)
+        })
+        .await?;
+    if req["items"].as_array().is_none_or(Vec::is_empty) {
+        return Err(ApiError::invalid("this bill has no items to go by"));
+    }
+    if !queue(&st, &db, &id) {
+        return Err(ApiError::invalid("this bill is with the reader already"));
+    }
+    req["t"] = json!("classify");
+    let out = json!({ "id": id, "state": "categories" });
+    tokio::spawn(async move {
+        let found = async {
+            let _turn = st
+                .inner
+                .readers
+                .acquire()
+                .await
+                .map_err(|_| "the server is stopping".to_string())?;
+            live_set(&st, &id, |l| l.stage = "categories");
+            let found = run_reader(&st, &id, format!("{req}\n"), "categories").await?;
+            let args = json!({
+                "id": id, "names": req["items"], "category": found["category"], "items": found["items"],
+            });
+            db.with(move |v| UserDb::server_cmd(v, "bill.categories", &args))
+                .await
+                .map_err(|_| "the categories could not be saved".to_string())
+        }
+        .await;
+        match found {
+            Ok(_) => {
+                st.inner
+                    .bill_live
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&id);
+            }
+            Err(msg) => live_set(&st, &id, |l| {
+                l.stage = "failed";
+                l.text = msg;
+            }),
+        }
+        db.changed().await;
+    });
+    Ok(Json(out))
 }
 
 /// `GET /api/v1/bills/{id}/photo`.
@@ -401,7 +473,7 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         bills
             .iter()
-            .filter(|b| b.state == "reading" && !m.contains_key(&b.id))
+            .filter(|b| b.state == "reading" && !busy(&m, &b.id))
             .map(|b| b.id.clone())
             .collect()
     };
@@ -411,27 +483,38 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
     Ok(Json(json!({ "bills": bills })))
 }
 
-fn spawn_read(st: AppState, db: UserDb, id: String) {
+/// A bill that waits for the reader or is with it (not one whose last try failed).
+fn busy(m: &std::collections::HashMap<String, Live>, id: &str) -> bool {
+    m.get(id).is_some_and(|l| l.stage != "failed")
+}
+
+/// Put a bill in the reader's line. False: it is there already. Polls race, so
+/// only the first caller starts the work.
+fn queue(st: &AppState, db: &UserDb, id: &str) -> bool {
     static ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    {
-        let mut m = st
-            .inner
-            .bill_live
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Polls race: only the first one starts a read of this bill.
-        if m.contains_key(&id) {
-            return;
-        }
-        m.insert(
-            id.clone(),
-            Live {
-                vault: db.vault_id().to_string(),
-                stage: "waiting",
-                text: String::new(),
-                order: ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            },
-        );
+    let mut m = st
+        .inner
+        .bill_live
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if busy(&m, id) {
+        return false;
+    }
+    m.insert(
+        id.to_string(),
+        Live {
+            vault: db.vault_id().to_string(),
+            stage: "waiting",
+            text: String::new(),
+            order: ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        },
+    );
+    true
+}
+
+fn spawn_read(st: AppState, db: UserDb, id: String) {
+    if !queue(&st, &db, &id) {
+        return;
     }
     tokio::spawn(async move {
         let outcome = read_one(&st, &db, &id).await;
@@ -507,6 +590,23 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         })
         .await
         .map_err(|_| "the bill is no longer there".to_string())?;
+    let ext = match photo.0.as_str() {
+        "image/png" => "bill.png",
+        "image/webp" => "bill.webp",
+        _ => "bill.jpg",
+    };
+    let mut req = json!({
+        "t": "read", "name": ext, "categories": cats,
+        "image_b64": data_encoding::BASE64.encode(&photo.1),
+    })
+    .to_string();
+    req.push('\n');
+    drop(photo);
+    run_reader(st, id, req, "bill").await
+}
+
+/// Run the reader on one request line. Its answer is the line of kind `want`.
+async fn run_reader(st: &AppState, id: &str, req: String, want: &str) -> Result<Value, String> {
     let argv = &st.cfg().reader;
     let Some((prog, args)) = argv.split_first() else {
         return Err("bill reading is not set up on this server".into());
@@ -534,18 +634,6 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         tracing::error!("could not start the bill reader");
         "the bill reader could not start".to_string()
     })?;
-    let ext = match photo.0.as_str() {
-        "image/png" => "bill.png",
-        "image/webp" => "bill.webp",
-        _ => "bill.jpg",
-    };
-    let mut req = json!({
-        "t": "read", "name": ext, "categories": cats,
-        "image_b64": data_encoding::BASE64.encode(&photo.1),
-    })
-    .to_string();
-    req.push('\n');
-    drop(photo);
     let mut stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     let mut stderr = child.stderr.take().expect("piped");
@@ -567,7 +655,7 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
                 continue;
             };
             match m.get("t").and_then(Value::as_str) {
-                Some("bill") => return Ok(m),
+                Some(t) if t == want => return Ok(m),
                 Some("chunk") => {
                     if let Some(t) = m.get("text").and_then(Value::as_str) {
                         live_set(st, id, |l| {

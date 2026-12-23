@@ -124,6 +124,7 @@ fn title_of(name: &str) -> String {
         "split.category" => "Changed the category of a split".into(),
         "bill.assign" => "Split a bill by item".into(),
         "bill.edit" => "Edited a bill".into(),
+        "bill.categories" => "Found the categories of a bill".into(),
         "bill.link" | "bill.confirm" => "Linked a bill".into(),
         "bill.unlink" => "Unlinked a bill".into(),
         "bill.remove" => "Removed a bill".into(),

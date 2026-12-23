@@ -7,7 +7,7 @@
 	import { popIn } from '#lib/motion.ts';
 
 	export type MenuItem = { icon: IconName; label: string; run: () => void; ask?: string; danger?: boolean; disabled?: boolean };
-	let { items, up = false }: { items: MenuItem[]; up?: boolean } = $props();
+	let { items, up = false, icon = 'more', label = 'More', disabled = false }: { items: MenuItem[]; up?: boolean; icon?: IconName; label?: string; disabled?: boolean } = $props();
 	let open = $state(false);
 	let armed = $state(-1);
 	let root = $state<HTMLElement>();
@@ -52,7 +52,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="menu-host" bind:this={root} onkeydown={keys}>
-	<IconBtn icon="more" label="More" tip={up ? 'top' : 'left'} on={open || undefined} onclick={toggle} />
+	<IconBtn {icon} {label} {disabled} tip={up ? 'top' : 'left'} on={open || undefined} onclick={toggle} />
 	{#if open}
 		<div class="menu" class:up role="menu" bind:this={menu} in:popIn={{ duration: 160, scale: 0.96 }}>
 			{#each items as m, i (m.label)}

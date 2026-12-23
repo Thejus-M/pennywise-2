@@ -354,6 +354,77 @@ pub fn failed(tx: &Transaction, a: &Failed) -> R<Value> {
     Ok(json!({ "id": a.id }))
 }
 
+fn item_name(i: &Value) -> &str {
+    i["description"]
+        .as_str()
+        .or(i["name"].as_str())
+        .unwrap_or_default()
+}
+
+/// What the reader needs to find a bill's categories without its photo.
+pub fn to_classify(conn: &Connection, id: &str) -> crate::Result<Option<Value>> {
+    let row: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT merchant, details FROM bill WHERE id = ?1 AND deleted_at IS NULL AND state = 'read'",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((merchant, details)) = row else {
+        return Ok(None);
+    };
+    let d: Value = details
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null);
+    let names: Vec<&str> = d["items"]
+        .as_array()
+        .map(|a| a.iter().map(item_name).collect())
+        .unwrap_or_default();
+    Ok(Some(
+        json!({ "merchant": merchant, "platform": d["platform"], "time": d["time"], "items": names }),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Categories {
+    pub id: String,
+    /// The item names the answer is for, in order.
+    pub names: Vec<String>,
+    #[serde(default)]
+    pub category: Option<Value>,
+    /// One category (or null) for each name.
+    pub items: Vec<Option<Value>>,
+}
+
+/// `bill.categories` (the server): the categories the reader found from the
+/// names. Only the reader's own suggestions change; what the user picked
+/// (`assign`, `plan`) is kept apart and still wins. An item renamed or moved
+/// since the question was asked keeps what it had.
+pub fn categories(tx: &Transaction, a: &Categories) -> R<Value> {
+    live_bill(tx, &a.id)?;
+    let mut d = bill_details(tx, &a.id)?;
+    if let Some(c) = a.category.as_ref().filter(|c| c["category"].is_string()) {
+        d["category"] = c.clone();
+    }
+    let mut n = 0;
+    if let Some(items) = d["items"].as_array_mut() {
+        for ((item, name), cat) in items.iter_mut().zip(&a.names).zip(&a.items) {
+            if let Some(c) = cat.as_ref().filter(|c| c["category"].is_string())
+                && item_name(item) == name
+            {
+                item["category"] = c.clone();
+                n += 1;
+            }
+        }
+    }
+    tx.execute(
+        &format!("UPDATE bill SET details = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
+        params![a.id, d.to_string()],
+    )?;
+    Ok(json!({ "id": a.id, "items": n }))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemPhoto {
@@ -567,7 +638,7 @@ pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
 // ------------------------------------------------- set before the payment
 
 /// What the user set on a bill that a new read keeps.
-const KEPT: [&str; 3] = ["assign", "assign_pending", "plan"];
+const KEPT: [&str; 4] = ["assign", "assign_pending", "plan", "import_key"];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

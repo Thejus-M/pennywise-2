@@ -116,6 +116,13 @@ fn fake_reader(dir: &std::path::Path) -> String {
     std::fs::write(
         &path,
         r#"read -r req
+# The categories from the names alone: no photo comes with it.
+case "$req" in *'"t":"classify"'*)
+  case "$req" in *'"image_b64"'*) echo '{"t":"error","msg":"a photo came"}'; exit 1;; esac
+  case "$req" in *'"items":["Tea"]'*) ;; *) echo '{"t":"error","msg":"no names"}'; exit 1;; esac
+  if [ -e "$(dirname "$0")/no-model" ]; then echo '{"t":"error","msg":"the local model is not running"}'; exit 1; fi
+  echo '{"t":"categories","category":{"category":"Food Out","subcategory":""},"items":[{"category":"Food Out","subcategory":"Cafe"}]}'
+  exit 0;; esac
 # A photo of zero bytes stands for a reader that dies without a word.
 case "$req" in *'"image_b64":"/9j/4AAAAAAAAAAA'*) echo run >> "$(dirname "$0")/crash.runs"; sleep 0.3; exit 1;; esac
 case "$req" in *'"image_b64":"/9j/'*) ;; *) echo '{"t":"error","msg":"no photo"}'; exit 1;; esac
@@ -1280,6 +1287,45 @@ async fn bills_upload_read_and_stay_private() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(bill["state"], json!("read"), "{bill}");
+
+    // Its categories alone, from the names: the rest of the bill stays.
+    let find = format!("/api/v1/bills/{id}/categories");
+    let watch = format!("/api/v1/bills/{id}/live");
+    let r = t.call("POST", &find, &ravi, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // The model does not run: the reason comes once, and the bill is as it was.
+    std::fs::write(t.dir.path().join("no-model"), "").unwrap();
+    for (ok, stage) in [(false, "failed"), (true, "")] {
+        if ok {
+            std::fs::remove_file(t.dir.path().join("no-model")).unwrap();
+        }
+        let r = t.call("POST", &find, &anu, Some(json!({}))).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        let mut last = Value::Null;
+        for _ in 0..200 {
+            let r = t.call("GET", &watch, &anu, None).await;
+            if r.status == StatusCode::NOT_FOUND {
+                break;
+            }
+            last = r.body;
+            if last["stage"] == json!("failed") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        if !ok {
+            assert_eq!(last["stage"], json!(stage));
+            assert_eq!(last["text"], json!("the local model is not running"));
+        }
+        let r = t.call("GET", "/api/v1/views/bills", &anu, None).await;
+        let b = &r.body["bills"][0];
+        assert_eq!(b["state"], json!("read"));
+        assert_eq!(b["total_minor"], json!(9950));
+        assert_eq!(
+            b["items"][0]["category"],
+            if ok { json!("Food Out") } else { Value::Null }
+        );
+    }
 
     let path = format!("/api/v1/bills/{id}/photo");
     let r = t.call("GET", &path, &anu, None).await;

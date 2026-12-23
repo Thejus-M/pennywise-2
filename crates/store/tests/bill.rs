@@ -1577,3 +1577,39 @@ fn item_photos_replace_the_old_ones_and_stay_with_their_bill() {
     assert!(Command::parse_client("bill.item_photos", &json!({ "id": id, "photos": [] })).is_err());
     v.healthy();
 }
+
+/// The categories found from the names go on the bill as suggestions: the user's
+/// own picks and edits stay, an item renamed meanwhile is left alone, undo works.
+#[test]
+fn categories_found_later_leave_the_rest_of_the_bill() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    v.run(
+        "bill.read",
+        json!({"id": id, "merchant": "Demo Mart", "date": "2026-04-02", "total": 90.0, "details": {
+            "import_key": "old-1",
+            "items": [{"description": "Banana", "amount": 40.0}, {"description": "Soap", "amount": 50.0}]}}),
+    )
+    .unwrap();
+    let args = json!({"id": id, "names": ["Banana", "Soep"], "category": {"category": "Groceries", "subcategory": ""},
+        "items": [{"category": "Groceries", "subcategory": "Fruit"}, {"category": "Pets", "subcategory": ""}]});
+    assert!(Command::parse_client("bill.categories", &args).is_err());
+    let (cmd, _) = v.run("bill.categories", args).unwrap();
+    let bill =
+        |v: &V| serde_json::to_value(&pennywise_store::bill::list(&v.v.main).unwrap()[0]).unwrap();
+    let b = bill(&v);
+    assert_eq!(b["details"]["category"]["category"], "Groceries");
+    assert_eq!(b["items"][0]["subcategory"], "Fruit");
+    assert_eq!(b["items"][1]["category"], Value::Null);
+    assert_eq!(b["total_minor"], 9000);
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(bill(&v)["items"][0]["category"], Value::Null);
+    // A new read keeps the key that says where the bill came from.
+    v.run(
+        "bill.read",
+        json!({"id": id, "total": 90.0, "details": {"items": []}}),
+    )
+    .unwrap();
+    assert_eq!(bill(&v)["details"]["import_key"], "old-1");
+    v.healthy();
+}

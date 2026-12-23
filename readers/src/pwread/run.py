@@ -75,6 +75,29 @@ def set_categories(cats: list) -> None:
     llm.CATEGORIES = {n: s for n, (_k, s) in kinds.items()}
 
 
+def find_categories(req: dict) -> int:
+    """`t: classify`: a category for the bill and its items, from their names only (no photo)."""
+    from . import llm
+    from .parse import bill_clock, classify
+    from .validate import Parse
+
+    items = [{"description": str(i or "")} for i in req.get("items") or []]
+    set_categories(req.get("categories") or [])
+    parse = Parse(merchant=req.get("merchant"), platform=req.get("platform"), items=items)
+    out(t="progress", msg="Finding the categories")
+    try:
+        classify(parse, llm.DEFAULT_VISION_MODEL, clock=bill_clock(req.get("time")))
+    except Exception as e:  # noqa: BLE001 - one bill must never crash the server's job
+        out(t="error", msg=f"the categories could not be found ({type(e).__name__})")
+        return 1
+    d = bill_json(parse)
+    if not d.get("category") and not any(i.get("category") for i in d["items"]):
+        out(t="error", msg="the local model is not running" if not llm.available() else "the model found no category for this bill")
+        return 1
+    out(t="categories", category=d.get("category"), items=[i.get("category") for i in d["items"]])
+    return 0
+
+
 def main() -> int:
     line = sys.stdin.readline()
     try:
@@ -83,6 +106,8 @@ def main() -> int:
             from .guess import run as guess
 
             return guess(req)
+        if isinstance(req, dict) and req.get("t") == "classify":
+            return find_categories(req)
         data = base64.b64decode(req["image_b64"], validate=True)
     except (ValueError, KeyError, TypeError, binascii.Error):
         out(t="error", msg="the request could not be read")
