@@ -11,7 +11,7 @@
 	const open = $derived(store.openId === x.id);
 	const amount = $derived(Math.abs(x.out?.amount ?? x.in?.amount ?? 0));
 	const fee = $derived(x.out?.transferFee ?? 0);
-	const pill = (t: any) => (t.ghost ? `${t.bank || 'Other bank'} · missing` : M.accountChipText(t, store.cardOverviews, store.accountNames));
+	const pill = (t: any) => (t.ghost ? (t.bank ? `${t.bank} payment missing` : 'Other bank · missing') : M.accountChipText(t, store.cardOverviews, store.accountNames));
 	const legs = $derived([x.out, x.in].filter((l: any) => l && !l.ghost));
 	const tagText = (t: string) => t.charAt(0) + t.slice(1).toLowerCase();
 </script>
