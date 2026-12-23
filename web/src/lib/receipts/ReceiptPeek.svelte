@@ -24,7 +24,8 @@
 	.photo { display: block; max-height: 420px; overflow: hidden; border-radius: var(--r-md); background: var(--sunken); cursor: zoom-in; }
 	.photo img { display: block; width: 100%; }
 	.text { display: grid; gap: 10px; justify-items: start; min-width: 0; }
-	.text > :global(.paper) { width: 100%; background: var(--raised); }
+	.text > :global(article) { width: 100%; }
+	.text > :global(.paper) { background: var(--raised); }
 	.open { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: var(--r-md); background: var(--chip); font-size: 13.5px; font-weight: 700; }
 	.open:hover { background: var(--chip-hover); }
 	@media (max-width: 899px) {
