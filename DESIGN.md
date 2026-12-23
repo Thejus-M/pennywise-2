@@ -315,5 +315,7 @@ All in `web/src/lib/motion.ts`; each one is off or shortened under reduced motio
 - **Window.** Photo left, bill right. On a phone the bill comes first and the photo is a tab. One main action in words (Link to a payment, or Yes / No for a suggestion). Other tools are icons with a tooltip; rare or risky ones are in the ⋯ menu with an icon and words.
 - **Edit in place.** A value looks like text: an underline on hover, a dotted one always on touch. Enter, Tab or leaving saves; Esc cancels; a bad number says why and does not save. Every save has Undo. The pencil only adds the × marks and the add buttons.
 - **State** always has an icon and a word: To link, Check, Not read, Linked, Cash, Not a bill.
+- **Several photos.** A joined bill is one row that says "2 photos". The photo side has a pill with arrows and one dot for each photo, and the arrow keys turn them while the photo has the focus. "Same order?" is one quiet line above the filters, one pair at a time.
+- **Delivery.** `DeliveryLine` is the only place that says when an order comes: truck and "Arrives by 24-Dec", then from that day the amber "Received it?" with Yes and Not yet. It is on the bill, on the payment and in the Home card, which shows only while an order is due. In a list row the truck comes first in the second line.
 - The help line about editing shows on one visit only.
 - **Widths.** Photo and bill side by side from 700 px (tablet, phone held sideways); below that, tabs. Tool labels shorten by the width of the bill pane. Checked from 320 to 2560 px: nothing may pass the right edge.

@@ -117,8 +117,8 @@ against it) · **Later** · **Next**.
 | Link a bill to a payment (suggested matches), auto-link after a fetch; drop a photo on a row | Done |
 | AI category guess with local Ollama (gemma), checked against the real category list | Done (step 16): Review → "Guess categories" runs gemma4:e2b on this computer; each guess waits on the payment (Use it · Every payee · No); checked again in the store against the real categories and the payment's sign |
 | Product photos on bill lines | Done (cut from the photo; "Cut product photos again" in the ⋯ menu) |
-| Join several screenshots of one order into one bill | Later: needs the server (bill photos are one per bill) |
-| "Received?" for an online order: mark each item as delivered | Later: needs the server |
+| Join several screenshots of one order into one bill | Done: "Same order?" at the top of Receipts, "Join with another bill" and "Add another screenshot" in the ⋯ menu; the photo side pages through them; a photo can be separated again and hand edits stay |
+| "Received?" for an online order | Done per order, not per item: orders are guessed (last 30 days), "Received it?" shows from the due day on the bill, the payment and Home; Yes, Not yet (2 days), Change date, Not an order; "Arriving" filter |
 | Read new phone photos by itself (watch the synced folder) | Later: needs the server |
 
 ### 1.8 App, security, devices
