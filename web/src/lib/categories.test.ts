@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categoryCounts, filterByCategory, inCategory } from './categories';
+import { categoryCounts, filterByCategory, filterByPicks, inCategory, togglePick } from './categories';
 
 const rows = [
 	{ id: '1', category: 'Food', subcategory: 'Lunch' },
@@ -41,5 +41,19 @@ describe('category filter', () => {
 	it('the current pick stays in the list with 0', () => {
 		expect(categoryCounts([], 'Food')).toEqual([{ name: 'Food', n: 0, subs: [] }]);
 		expect(categoryCounts([rows[1]], 'Food', 'Lunch')).toEqual([{ name: 'Food', n: 1, subs: [['(none)', 1], ['Lunch', 0]] }]);
+	});
+
+	it('several picks add up; toggling removes; a sub swaps the whole category', () => {
+		const a = togglePick([], 'Food');
+		const b = togglePick(a, 'No category');
+		expect(ids(filterByPicks(rows, b))).toEqual(['1', '2', '3', '8']);
+		expect(togglePick(b, 'Food')).toEqual([{ c: 'No category', s: '' }]);
+		expect(togglePick(a, 'Food', 'Lunch')).toEqual([{ c: 'Food', s: 'Lunch' }]);
+		expect(togglePick([{ c: 'Food', s: 'Lunch' }, { c: 'Food', s: '(none)' }], 'Food')).toEqual([{ c: 'Food', s: '' }]);
+		expect(filterByPicks(rows, [])).toHaveLength(rows.length);
+	});
+	it('every pick is listed in the counts, even with no rows', () => {
+		const got = categoryCounts([], [{ c: 'Food', s: 'Lunch' }, { c: 'Travel', s: '' }]);
+		expect(got.map((c) => c.name).sort()).toEqual(['Food', 'Travel']);
 	});
 });

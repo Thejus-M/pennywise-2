@@ -37,7 +37,10 @@
 					: ''
 	);
 	const catName = (c: string) => (c === UNCATEGORIZED ? UNCATEGORIZED_LABEL : c === NO_CATEGORY ? NO_CATEGORY : c);
-	const catText = $derived(store.category ? catName(store.category) + (store.subcategory ? ' › ' + (store.subcategory === '(none)' ? 'No sub' : store.subcategory) : '') : '');
+	const pickText = (p: { c: string; s: string }) => catName(p.c) + (p.s ? ' › ' + (p.s === '(none)' ? 'No sub' : p.s) : '');
+	const catText = $derived(
+		store.picks.length === 0 ? '' : store.picks.length === 1 ? pickText(store.picks[0]) : `${catName(store.picks[0].c)} +${store.picks.length - 1}`
+	);
 
 	let open = $state('');
 	const groups = $derived([
@@ -62,7 +65,7 @@
 					{:else if g.id === 'show'}<ShowFilters />
 					{:else if g.id === 'accounts'}<AccountStrip />
 					{:else if g.id === 'amount'}<AmountFilter />
-					{:else}<CategoryList ondone={() => (open = '')} />{/if}
+					{:else}<CategoryList />{/if}
 				</Popover.Content>
 			</Popover.Portal>
 		</Popover.Root>

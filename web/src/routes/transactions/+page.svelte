@@ -60,7 +60,7 @@
 	let written: string | null = null;
 	function readUrl(url: URL) {
 		const got = queryToFilter(new URLSearchParams(url.search), M.defaultFilter(), store.accountOptions.map((o: any) => o.key));
-		if (got) store.useUrlFilter(got.filter, got.category, got.subcategory);
+		if (got) store.useUrlFilter(got.filter, got.picks);
 		q = store.filter.q ?? '';
 		written = null;
 		navTick++;
@@ -73,7 +73,7 @@
 	$effect(() => {
 		if (!urlReady) return;
 		void navTick;
-		const qs = filterToQuery(store.filter, store.category, store.subcategory);
+		const qs = filterToQuery(store.filter, store.picks);
 		untrack(() => {
 			if (qs === written) return;
 			written = qs;

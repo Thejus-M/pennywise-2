@@ -7,7 +7,7 @@ import { BridgeEvents, uploadBill, billPhoto, rereadBill, mergeCopies, findTrans
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import { cacheGet, cacheSet } from '#lib/cache.ts';
-import { filterByCategory } from '#lib/categories.ts';
+import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -47,13 +47,28 @@ class Store {
 	/** App layout (≥ 900px): navigation rail, dashboard, side panels. */
 	wide = $state(false);
 	/** Category filter (Transactions page, Home category links). */
-	category = $state('');
-	/** Subcategory filter inside `category` ('' = every subcategory). */
-	subcategory = $state('');
-	/** Sets the category filter; a new category clears the subcategory. */
+	picks = $state.raw<Pick[]>([]);
+	/** The first pick (callers that set one category use these two). */
+	get category(): string {
+		return this.picks[0]?.c ?? '';
+	}
+	set category(v: string) {
+		this.picks = v ? [{ c: v, s: '' }] : [];
+	}
+	/** Subcategory of the first pick ('' = every subcategory). */
+	get subcategory(): string {
+		return this.picks[0]?.s ?? '';
+	}
+	set subcategory(v: string) {
+		if (this.picks[0]) this.picks = [{ ...this.picks[0], s: v }, ...this.picks.slice(1)];
+	}
+	/** Sets the category filter to one category; a new category clears the subcategory. */
 	pickCategory(cat: string, sub = '') {
-		this.category = cat;
-		this.subcategory = cat ? sub : '';
+		this.picks = cat ? [{ c: cat, s: sub }] : [];
+	}
+	/** Adds or removes one category (or subcategory) in the multi-pick filter. */
+	togglePick(cat: string, sub = '') {
+		this.picks = togglePick(this.picks, cat, sub);
 	}
 	/** The month the Home dashboard shows (YYYY-MM). */
 	homeMonth = $state(M.todayIso().slice(0, 7));
@@ -143,10 +158,10 @@ class Store {
 	/** The filter chips, with the category (it lives outside the filter) as one more chip. */
 	filterChips: Any[] = $derived([
 		...M.activeFilterChips(this.filter, this.accountOptions),
-		...(this.category ? [{ id: 'category', label: this.category + (this.subcategory ? ' › ' + this.subcategory : '') }] : [])
+		...this.picks.map((p, i) => ({ id: 'cat:' + i, label: p.c + (p.s ? ' › ' + p.s : '') }))
 	]);
 	/** Active parts besides the search text (the Filter button's count). */
-	filterCount: number = $derived(M.countActive(this.filter) + (this.category ? 1 : 0));
+	filterCount: number = $derived(M.countActive(this.filter) + this.picks.length);
 	filterBounds: Any = $derived(M.filterBounds(this.transactions));
 
 	billText: Record<string, string> = $derived.by(() => {
@@ -199,7 +214,7 @@ class Store {
 			bills: this.billText
 		})
 	);
-	filtered: Any[] = $derived(filterByCategory(this.beforeCategory, this.category, this.subcategory));
+	filtered: Any[] = $derived(filterByPicks(this.beforeCategory, this.picks));
 	rows: Any[] = $derived(
 		M.flattenGroups(
 			M.groupByDate(M.collapseTransfers(this.filtered, this.snap?.transfers ?? [], this.transactions), this.today)
@@ -1125,9 +1140,9 @@ class Store {
 		this.filter = M.filterWithPart(M.defaultFilter(), 'tracked', 'untracked');
 	}
 	removeChip(id: string) {
-		if (id === 'category') {
-			this.category = '';
-			this.subcategory = '';
+		if (id.startsWith('cat:')) {
+			const at = Number(id.slice(4));
+			this.picks = this.picks.filter((_, i) => i !== at);
 			return;
 		}
 		this.filter = M.removeFilterPart(this.filter, id);
@@ -1144,11 +1159,10 @@ class Store {
 	}
 	private filterRestored = false;
 	/** A filter from the URL wins over the one saved on this device. */
-	useUrlFilter(filter: Any, category: string, subcategory = '') {
+	useUrlFilter(filter: Any, picks: Pick[]) {
 		this.filterRestored = true;
 		this.filter = filter;
-		this.category = category;
-		this.subcategory = category ? subcategory : '';
+		this.picks = picks;
 	}
 	/** Once, after the accounts are known, so a saved account that no longer
 	 *  exists is dropped. The search text and the month are never restored. */

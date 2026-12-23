@@ -29,13 +29,38 @@ export function filterByCategory<T extends Row>(rows: T[], c: string, s = ''): T
 	return c ? rows.filter((t) => inCategory(t, c, s)) : rows;
 }
 
+/** One pick in the category filter: a category (`s` = '') or one of its subcategories. */
+export type Pick = { c: string; s: string };
+
+/** True when row `t` is in any pick (no picks: every row). Picks add up (OR). */
+export const inPicks = (t: Row, picks: Pick[]): boolean => picks.length === 0 || picks.some((p) => inCategory(t, p.c, p.s));
+
+export function filterByPicks<T extends Row>(rows: T[], picks: Pick[]): T[] {
+	return picks.length ? rows.filter((t) => inPicks(t, picks)) : rows;
+}
+
+/** The picks after a click on category `c` (`s` = '') or on its subcategory `s`.
+ *  A click on a picked item removes it. A subcategory click when the whole
+ *  category is picked swaps the whole for that subcategory. */
+export function togglePick(picks: Pick[], c: string, s = ''): Pick[] {
+	const has = picks.some((p) => p.c === c && p.s === s);
+	if (has) return picks.filter((p) => !(p.c === c && p.s === s));
+	if (!s) return [...picks.filter((p) => p.c !== c), { c, s: '' }];
+	return [...picks.filter((p) => !(p.c === c && p.s === '')), { c, s }];
+}
+
 export type CatCount = { name: string; n: number; subs: [string, number][] };
 
 /** Row counts per category and subcategory, largest first. The current pick
  *  (`keep`, and its subcategory `keepSub`) is listed with 0 when no row has it. */
-export function categoryCounts(rows: Row[], keep = '', keepSub = ''): CatCount[] {
+export function categoryCounts(rows: Row[], keep: Pick[] | string = '', keepSub = ''): CatCount[] {
 	const by = new Map<string, { n: number; subs: Map<string, number> }>();
-	if (keep) by.set(keep, { n: 0, subs: new Map(keepSub ? [[keepSub, 0]] : []) });
+	const kept: Pick[] = typeof keep === 'string' ? (keep ? [{ c: keep, s: keepSub }] : []) : keep;
+	for (const k of kept) {
+		const e = by.get(k.c) ?? { n: 0, subs: new Map() };
+		if (k.s) e.subs.set(k.s, 0);
+		by.set(k.c, e);
+	}
 	for (const t of rows) {
 		if (isTransferRow(t)) continue;
 		const k = catOf(t);
