@@ -447,11 +447,13 @@ async function asUploadable(file: File): Promise<Blob> {
 	throw new BridgeError(400, `"${file.name}" is too large, even made smaller.`);
 }
 
-/** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server). */
-export async function uploadBill(file: File, txnId?: string): Promise<{ file: string; scanning: boolean }> {
+/** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server).
+ *  With `pageOf`, the photo is one more page of that bill. */
+export async function uploadBill(file: File, txnId?: string, pageOf?: string): Promise<{ file: string; scanning: boolean }> {
 	try {
 		const raw = await asUploadable(file);
-		const r = await p2(`/bills${txnId ? `?txn=${encodeURIComponent(txnId)}` : ''}`, { raw });
+		const q = new URLSearchParams({ ...(txnId ? { txn: txnId } : {}), ...(pageOf ? { page_of: pageOf } : {}) }).toString();
+		const r = await p2(`/bills${q ? '?' + q : ''}`, { raw });
 		invalidate();
 		emit('snapshot', {});
 		return { file: r.id, scanning: true };

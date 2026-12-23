@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { billCategory, dateNote, inFilter, itemDiscount, linkCandidates, matches, notFetchedSince, savedOn, stateMark, taxTotal } from './bill-list.ts';
+import { billCategory, dateNote, inFilter, itemDiscount, linkCandidates, joinCandidates, matches, notFetchedSince, savedOn, stateMark, taxTotal } from './bill-list.ts';
 
 const bill = (x: object = {}) => ({ id: 'b', state: 'unmatched', readState: 'read', merchant: 'Demo Mart', date: '2026-12-09', total: 100, items: [{ line: 1, description: 'Filter Coffee', amount: 100 }], ...x });
 
@@ -13,6 +13,19 @@ describe('the state of a bill', () => {
 		expect(stateMark(bill({ readState: 'failed' })).key).toBe('failed');
 		expect(stateMark(bill({ scanning: true })).key).toBe('reading');
 		expect(stateMark(bill({ state: 'linked', total: 150 })).key).toBe('linked');
+	});
+});
+describe('joining photos of one order', () => {
+	it('offers the nearest day first, and no bill of another payment', () => {
+		const all = [bill(), bill({ id: 'far', date: '2026-11-01' }), bill({ id: 'near', date: '2026-12-10' }), bill({ id: 'other', transactionId: 't2' }), bill({ id: 'no', state: 'ignored' }), bill({ id: 'reading', scanning: true })];
+		expect(joinCandidates(bill({ transactionId: 't1' }), all).map((r) => r.id)).toEqual(['near', 'far']);
+		expect(joinCandidates(bill(), all).map((r) => r.id)).toEqual(['other', 'near', 'far']);
+	});
+	it('shows the orders on their way under Arriving', () => {
+		const d = (state: string) => ({ state }) as any;
+		expect(inFilter({ r: bill(), txn: null, d: d('waiting') }, 'arriving')).toBe(true);
+		expect(inFilter({ r: bill(), txn: null, d: d('received') }, 'arriving')).toBe(false);
+		expect(inFilter({ r: bill(), txn: null }, 'arriving')).toBe(false);
 	});
 });
 describe('filters and search', () => {

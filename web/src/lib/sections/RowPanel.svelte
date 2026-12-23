@@ -11,6 +11,8 @@
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import { slide } from 'svelte/transition';
 	import BillBoard from '#lib/receipts/BillBoard.svelte';
+	import DeliveryLine from '#lib/receipts/DeliveryLine.svelte';
+	import { deliveryOf } from '#lib/receipts/delivery.ts';
 	import BillPaper from '#lib/receipts/BillPaper.svelte';
 	import { replay, glide } from '#lib/motion.ts';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
@@ -85,6 +87,7 @@
 
 	// Bill (receipt) on this payment: open it, link one, or type the lines.
 	const receipt = $derived(store.receiptByTxn[t.id] ?? null);
+	const delivery = $derived(deliveryOf(store.deliveries, { txnId: t.id }));
 	const sm = $derived(split ? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), split, receipt) : null);
 	// Bills are edited only in the view-bill page (/receipts). The row can link, unlink or add a photo.
 	let billMode = $state<'' | 'link'>('');
@@ -311,6 +314,7 @@
 					{/if}
 				</div>
 			{/if}
+			{#if delivery && delivery.state !== 'not_online'}<DeliveryLine d={delivery} />{/if}
 			{#if note || (remark && showMore)}
 				<div class="sect note-sect">
 					<div class="sect-head"><span class="lbl">{note ? 'Note' : 'Bank remark'}</span></div>
@@ -392,6 +396,7 @@
 				</p>
 			{/if}
 			<RefundSect {t} />
+			{#if t.amount < 0 && !isLeg && delivery?.state !== 'waiting' && delivery?.state !== 'received'}<p class="actions-line"><button class="link" onclick={() => void store.setDelivery({ txnId: t.id }, 'wait')}>Wait for delivery</button></p>{/if}
 
 			<div class="sect">
 				<div class="sect-head"><span class="lbl">Details</span></div>

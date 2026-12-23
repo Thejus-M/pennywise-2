@@ -14,6 +14,9 @@
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
 	import LinkPicker from './LinkPicker.svelte';
+	import DeliveryLine from './DeliveryLine.svelte';
+	import JoinPicker from './JoinPicker.svelte';
+	import { deliveryOf } from './delivery.ts';
 	import LinkedPayment from './LinkedPayment.svelte';
 	import BillBoard from './BillBoard.svelte';
 	import BillPaper from './BillPaper.svelte';
@@ -27,6 +30,13 @@
 	const guess = $derived(!txn && receipt?.suggestedTxn ? store.transactions.find((t: any) => t.id === receipt.suggestedTxn) : null);
 	const items = $derived<any[]>(receipt?.items ?? []);
 	const hasPhoto = $derived(!!receipt && (!!receipt.storedPath || !!receipt.imageSaved));
+	/** Every photo of the bill: its own, then its joined pages. */
+	const photos = $derived<string[]>(receipt ? [receipt.id, ...(receipt.pages ?? []).map((p: any) => p.id)] : []);
+	let shot = $state(0);
+	const photo = $derived(photos[Math.min(shot, photos.length - 1)] ?? '');
+	const readingPage = $derived(!!receipt?.pages?.some((p: any) => p.state === 'reading'));
+	const badPage = $derived((receipt?.pages ?? []).findIndex((p: any) => p.state === 'failed') + 2);
+	const delivery = $derived(receipt ? deliveryOf(store.deliveries, { txnId: receipt.transactionId, billId: receipt.id }) : null);
 	const mark = $derived(receipt ? stateMark(receipt) : null);
 	const cat = $derived(receipt ? billCategory(receipt, txn) : null);
 	const waiting = $derived(receipt?.state === 'unmatched' && !receipt?.scanning);
@@ -92,6 +102,8 @@
 
 	// ---- tools ----
 	let linking = $state(false);
+	let joining = $state(false);
+	let fileEl = $state<HTMLInputElement>();
 	let arrange = $state(false);
 	let splitting = $state(false);
 	let picking = $state(false);
@@ -103,7 +115,8 @@
 	$effect(() => {
 		void store.viewerId;
 		untrack(() => {
-			linking = arrange = splitting = picking = showInfo = false;
+			linking = joining = arrange = splitting = picking = showInfo = false;
+			shot = 0;
 			active = null;
 			info = null;
 			// A window that just opened is at the top already; asking costs a layout.
@@ -113,21 +126,44 @@
 	});
 	async function toggleInfo() {
 		showInfo = !showInfo;
-		const id = receipt.id;
+		const id = photo;
 		if (showInfo && !info) {
 			const got = await fetch(store.photoUrl(id) + '/info', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-			if (store.viewerId === id) info = got;
+			if (photo === id) info = got;
 		}
 	}
 	const kb = (n: number) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
-	function toggleLink() {
-		linking = !linking;
-		if (linking) {
-			tab = 'bill';
-			if (folded === 'bill') folded = '';
-			body?.scrollTo({ top: 0, behavior: 'smooth' });
+	function showPhoto(i: number) {
+		shot = i;
+		info = null;
+		if (showInfo) {
+			showInfo = false;
+			void toggleInfo();
 		}
 	}
+	/** The pickers open at the top of the bill. */
+	function toTop() {
+		tab = 'bill';
+		if (folded === 'bill') folded = '';
+		body?.scrollTo({ top: 0, behavior: 'smooth' });
+	}
+	function toggleLink() {
+		linking = !linking;
+		joining = false;
+		if (linking) toTop();
+	}
+	function startJoin() {
+		joining = true;
+		linking = false;
+		toTop();
+	}
+	async function addShot(files: FileList | null) {
+		const f = files?.[0];
+		if (fileEl && f) await store.addPage(receipt.id, f);
+		if (fileEl) fileEl.value = '';
+	}
+	/** The page a "Separate" is about: the one shown, or the only one there is. */
+	const loose = $derived(photos.length > 1 ? (photo !== receipt?.id ? photo : photos.length === 2 ? photos[1] : '') : '');
 	function toggleSplit() {
 		splitting = !splitting;
 		arrange = false;
@@ -166,6 +202,14 @@
 					...(receipt.state !== 'ignored' && receipt.state !== 'linked' ? [{ icon: 'ban' as const, label: 'Not a bill', run: () => store.receiptIgnore(receipt.id) }] : []),
 					...(hasPhoto && items.length ? [{ icon: 'crop' as const, label: store.cropping ? 'Cutting product photos…' : 'Cut product photos again', run: () => store.recropPhotos(receipt.id), disabled: store.cropping }] : []),
 					...(wide ? [] : again.map((m) => ({ ...m, disabled: receipt.scanning || finding }))),
+					...(!receipt.scanning && receipt.state !== 'ignored'
+						? [
+								{ icon: 'join' as const, label: 'Join with another bill', run: startJoin },
+								{ icon: 'image' as const, label: 'Add another screenshot', run: () => fileEl?.click() }
+							]
+						: []),
+					...(loose ? [{ icon: 'unlink' as const, label: photo === loose ? 'Separate this photo' : 'Separate the second photo', run: () => { shot = 0; void store.separatePage(loose); } }] : []),
+					...(!receipt.scanning && receipt.state !== 'ignored' && (!delivery || delivery.state === 'not_online') ? [{ icon: 'truck' as const, label: 'Wait for delivery', run: () => void store.setDelivery(txn ? { txnId: txn.id } : { billId: receipt.id }, 'wait') }] : []),
 					{ icon: 'trash' as const, label: 'Remove', ask: 'Tap again to remove it', danger: true, run: remove }
 				]
 	);
@@ -272,7 +316,13 @@
 	});
 	// A bill that is gone (removed elsewhere) closes the window.
 	$effect(() => {
-		if (!receipt && store.snap) untrack(() => close());
+		if (receipt || !store.snap) return;
+		untrack(() => {
+			// Joined into another one: that one takes its place.
+			const now = store.receipts.find((r: any) => r.pages?.some((p: any) => p.id === store.viewerId));
+			if (now) store.viewerId = now.id;
+			else close();
+		});
 	});
 	function keys(e: KeyboardEvent) {
 		if (min || e.defaultPrevented) return;
@@ -288,6 +338,7 @@
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 		if (e.key === 'Escape') {
 			if (linking) linking = false;
+			else if (joining) joining = false;
 			else if (picking) picking = false;
 			else if (splitting) splitting = false;
 			else if (arrange) arrange = false;
@@ -338,6 +389,7 @@
 </script>
 
 <svelte:window onkeydown={keys} />
+<input bind:this={fileEl} type="file" accept="image/*" hidden onchange={(e) => addShot(e.currentTarget.files)} />
 
 {#snippet mainAction()}
 	{#if waiting && !guess}
@@ -387,7 +439,7 @@
 			<div class="panes fold-{hasPhoto ? folded : 'photo'}" class:nophoto={!hasPhoto} style="--pw: {paneW}px">
 				{#if hasPhoto && (wide ? folded !== 'photo' : tab === 'photo')}
 					<section class="photo-pane" aria-label="Photo">
-						<PhotoPane src={store.photoUrl(receipt.id)} alt="Photo of the bill from {title}">
+						<PhotoPane src={store.photoUrl(photo)} count={photos.length} at={photos.indexOf(photo)} onat={showPhoto} alt="Photo of the bill from {title}">
 							{#snippet extra()}
 								{#if wide}
 									<IconBtn icon="info" label="Photo info" on={showInfo} onclick={toggleInfo} />
@@ -427,6 +479,11 @@
 									{#if hint && items.length && !linking && !splitting}
 										<p class="hint"><Icon name="pencil" size={15} /><span>Something read wrong? Tap any value to correct it.</span><button type="button" onclick={gotIt}>Got it</button></p>
 									{/if}
+									{#if joining}
+										<div transition:collapse={{ duration: 200 }}>
+											<JoinPicker {receipt} oncancel={() => (joining = false)} onpick={(id) => { joining = false; void store.joinBills(receipt.id, id); }} />
+										</div>
+									{/if}
 									{#if linking}
 										<div transition:collapse={{ duration: 200 }}>
 											<LinkPicker {receipt} oncancel={() => (linking = false)} onpick={(id) => { linking = false; void store.linkReceipt(receipt.id, id); }} />
@@ -436,6 +493,10 @@
 									{:else if guess && waiting}
 										<LinkedPayment {receipt} txn={guess} guess onopen={() => openPayment(guess.id)} />
 									{/if}
+
+									{#if delivery && delivery.state !== 'not_online'}<DeliveryLine d={delivery} />{/if}
+									{#if readingPage}<p class="hint quiet" role="status"><Icon name="clock" size={15} /><span>Reading the added screenshot. Its lines join this bill when it is done.</span></p>
+									{:else if badPage > 1}<p class="hint quiet"><Icon name="warning" size={15} /><span>Photo {badPage} could not be read. Type its lines here, or separate it.</span></p>{/if}
 
 									{#if !wide && showInfo}{@render facts()}{/if}
 

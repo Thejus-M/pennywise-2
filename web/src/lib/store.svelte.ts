@@ -4,6 +4,7 @@
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
 import { BridgeEvents, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
+import { answered, answerText, type Answer, type Delivery, type Target } from './receipts/delivery.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
@@ -207,6 +208,9 @@ class Store {
 		}
 		return m;
 	});
+	/** Pairs of bills that look like one order, and the orders on their way. */
+	sameOrder: { id: string; page_id: string; same_id: boolean }[] = $derived(this.snap?.sameOrder ?? []);
+	deliveries: Delivery[] = $derived(this.snap?.deliveries ?? []);
 	toLink: number = $derived((this.snap?.receipts ?? []).filter((r: Any) => r.state === 'unmatched').length);
 	scanning = $state(false);
 	linkedIds: Record<string, boolean> = $derived.by(() => {
@@ -933,6 +937,34 @@ class Store {
 	}
 	receiptIgnore(id: string) {
 		return this.billWrite('Marked as not a bill.', ['receipt-ignore', id], this.patchReceipt(id, { state: 'ignored', transactionId: null }));
+	}
+	/** `pageId` becomes one more photo of the bill `id`. */
+	joinBills(id: string, pageId: string) {
+		return this.billWrite('Joined into one bill.', ['bill-join', id, pageId], this.withoutPair(id, pageId));
+	}
+	notSameOrder(a: string, b: string) {
+		return this.billWrite('Kept as two bills.', ['bill-not-same', a, b], this.withoutPair(a, b));
+	}
+	private withoutPair(a: string, b: string) {
+		return (s: Any) => ({ ...s, sameOrder: (s.sameOrder ?? []).filter((p: Any) => !(p.id === a && p.page_id === b)) });
+	}
+	separatePage(pageId: string) {
+		return this.billWrite('The photo is its own bill again.', ['bill-separate', pageId]);
+	}
+	/** One more screenshot of a bill, straight from a file. */
+	async addPage(id: string, file: File) {
+		try {
+			await uploadBill(file.type ? file : new File([file], file.name, { type: 'image/jpeg' }), undefined, id);
+			this.toast('Screenshot added to this bill. Reading it now.', 'credit', undefined, 'bill');
+		} catch (e) {
+			if ((e as { status?: number }).status === 0) this.offline = true;
+			this.toast(`Could not add it: ${(e as Error).message}`, 'debit', undefined, 'bill');
+		}
+	}
+	/** "Received it?": the answer for a payment, or for a bill that has none yet. */
+	setDelivery(to: Target, answer: Answer, dueOn = '') {
+		const at = to.txnId ? ['txn', to.txnId] : ['bill', to.billId ?? ''];
+		return this.billWrite(answerText[answer], ['delivery-set', ...at, answer, ...(dueOn ? [dueOn] : [])], (s) => ({ ...s, deliveries: answered(s.deliveries ?? [], to, answer, dueOn) }));
 	}
 	removeReceipt(id: string) {
 		return this.billWrite('Bill removed.', ['receipt-remove', id], (s: Any) => ({ ...s, receipts: (s.receipts ?? []).filter((r: Any) => r.id !== id) }));

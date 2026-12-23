@@ -11,6 +11,7 @@
 
 	const main: [Filter, string, IconName][] = [
 		['link', 'To link', 'link'],
+		['arriving', 'Arriving', 'truck'],
 		['owed', 'Owed to me', 'users'],
 		['nocat', 'No category', 'tag'],
 		['all', 'All', 'receipt']
