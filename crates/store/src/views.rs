@@ -30,8 +30,11 @@ pub struct AccountView {
     pub opening_date: String,
     pub min_balance_minor: Option<i64>,
     pub archived: bool,
+    /// The figure to show: a card's is the bank's own (`card::balance`).
     pub balance_minor: i64,
     pub last_txn_on: Option<String>,
+    /// When a fetch last read this account's bank (UTC).
+    pub fetched_at: Option<String>,
     pub reading_minor: Option<i64>,
     pub reading_on: Option<String>,
     pub gap_minor: Option<i64>,
@@ -46,7 +49,10 @@ pub fn accounts(conn: &Connection) -> Result<Vec<AccountView>> {
         "SELECT a.id, a.name, a.kind, a.class, a.tracking, a.purpose, a.institution, a.last4, \
          a.opening_minor, a.opening_date, a.min_balance_minor, a.archived_at IS NOT NULL, \
          coalesce(b.ledger_minor, a.opening_minor), b.last_txn_on, b.reading_minor, b.reading_on, \
-         b.gap_minor, c.account_id IS NOT NULL, c.limit_minor, c.statement_day, c.due_day, a.updated_at, a.network \
+         b.gap_minor, c.account_id IS NOT NULL, c.limit_minor, c.statement_day, c.due_day, a.updated_at, a.network, \
+         (SELECT max(r.started_at) FROM import_run r JOIN connector_account ca ON ca.connector_id = r.connector_id \
+           WHERE ca.account_id = a.id AND ca.deleted_at IS NULL AND r.deleted_at IS NULL \
+           AND coalesce(r.notes, '') NOT LIKE '%copied from Pennywise 1%') \
          FROM account a LEFT JOIN d_balance b ON b.account_id = a.id \
          LEFT JOIN card_terms c ON c.account_id = a.id AND c.deleted_at IS NULL \
          WHERE a.deleted_at IS NULL ORDER BY a.archived_at IS NOT NULL, a.sort, a.id",
@@ -69,6 +75,7 @@ pub fn accounts(conn: &Connection) -> Result<Vec<AccountView>> {
                 archived: r.get(11)?,
                 balance_minor: r.get(12)?,
                 last_txn_on: r.get(13)?,
+                fetched_at: r.get(23)?,
                 reading_minor: r.get(14)?,
                 reading_on: r.get(15)?,
                 gap_minor: r.get(16)?,
@@ -89,6 +96,8 @@ pub fn accounts(conn: &Connection) -> Result<Vec<AccountView>> {
     let mut rows = rows;
     for a in &mut rows {
         a.lock = crate::lock::of_account(conn, &a.id)?;
+        a.balance_minor =
+            crate::card::balance_of(conn, &a.id, &a.kind, a.balance_minor, a.gap_minor)?;
     }
     Ok(rows)
 }
