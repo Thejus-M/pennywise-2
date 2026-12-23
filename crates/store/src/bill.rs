@@ -408,8 +408,11 @@ pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
     Ok(json!({ "id": a.id, "n": a.photos.len() }))
 }
 
-/// What the cropper needs: each item's line, name, quantity and amount.
-pub fn items_for_crop(conn: &Connection, bill_id: &str) -> crate::Result<Vec<(i64, String, Option<f64>, Option<f64>)>> {
+/// One item for the cropper: line, name, quantity, amount in rupees.
+pub type CropItem = (i64, String, Option<f64>, Option<f64>);
+
+/// What the cropper needs: every item of the bill.
+pub fn items_for_crop(conn: &Connection, bill_id: &str) -> crate::Result<Vec<CropItem>> {
     let mut st = conn.prepare(
         "SELECT line, name, qty_e6, amount_minor FROM d_bill_item WHERE bill_id = ?1 ORDER BY line",
     )?;

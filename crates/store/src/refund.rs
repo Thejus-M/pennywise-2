@@ -433,7 +433,16 @@ pub fn merge_proven(tx: &Transaction) -> R<i64> {
 
 /// The pairs `merge_proven` would hide now, written nowhere.
 pub fn twin_plan(tx: &Transaction) -> R<Value> {
-    merge(tx, &MergeCopies::default(), Opts { proven: false, twins_only: true, dry: true, same_read: true })
+    merge(
+        tx,
+        &MergeCopies::default(),
+        Opts {
+            proven: false,
+            twins_only: true,
+            dry: true,
+            same_read: true,
+        },
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -449,9 +458,24 @@ struct Opts {
 }
 
 impl Opts {
-    const PROVEN: Opts = Opts { proven: true, twins_only: false, dry: false, same_read: false };
-    const TWINS: Opts = Opts { proven: false, twins_only: true, dry: false, same_read: false };
-    const MANUAL: Opts = Opts { proven: false, twins_only: false, dry: false, same_read: false };
+    const PROVEN: Opts = Opts {
+        proven: true,
+        twins_only: false,
+        dry: false,
+        same_read: false,
+    };
+    const TWINS: Opts = Opts {
+        proven: false,
+        twins_only: true,
+        dry: false,
+        same_read: false,
+    };
+    const MANUAL: Opts = Opts {
+        proven: false,
+        twins_only: false,
+        dry: false,
+        same_read: false,
+    };
 }
 
 /// `txn.merge_copies`: one bank payment saved twice with two wordings (a
@@ -592,11 +616,17 @@ fn merge(tx: &Transaction, a: &MergeCopies, mut o: Opts) -> R<Value> {
                     && a.3 == b.3
                     && near
                     && pennywise_core::matcher::similar_text(&a.4, &b.4)
-                    && pennywise_core::matcher::text_key(&a.4) != pennywise_core::matcher::text_key(&b.4)
+                    && pennywise_core::matcher::text_key(&a.4)
+                        != pennywise_core::matcher::text_key(&b.4)
                     && !one_line(&rows[i], &rows[j])
                 {
-                    let runs = |r: &Row| seen.get(&r.0).map(|v| v.iter().map(|x| (x.0.clone(), x.1)).collect::<Vec<_>>());
-                    why_not.push(json!({ "a": one(a)?, "b": one(b)?, "runs_a": runs(a), "runs_b": runs(b) }));
+                    let runs = |r: &Row| {
+                        seen.get(&r.0)
+                            .map(|v| v.iter().map(|x| (x.0.clone(), x.1)).collect::<Vec<_>>())
+                    };
+                    why_not.push(
+                        json!({ "a": one(a)?, "b": one(b)?, "runs_a": runs(a), "runs_b": runs(b) }),
+                    );
                 }
             }
         }
@@ -625,7 +655,10 @@ fn merge(tx: &Transaction, a: &MergeCopies, mut o: Opts) -> R<Value> {
         // Automatic: only a note, split, bill or refund link counts as work. A
         // category alone may come from a rule or a bulk fill.
         let (wa, wb) = if o.twins_only {
-            (has_more_than_category(tx, a)?, has_more_than_category(tx, b)?)
+            (
+                has_more_than_category(tx, a)?,
+                has_more_than_category(tx, b)?,
+            )
         } else {
             (wa, wb)
         };
@@ -655,13 +688,18 @@ fn merge(tx: &Transaction, a: &MergeCopies, mut o: Opts) -> R<Value> {
         };
         let (ka, kb) = if drop == a { (*j, i) } else { (i, *j) };
         let same_read = seen.get(&rows[ka].0).is_some_and(|x| {
-            seen.get(&rows[kb].0).is_some_and(|y| x.iter().any(|p| y.iter().any(|q| p.0 == q.0)))
+            seen.get(&rows[kb].0)
+                .is_some_and(|y| x.iter().any(|p| y.iter().any(|q| p.0 == q.0)))
         });
-        plan.push(json!({ "keep": one(&rows[ka])?, "drop": one(&rows[kb])?, "same_read": same_read }));
+        plan.push(
+            json!({ "keep": one(&rows[ka])?, "drop": one(&rows[kb])?, "same_read": same_read }),
+        );
         void(drop)?;
         hidden += 1;
     }
-    Ok(json!({ "hidden": hidden, "left": left, "plan": plan, "unsure": unsure, "why_not": why_not }))
+    Ok(
+        json!({ "hidden": hidden, "left": left, "plan": plan, "unsure": unsure, "why_not": why_not }),
+    )
 }
 
 // ------------------------------------------------------------------ views

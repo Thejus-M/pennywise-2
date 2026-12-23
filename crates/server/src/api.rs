@@ -83,10 +83,12 @@ pub async fn account_audit(db: UserDb, Path(id): Path<String>) -> ApiResult<Json
 pub async fn duplicates(db: UserDb) -> ApiResult<Json<Value>> {
     let v = db
         .with(|v| {
-            let tx = v.main.unchecked_transaction().map_err(pennywise_store::Error::from)?;
-            let plan = pennywise_store::refund::twin_plan(&tx).map_err(|e| {
-                pennywise_store::Error::Invalid(format!("{e:?}"))
-            })?;
+            let tx = v
+                .main
+                .unchecked_transaction()
+                .map_err(pennywise_store::Error::from)?;
+            let plan = pennywise_store::refund::twin_plan(&tx)
+                .map_err(|e| pennywise_store::Error::Invalid(format!("{e:?}")))?;
             Ok(plan)
         })
         .await?;

@@ -1097,7 +1097,11 @@ pub struct LegacyLines {
 
 fn legacy_read(bank: &str, b: LegacyLines) -> ApiResult<Read> {
     let bad = |m: &str| Err(ApiError::invalid(m));
-    if b.lines.is_empty() || b.lines.len() > MAX_CARD_LINES || b.accounts.is_empty() || b.accounts.len() > 20 {
+    if b.lines.is_empty()
+        || b.lines.len() > MAX_CARD_LINES
+        || b.accounts.is_empty()
+        || b.accounts.len() > 20
+    {
         return bad("lines: 1-5000 payments, accounts: 1-20");
     }
     let today = pennywise_core::calendar::Date::parse(&chrono_like_now()[..10]);
@@ -1105,13 +1109,21 @@ fn legacy_read(bank: &str, b: LegacyLines) -> ApiResult<Read> {
     let mut accounts = Vec::new();
     for a in &b.accounts {
         let mut p = a.ext_ref.split(':');
-        let (bk, kind, last4) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
+        let (bk, kind, last4) = (
+            p.next().unwrap_or(""),
+            p.next().unwrap_or(""),
+            p.next().unwrap_or(""),
+        );
         let kind = match kind {
             "savings" => "savings",
             "card" => "credit_card",
             _ => return bad("accounts: ext_ref as bank:savings:1234 or bank:card:1234"),
         };
-        if bk != bank || p.next().is_some() || last4.len() != 4 || !last4.bytes().all(|c| c.is_ascii_digit()) {
+        if bk != bank
+            || p.next().is_some()
+            || last4.len() != 4
+            || !last4.bytes().all(|c| c.is_ascii_digit())
+        {
             return bad("accounts: ext_ref of this bank, with the last 4 digits");
         }
         accounts.push(ReadAccount {
@@ -1133,7 +1145,10 @@ fn legacy_read(bank: &str, b: LegacyLines) -> ApiResult<Read> {
         if !ok_day {
             return bad("posted_on: a day as YYYY-MM-DD, not in the future");
         }
-        if l.text.trim().is_empty() || l.text.chars().count() > 500 || l.text.chars().any(char::is_control) {
+        if l.text.trim().is_empty()
+            || l.text.chars().count() > 500
+            || l.text.chars().any(char::is_control)
+        {
             return bad("text: 1-500 characters");
         }
         if l.amount_minor == 0 || l.amount_minor.unsigned_abs() > MAX_CARD_MINOR as u64 {
@@ -1148,7 +1163,12 @@ fn legacy_read(bank: &str, b: LegacyLines) -> ApiResult<Read> {
             ordinal: l.ordinal,
         });
     }
-    Ok(Read { accounts, lines, balances: Vec::new(), notes: vec!["copied from Pennywise 1".into()] })
+    Ok(Read {
+        accounts,
+        lines,
+        balances: Vec::new(),
+        notes: vec!["copied from Pennywise 1".into()],
+    })
 }
 
 /// Copy payments from Pennywise 1 once (tools/import/legacy_lines.py). Only the

@@ -815,15 +815,32 @@ fn the_bills_item_categories_become_the_payments() {
         cat(&v, &third),
         (Some("Food Out".into()), Some("bill".into()))
     );
-    // A payment that has a category keeps it.
-    let before = cat(&v, &kirana);
+    // The bill says what was bought, so it beats a rule on the payee.
+    assert_eq!(
+        cat(&v, &kirana),
+        (Some("Provisions".into()), Some("rule".into()))
+    );
     let id = add_bill(&mut v, Some(&kirana));
     v.run(
         "bill.read",
         json!({ "id": id, "date": "2026-12-09", "total": 402.0, "details": items }),
     )
     .unwrap();
-    assert_eq!(cat(&v, &kirana), before);
+    assert_eq!(
+        cat(&v, &kirana),
+        (Some("Food Out".into()), Some("bill".into()))
+    );
+    // The user's own pick beats the bill.
+    let shopping = cat_id(&v, "shopping");
+    v.run(
+        "txn.categorise",
+        json!({ "id": kirana, "category_id": shopping }),
+    )
+    .unwrap();
+    assert_eq!(
+        cat(&v, &kirana),
+        (Some("Shopping".into()), Some("txn".into()))
+    );
     v.healthy();
 }
 
@@ -1514,22 +1531,49 @@ fn item_photos_replace_the_old_ones_and_stay_with_their_bill() {
     let png = b"\x89PNG\r\n\x1a\nfake";
     let blob = pennywise_store::bill::put_photo(&v.v.blobs, png, "image/png").unwrap();
     let photo = |line: i64| json!({ "line": line, "blob_id": blob, "x": 1, "y": 2, "w": 3, "h": 4, "confidence": 0.9 });
-    v.run("bill.item_photos", json!({ "id": id, "photos": [photo(0), photo(1)] })).unwrap();
+    v.run(
+        "bill.item_photos",
+        json!({ "id": id, "photos": [photo(0), photo(1)] }),
+    )
+    .unwrap();
     let n = |v: &V| -> i64 {
         v.v.main
-            .query_row("SELECT count(*) FROM d_bill_item_photo WHERE bill_id = ?1", [&id], |r| r.get(0))
+            .query_row(
+                "SELECT count(*) FROM d_bill_item_photo WHERE bill_id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
             .unwrap()
     };
     assert_eq!(n(&v), 2);
     // A new run replaces the old photos.
-    v.run("bill.item_photos", json!({ "id": id, "photos": [photo(1)] })).unwrap();
+    v.run(
+        "bill.item_photos",
+        json!({ "id": id, "photos": [photo(1)] }),
+    )
+    .unwrap();
     assert_eq!(n(&v), 1);
-    let got = pennywise_store::bill::item_photo(&v.v.main, &v.v.blobs, &id, 1).unwrap().unwrap();
+    let got = pennywise_store::bill::item_photo(&v.v.main, &v.v.blobs, &id, 1)
+        .unwrap()
+        .unwrap();
     assert_eq!(got.0, "image/png");
-    assert!(pennywise_store::bill::item_photo(&v.v.main, &v.v.blobs, &id, 0).unwrap().is_none());
+    assert!(
+        pennywise_store::bill::item_photo(&v.v.main, &v.v.blobs, &id, 0)
+            .unwrap()
+            .is_none()
+    );
     // Bad input is refused; the command is not a client command.
-    assert!(v.run("bill.item_photos", json!({ "id": id, "photos": [{ "line": 0, "blob_id": "zz" }] })).is_err());
-    assert!(v.run("bill.item_photos", json!({ "id": "nope", "photos": [] })).is_err());
+    assert!(
+        v.run(
+            "bill.item_photos",
+            json!({ "id": id, "photos": [{ "line": 0, "blob_id": "zz" }] })
+        )
+        .is_err()
+    );
+    assert!(
+        v.run("bill.item_photos", json!({ "id": "nope", "photos": [] }))
+            .is_err()
+    );
     assert!(Command::parse_client("bill.item_photos", &json!({ "id": id, "photos": [] })).is_err());
     v.healthy();
 }

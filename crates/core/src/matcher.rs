@@ -491,9 +491,20 @@ mod tests {
     fn an_old_copy_and_a_later_read_link_in_both_orders() {
         let day = d("2026-12-19");
         let saved = |t: &str| {
-            [Existing { id: "a".into(), day, amount_minor: -67700, text: t.into(), balances: Vec::new() }]
+            [Existing {
+                id: "a".into(),
+                day,
+                amount_minor: -67700,
+                text: t.into(),
+                balances: Vec::new(),
+            }]
         };
-        let line = |t: &str| Line { day, amount_minor: -67700, text: t.into(), balance: None };
+        let line = |t: &str| Line {
+            day,
+            amount_minor: -67700,
+            text: t.into(),
+            balance: None,
+        };
         assert_eq!(
             plan(&saved("KHYMA"), &[line("KHYMA -THIRUVANANTHA")]),
             vec![Decision::Link("a".into())]
@@ -504,9 +515,24 @@ mod tests {
         );
         // Another same-amount payment of a similar shop: held, never guessed.
         let two = [
-            Existing { id: "a".into(), day, amount_minor: -67700, text: "KHYMA".into(), balances: Vec::new() },
-            Existing { id: "b".into(), day, amount_minor: -67700, text: "KHYMA FOODS".into(), balances: Vec::new() },
+            Existing {
+                id: "a".into(),
+                day,
+                amount_minor: -67700,
+                text: "KHYMA".into(),
+                balances: Vec::new(),
+            },
+            Existing {
+                id: "b".into(),
+                day,
+                amount_minor: -67700,
+                text: "KHYMA FOODS".into(),
+                balances: Vec::new(),
+            },
         ];
-        assert!(matches!(plan(&two, &[line("KHYMA -THIRUVANANTHA")])[0], Decision::Hold(_)));
+        assert!(matches!(
+            plan(&two, &[line("KHYMA -THIRUVANANTHA")])[0],
+            Decision::Hold(_)
+        ));
     }
 }

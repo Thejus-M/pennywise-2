@@ -643,9 +643,7 @@ fn rebuild_txn(
                 None
             }
         });
-        let mut source = if split && l.category.is_some() {
-            "alloc"
-        } else if split && cat_id.is_none() {
+        let mut source = if split && (l.category.is_some() || cat_id.is_none()) {
             "alloc"
         } else if cat_id.is_some() || l.flow.is_some() {
             "txn"
