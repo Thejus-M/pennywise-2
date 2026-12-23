@@ -713,3 +713,44 @@ fn a_legacy_copy_and_a_fetched_line_worded_differently_become_one_payment() {
     assert_eq!(t.balance(), before - 10_00 + 677_00, "the hidden copy no longer counts");
     t.run("undo", json!({ "cmd_id": id })).ok();
 }
+
+#[test]
+fn a_category_pick_on_a_split_payment_reaches_my_part() {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "sbi" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    t.import(&conn, &read(vec![line("2026-12-22", -1220_00, "INDA CAFES", 8_780_00, 0)], 8_780_00, "2026-12-22")).unwrap();
+    let id: String = t.v.main.query_row("SELECT id FROM txn", [], |r| r.get(0)).unwrap();
+    let cats: Vec<String> = t
+        .v
+        .main
+        .prepare("SELECT id FROM category WHERE parent_id IS NOT NULL AND archived_at IS NULL ORDER BY id LIMIT 2")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    // A split made from a bill: my part keeps the bill's category.
+    t.run("split.set", json!({ "txn_id": id, "shares": [{ "name": "Aanchal", "amount_minor": 482_19 }] })).unwrap();
+    t.run("split.category", json!({ "txn_id": id, "category_id": cats[0] })).unwrap();
+    let part = |t: &V| -> Option<String> {
+        t.v.main
+            .query_row(
+                "SELECT category_id FROM d_txn WHERE txn_id = ?1 AND amount_minor < 0 AND flow <> 'lent' ORDER BY line_no LIMIT 1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(part(&t), Some(cats[0].clone()));
+    let (cmd, _) = t.run("txn.categorise", json!({ "id": id, "category_id": cats[1] })).unwrap();
+    assert_eq!(part(&t), Some(cats[1].clone()), "the pick reaches my part");
+    let lent: Option<String> = t
+        .v
+        .main
+        .query_row("SELECT category_id FROM d_txn WHERE txn_id = ?1 AND flow = 'lent'", [&id], |r| r.get(0))
+        .unwrap();
+    assert_eq!(lent, None, "the other person's part is untouched");
+    t.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(part(&t), Some(cats[0].clone()), "undo puts the bill's category back");
+}

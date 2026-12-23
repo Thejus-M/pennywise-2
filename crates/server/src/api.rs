@@ -93,6 +93,14 @@ pub async fn duplicates(db: UserDb) -> ApiResult<Json<Value>> {
     Ok(Json(v))
 }
 
+/// `GET /api/v1/views/split_picks`: split payments whose own part ignores the user's pick.
+pub async fn split_picks(db: UserDb) -> ApiResult<Json<Value>> {
+    let v = db
+        .with(|v| pennywise_store::audit::split_picks(&v.main).map_err(Into::into))
+        .await?;
+    Ok(Json(json!({ "payments": v })))
+}
+
 /// Bank lines waiting for the user, each with the payments it could be.
 pub async fn held(db: UserDb) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "held": db.held().await? })))

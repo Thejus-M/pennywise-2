@@ -93,3 +93,26 @@ pub fn account_audit(conn: &Connection, account_id: &str) -> crate::Result<Optio
         "moves": moves,
     })))
 }
+
+/// Split payments where the user picked a category for the payment but their
+/// own part still has another one (a pick made before it reached the parts).
+pub fn split_picks(conn: &Connection) -> crate::Result<Vec<Value>> {
+    let mut st = conn.prepare(
+        "SELECT t.id, t.booked_on, t.amount_minor, t.text, u.category_id, \
+                (SELECT name FROM category WHERE id = u.category_id), \
+                (SELECT name FROM category WHERE id = a.category_id) \
+         FROM txn t JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
+         JOIN txn_alloc a ON a.txn_id = t.id AND a.deleted_at IS NULL AND a.flow IS NULL AND a.note = 'My part' \
+         WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
+           AND u.category_id IS NOT NULL AND a.category_id IS NOT u.category_id \
+         GROUP BY t.id ORDER BY t.booked_on DESC",
+    )?;
+    let rows = st
+        .query_map([], |r| {
+            Ok(json!({ "id": r.get::<_, String>(0)?, "day": r.get::<_, String>(1)?, "amount_minor": r.get::<_, i64>(2)?,
+                       "text": r.get::<_, String>(3)?, "category_id": r.get::<_, String>(4)?,
+                       "picked": r.get::<_, Option<String>>(5)?, "part": r.get::<_, Option<String>>(6)? }))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}

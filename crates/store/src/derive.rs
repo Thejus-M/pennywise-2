@@ -635,8 +635,17 @@ fn rebuild_txn(
     for l in &lines {
         let lflow = l.flow.or(rule_flow);
         let lsource = l.income_source.clone().or_else(|| rule_source.clone());
-        let mut cat_id = l.category.clone();
-        let mut source = if split {
+        // A split's own part with no category of its own takes the payment's pick.
+        let mut cat_id = l.category.clone().or_else(|| {
+            if split && l.flow != Some(Flow::Lent) {
+                ucat.clone()
+            } else {
+                None
+            }
+        });
+        let mut source = if split && l.category.is_some() {
+            "alloc"
+        } else if split && cat_id.is_none() {
             "alloc"
         } else if cat_id.is_some() || l.flow.is_some() {
             "txn"
