@@ -19,13 +19,15 @@
 			.filter((c: any) => c.bank === b.txdb)
 			.map((c: any) => {
 				const p = M.billParts(c);
+				const owed = c.p2?.owed ?? 0;
 				return {
 					id: c.accountId,
 					kind: 'Card',
 					last4: c.last4,
 					network: c.network,
-					value: p.inCredit ? r(Math.abs(p.payNow)) : p.payNow > 0 ? r(p.payNow) : 'no dues',
-					tone: p.inCredit ? 'credit' : p.payNow > 0 ? 'debit' : ''
+					// What the card owes in all, as the bank says it; red while a bill is to pay.
+					value: Math.round(owed) !== 0 ? r(Math.abs(owed)) : 'nothing owed',
+					tone: owed < 0 ? 'credit' : p.payNow > 0 ? 'debit' : ''
 				};
 			})
 	];
@@ -49,7 +51,7 @@
 		<p class="empty">No bank set up yet. <a href="/settings">Add one in Settings</a>.</p>
 	{:else}
 		<table class="tbl">
-			<thead><tr><th>Bank</th><th>Account</th><th class="r">Balance<span class="roomy">{' or due'}</span></th><th class="r"><span class="wide-only">Fetched</span></th><th></th></tr></thead>
+			<thead><tr><th>Bank</th><th>Account</th><th class="r">Balance<span class="roomy">{' or owed'}</span></th><th class="r"><span class="wide-only">Fetched</span></th><th></th></tr></thead>
 			<tbody>
 				{#each shown as b (b.id)}
 					{@const f = store.freshOf(b)}
@@ -65,7 +67,7 @@
 								{:else}{a.kind}{/if}
 							</td>
 							<td class="r" class:debit={a.tone === 'debit'} class:credit={a.tone === 'credit'}>
-								{#if a.value.startsWith('₹')}<span class="num">{a.value}</span>{#if a.kind === 'Card'}<span class="sub gap">{a.tone === 'credit' ? 'credit' : 'due'}</span>{/if}{:else}{a.value}{/if}
+								{#if a.value.startsWith('₹')}<span class="num">{a.value}</span>{#if a.kind === 'Card'}<span class="sub gap">{a.tone === 'credit' ? 'credit' : 'owed'}</span>{/if}{:else}{a.value}{/if}
 							</td>
 							<td class="r sub">{#if i === 0}<span class="dot {f}" title={freshnessText[f]} aria-label={freshnessText[f]}></span><span class="wide-only">{store.running === b.id ? 'now' : ago(store.lastFetched[b.txdb], store.now)}</span>{/if}</td>
 							<td class="r">

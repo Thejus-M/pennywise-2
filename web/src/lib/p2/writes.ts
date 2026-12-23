@@ -285,9 +285,15 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			}
 			const a = (ctx.views.accounts.accounts ?? []).find((x: Any) => x.id === id);
 			if (!a?.last_txn_on) throw new P2Error(400, 'invalid', 'This account has no payments to lock yet.');
-			await command('account.reconcile', { account_id: id, up_to: a.last_txn_on, balance_minor: a.balance_minor });
+			// The bank's own balance, never ours: only then does the server's check mean something.
+			if (a.reading_minor == null || !a.reading_on)
+				throw new P2Error(400, 'invalid', 'The bank has not shown a balance for this account yet, so there is nothing to check it against. Fetch it first.');
+			await command('account.reconcile', { account_id: id, up_to: a.reading_on, balance_minor: a.reading_minor });
 			return;
 		}
+		case 'card-accept-bank':
+			await command('card.accept_bank', { account_id: pos[0] });
+			return;
 		case 'merchant-merge': {
 			// Pennywise 2 merges payees; the merge is undone with its own command id.
 			const undos: Record<string, string> = { ...(ctx.views.settings.settings?.['payee.merge_undo'] ?? {}) };

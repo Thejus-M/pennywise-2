@@ -15,7 +15,7 @@
 	import { filterToQuery } from '#lib/urlFilter.ts';
 
 	const rupees = (n: number) => '₹' + M.formatGrouped(n);
-	// Card dues in whole rupees, as on Bills and Home (QA R1-19).
+	// What a card owes, in whole rupees, as on Bills and Home (QA R1-19).
 	const whole = (n: number) => '₹' + M.formatGrouped(Math.round(n));
 	// AN7: arrange mode shows up and down buttons beside each bank.
 	let arranging = $state(false);
@@ -34,13 +34,16 @@
 		}
 		return out.join(' · ');
 	}
-	// QA R1-23: open Transactions on the accounts of this bank whose running
-	// balance does not add up (all of the bank's accounts if none is known).
+	const checksOf = (bank: string) => Object.values(store.balanceChecks).filter((c: any) => c.bank === bank);
+	const checkText = (c: any) =>
+		`${c.key.split('|')[1] === 'credit' ? 'Card' : 'Savings'} ••${c.key.split('|')[2]}: the payments here are ${rupees(Math.abs(c.gap))} different from the bank${c.firstDate ? ', since ' + M.formatDate(c.firstDate) : ''}. A payment may be missing or counted twice.`;
+	// QA R1-23: open Transactions on the accounts of this bank whose payments
+	// do not add up to the bank's figure (all of the bank's accounts if none is known).
 	function checkHref(bank: string) {
 		const known = new Set(store.accountOptions.map((o: any) => o.key));
-		const bad = Object.entries(store.balanceChecks)
-			.filter(([id, c]: [string, any]) => id.split('|')[0] === bank && (c?.problems ?? 0) > 0 && known.has(id))
-			.map(([id]) => id);
+		const bad = Object.values(store.balanceChecks)
+			.filter((c: any) => c.bank === bank && known.has(c.key))
+			.map((c: any) => c.key);
 		const accounts = bad.length ? bad : store.accountOptions.filter((o: any) => o.bank === bank).map((o: any) => o.key);
 		const qs = filterToQuery({ ...M.defaultFilter(), accounts });
 		return qs ? `/transactions?${qs}` : '/transactions';
@@ -77,7 +80,7 @@
 		<section class="card">
 			<table class="tbl acc">
 				<thead>
-					<tr><th>Bank</th><th>Account</th><th class="r">Balance or due</th><th>90 days</th><th>Last fetch</th><th class="grow">Result</th><th class="r"></th></tr>
+					<tr><th>Bank</th><th>Account</th><th class="r">Balance or owed</th><th>90 days</th><th>Last fetch</th><th class="grow">Result</th><th class="r"></th></tr>
 				</thead>
 					{#each store.banks as b (b.id)}
 						{@const st = store.fetchStatus[b.id]}
@@ -86,7 +89,8 @@
 							...accountsOf(b.txdb).map((a: any) => ({ id: a.accountId, label: 'Savings ••' + a.last4, amount: rupees(a.balance), word: '', tone: '', network: '', lockable: true })),
 							...cardsOf(b.txdb).map((c: any) => {
 								const p = M.billParts(c);
-								return { lockable: false, network: c.network, id: c.accountId, label: 'Card ••' + c.last4, amount: p.inCredit ? whole(Math.abs(p.payNow)) : p.payNow > 0 ? whole(p.payNow) : '', word: p.inCredit ? 'credit' : p.payNow > 0 ? 'due' : 'no dues', tone: p.inCredit ? 'credit' : p.payNow > 0 ? 'debit' : '' };
+								const owed = Math.round(c.p2?.owed ?? 0);
+								return { lockable: false, network: c.network, id: c.accountId, label: 'Card ••' + c.last4, amount: owed ? whole(Math.abs(owed)) : '', word: owed < 0 ? 'credit' : owed ? 'owed' : 'nothing owed', tone: owed < 0 ? 'credit' : p.payNow > 0 ? 'debit' : '' };
 							})
 						]}
 					<tbody animate:flip={{ duration: 360, easing: springOut }}>
@@ -97,7 +101,7 @@
 								<td class="r" class:debit={l.tone === 'debit'} class:credit={l.tone === 'credit'}>{#if l.amount}<span class="num">{l.amount}</span>{/if}{#if l.word}<span class="sub gap">{l.word}</span>{/if}</td>
 								<td>{#if l.lockable}<Sparkline accountId={l.id} />{/if}</td>
 								<td>{#if i === 0}<span class="st {f}"><span class="dot"></span>{store.running === b.id ? 'fetching now' : ago(store.lastFetched[b.txdb], store.now)}</span>{/if}</td>
-								<td class="grow sub">{#if i === 0}{#if st?.message}{summary(st.message)}{/if}{#each b.notes ?? [] as n (n)}<span class="note">{n}</span>{/each}{/if}</td>
+								<td class="grow sub">{#if i === 0}{#if st?.message}{summary(st.message)}{/if}{#if f === 'mismatch'}{#each checksOf(b.txdb) as c (c.key)}<span class="note">{checkText(c)}</span>{/each}<a class="mm" href={checkHref(b.txdb)}>Check the rows in Transactions</a>{/if}{#each b.notes ?? [] as n (n)}<span class="note">{n}</span>{/each}{/if}</td>
 								<td class="r act">
 									{#if i === 0}
 										{#if st?.message}<details class="log inline"><summary>Log <Icon name="down" size={12} /></summary><pre>{st.message}</pre></details>{/if}
@@ -143,7 +147,7 @@
 				{:else}
 					<p class="state {f}"><span class="dot"></span>{stateText[f]} · {ago(store.lastFetched[b.txdb], store.now)}</p>
 					<!-- The link follows the mismatch state, not the last fetch message (QA R2-11). -->
-					{#if f === 'mismatch'}<p class="msg">{store.bankProblems(b.txdb)} running-balance mismatch{store.bankProblems(b.txdb) > 1 ? 'es' : ''}. A row may be missing or changed.</p>
+					{#if f === 'mismatch'}{#each checksOf(b.txdb) as c (c.key)}<p class="msg">{checkText(c)}</p>{/each}
 						<a class="mm hit" href={checkHref(b.txdb)}>Check the rows in Transactions</a>{/if}
 					{#if st?.message}
 						<p class="msg">{summary(st.message)}</p>
@@ -159,10 +163,11 @@
 					{/each}
 					{#each cardsOf(b.txdb) as c (c.last4)}
 						{@const p = M.billParts(c)}
+						{@const owed = Math.round(c.p2?.owed ?? 0)}
 						<li>
 							<span>{#if c.network}<span class="net"><NetworkMark network={c.network} size={12} /></span>{/if}Card ••{c.last4}</span>
-							<span class:debit={p.payNow > 0 && !p.inCredit} class:credit={p.inCredit}>
-								{#if p.inCredit}<span class="num">{whole(Math.abs(p.payNow))}</span> in credit{:else if p.payNow > 0}<span class="num">{whole(p.payNow)}</span> due{:else}no dues{/if}
+							<span class:debit={p.payNow > 0} class:credit={owed < 0}>
+								{#if owed}<span class="num">{whole(Math.abs(owed))}</span> {owed < 0 ? 'in credit' : 'owed'}{:else}nothing owed{/if}
 							</span>
 						</li>
 					{/each}

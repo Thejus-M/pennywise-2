@@ -116,7 +116,7 @@ class Store {
 	categories: Any[] = $derived(this.snap?.receiptCategories ?? []);
 	balances: Any[] = $derived(this.snap?.balances ?? []);
 	lastFetched: Record<string, string> = $derived(this.snap?.lastFetched ?? {});
-	/** accountId → { problems, firstDate }: running balances that do not add up. */
+	/** accountId → { problems, gap, firstDate, bank, key }: payments that do not add up to the bank's figure. */
 	balanceChecks: Record<string, Any> = $derived(this.snap?.balanceChecks ?? {});
 	/** accountId → the date the account is locked through (Reconcile and lock). */
 	locks: Record<string, string> = $derived(this.snap?.locks ?? {});
@@ -126,7 +126,7 @@ class Store {
 	/** Balance-check problems of every account of one bank. */
 	bankProblems(bank: string): number {
 		let n = 0;
-		for (const [id, c] of Object.entries(this.balanceChecks)) if (id.split('|')[0] === bank) n += c?.problems ?? 0;
+		for (const c of Object.values(this.balanceChecks)) if (c?.bank === bank) n += c?.problems ?? 0;
 		return n;
 	}
 	/** The freshness dot of one bank (b: a /api/banks entry). */
@@ -781,6 +781,11 @@ class Store {
 			...s,
 			bills: { ...(s.bills ?? {}), [last4]: { ...((s.bills ?? {})[last4] ?? {}), markedPaid: value } }
 		}));
+	}
+
+	/** Take the bank's figure for a card whose payments do not add up to it. */
+	acceptBankFigure(accountId: string) {
+		this.write(['card-accept-bank', accountId]);
 	}
 
 	// ---- review run (TR2) -------------------------------------------------
