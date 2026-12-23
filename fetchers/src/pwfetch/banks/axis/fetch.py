@@ -219,6 +219,7 @@ def _cards(ch: Channel, context, page, warnings: list[str]) -> tuple[int, int]:
             if tab is not None:
                 with suppress(Exception):
                     tab.close()
+                screen.show(page)  # back to the NetBanking tab
     return done, len(found)
 
 

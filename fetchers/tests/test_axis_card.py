@@ -143,3 +143,18 @@ def test_the_error_classes_of_both_libraries_are_caught(page):
             raise
     page.set_content("<div id=d role=dialog aria-modal=true style='display:none'>x</div>")
     assert guard.handle_popups(page, "[role=dialog]") == []  # a hidden dialog is no popup
+
+
+def test_the_live_view_follows_the_tab(page):
+    from pwfetch import screen
+    sent = []
+    screen.attach(page, lambda t, **f: sent.append(t))
+    view = screen._VIEWS[id(page.context)]
+    assert view["page"] is page
+    other = page.context.new_page()
+    screen.show(other)
+    assert view["page"] is other
+    screen.show(other)  # the same tab again changes nothing
+    screen.show(page)
+    assert view["page"] is page
+    other.close()
