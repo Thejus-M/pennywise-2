@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Axis: only what is new: the savings account, then the credit card back to the
-last saved payment (you scroll the card's page in your own browser).
+"""Axis: only what is new: the credit cards, then the savings account
+(the fetch reads both).
 
     uv run --no-project scripts/axis-update.py --user <your Pennywise user>
 """

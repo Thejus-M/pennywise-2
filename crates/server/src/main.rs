@@ -12,7 +12,6 @@
 //! - `PW_IDLE_LOCK_MINUTES` (default 30)
 //! - `PW_DEMO=1` a shared demo login with made-up data, rebuilt at each start
 //! - `PW_PROBE_DIR` a folder for the fetcher's control-label probe (off when unset)
-//! - `PW_CARD_STEP=0` no Axis card step (it opens the browser and reads the screen of this PC, for an admin)
 //! - `PW_OTP_CLIPBOARD=0` never take a bank's OTP from this PC's Wayland clipboard (an admin's banks do, unless the box in Settings is off)
 //! - `PW_SANDBOX=0` run the bank fetcher and the bill reader without bubblewrap
 //!   (default: inside it whenever `/usr/bin/bwrap` exists)
@@ -152,20 +151,6 @@ fn helper(dir: &str, module: &str, sandbox: bool) -> Vec<String> {
     a
 }
 
-/// The Axis card step runs outside the sandbox: it opens the owner's browser
-/// and takes pictures of its window. It never gets a bank login. Empty when
-/// its files are not here (a server without this repository).
-fn card_helper(readers: &str, script: &str) -> Vec<String> {
-    let abs = std::fs::canonicalize(readers).unwrap_or_else(|_| PathBuf::from(readers));
-    let python = abs.join(".venv/bin/python");
-    match std::fs::canonicalize(script) {
-        Ok(script) if python.exists() => [python, script]
-            .map(|p| p.to_string_lossy().into_owned())
-            .to_vec(),
-        _ => Vec::new(),
-    }
-}
-
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     tracing_subscriber::fmt()
@@ -210,14 +195,6 @@ async fn main() -> std::process::ExitCode {
             ["wl-paste", "--no-newline", "--type", "text/plain"]
                 .map(String::from)
                 .to_vec()
-        },
-        card_helper: if env("PW_CARD_STEP").as_deref() == Some("0") {
-            Vec::new()
-        } else {
-            card_helper(
-                &env("PW_READER_DIR").unwrap_or_else(|| "readers".into()),
-                "tools/import/card_job.py",
-            )
         },
         reader: helper(
             &env("PW_READER_DIR").unwrap_or_else(|| "readers".into()),

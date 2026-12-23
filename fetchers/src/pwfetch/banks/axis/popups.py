@@ -9,7 +9,7 @@ from ..guard import FetchError, StopRule, handle_popups
 # or calendar panels are not popups.
 DIALOGS = (".cdk-overlay-container mat-dialog-container, .cdk-overlay-container [role=dialog], "
            ".cdk-overlay-container [role=alertdialog], [role=dialog][aria-modal=true], .modal.show")
-NOT_POPUPS = (".submenu-container, .mat-select-panel, .mat-datepicker-content, .mat-menu-panel, .mat-tooltip, "
+NOT_POPUPS = ("app-cards-flyout, .submenu-container, .mat-select-panel, .mat-datepicker-content, .mat-menu-panel, .mat-tooltip, "
               "input.designotp")  # the OTP dialog holds the OTP boxes: never a popup to close
 
 STOP_RULES = [

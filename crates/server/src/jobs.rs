@@ -30,9 +30,6 @@ use tokio::sync::mpsc;
 /// The longest a fetch may run, OTP wait included. A full read walks every
 /// past card statement month by month, so it is long.
 const JOB_LIMIT: Duration = Duration::from_secs(45 * 60);
-/// The card step waits for the owner; it stops by itself after 10 minutes
-/// without the card page in front.
-const CARD_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// How long a finished fetch waits for a locked vault, so a logout during the
 /// fetch does not cost the user a new sign-in at the bank.
 const SAVE_WAIT: Duration = Duration::from_secs(2 * 3600);
@@ -55,7 +52,7 @@ const MAX_SCREEN_B64: usize = 1024 * 1024;
 #[derive(Clone, Debug, Serialize)]
 pub struct JobView {
     pub id: String,
-    /// "fetch", or "card": the Axis card, read while the owner scrolls it.
+    /// What the job is: "fetch".
     pub kind: &'static str,
     pub connector_id: String,
     /// running, need_otp, need_input, qr, saving, done, failed, cancelled.
@@ -317,15 +314,15 @@ pub async fn start(
             ))
         })
         .await?;
-    // Pennywise's own choice, not a part of the login.
+    // Pennywise's own choices, not a part of the login ("card_fetch" is an old one that vaults may still hold).
+    if let Some(s) = secret.as_object_mut() {
+        s.remove("card_fetch");
+    }
     let wanted = secret
         .as_object_mut()
         .and_then(|s| s.remove(bank::OTP_CLIPBOARD))
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    if let Some(s) = secret.as_object_mut() {
-        s.remove(bank::CARD_FETCH);
-    }
     let clipboard_cmd = Some(state.cfg().clipboard.clone())
         .filter(|c| admin && wanted && !c.is_empty() && bank::needs_login(&bank));
     let hello = json!({
@@ -345,48 +342,6 @@ pub async fn start(
     )
 }
 
-/// The card step of "Fetch Axis": the helper takes pictures of the card page
-/// on this PC's screen while its owner scrolls (tools/import/card_job.py). It
-/// gets no bank login. One at a time: there is one screen.
-pub async fn start_card(state: &AppState, db: UserDb, connector_id: String) -> ApiResult<JobView> {
-    if db.bank_of(connector_id.clone()).await? != "axis" {
-        return Err(ApiError::invalid("only an Axis bank has this card step"));
-    }
-    let busy = state
-        .inner
-        .jobs
-        .by_vault
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .values()
-        .any(|j| {
-            let v = j.view();
-            v.kind == "card" && !v.finished()
-        });
-    if busy || running(state, db.vault_id()) {
-        return Err(ApiError::new(
-            axum::http::StatusCode::CONFLICT,
-            "busy",
-            "a fetch is already running",
-        ));
-    }
-    // The cards Axis listed, and whether each has payments saved.
-    let cards: serde_json::Map<String, Value> = db
-        .banks()
-        .await?
-        .iter()
-        .filter(|b| b.id == connector_id)
-        .flat_map(|b| &b.accounts)
-        .filter_map(|a| {
-            let last4 = a["ext_ref"].as_str()?.strip_prefix("axis:card:")?;
-            Some((last4.to_string(), json!(!a["last_on"].is_null())))
-        })
-        .collect();
-    let hello = json!({ "t": "hello", "protocol": 1, "connector": "axis-card", "cards": cards });
-    let argv = state.cfg().card_helper.clone();
-    launch(state, db, connector_id, "card", &argv, hello, None)
-}
-
 /// Start `argv` as this vault's job and follow it to its end.
 fn launch(
     state: &AppState,
@@ -397,11 +352,7 @@ fn launch(
     hello: Value,
     clipboard_cmd: Option<Vec<String>>,
 ) -> ApiResult<JobView> {
-    let limit = if kind == "card" {
-        CARD_LIMIT
-    } else {
-        JOB_LIMIT
-    };
+    let limit = JOB_LIMIT;
     let Some((prog, args)) = argv.split_first() else {
         return Err(ApiError::invalid("bank fetch is not set up on this server"));
     };
@@ -412,11 +363,6 @@ fn launch(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let desktop: &[&str] = if kind == "card" {
-        &["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
-    } else {
-        &[]
-    };
     for k in [
         "PATH",
         "HOME",
@@ -426,7 +372,6 @@ fn launch(
         "PW_PROBE_DIR",
     ]
     .iter()
-    .chain(desktop)
     {
         if let Ok(v) = std::env::var(k) {
             cmd.env(k, v);
@@ -438,7 +383,7 @@ fn launch(
     })?;
     let (tx, mut rx) = mpsc::channel::<String>(8);
     // No window: the first fetch, or "Fetch all".
-    let full = kind != "card" && hello["window"]["from"].is_null();
+    let full = hello["window"]["from"].is_null();
     let job = Arc::new(Job {
         view: Mutex::new(JobView {
             id: uuid::Uuid::now_v7().to_string(),
@@ -524,12 +469,6 @@ fn launch(
                     v.error = Some(msg);
                 }
             }),
-            Ok(Ok((read, _))) if kind == "card" && check_card_read(&read).is_err() => {
-                job2.set(|v| {
-                    v.status = "failed";
-                    v.error = Some("The card was read wrongly; nothing was saved.".into());
-                })
-            }
             Ok(Ok((read, profile))) => commit(&state2, &db, &job2, read, profile).await,
         }
         save_log(&db, &job2).await;
@@ -942,129 +881,9 @@ async fn otp_from_clipboard(job: Arc<Job>, argv: Vec<String>, asks: u64, digits:
     }
 }
 
-/// One payment of an Axis card, as the owner's script read it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CardLine {
-    posted_on: String,
-    text: String,
-    amount_minor: i64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CardLines {
-    cmd_id: String,
-    last4: String,
-    lines: Vec<CardLine>,
-    /// What is owed on the card and the day it is true, when known.
-    #[serde(default)]
-    owed: Option<CardOwed>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CardOwed {
-    minor: i64,
-    on: String,
-}
-
+/// Largest copy and amount a legacy import accepts.
 const MAX_CARD_LINES: usize = 5000;
 const MAX_CARD_MINOR: i64 = 1_000_000_000_000;
-
-/// What a card read may hold: one Axis card, possible days and amounts.
-fn check_card_read(read: &Read) -> ApiResult<()> {
-    let bad = |m: &str| Err(ApiError::invalid(m));
-    let [card] = read.accounts.as_slice() else {
-        return bad("one card at a time");
-    };
-    let last4 = card.ext_ref.strip_prefix("axis:card:").unwrap_or("");
-    if last4.len() != 4
-        || !last4.bytes().all(|c| c.is_ascii_digit())
-        || card.last4.as_deref() != Some(last4)
-        || card.kind != "credit_card"
-    {
-        return bad("last4: the card's last 4 digits");
-    }
-    if read.lines.len() > MAX_CARD_LINES {
-        return bad("lines: 1-5000 payments");
-    }
-    let today = pennywise_core::calendar::Date::parse(&chrono_like_now()[..10]);
-    // The owner's day can be one ahead of UTC.
-    let latest = today.and_then(|d| d.add_days(1));
-    let day_ok = |s: &str| {
-        pennywise_core::calendar::Date::parse(s)
-            .is_some_and(|d| s >= "2000-01-01" && latest.is_none_or(|l| d <= l))
-    };
-    for l in &read.lines {
-        if l.ext_ref != card.ext_ref {
-            return bad("one card at a time");
-        }
-        if !day_ok(&l.posted_on) {
-            return bad("posted_on: a day as YYYY-MM-DD, not in the future");
-        }
-        if l.text.trim().is_empty()
-            || l.text.chars().count() > 200
-            || l.text.chars().any(char::is_control)
-        {
-            return bad("text: 1-200 characters");
-        }
-        if l.amount_minor == 0 || l.amount_minor.unsigned_abs() > MAX_CARD_MINOR as u64 {
-            return bad("amount_minor: not zero, and a possible amount");
-        }
-    }
-    for b in &read.balances {
-        if b.ext_ref != card.ext_ref
-            || !day_ok(&b.as_of)
-            || b.amount_minor.unsigned_abs() > MAX_CARD_MINOR as u64
-        {
-            return bad("owed: a possible amount and its day");
-        }
-    }
-    Ok(())
-}
-
-fn card_read(b: CardLines) -> ApiResult<Read> {
-    if b.lines.is_empty() {
-        return Err(ApiError::invalid("lines: 1-5000 payments"));
-    }
-    let ext_ref = format!("axis:card:{}", b.last4);
-    let read = Read {
-        notes: Vec::new(),
-        lines: b
-            .lines
-            .into_iter()
-            .enumerate()
-            .map(|(i, l)| ReadLine {
-                ext_ref: ext_ref.clone(),
-                posted_on: l.posted_on,
-                text: l.text.trim().to_string(),
-                amount_minor: l.amount_minor,
-                balance_minor: None,
-                ordinal: i as i64,
-            })
-            .collect(),
-        balances: b
-            .owed
-            .map(|o| ReadBalance {
-                ext_ref: ext_ref.clone(),
-                as_of: o.on,
-                amount_minor: o.minor.saturating_neg(),
-            })
-            .into_iter()
-            .collect(),
-        accounts: vec![ReadAccount {
-            ext_ref,
-            kind: "credit_card".into(),
-            name: format!("Axis card \u{2022}\u{2022}{}", b.last4),
-            last4: Some(b.last4),
-            network: None,
-            quiet: false,
-        }],
-    };
-    check_card_read(&read)?;
-    Ok(read)
-}
 
 /// One payment copied from Pennywise 1.
 #[derive(Deserialize)]
@@ -1202,50 +1021,6 @@ pub async fn save_legacy_lines(
                 client: "legacy",
             };
             let o = bank::legacy_commit(&mut v.main, &meta, &connector_id, &started, &read)?;
-            Ok((o, settings::last_seq(&v.main)?))
-        })
-        .await?;
-    if o.seq.is_some() {
-        state.notify(db.vault_id(), seq);
-    }
-    crate::guess::kick(state.clone(), db);
-    Ok(o.result)
-}
-
-/// Save Axis card payments the owner read from their own screen
-/// (scripts/axis-card.py). The card's site refuses automated browsers, so no
-/// fetch reads it. Payments saved before are matched, never added twice.
-pub async fn save_card_lines(
-    state: &AppState,
-    db: UserDb,
-    connector_id: String,
-    body: CardLines,
-) -> ApiResult<Value> {
-    // Another user's bank id is 404 whatever the body holds.
-    if db.bank_of(connector_id.clone()).await? != "axis" {
-        return Err(ApiError::invalid("only an Axis bank takes card payments"));
-    }
-    if running(state, db.vault_id()) {
-        return Err(ApiError::new(
-            axum::http::StatusCode::CONFLICT,
-            "busy",
-            "a fetch is running: wait for its end",
-        ));
-    }
-    crate::tenancy::check_cmd_id(&body.cmd_id)?;
-    let cmd_id = format!("card-{}", body.cmd_id);
-    let read = card_read(body)?;
-    let started = chrono_like_now();
-    let (o, seq) = db
-        .with(move |v| {
-            let args = json!({ "connector_id": connector_id });
-            let meta = CmdMeta {
-                cmd_id: &cmd_id,
-                name: "import.commit",
-                args: &args,
-                client: "card",
-            };
-            let o = bank::commit(&mut v.main, &meta, &connector_id, &started, &read)?;
             Ok((o, settings::last_seq(&v.main)?))
         })
         .await?;

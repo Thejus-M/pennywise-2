@@ -13,10 +13,10 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 
-from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import Page
 
 from . import config
-from ..guard import FetchError, fail
+from ..guard import FetchError, PlaywrightTimeoutError, fail
 
 TABLE_ROWS = "mat-row:not(:has(.mat-column-expandedDetail))"
 NEXT_PAGE_BUTTON = "button.mat-paginator-navigation-next"

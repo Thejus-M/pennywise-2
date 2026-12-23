@@ -22,8 +22,20 @@ from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 
-from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import Error as _PwError
+from playwright.sync_api import Page, TimeoutError as _PwTimeoutError
+
+# The Axis fetch drives the browser with Patchright, whose error classes are not Playwright's
+# (`patchright.sync_api.Error` is not a `playwright.sync_api.Error`). These tuples catch both,
+# so one `except PlaywrightError` works whichever library opened the page. Both are tuples:
+# combine with others flat, `except (FetchError, *PlaywrightError)` (a nested tuple is not allowed in except).
+try:
+    from patchright.sync_api import Error as _PrError, TimeoutError as _PrTimeoutError
+    PlaywrightError = (_PwError, _PrError)
+    PlaywrightTimeoutError = (_PwTimeoutError, _PrTimeoutError)
+except ImportError:  # Patchright is not installed: only Playwright drives the browser
+    PlaywrightError = (_PwError,)
+    PlaywrightTimeoutError = (_PwTimeoutError,)
 
 
 # --- errors -----------------------------------------------------------------

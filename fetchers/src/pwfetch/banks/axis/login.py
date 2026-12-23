@@ -10,11 +10,11 @@ Login only counts as done once the dashboard's ACCOUNTS menu is visible."""
 import re
 import time
 
-from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import Page
 
 from . import config, human, popups
-from ..guard import ActionNeeded, FetchError, dump, fail, first_line, read_otp
+from ..guard import (ActionNeeded, FetchError, PlaywrightError, PlaywrightTimeoutError, dump, fail,
+                     first_line, read_otp)
 
 CUSTOMER_ID_INPUT = "#custid"
 PASSWORD_INPUT = "#pass"
