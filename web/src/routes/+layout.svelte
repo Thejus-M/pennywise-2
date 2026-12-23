@@ -15,6 +15,7 @@
 	import CommandPalette from '#lib/shell/CommandPalette.svelte';
 	import TabBar from '#lib/shell/TabBar.svelte';
 	import KeyHelp from '#lib/shell/KeyHelp.svelte';
+	import BillViewer from '#lib/receipts/BillViewer.svelte';
 
 	let { children } = $props();
 	let auth = $state<'checking' | 'in' | 'out'>('checking');
@@ -131,6 +132,7 @@
 	</div>
 	{#if !store.wide}<TabBar />{/if}
 	<LoginDialog />
+	{#if store.viewerId}<BillViewer />{/if}
 	<CommandPalette />
 	{#if store.wide}<KeyHelp />{/if}
 {:else if auth === 'out'}

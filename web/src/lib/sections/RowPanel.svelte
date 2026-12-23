@@ -303,7 +303,7 @@
 			{/if}
 			{#if receipt}
 				<div class="sect bill-first">
-					<BillBoard {receipt} txn={t} open={side ? '' : `/receipts?id=${receipt.id}`} readonly bind:active onmark={markPaid}>
+					<BillBoard {receipt} txn={t} readonly bind:active onmark={markPaid} onexpand={() => store.openViewer(receipt.id)}>
 						{#snippet aside()}{#if fanPeople.length > 0 && !isLeg}<AvatarFan people={fanPeople} bind:active />{/if}{/snippet}
 					</BillBoard>
 				</div>

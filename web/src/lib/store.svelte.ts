@@ -42,6 +42,14 @@ class Store {
 	selectionMode = $state(false);
 	selected = $state.raw<Record<string, boolean>>({});
 	openId = $state<string | null>(null);
+	/** The bill open in the full-screen viewer (BillViewer), or null. */
+	viewerId = $state<string | null>(null);
+	openViewer(id: string) {
+		this.viewerId = id;
+	}
+	closeViewer() {
+		this.viewerId = null;
+	}
 	editId = $state<string | null>(null);
 	infoId = $state<string | null>(null);
 	/** App layout (≥ 900px): navigation rail, dashboard, side panels. */
