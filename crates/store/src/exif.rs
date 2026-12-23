@@ -15,12 +15,20 @@ pub struct PhotoInfo {
 
 fn u16_at(b: &[u8], at: usize, le: bool) -> Option<u16> {
     let s: [u8; 2] = b.get(at..at + 2)?.try_into().ok()?;
-    Some(if le { u16::from_le_bytes(s) } else { u16::from_be_bytes(s) })
+    Some(if le {
+        u16::from_le_bytes(s)
+    } else {
+        u16::from_be_bytes(s)
+    })
 }
 
 fn u32_at(b: &[u8], at: usize, le: bool) -> Option<u32> {
     let s: [u8; 4] = b.get(at..at + 4)?.try_into().ok()?;
-    Some(if le { u32::from_le_bytes(s) } else { u32::from_be_bytes(s) })
+    Some(if le {
+        u32::from_le_bytes(s)
+    } else {
+        u32::from_be_bytes(s)
+    })
 }
 
 /// An ASCII tag value (type 2) of the entry at `e`.
@@ -46,7 +54,9 @@ fn ascii(t: &[u8], e: usize, le: bool) -> Option<String> {
 
 /// Entries of the IFD at `off`: (tag, entry offset).
 fn entries(t: &[u8], off: usize, le: bool) -> Vec<(u16, usize)> {
-    let Some(n) = u16_at(t, off, le) else { return vec![] };
+    let Some(n) = u16_at(t, off, le) else {
+        return vec![];
+    };
     (0..usize::from(n).min(200))
         .filter_map(|i| {
             let e = off + 2 + i * 12;
@@ -105,7 +115,9 @@ fn jpeg(b: &[u8], out: &mut PhotoInfo) {
             i += 1;
             continue;
         }
-        let Some(len) = u16_at(b, i + 2, false).map(usize::from) else { return };
+        let Some(len) = u16_at(b, i + 2, false).map(usize::from) else {
+            return;
+        };
         let body = b.get(i + 4..i + 2 + len).unwrap_or(&[]);
         if m == 0xE1 && body.starts_with(b"Exif\0\0") {
             let _ = read_tiff(&body[6..], out);
@@ -188,7 +200,10 @@ mod tests {
     #[test]
     fn junk_gives_nothing() {
         assert_eq!(photo_info(b""), PhotoInfo::default());
-        assert_eq!(photo_info(&[0xFF, 0xD8, 0xFF, 0xE1, 0xFF]), PhotoInfo::default());
+        assert_eq!(
+            photo_info(&[0xFF, 0xD8, 0xFF, 0xE1, 0xFF]),
+            PhotoInfo::default()
+        );
         assert_eq!(photo_info(&sample()[..40]).taken, None);
     }
 }

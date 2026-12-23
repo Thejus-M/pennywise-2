@@ -40,7 +40,12 @@ pub fn day_diffs(
         .filter(|(d, _)| d.as_str() > opening_date)
         .map(|(d, b)| {
             let l = ledger_at(opening, opening_date, daily, d);
-            DayDiff { day: d.clone(), bank_minor: *b, ledger_minor: l, diff_minor: l - b }
+            DayDiff {
+                day: d.clone(),
+                bank_minor: *b,
+                ledger_minor: l,
+                diff_minor: l - b,
+            }
         })
         .collect()
 }
@@ -72,9 +77,16 @@ mod tests {
         // Opening 1000 on 01-01. Bank: +500 on 01-02 (1500), -200 on 01-03 (1300), -100 on 01-04 (1200).
         // The ledger lost the +500.
         let daily = vec![(s("2026-01-03"), -200), (s("2026-01-04"), -100)];
-        let bank = vec![(s("2026-01-02"), 1500), (s("2026-01-03"), 1300), (s("2026-01-04"), 1200)];
+        let bank = vec![
+            (s("2026-01-02"), 1500),
+            (s("2026-01-03"), 1300),
+            (s("2026-01-04"), 1200),
+        ];
         let d = day_diffs(1000, "2026-01-01", &daily, &bank);
-        assert_eq!(d.iter().map(|x| x.diff_minor).collect::<Vec<_>>(), vec![-500, -500, -500]);
+        assert_eq!(
+            d.iter().map(|x| x.diff_minor).collect::<Vec<_>>(),
+            vec![-500, -500, -500]
+        );
         let c = change_points(&d);
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].0.day, "2026-01-02");
@@ -83,18 +95,32 @@ mod tests {
 
     #[test]
     fn a_doubled_debit_and_a_match() {
-        let daily = vec![(s("2026-01-02"), -300), (s("2026-01-02"), -300), (s("2026-01-03"), 50)];
+        let daily = vec![
+            (s("2026-01-02"), -300),
+            (s("2026-01-02"), -300),
+            (s("2026-01-03"), 50),
+        ];
         let bank = vec![(s("2026-01-02"), 700), (s("2026-01-03"), 750)];
         let d = day_diffs(1000, "2026-01-01", &daily, &bank);
         assert_eq!(d[0].diff_minor, -300);
         assert_eq!(change_points(&d).len(), 1);
-        let ok = day_diffs(1000, "2026-01-01", &[(s("2026-01-02"), -300)], &[(s("2026-01-02"), 700)]);
+        let ok = day_diffs(
+            1000,
+            "2026-01-01",
+            &[(s("2026-01-02"), -300)],
+            &[(s("2026-01-02"), 700)],
+        );
         assert!(change_points(&ok).is_empty());
     }
 
     #[test]
     fn days_up_to_the_opening_date_are_left_out() {
-        let d = day_diffs(1000, "2026-01-05", &[], &[(s("2026-01-05"), 1000), (s("2026-01-04"), 900)]);
+        let d = day_diffs(
+            1000,
+            "2026-01-05",
+            &[],
+            &[(s("2026-01-05"), 1000), (s("2026-01-04"), 900)],
+        );
         assert!(d.is_empty());
     }
 }

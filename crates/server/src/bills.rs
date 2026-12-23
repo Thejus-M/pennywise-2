@@ -251,26 +251,41 @@ pub async fn photo_info(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Va
 }
 
 /// `GET /api/v1/bills/{id}/items/{line}/photo`.
-pub async fn item_photo(db: UserDb, Path((id, line)): Path<(String, String)>) -> ApiResult<Response> {
+pub async fn item_photo(
+    db: UserDb,
+    Path((id, line)): Path<(String, String)>,
+) -> ApiResult<Response> {
     // A line that is not a number is just a photo that is not there.
     let line: i64 = line.parse().unwrap_or(-1);
     let (mime, bytes) = db
-        .with(move |v| bill::item_photo(&v.main, &v.blobs, &id, line)?.ok_or_else(ApiError::not_found))
+        .with(move |v| {
+            bill::item_photo(&v.main, &v.blobs, &id, line)?.ok_or_else(ApiError::not_found)
+        })
         .await?;
     let mut h = HeaderMap::new();
     h.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("image/png")),
     );
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=3600"));
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=3600"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     Ok((h, bytes).into_response())
 }
 
 /// `POST /api/v1/bills/{id}/item-photos`: cut a photo of each item out of the
 /// bill photo. The cropper runs in the sandbox; the bill goes in on stdin and
 /// the pictures come back on stdout, so nothing is written outside the vault.
-pub async fn item_photos(State(st): State<AppState>, db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn item_photos(
+    State(st): State<AppState>,
+    db: UserDb,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
     let id2 = id.clone();
     let (photo, items) = db
         .with(move |v| {
@@ -282,7 +297,9 @@ pub async fn item_photos(State(st): State<AppState>, db: UserDb, Path(id): Path<
         return Err(ApiError::invalid("this bill has no items"));
     }
     let Some((prog, args)) = st.cfg().cropper.split_first() else {
-        return Err(ApiError::invalid("cropping product photos is not set up on this server"));
+        return Err(ApiError::invalid(
+            "cropping product photos is not set up on this server",
+        ));
     };
     let mut cmd = Command::new(prog);
     cmd.args(args)
@@ -315,14 +332,18 @@ pub async fn item_photos(State(st): State<AppState>, db: UserDb, Path(id): Path<
     });
     let mut buf = Vec::new();
     let read = tokio::time::timeout(Duration::from_secs(150), async {
-        (&mut stdout).take(40 * 1024 * 1024).read_to_end(&mut buf).await
+        (&mut stdout)
+            .take(40 * 1024 * 1024)
+            .read_to_end(&mut buf)
+            .await
     })
     .await;
     let _ = child.kill().await;
     if !matches!(read, Ok(Ok(_))) {
         return Err(ApiError::invalid("the cropper did not finish"));
     }
-    let out: Value = serde_json::from_slice(&buf).map_err(|_| ApiError::invalid("the cropper sent something unreadable"))?;
+    let out: Value = serde_json::from_slice(&buf)
+        .map_err(|_| ApiError::invalid("the cropper sent something unreadable"))?;
     if let Some(e) = out.get("error").and_then(Value::as_str) {
         return Err(ApiError::invalid(e.chars().take(120).collect::<String>()));
     }
@@ -333,7 +354,9 @@ pub async fn item_photos(State(st): State<AppState>, db: UserDb, Path(id): Path<
             a.iter()
                 .filter_map(|c| {
                     let i = c.get("i")?.as_u64()? as usize;
-                    let png = data_encoding::BASE64.decode(c.get("png_b64")?.as_str()?.as_bytes()).ok()?;
+                    let png = data_encoding::BASE64
+                        .decode(c.get("png_b64")?.as_str()?.as_bytes())
+                        .ok()?;
                     (i < items.len() && png.starts_with(b"\x89PNG") && png.len() < 4_000_000)
                         .then(|| (i, png, c.clone()))
                 })
@@ -359,7 +382,8 @@ pub async fn item_photos(State(st): State<AppState>, db: UserDb, Path(id): Path<
         .await?;
     let n = photos.len();
     let args = json!({ "id": id3, "photos": photos });
-    db.with(move |v| UserDb::server_cmd(v, "bill.item_photos", &args)).await?;
+    db.with(move |v| UserDb::server_cmd(v, "bill.item_photos", &args))
+        .await?;
     db.changed().await;
     Ok(Json(json!({ "id": id, "found": n, "lines": items.len() })))
 }

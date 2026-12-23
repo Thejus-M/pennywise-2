@@ -674,17 +674,17 @@ fn a_legacy_copy_and_a_fetched_line_worded_differently_become_one_payment() {
     assert_eq!(t.txns(), 2);
     // The user's work is on "KHYMA": a note. The other line came from another read
     // (a later fetch) and carries no balance.
-    let ids: Vec<(String, String)> = t
-        .v
-        .main
-        .prepare("SELECT id, text FROM txn ORDER BY text")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
+    let ids: Vec<(String, String)> =
+        t.v.main
+            .prepare("SELECT id, text FROM txn ORDER BY text")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
     let (khyma, long) = (ids[0].0.clone(), ids[1].0.clone());
-    t.run("txn.note", json!({ "id": khyma, "note": "lunch" })).unwrap();
+    t.run("txn.note", json!({ "id": khyma, "note": "lunch" }))
+        .unwrap();
     t.v.main
         .execute_batch(&format!(
             "INSERT INTO import_run (id, connector_id, started_at, lines, added, matched, held, created_at, updated_at) \
@@ -701,16 +701,34 @@ fn a_legacy_copy_and_a_fetched_line_worded_differently_become_one_payment() {
     assert_eq!(plan["plan"][0]["keep"]["id"], json!(khyma));
     assert_eq!(plan["plan"][0]["drop"]["id"], json!(long));
     assert_eq!(plan["hidden"], json!(1));
-    let void_before: i64 = t.v.main.query_row("SELECT count(*) FROM txn WHERE status = 'void'", [], |r| r.get(0)).unwrap();
+    let void_before: i64 =
+        t.v.main
+            .query_row("SELECT count(*) FROM txn WHERE status = 'void'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
     assert_eq!(void_before, 0, "a plan hides nothing");
 
     // The next import runs the twin pass: the copy without work is hidden, undoably.
-    let again = read(vec![line("2026-12-20", -10_00, "TEA", 8_636_00, 2)], 8_636_00, "2026-12-20");
+    let again = read(
+        vec![line("2026-12-20", -10_00, "TEA", 8_636_00, 2)],
+        8_636_00,
+        "2026-12-20",
+    );
     let (id, r) = t.import(&conn, &again).unwrap();
     assert_eq!(r["copies"], json!(1), "{r}");
-    let status: String = t.v.main.query_row("SELECT status FROM txn WHERE id = ?1", [&long], |x| x.get(0)).unwrap();
+    let status: String =
+        t.v.main
+            .query_row("SELECT status FROM txn WHERE id = ?1", [&long], |x| {
+                x.get(0)
+            })
+            .unwrap();
     assert_eq!(status, "void");
-    assert_eq!(t.balance(), before - 10_00 + 677_00, "the hidden copy no longer counts");
+    assert_eq!(
+        t.balance(),
+        before - 10_00 + 677_00,
+        "the hidden copy no longer counts"
+    );
     t.run("undo", json!({ "cmd_id": id })).ok();
 }
 
@@ -719,8 +737,19 @@ fn a_category_pick_on_a_split_payment_reaches_my_part() {
     let mut t = vault();
     let (_, r) = t.run("bank.add", json!({ "bank": "sbi" })).unwrap();
     let conn = r["id"].as_str().unwrap().to_string();
-    t.import(&conn, &read(vec![line("2026-12-22", -1220_00, "INDA CAFES", 8_780_00, 0)], 8_780_00, "2026-12-22")).unwrap();
-    let id: String = t.v.main.query_row("SELECT id FROM txn", [], |r| r.get(0)).unwrap();
+    t.import(
+        &conn,
+        &read(
+            vec![line("2026-12-22", -1220_00, "INDA CAFES", 8_780_00, 0)],
+            8_780_00,
+            "2026-12-22",
+        ),
+    )
+    .unwrap();
+    let id: String =
+        t.v.main
+            .query_row("SELECT id FROM txn", [], |r| r.get(0))
+            .unwrap();
     let cats: Vec<String> = t
         .v
         .main
@@ -731,8 +760,16 @@ fn a_category_pick_on_a_split_payment_reaches_my_part() {
         .collect::<Result<_, _>>()
         .unwrap();
     // A split made from a bill: my part keeps the bill's category.
-    t.run("split.set", json!({ "txn_id": id, "shares": [{ "name": "Aanchal", "amount_minor": 482_19 }] })).unwrap();
-    t.run("split.category", json!({ "txn_id": id, "category_id": cats[0] })).unwrap();
+    t.run(
+        "split.set",
+        json!({ "txn_id": id, "shares": [{ "name": "Aanchal", "amount_minor": 482_19 }] }),
+    )
+    .unwrap();
+    t.run(
+        "split.category",
+        json!({ "txn_id": id, "category_id": cats[0] }),
+    )
+    .unwrap();
     let part = |t: &V| -> Option<String> {
         t.v.main
             .query_row(
@@ -743,14 +780,26 @@ fn a_category_pick_on_a_split_payment_reaches_my_part() {
             .unwrap()
     };
     assert_eq!(part(&t), Some(cats[0].clone()));
-    let (cmd, _) = t.run("txn.categorise", json!({ "id": id, "category_id": cats[1] })).unwrap();
-    assert_eq!(part(&t), Some(cats[1].clone()), "the pick reaches my part");
-    let lent: Option<String> = t
-        .v
-        .main
-        .query_row("SELECT category_id FROM d_txn WHERE txn_id = ?1 AND flow = 'lent'", [&id], |r| r.get(0))
+    let (cmd, _) = t
+        .run(
+            "txn.categorise",
+            json!({ "id": id, "category_id": cats[1] }),
+        )
         .unwrap();
+    assert_eq!(part(&t), Some(cats[1].clone()), "the pick reaches my part");
+    let lent: Option<String> =
+        t.v.main
+            .query_row(
+                "SELECT category_id FROM d_txn WHERE txn_id = ?1 AND flow = 'lent'",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
     assert_eq!(lent, None, "the other person's part is untouched");
     t.run("undo", json!({ "target": cmd })).unwrap();
-    assert_eq!(part(&t), Some(cats[0].clone()), "undo puts the bill's category back");
+    assert_eq!(
+        part(&t),
+        Some(cats[0].clone()),
+        "undo puts the bill's category back"
+    );
 }

@@ -11,7 +11,16 @@ pub fn account_audit(conn: &Connection, account_id: &str) -> crate::Result<Optio
             "SELECT name, kind, tracking, opening_minor, opening_date, last4 FROM account \
              WHERE id = ?1 AND deleted_at IS NULL",
             [account_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()?;
     let Some((name, kind, _tracking, opening, opening_date, last4)) = acc else {
@@ -22,7 +31,9 @@ pub fn account_audit(conn: &Connection, account_id: &str) -> crate::Result<Optio
          GROUP BY booked_on ORDER BY booked_on",
     )?;
     let daily: Vec<(String, i64)> = st
-        .query_map(params![account_id, opening_date], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map(params![account_id, opening_date], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
         .collect::<Result<_, _>>()?;
     // The bank's balance after the last line of each day, from the newest read that has the day.
     let mut st = conn.prepare(
@@ -31,7 +42,9 @@ pub fn account_audit(conn: &Connection, account_id: &str) -> crate::Result<Optio
          ORDER BY o.posted_on, r.started_at, o.ordinal",
     )?;
     let mut bank: Vec<(String, i64)> = Vec::new();
-    for row in st.query_map([account_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+    for row in st.query_map([account_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })? {
         let (d, b) = row?;
         match bank.last_mut() {
             Some(last) if last.0 == d => last.1 = b,
@@ -49,9 +62,11 @@ pub fn account_audit(conn: &Connection, account_id: &str) -> crate::Result<Optio
         )?;
         let payments: Vec<Value> = st
             .query_map(params![account_id, d.day], |r| {
-                Ok(json!({ "amount_minor": r.get::<_, i64>(0)?, "text": r.get::<_, String>(1)?,
+                Ok(
+                    json!({ "amount_minor": r.get::<_, i64>(0)?, "text": r.get::<_, String>(1)?,
                            "status": r.get::<_, String>(2)?, "origin": r.get::<_, String>(3)?,
-                           "in_ledger": r.get::<_, i64>(4)? == 1 }))
+                           "in_ledger": r.get::<_, i64>(4)? == 1 }),
+                )
             })?
             .collect::<Result<_, _>>()?;
         let mut st = conn.prepare(
@@ -64,8 +79,10 @@ pub fn account_audit(conn: &Connection, account_id: &str) -> crate::Result<Optio
                            "balance_minor": r.get::<_, Option<i64>>(2)?, "held": r.get::<_, i64>(3)? == 1 }))
             })?
             .collect::<Result<_, _>>()?;
-        moves.push(json!({ "day": d.day, "change_minor": change, "diff_minor": d.diff_minor,
-                           "payments": payments, "bank_lines": lines }));
+        moves.push(
+            json!({ "day": d.day, "change_minor": change, "diff_minor": d.diff_minor,
+                           "payments": payments, "bank_lines": lines }),
+        );
     }
     let (ledger, reading, reading_on, gap): (Option<i64>, Option<i64>, Option<String>, Option<i64>) = conn
         .query_row(

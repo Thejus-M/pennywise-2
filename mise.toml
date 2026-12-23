@@ -2,4 +2,4 @@
 bun = "1.4.4"
 cargo-deny = "0.22.3"
 just = "1.59.0"
-rust = "1.98.1"
+rust = { version = "1.98.1", components = "rustfmt,clippy" }
