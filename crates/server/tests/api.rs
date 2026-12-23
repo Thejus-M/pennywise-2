@@ -129,7 +129,7 @@ case "$req" in *'"image_b64":"/9j/'*) ;; *) echo '{"t":"error","msg":"no photo"}
 case "$req" in *'"categories":[{'*) ;; *) echo '{"t":"error","msg":"no categories"}'; exit 1;; esac
 echo '{"t":"progress","msg":"Reading the bill"}'
 echo '{"t":"chunk","text":"{\\"merchant\\": \\"Demo"}'
-echo '{"t":"bill","merchant":"Demo Cafe","date":"2026-04-02","total":99.5,"tax_total":4.74,"items":[{"description":"Tea","amount":99.5}]}'
+echo '{"t":"bill","merchant":"Demo Cafe","date":"2026-04-02","total":99.5,"tax_total":4.74,"delivery_date":"2026-04-05","items":[{"description":"Tea","amount":99.5}]}'
 "#,
     )
     .unwrap();
@@ -1287,6 +1287,48 @@ async fn bills_upload_read_and_stay_private() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(bill["state"], json!("read"), "{bill}");
+    assert_eq!(bill["details"]["delivery_date"], json!("2026-04-05"));
+
+    // Another photo of the same bill: a page of it, read like any photo.
+    let (st, r) = t
+        .upload(&ravi, &format!("/api/v1/bills?page_of={id}"), jpeg.clone())
+        .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    let r = t.call("GET", "/api/v1/views/bills", &ravi, None).await;
+    assert_eq!(r.body["bills"], json!([]), "no stray photo stays");
+    let (st, r) = t
+        .upload(&anu, &format!("/api/v1/bills?page_of={id}"), jpeg.clone())
+        .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let page = r["id"].as_str().unwrap().to_string();
+    let mut b = Value::Null;
+    for _ in 0..200 {
+        let r = t.call("GET", "/api/v1/views/bills", &anu, None).await;
+        assert_eq!(r.body["bills"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            (&r.body["same_order"], &r.body["deliveries"]),
+            (&json!([]), &json!([]))
+        );
+        b = r.body["bills"][0].clone();
+        if b["pages"][0]["state"] == json!("read") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        (&b["id"], &b["pages"][0]["id"]),
+        (&json!(id), &json!(page)),
+        "{b}"
+    );
+    assert_eq!(
+        b["items"].as_array().unwrap().len(),
+        1,
+        "the tea counts once"
+    );
+    let r = t
+        .call("GET", &format!("/api/v1/bills/{page}/photo"), &anu, None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
 
     // Its categories alone, from the names: the rest of the bill stays.
     let find = format!("/api/v1/bills/{id}/categories");
