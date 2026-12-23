@@ -68,6 +68,22 @@
 	.search button:hover { background: var(--fill-hover); }
 	.chips { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 	.wide .chips { flex-wrap: wrap; overflow: visible; }
+	/* The side with more chips fades out, so a cut chip reads as "scroll". */
+	@property --fade-l { syntax: '<length>'; inherits: false; initial-value: 0px; }
+	@property --fade-r { syntax: '<length>'; inherits: false; initial-value: 0px; }
+	@supports (animation-timeline: scroll()) {
+		.bar:not(.wide) .chips {
+			mask-image: linear-gradient(90deg, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+			animation: edges linear both;
+			animation-timeline: scroll(self inline);
+		}
+	}
+	@keyframes edges {
+		0% { --fade-l: 0px; --fade-r: 28px; }
+		15% { --fade-l: 28px; }
+		85% { --fade-r: 28px; }
+		100% { --fade-l: 28px; --fade-r: 0px; }
+	}
 	.chip { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px; border-radius: var(--r-md); background: var(--chip); color: var(--dim-1); font-size: 13.5px; font-weight: 650; transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
 	.bar:not(.wide) .chip { min-height: 44px; }
 	@media (hover: hover) { .chip:hover { background: var(--chip-hover); } }

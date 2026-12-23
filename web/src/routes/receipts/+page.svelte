@@ -203,6 +203,7 @@
 
 <style>
 	.page { width: min(100%, 560px); margin: 0 auto; padding: 12px 12px 48px; display: grid; gap: 12px; }
+	@media (min-width: 600px) { .page:not(.wide) { max-width: 860px; width: 100%; padding-inline: 20px; } }
 	.page > :global(*) { min-width: 0; }
 	.page.wide { width: 100%; max-width: var(--page-max); padding: var(--s-4) 28px var(--s-8); }
 	.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -226,7 +227,7 @@
 	ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
 	li { min-width: 0; }
 	@container (max-width: 1130px) {
-		.heads, .list :global(li > .row.wide) { --cols: 32px 40px minmax(160px, 1fr) 82px 140px 150px 130px 104px 104px; }
+		.heads, .list :global(li > .row.wide) { --cols: 32px 40px minmax(160px, 1fr) 82px 132px 140px 150px 104px 104px; }
 		.h-gst, .list :global(li > .row > .gst) { display: none; }
 	}
 	@container (max-width: 960px) {

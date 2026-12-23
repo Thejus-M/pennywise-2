@@ -1,10 +1,11 @@
 <script lang="ts">
-	// One bill, over the whole screen. Laptop: the photo on the left (zoom, turn,
+	// One bill, over the whole screen. Laptop and tablet: the photo on the left (zoom, turn,
 	// resize, fold) and the text bill on the right. Phone: the bill first, the
 	// photo one tap away, the main tools at the bottom. Arrow keys or a sideways
 	// swipe go through the list it was opened from; on a laptop it also shrinks
 	// to a card in the corner while you look at something else.
 	import { onMount, tick, untrack } from 'svelte';
+	import { innerWidth as winW } from 'svelte/reactivity/window';
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { rise, collapse } from '#lib/motion.ts';
@@ -32,7 +33,8 @@
 	const canSplit = $derived(items.length > 0 && (txn ? txn.amount < 0 : waiting));
 	const title = $derived(receipt?.merchant || (txn ? M.transactionDisplayName(txn, store.merchantNames) : '') || (receipt?.readState === 'failed' ? 'Unread bill' : 'Bill'));
 	const rs = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.abs(Number(n))));
-	const wide = $derived(store.wide);
+	// Side by side already on a tablet or a phone held sideways, where the rest of the app is still the phone one.
+	const wide = $derived(store.wide || (winW.current ?? 0) >= 700);
 	const min = $derived(store.viewerMin);
 
 	// ---- the bills to step through ----
@@ -97,13 +99,16 @@
 	let info = $state<{ mime: string; bytes: number; width: number | null; height: number | null; taken: string | null; camera: string | null } | null>(null);
 	let showInfo = $state(false);
 	let body = $state<HTMLElement>();
+	let stepped = false;
 	$effect(() => {
 		void store.viewerId;
 		untrack(() => {
 			linking = arrange = splitting = picking = showInfo = false;
 			active = null;
 			info = null;
-			body?.scrollTo(0, 0);
+			// A window that just opened is at the top already; asking costs a layout.
+			if (stepped) body?.scrollTo(0, 0);
+			stepped = true;
 		});
 	});
 	async function toggleInfo() {
@@ -325,9 +330,9 @@
 
 {#snippet mainAction()}
 	{#if waiting && !guess}
-		<button type="button" class="btn main" aria-pressed={linking} onclick={toggleLink}><Icon name="link" size={17} /> Link to a payment</button>
+		<button type="button" class="btn main" aria-pressed={linking} onclick={toggleLink}><Icon name="link" size={17} /> Link<span class="long">&nbsp;to a payment</span></button>
 	{:else if waiting}
-		<button type="button" class="btn" aria-pressed={linking} onclick={toggleLink}><Icon name="search" size={17} /> Another payment</button>
+		<button type="button" class="btn" aria-pressed={linking} onclick={toggleLink}><Icon name="search" size={17} /> Another<span class="long">&nbsp;payment</span></button>
 	{/if}
 {/snippet}
 
@@ -356,7 +361,7 @@
 					</nav>
 				{/if}
 				{#if wide}
-					<IconBtn icon="minimise" label="Keep it in the corner" tip="left" onclick={minimise} />
+					{#if store.wide}<IconBtn icon="minimise" label="Keep it in the corner" tip="left" onclick={minimise} />{/if}
 					<IconBtn icon="close" label="Close" tip="left" onclick={close} />
 				{/if}
 			</header>
@@ -496,7 +501,7 @@
 {/snippet}
 
 <style>
-	.viewer { position: fixed; inset: 0; z-index: 80; height: 100dvh; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; background: var(--bg); color: var(--fg); outline: none; }
+	.viewer { position: fixed; inset: 0; z-index: 80; height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; background: var(--bg); color: var(--fg); outline: none; }
 	.viewer.wide { grid-template-rows: auto minmax(0, 1fr); }
 	.top { position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 20px; padding-top: max(8px, env(safe-area-inset-top)); border-bottom: 1px solid var(--sep); }
 	.viewer:not(.wide) .top { padding-left: 4px; border-bottom: 0; }
@@ -517,13 +522,13 @@
 
 	.panes { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-row: -2 / -1; }
 	.viewer:not(.wide) .panes { grid-row: 3; }
-	.wide .panes { grid-template-columns: min(var(--pw), calc(100vw - 460px)) 9px minmax(0, 1fr); }
+	.wide .panes { grid-template-columns: min(var(--pw), max(300px, 100vw - 460px)) 9px minmax(0, 1fr); }
 	.wide .panes.fold-photo, .wide .panes.fold-bill, .wide .panes.nophoto { grid-template-columns: minmax(0, 1fr); }
 	.photo-pane { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 	.grip { position: relative; cursor: col-resize; touch-action: none; }
 	.grip::after { content: ''; position: absolute; inset: 0 4px; background: var(--sep); transition: background-color var(--t-fast) var(--ease-out); }
 	.grip:hover::after, .grip:focus-visible::after { background: var(--accent); }
-	.bill-pane { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+	.bill-pane { container-type: inline-size; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 	.viewer:not(.wide) .bill-pane { grid-template-rows: minmax(0, 1fr); }
 	.tools { position: relative; z-index: 2; display: flex; align-items: center; gap: 4px; padding: 6px 12px; }
 	.sp { flex: 1; }
@@ -569,5 +574,24 @@
 	.mt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.mt .num { color: var(--dim-1); }
 	@media (pointer: coarse) { .chip { min-height: 44px; } }
-	@media (max-width: 380px) { .bottom .btn { padding: 0 12px; } }
+	.long { margin-left: -8px; }
+	@container (max-width: 470px) { .tools .long { display: none; } }
+	/* Notches at the sides, when a phone is held sideways. */
+	.viewer { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+	@media (max-width: 400px) {
+		.bottom .btn { padding: 0 12px; }
+		.ttl { gap: 8px; }
+		.top .state { padding: 3px 8px; }
+		.pos { padding: 0 2px; font-size: 12px; }
+	}
+	@media (max-width: 340px) { .bottom { gap: 2px; } }
+	/* Little height (a phone held sideways): the bill gets it, not the bars. */
+	@media (max-height: 480px) {
+		.top { padding-top: max(2px, env(safe-area-inset-top)); padding-bottom: 2px; }
+		.tools { padding-top: 2px; padding-bottom: 2px; }
+		.tabs { margin-bottom: 4px; }
+		.tabs button { min-height: 32px; }
+		.bottom { padding-top: 3px; padding-bottom: calc(3px + env(safe-area-inset-bottom)); }
+		.bottom .btn { min-height: 40px; }
+	}
 </style>

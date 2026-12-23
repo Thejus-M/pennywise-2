@@ -316,3 +316,4 @@ All in `web/src/lib/motion.ts`; each one is off or shortened under reduced motio
 - **Edit in place.** A value looks like text: an underline on hover, a dotted one always on touch. Enter, Tab or leaving saves; Esc cancels; a bad number says why and does not save. Every save has Undo. The pencil only adds the × marks and the add buttons.
 - **State** always has an icon and a word: To link, Check, Not read, Linked, Cash, Not a bill.
 - The help line about editing shows on one visit only.
+- **Widths.** Photo and bill side by side from 700 px (tablet, phone held sideways); below that, tabs. Tool labels shorten by the width of the bill pane. Checked from 320 to 2560 px: nothing may pass the right edge.
