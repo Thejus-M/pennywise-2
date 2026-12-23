@@ -2057,3 +2057,55 @@ fn an_answer_given_before_the_payment_comes_goes_with_the_bill() {
     assert!(deliveries(&v, "2026-12-11").is_empty());
     v.healthy();
 }
+
+#[test]
+fn what_the_user_typed_stays_when_the_photo_is_read_again() {
+    let mut v = vault();
+    let id = add_bill(&mut v, None);
+    let read = |shop: &str, total: f64, items: Value, time: &str| {
+        json!({ "id": id, "merchant": shop, "date": "2026-04-02", "total": total,
+            "details": { "items": items, "time": time, "discount": 5.0 } })
+    };
+    let tea = json!([{ "description": "Tea", "amount": 20.0 }]);
+    v.run("bill.read", read("Demo Cfae", 200.0, tea.clone(), "10:00"))
+        .unwrap();
+    // The editor sends everything; only the shop and the total are new.
+    v.run(
+        "bill.edit",
+        json!({ "id": id, "merchant": "Demo Cafe", "date": "2026-04-02", "total": 20,
+            "details": { "items": [{ "description": "Tea", "amount": 20 }] } }),
+    )
+    .unwrap();
+    let get = |v: &V| -> (String, i64, Value) {
+        let (m, t, d): (String, i64, String) =
+            v.v.main
+                .query_row(
+                    "SELECT merchant, total_minor, details FROM bill WHERE id = ?1",
+                    [&id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+        (m, t, serde_json::from_str(&d).unwrap())
+    };
+    assert_eq!(get(&v).2["edited"], json!(["merchant", "total"]));
+    v.run(
+        "bill.edit",
+        json!({ "id": id, "details": { "time": null } }),
+    )
+    .unwrap();
+    let two =
+        json!([{ "description": "Tea", "amount": 10.0 }, { "description": "Bun", "amount": 10.0 }]);
+    v.run("bill.read", read("DEMO CFAE", 2000.0, two.clone(), "11:00"))
+        .unwrap();
+    let (m, t, d) = get(&v);
+    assert_eq!((m.as_str(), t), ("Demo Cafe", 2000));
+    // Items were not changed by hand, so the new reading counts; the emptied time stays empty.
+    assert_eq!((&d["items"], &d["time"]), (&two, &Value::Null));
+    v.run(
+        "bill.edit",
+        json!({ "id": id, "details": { "items": tea } }),
+    )
+    .unwrap();
+    v.run("bill.read", read("x", 1.0, two, "11:00")).unwrap();
+    assert_eq!(get(&v).2["items"], tea);
+}
