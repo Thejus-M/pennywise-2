@@ -3,9 +3,11 @@ asks for a new browser), then the savings account's detailed statement,
 written as protocol lines (docs/PROTOCOL.md). Ported from the old
 axis-statement-fetcher.
 
-The old fetcher read no credit card figures (it only saved the card pages
-for a reader that was never written), so this one reads the savings account
-only. The browser profile is kept between fetches (`session_state`), so Axis
+After the savings account it reads the credit cards: the CARDS menu, then each
+card's own page (a new tab; see card.py) with its figures and its Transactions
+list. A card that cannot be read is a warning; the savings lines are kept. The
+Accounts page's "last ten" list adds the savings payments the statement does
+not list yet (recent.py). The browser profile is kept between fetches (`session_state`), so Axis
 sees the same device and asks its security questions less often.
 """
 from __future__ import annotations
@@ -18,8 +20,9 @@ from pathlib import Path
 
 from ...protocol import Channel, minor
 from .. import guard
-from ..guard import ActionNeeded, FetchError, fail, install_page_guards, launch_with_install
-from . import account, config, login, popups, statements, transactions
+from ..guard import (ActionNeeded, FetchError, PlaywrightError, fail, install_page_guards,
+                     launch_with_install)
+from . import account, card, config, login, popups, recent, statements, transactions
 
 _DESKTOP_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -114,9 +117,11 @@ def _read_statement(ch: Channel, page, window_from: str | None) -> tuple[list[tr
 
 def _savings(ch: Channel, page, window_from: str | None) -> tuple[int, list[str]]:
     """Reads the savings account and sends it; nothing is sent unless all of it was read."""
+    ch.send("progress", stage="savings", msg="Reading your Axis account…")
     _open_accounts(page)
     last4 = account.account_last4(page)
     balance = account.current_balance(page)
+    latest = recent.rows(page)  # the list is on this page; the statement leaves it
     rows, first_day = _read_statement(ch, page, window_from)
     ref = f"axis:savings:{last4}"
     ch.send("account", ext_ref=ref, kind="savings", last4=last4, name=f"Axis savings ••{last4}",
@@ -125,6 +130,9 @@ def _savings(ch: Channel, page, window_from: str | None) -> tuple[int, list[str]
         ch.send("line", ext_ref=ref, posted_on=t.iso_date, text=t.description,
                 amount_minor=minor(t.amount), balance_minor=minor(t.balance),
                 status_hint="settled", ordinal=i, raw=t.raw_amount)
+    pending = _send_recent(ch, ref, latest, rows)
+    if pending:
+        ch.send("progress", stage="savings", msg=f"{pending} recent payment(s) are not in the statement yet.")
     today = date.today().isoformat()
     if balance is not None:
         ch.send("balance", ext_ref=ref, as_of=today, amount_minor=minor(balance))
@@ -134,37 +142,108 @@ def _savings(ch: Channel, page, window_from: str | None) -> tuple[int, list[str]
     return len(rows), [] if balance is not None else ["The Axis balance could not be read."]
 
 
-def _read_all(ch: Channel, page, window_from: str | None) -> tuple[dict, list[str]]:
-    """The savings account, then the card list; one failing never hides the other."""
-    warnings, count, savings_error = [], 0, None
+def _send_recent(ch: Channel, ref: str, latest: list[dict] | None, rows: list[transactions.Txn]) -> int:
+    """The savings payments the Accounts page shows but the statement does not list yet: sent as pending
+    lines after the statement's own, so a payment made minutes ago is not missed until the next fetch."""
+    if not latest:
+        return 0
+    missing = recent.missing_from_statement(latest, rows)
+    for i, r in enumerate(missing):
+        ch.send("line", ext_ref=ref, posted_on=r["iso_date"], text=r["description"], amount_minor=minor(r["amount"]),
+                status_hint="pending", ordinal=100_000 + i, raw=f"{r['amount']:.2f}")
+    return len(missing)
+
+
+def _send_card(ch: Channel, last4: str, network: str, overview: dict, rows: list[dict], announced: int | None) -> list[str]:
+    """One card, as protocol lines. Returns warnings."""
+    warnings: list[str] = []
+    ref = f"axis:card:{last4}"
+    today = date.today().isoformat()
+    ch.send("account", ext_ref=ref, kind="credit_card", last4=last4, name=f"Axis card ••{last4}",
+            currency="INR", network=network, quiet=not rows)
+    ch.send("card_state", ext_ref=ref, as_of=today, outstanding=overview.get("outstanding"),
+            unbilled=overview.get("unbilled"), unsettled=None, credits=None, available=overview.get("available"),
+            limit=overview.get("limit"), status_text="" if overview.get("bill_generated") else "No bill generated")
+    for i, r in enumerate(rows):
+        ch.send("line", ext_ref=ref, posted_on=r["iso"], text=r["text"], amount_minor=r["amount_minor"],
+                status_hint="settled", ordinal=i, raw=r["raw"])
+    if overview.get("outstanding") is not None:
+        # What you owe is a negative balance on a card account.
+        ch.send("balance", ext_ref=ref, as_of=today, amount_minor=-overview["outstanding"])
+    else:
+        warnings.append(f"Axis card ••{last4}: the amount owed could not be read.")
+    if rows:
+        complete = announced is not None and announced == len(rows)
+        days = sorted(r["iso"] for r in rows)
+        ch.send("window", ext_ref=ref, **{"from": days[0], "to": days[-1]}, complete=complete)
+        if not complete:
+            warnings.append(f"Axis card ••{last4}: the page announces {announced if announced is not None else 'no number of'} "
+                            f"payments and {len(rows)} were read; some may be missing.")
+    return warnings
+
+
+def _cards(ch: Channel, context, page, warnings: list[str]) -> tuple[int, int]:
+    """Every credit card, one after the other: (cards read, cards listed). A card that fails is a warning
+    and is still sent as an account with no payments ("quiet"), so the owner can map it; the next card is
+    still tried."""
+    if os.environ.get("AXIS_CARD") == "0":
+        return 0, 0
+    ch.send("progress", stage="card", msg="Looking for your Axis credit cards…")
     try:
-        count, warnings = _savings(ch, page, window_from)
+        found = card.list_cards(page)
     except ActionNeeded:
         raise
-    except (FetchError, PlaywrightError) as e:
+    except (FetchError, *PlaywrightError):
+        warnings.append("The Axis card list did not open, so cards were not read this time.")
+        return 0, 0
+    done = 0
+    for c in found:
+        last4 = c["last4"]
+        ch.send("progress", stage="card", msg=f"Opening the Axis card ••{last4}…")
+        tab = None
+        try:
+            tab = card.open_card_tab(ch, context, page, last4)
+            overview, rows, announced = card.read_card(ch, tab)
+            if overview.get("last4") not in (None, last4):
+                raise FetchError(f"The Axis card page showed another card than ••{last4}.")
+            warnings += _send_card(ch, last4, c["network"], overview, rows, announced)
+            done += 1
+        except ActionNeeded:
+            raise
+        except (FetchError, *PlaywrightError) as e:
+            why = e.message if isinstance(e, FetchError) else "the page did not answer"
+            warnings.append(f"Axis card ••{last4} was not read: {why}")
+            ch.send("account", ext_ref=f"axis:card:{last4}", kind="credit_card", last4=last4,
+                    name=f"Axis card ••{last4}", currency="INR", network=c["network"], quiet=True)
+        finally:
+            if tab is not None:
+                with suppress(Exception):
+                    tab.close()
+                screen.show(page)  # back to the NetBanking tab
+    return done, len(found)
+
+
+def _read_all(ch: Channel, context, page, window_from: str | None) -> tuple[dict, list[str]]:
+    """The cards first, then the savings account; one failing never hides the other."""
+    warnings: list[str] = []
+    read, listed = _cards(ch, context, page, warnings)
+    count, savings_error = 0, None
+    try:
+        count, savings_warnings = _savings(ch, page, window_from)
+        warnings += savings_warnings
+    except ActionNeeded:
+        raise
+    except (FetchError, *PlaywrightError) as e:
         savings_error = e
         why = str(e) if isinstance(e, FetchError) else "the page did not answer"
-        warnings = [f"The Axis savings account was not updated: {why}"]
-    found = 0
-    try:
-        ch.send("progress", stage="card", msg="Looking for your Axis credit cards…")
-        for c in cards.list_cards(page):
-            # quiet: this read lists the card only, no payment is expected.
-            ch.send("account", ext_ref=f"axis:card:{c['last4']}", kind="credit_card", last4=c["last4"],
-                    name=f"Axis card ••{c['last4']}", currency="INR", network=c["network"], quiet=True)
-            found += 1
-    except ActionNeeded:
-        raise
-    except (FetchError, PlaywrightError):
-        # The savings lines are read: keep them.
-        warnings.append("The Axis card list did not open, so cards were not checked this time.")
-    if savings_error is not None and not found:
+        warnings.append(f"The Axis savings account was not updated: {why}")
+    if savings_error is not None and not listed:
         raise savings_error
-    return {"savings": count, "cards": found}, warnings
+    return {"savings": count, "cards": read}, warnings
 
 
 def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
-    from playwright.sync_api import sync_playwright
+    from patchright.sync_api import sync_playwright  # real-browser patches; its errors are caught by guard.PlaywrightError
 
     from ... import profile
 
@@ -197,26 +276,7 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
             logged_in = True
             login.login(page)
 
-            ch.send("progress", stage="savings", msg="Reading your Axis account…")
-            _open_accounts(page)
-            last4 = account.account_last4(page)
-            balance = account.current_balance(page)
-            rows, first_day = _read_statement(ch, page, window_from)
-
-            ref = f"axis:savings:{last4}"
-            ch.send("account", ext_ref=ref, kind="savings", last4=last4, name=f"Axis savings ••{last4}",
-                    currency="INR")
-            for i, t in enumerate(rows):
-                ch.send("line", ext_ref=ref, posted_on=t.iso_date, text=t.description,
-                        amount_minor=minor(t.amount), balance_minor=minor(t.balance),
-                        status_hint="settled", ordinal=i, raw=t.raw_amount)
-            today = date.today().isoformat()
-            if balance is not None:
-                ch.send("balance", ext_ref=ref, as_of=today, amount_minor=minor(balance))
-            if first_day is not None:
-                # Every window was read whole and its balances add up.
-                ch.send("window", ext_ref=ref, **{"from": first_day.isoformat(), "to": today}, complete=True)
-            warnings = [] if balance is not None else ["The Axis balance could not be read."]
+            counts, warnings = _read_all(ch, context, page, window_from)
         finally:
             if logged_in:
                 from ...logout import log_out
@@ -229,4 +289,4 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
     state = profile.pack(profile_dir)
     if state:
         ch.send("session_state", b64=state)
-    return {"counts": {"savings": len(rows)}, "warnings": warnings}
+    return {"counts": counts, "warnings": warnings}

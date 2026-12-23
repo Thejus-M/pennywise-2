@@ -1,0 +1,296 @@
+"""The Axis credit card: list the cards, open one card page, read its figures and
+its transactions.
+
+NetBanking opens the card site (olive.axis.bank.in) in a NEW tab through a
+one-time link, sometimes well over 25 seconds after the click. The link works
+once, so a card is clicked once. Axis may stop an automated browser on that
+site (it sends the tab to /link-broken): that is reported as a warning, never
+as a failed fetch. Nothing on the card page is clicked except the page tour's
+Skip and the Transactions item of its left menu; never Pay Bill, EMI or Log Out.
+
+Ported from the owner's working script (axis-card-open.py). The pure readers
+(parse_overview, parse_rows, card_last4s) have tests on synthetic pages."""
+from __future__ import annotations
+
+import re
+import time
+from datetime import date
+from decimal import Decimal
+
+from playwright.sync_api import Page
+
+from ... import screen
+from .. import guard
+from ..guard import FetchError
+from . import human, popups
+
+CARDS_MENU = "#navList5"
+CARD_FLYOUT = "app-cards-flyout"
+CARD_TILE = "app-cards-flyout .dbcard-container"
+CARD_OPEN = "[id$='CC_CCLANDP']"
+CARD_NUMBER = re.compile(r"\b\d{4}-X{4}-X{4}-(\d{4})\b")
+NETWORKS = (("visa", "visa"), ("master", "mastercard"), ("rupay", "rupay"), ("amex", "amex"),
+            ("american express", "amex"), ("diners", "diners"))
+TAB_WAIT_S = 90
+MAX_SCROLLS = 60
+
+_AMOUNT = re.compile(r"([+-]?)\s*₹\s*([\d,]+(?:\.\d+)?)")
+_DAY = re.compile(r"^(\d{1,2}) ([A-Z][a-z]{2})(?: (\d{4}))?$")
+_MONTHS = {m: i for i, m in enumerate(
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
+
+TEXT_NODES = """() => {
+  const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) {
+    const n = w.currentNode, tag = n.parentElement ? n.parentElement.tagName : '';
+    if (tag !== 'SCRIPT' && tag !== 'STYLE' && tag !== 'NOSCRIPT') out.push(n.textContent);
+  }
+  return out;
+}"""
+
+# The Transactions page lists one .transaction-row per payment; a credit has a .credited mark.
+ROWS_JS = """() => [...document.querySelectorAll('.transaction-row')].map(r => {
+  const t = sel => { const e = r.querySelector(sel); return e ? (e.textContent || '').replace(/\\s+/g, ' ').trim() : ''; };
+  const amount = r.querySelector('.formatted-amount-container');
+  return {day: t('.transaction-date'), month: t('.transaction-month'), merchant: t('.description'),
+          sub: (r.textContent || '').replace(/\\s+/g, ' '),
+          amount: amount ? (amount.textContent || '').replace(/\\s+/g, '') : '',
+          credited: !!r.querySelector('.credited')};
+})"""
+
+
+# ---------------------------------------------------------------- pure readers
+
+def to_minor(text: str) -> int | None:
+    """'₹1,234.50' -> 123450 paise (the sign on the page is kept)."""
+    m = _AMOUNT.search((text or "").replace("\xa0", " "))
+    if not m:
+        return None
+    minor = int((Decimal(m.group(2).replace(",", "")) * 100).to_integral_value())
+    return -minor if m.group(1) == "-" else minor
+
+
+def card_last4s(tile_texts: list[str]) -> list[dict]:
+    """[{last4, network}] from the card tiles of the CARDS menu; the full number is never kept."""
+    out, seen = [], set()
+    for text in tile_texts:
+        m = CARD_NUMBER.search(text or "")
+        if not m or m.group(1) in seen:
+            continue
+        seen.add(m.group(1))
+        low = (text or "").lower()
+        out.append({"last4": m.group(1), "network": next((n for k, n in NETWORKS if k in low), "")})
+    return out
+
+
+def _value_after(lines: list[str], label: str, start: int = 0, window: int = 4) -> int | None:
+    for i in range(start, len(lines)):
+        if lines[i].lower() == label.lower():
+            for ln in lines[i + 1: i + 1 + window]:
+                if _AMOUNT.search(ln):
+                    return to_minor(ln)
+            return None
+    return None
+
+
+def parse_overview(lines: list[str]) -> dict:
+    """The card page's text lines -> {last4, outstanding, unbilled, available, limit, bill_generated}
+    in paise (None when the page does not show one). Read by label, not by position."""
+    out: dict = {"last4": None}
+    for ln in lines:
+        m = re.fullmatch(r"[•*·]{2,}\s*(\d{4})", ln)
+        if m:
+            out["last4"] = m.group(1)
+            break
+    info = next((i for i, ln in enumerate(lines) if ln == "Credit Limit Information"), None)
+    if info is not None:  # the panel with the exact figures
+        for label, key in (("Unbilled Transactions", "unbilled"), ("Total Outstanding", "outstanding"),
+                           ("Available Credit Limit", "available"), ("Credit Limit", "limit")):
+            out[key] = _value_after(lines, label, info)
+    else:  # the headline shows rounded figures ("₹9.99K"): not used as money
+        out.update(unbilled=None, outstanding=None, available=None, limit=None)
+    out["bill_generated"] = not any(ln.lower().startswith("no bill generated") for ln in lines)
+    return out
+
+
+def _iso_day(day: str, month: str, today: date) -> str | None:
+    """The page shows no year: the latest such day that is not after tomorrow (the owner's day can be
+    one ahead of UTC)."""
+    if not day.isdigit() or month not in _MONTHS:
+        return None
+    d, mo = int(day), _MONTHS[month]
+    for year in (today.year, today.year - 1):
+        try:
+            candidate = date(year, mo, d)
+        except ValueError:
+            continue
+        if (candidate - today).days <= 1:
+            return candidate.isoformat()
+    return None
+
+
+def parse_rows(raw: list[dict], today: date) -> list[dict]:
+    """The Transactions page rows -> [{iso, text, amount_minor, ref, raw}]. As in every other bank, money out
+    is negative: a purchase is negative, a credit (cashback, refund, payment) is positive. A row whose day or
+    amount cannot be read is dropped, never guessed."""
+    out = []
+    for r in raw or []:
+        iso = _iso_day((r.get("day") or "").strip(), (r.get("month") or "").strip(), today)
+        m = re.search(r"([\d,]+(?:\.\d+)?)", (r.get("amount") or "").replace("₹", ""))
+        text = " ".join((r.get("merchant") or "").split())
+        if iso is None or m is None or not text:
+            continue
+        minor = int((Decimal(m.group(1).replace(",", "")) * 100).to_integral_value())
+        if minor == 0:
+            continue
+        ref = re.search(r"Ref\s*#?\s*:?\s*(\d+)", r.get("sub") or "", re.I)
+        out.append({"iso": iso, "text": text, "amount_minor": minor if r.get("credited") else -minor,
+                    "ref": ref.group(1) if ref else None, "raw": (r.get("amount") or "").strip()})
+    return out
+
+
+def dedupe(rows: list[dict]) -> list[dict]:
+    """One transaction is one reference number (the page shows it twice in each row, and a list can be
+    read again while it loads). Rows with no reference are all kept: two equal payments are two payments."""
+    seen, out = set(), []
+    for r in rows:
+        if r["ref"]:
+            if r["ref"] in seen:
+                continue
+            seen.add(r["ref"])
+        out.append(r)
+    return out
+
+
+# ---------------------------------------------------------------- browser steps
+
+def text_lines(page: Page) -> list[str]:
+    return [" ".join(t.split()) for t in page.evaluate(TEXT_NODES) if t.strip()]
+
+
+def list_cards(page: Page) -> list[dict]:
+    """Open the CARDS menu and read the cards it shows."""
+    popups.dismiss(page)
+    page.locator(CARDS_MENU).click(timeout=15000)
+    page.locator(CARD_FLYOUT).wait_for(state="visible", timeout=20000)
+    tiles = page.locator(CARD_TILE)
+    return card_last4s([tiles.nth(i).inner_text() for i in range(tiles.count())])
+
+
+def open_card_tab(ch, context, page: Page, last4: str) -> Page:
+    """Click the card once and wait for the card site's tab (up to TAB_WAIT_S)."""
+    popups.dismiss(page)
+    if not page.locator(CARD_TILE).first.is_visible():
+        page.locator(CARDS_MENU).click(timeout=15000)
+        page.locator(CARD_FLYOUT).wait_for(state="visible", timeout=20000)
+    row = page.locator(CARD_OPEN).filter(has_text=last4)
+    target = next((row.nth(i) for i in range(row.count()) if row.nth(i).is_visible()), None)
+    if target is None:
+        tile = page.locator(CARD_TILE).filter(has_text=last4)
+        target = next((tile.nth(i) for i in range(tile.count()) if tile.nth(i).is_visible()), None)
+    if target is None:
+        raise FetchError(f"The Axis card ••{last4} is not on the CARDS menu.")
+    tabs: list[Page] = []
+
+    def on_page(opened: Page) -> None:  # a plain function: Playwright cannot tag a built-in like list.append
+        tabs.append(opened)
+
+    context.on("page", on_page)
+    try:
+        with guard.keep_new_pages(context):
+            human.click(target)
+            deadline, told = time.monotonic() + TAB_WAIT_S, time.monotonic()
+            while not tabs and time.monotonic() < deadline:
+                ch.poll()  # a cancel stops the wait
+                page.wait_for_timeout(500)
+                if time.monotonic() - told >= 15:
+                    told = time.monotonic()
+                    ch.send("progress", stage="card", msg=f"Waiting for the Axis card page ••{last4}…")
+    finally:
+        context.remove_listener("page", on_page)
+    if not tabs:
+        raise FetchError(f"Axis did not open the card page for ••{last4}.")
+    tab = tabs[-1]
+    guard.install_dialog_guard(tab)
+    tab.set_default_timeout(20000)
+    screen.show(tab)  # the owner's live view follows the card tab
+    return tab
+
+
+def skip_tour(tab: Page) -> None:
+    """The card page starts a tour ("Did you know?" … Skip) that covers its menu."""
+    for _ in range(4):
+        btn = tab.locator("button, [role=button], a").filter(has_text=re.compile(r"^\s*skip\s*$", re.I))
+        shown = [btn.nth(i) for i in range(btn.count()) if btn.nth(i).is_visible()]
+        if not shown:
+            return
+        try:
+            human.click(shown[0])
+        except Exception:
+            shown[0].click(force=True, timeout=3000)
+        tab.wait_for_timeout(800)
+
+
+def _open_transactions(tab: Page) -> None:
+    """Click Transactions in the card page's left menu (a bottom bar on a narrow window); check that
+    the page really changed, trying the plain click first and the others only if nothing moved."""
+    nav = tab.locator(".navbar__link--transactions button, button[aria-label^='Transactions']")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not any(nav.nth(i).is_visible() for i in range(nav.count())):
+        tab.wait_for_timeout(300)
+    shown = [nav.nth(i) for i in range(nav.count()) if nav.nth(i).is_visible()]
+    if not shown:
+        raise FetchError("The Axis card page has no Transactions item.")
+    el, before = shown[0], tab.url
+    el.scroll_into_view_if_needed(timeout=5000)
+
+    def opened() -> bool:
+        label = el.get_attribute("aria-label") or "" if el.count() else ""
+        return "current page" in label.lower() or tab.url != before
+
+    for do in (lambda: human.click(el), lambda: el.click(force=True, timeout=5000),
+               lambda: el.evaluate("e => e.click()"), lambda: el.dispatch_event("click")):
+        try:
+            do()
+        except Exception:
+            continue
+        tab.wait_for_timeout(2500)
+        if opened():
+            return
+        skip_tour(tab)
+    raise FetchError("Nothing opened the Transactions page of the Axis card.")
+
+
+def read_card(ch, tab: Page, today: date | None = None) -> tuple[dict, list[dict], int | None]:
+    """(overview, rows, the count the page announces). Loads the whole list: scrolls to its end and
+    presses a Load more button until the page stops growing."""
+    today = today or date.today()
+    if "/link-broken" in tab.url:
+        raise FetchError("Axis stopped the card page (its check for automated browsers). Fetch again.")
+    try:
+        tab.wait_for_load_state("domcontentloaded", timeout=60000)
+    except Exception:
+        pass
+    tab.wait_for_timeout(3000)
+    skip_tour(tab)
+    overview = parse_overview(text_lines(tab))
+    _open_transactions(tab)
+    tab.wait_for_timeout(2000)
+    seen = same = 0
+    for _ in range(MAX_SCROLLS):
+        ch.poll()
+        n = tab.locator(".transaction-row").count()
+        tab.evaluate("() => { for (const e of document.querySelectorAll('*')) if (e.scrollHeight > e.clientHeight + 50) "
+                     "e.scrollTop = e.scrollHeight; window.scrollTo(0, document.body.scrollHeight); }")
+        more = tab.locator("button, [role=button]").filter(
+            has_text=re.compile(r"^\s*(load more|view more|show more|see more)\s*$", re.I))
+        if more.count() and more.first.is_visible():
+            human.click(more.first)
+        tab.wait_for_timeout(600)
+        same = same + 1 if n == seen else 0
+        seen = n
+        if same >= 2:
+            break
+    announced = re.search(r"All Transactions\s*\(\s*(\d+)\s*\)", " ".join(text_lines(tab)))
+    rows = dedupe(parse_rows(tab.evaluate(ROWS_JS), today))
+    return overview, rows, int(announced.group(1)) if announced else None
