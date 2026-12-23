@@ -79,6 +79,20 @@ pub async fn account_audit(db: UserDb, Path(id): Path<String>) -> ApiResult<Json
     v.map(Json).ok_or_else(crate::error::ApiError::not_found)
 }
 
+/// `GET /api/v1/views/duplicates`: the old copies the next import would hide. Writes nothing.
+pub async fn duplicates(db: UserDb) -> ApiResult<Json<Value>> {
+    let v = db
+        .with(|v| {
+            let tx = v.main.unchecked_transaction().map_err(pennywise_store::Error::from)?;
+            let plan = pennywise_store::refund::twin_plan(&tx).map_err(|e| {
+                pennywise_store::Error::Invalid(format!("{e:?}"))
+            })?;
+            Ok(plan)
+        })
+        .await?;
+    Ok(Json(v))
+}
+
 /// Bank lines waiting for the user, each with the payments it could be.
 pub async fn held(db: UserDb) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "held": db.held().await? })))

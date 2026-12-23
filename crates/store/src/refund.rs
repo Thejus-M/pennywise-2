@@ -425,14 +425,37 @@ fn has_more_than_category(tx: &Transaction, id: &str) -> R<bool> {
 
 /// After a fetch: hides only copies the bank's own running balance proves.
 pub fn merge_proven(tx: &Transaction) -> R<i64> {
-    let r = merge(tx, &MergeCopies::default(), true)?;
-    Ok(r["hidden"].as_i64().unwrap_or(0))
+    let r = merge(tx, &MergeCopies::default(), Opts::PROVEN)?;
+    // The same payment from an old copy and a later read, worded differently.
+    let t = merge(tx, &MergeCopies::default(), Opts::TWINS)?;
+    Ok(r["hidden"].as_i64().unwrap_or(0) + t["hidden"].as_i64().unwrap_or(0))
+}
+
+/// The pairs `merge_proven` would hide now, written nowhere.
+pub fn twin_plan(tx: &Transaction) -> R<Value> {
+    merge(tx, &MergeCopies::default(), Opts { proven: false, twins_only: true, dry: true })
+}
+
+#[derive(Clone, Copy)]
+struct Opts {
+    /// Only pairs the bank's running balance proves.
+    proven: bool,
+    /// Similar wording, the same day, and only one of the two has the user's work.
+    twins_only: bool,
+    /// Plan only: hide nothing.
+    dry: bool,
+}
+
+impl Opts {
+    const PROVEN: Opts = Opts { proven: true, twins_only: false, dry: false };
+    const TWINS: Opts = Opts { proven: false, twins_only: true, dry: false };
+    const MANUAL: Opts = Opts { proven: false, twins_only: false, dry: false };
 }
 
 /// `txn.merge_copies`: one bank payment saved twice with two wordings (a
 /// later read worded it differently).
 pub fn merge_copies(tx: &Transaction, a: &MergeCopies) -> R<Value> {
-    merge(tx, a, false)
+    merge(tx, a, Opts::MANUAL)
 }
 
 /// Pairs: same account and amount, days within 3, and either the same running
@@ -442,7 +465,8 @@ pub fn merge_copies(tx: &Transaction, a: &MergeCopies) -> R<Value> {
 /// references. A copy that is a sure transfer stays; then the copy with the
 /// user's work; else the older one. The other is hidden (void, undoable).
 /// Pairs where both have work are left.
-fn merge(tx: &Transaction, a: &MergeCopies, proven: bool) -> R<Value> {
+fn merge(tx: &Transaction, a: &MergeCopies, o: Opts) -> R<Value> {
+    let proven = o.proven;
     type Row = (String, String, String, i64, String);
     let rows: Vec<Row> = tx
         .prepare(
@@ -513,6 +537,9 @@ fn merge(tx: &Transaction, a: &MergeCopies, proven: bool) -> R<Value> {
             .collect()
     };
     let void = |id: &str| -> R<()> {
+        if o.dry {
+            return Ok(());
+        }
         tx.execute(
             &format!("UPDATE txn SET status = 'void', updated_at = {NOW_SQL} WHERE id = ?1"),
             [id],
@@ -548,6 +575,7 @@ fn merge(tx: &Transaction, a: &MergeCopies, proven: bool) -> R<Value> {
     };
     let mut hidden = 0;
     let mut left: Vec<Value> = Vec::new();
+    let mut plan: Vec<Value> = Vec::new();
     let mut done = std::collections::BTreeSet::new();
     for i in 0..rows.len() {
         if done.contains(&i) {
@@ -562,6 +590,9 @@ fn merge(tx: &Transaction, a: &MergeCopies, proven: bool) -> R<Value> {
         done.insert(*j);
         let (a, b) = (&rows[i].0, &rows[*j].0);
         let (wa, wb) = (has_work(tx, a)?, has_work(tx, b)?);
+        if o.twins_only && (wa == wb || rows[i].2 != rows[*j].2) {
+            continue;
+        }
         // A category alone does not outweigh a sure transfer ("Electricity" on
         // a card bill): the payment is one, and it only moved money.
         let (ma, mb) = (is_move(tx, a)?, is_move(tx, b)?);
@@ -579,10 +610,12 @@ fn merge(tx: &Transaction, a: &MergeCopies, proven: bool) -> R<Value> {
             (false, true) => a,
             (false, false) => std::cmp::max(a, b), // ids are time-ordered: keep the older
         };
+        let (ka, kb) = if drop == a { (*j, i) } else { (i, *j) };
+        plan.push(json!({ "keep": one(&rows[ka])?, "drop": one(&rows[kb])? }));
         void(drop)?;
         hidden += 1;
     }
-    Ok(json!({ "hidden": hidden, "left": left }))
+    Ok(json!({ "hidden": hidden, "left": left, "plan": plan }))
 }
 
 // ------------------------------------------------------------------ views
