@@ -306,3 +306,13 @@ All in `web/src/lib/motion.ts`; each one is off or shortened under reduced motio
 - Category logo: ring plus subcategory badge, drawn from 22 px up; the bill uses it at 26 px after the item name.
 - Tax, charges, discount and round-off rows show the split row. Real extras: equal among the people who share an item. Tax in the prices: split by what each person's items cost (`apportion`, to the paisa).
 - Eye button in the bill header hides or shows the category and the split rows (saved as `pw.billEye`).
+
+## Receipts
+
+- **One text bill.** `BillPaper` draws every finished bill: the window, the peek and the payment panel. Its sums come from `slipLines` and `checkLine` in `bill-lines.ts` and from nowhere else.
+- **List.** From 900 px a table on the full width; columns drop by the width of the list, not of the window. On a phone: photo, shop, one line, total, state.
+- **Peek, then open.** The chevron or Space unfolds the bill under its row, and the thumbnail floats the photo. On a phone both are in a bottom sheet. Click, tap or Enter opens the window.
+- **Window.** Photo left, bill right. On a phone the bill comes first and the photo is a tab. One main action in words (Link to a payment, or Yes / No for a suggestion). Other tools are icons with a tooltip; rare or risky ones are in the ⋯ menu with an icon and words.
+- **Edit in place.** A value looks like text: an underline on hover, a dotted one always on touch. Enter, Tab or leaving saves; Esc cancels; a bad number says why and does not save. Every save has Undo. The pencil only adds the × marks and the add buttons.
+- **State** always has an icon and a word: To link, Check, Not read, Linked, Cash, Not a bill.
+- The help line about editing shows on one visit only.

@@ -111,11 +111,15 @@ against it) · **Later** · **Next**.
 |---|---|
 | Recurring drawer: active series, ₹/month, next date, "NOT SEEN in bank", ended | Done (step 14): /recurring, suggestions from bank lines, Home "Coming up" |
 | Receipts: import photos, OCR reader (local Ollama), states (to link, check, filed, cash, ignored) | Done (local reader, states) |
-| Bill viewer: zoom 24x, pinch, rotate, swipe between bills, minimap | Missing |
-| Edit bill fields: shop, platform, order id, items with GST, charges, discount, CGST/SGST/IGST | Done |
+| Bill viewer: zoom 24x, pinch, rotate, swipe between bills, minimap | Done: one window for laptop and phone, arrow keys, either side folds, shrinks to a corner card on a laptop |
+| Receipts list: search by shop, item or person; filters To link, Owed to me, No category, All; peek at the bill and the photo | Done |
+| Edit bill fields: shop, platform, order id, items with GST, charges, discount, CGST/SGST/IGST | Done: tap a value to change it in place; saved at once, with Undo |
 | Link a bill to a payment (suggested matches), auto-link after a fetch; drop a photo on a row | Done |
 | AI category guess with local Ollama (gemma), checked against the real category list | Done (step 16): Review → "Guess categories" runs gemma4:e2b on this computer; each guess waits on the payment (Use it · Every payee · No); checked again in the store against the real categories and the payment's sign |
-| Product photos on bill lines | Missing |
+| Product photos on bill lines | Done (cut from the photo; "Cut product photos again" in the ⋯ menu) |
+| Join several screenshots of one order into one bill | Later: needs the server (bill photos are one per bill) |
+| "Received?" for an online order: mark each item as delivered | Later: needs the server |
+| Read new phone photos by itself (watch the synced folder) | Later: needs the server |
 
 ### 1.8 App, security, devices
 | Old feature | 2.0 |
