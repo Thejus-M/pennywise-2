@@ -309,6 +309,14 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 		case 'receipt-cash':
 		case 'receipt-ignore':
 			return commandWithId('bill.file', { id: pos[0], as: name === 'receipt-cash' ? 'cash' : 'ignored' });
+		case 'bill-join':
+			return commandWithId('bill.join', { id: pos[0], page_id: pos[1] });
+		case 'bill-separate':
+			return commandWithId('bill.separate', { id: pos[0] });
+		case 'bill-not-same':
+			return commandWithId('bill.not_same', { a_id: pos[0], b_id: pos[1] });
+		case 'delivery-set':
+			return commandWithId('delivery.set', { [pos[0] === 'txn' ? 'txn_id' : 'bill_id']: pos[1], action: pos[2], ...(pos[3] ? { due_on: pos[3] } : {}) });
 		case 'receipt-unfile':
 			await command('bill.file', { id: pos[0], as: null });
 			return;

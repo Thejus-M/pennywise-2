@@ -16,6 +16,8 @@
 	import ReceiptRow from '#lib/receipts/ReceiptRow.svelte';
 	import ReceiptPeek from '#lib/receipts/ReceiptPeek.svelte';
 	import ReceiptFilters from '#lib/receipts/ReceiptFilters.svelte';
+	import SameOrder from '#lib/receipts/SameOrder.svelte';
+	import { deliveryOf } from '#lib/receipts/delivery.ts';
 	import { inFilter, matches, type Filter, type Row } from '#lib/receipts/bill-list.ts';
 
 	const PAGE = 60;
@@ -33,9 +35,9 @@
 	let filters = $state<ReturnType<typeof ReceiptFilters>>();
 
 	const byId = $derived(new Map(store.transactions.map((t: any) => [t.id, t])));
-	const rows = $derived<Row[]>(store.receipts.map((r: any) => ({ r, txn: r.transactionId ? (byId.get(r.transactionId) ?? null) : null })));
+	const rows = $derived<Row[]>(store.receipts.map((r: any) => ({ r, txn: r.transactionId ? (byId.get(r.transactionId) ?? null) : null, d: deliveryOf(store.deliveries, { txnId: r.transactionId, billId: r.id }) })));
 	const payee = (t: any) => (t ? M.transactionDisplayName(t, store.merchantNames) : '');
-	const counts = $derived(Object.fromEntries((['link', 'owed', 'nocat', 'all', 'linked', 'cash', 'ignored'] as Filter[]).map((f) => [f, rows.filter((x) => inFilter(x, f)).length])) as Record<Filter, number>);
+	const counts = $derived(Object.fromEntries((['link', 'arriving', 'owed', 'nocat', 'all', 'linked', 'cash', 'ignored'] as Filter[]).map((f) => [f, rows.filter((x) => inFilter(x, f)).length])) as Record<Filter, number>);
 	// A search looks through every bill, whatever the filter.
 	const list = $derived(q.trim() ? rows.filter((x) => matches(x, q, payee(x.txn))) : rows.filter((x) => inFilter(x, filter)));
 	const shown = $derived(list.slice(0, most));
@@ -122,6 +124,7 @@
 	}
 	const nothing: Record<Filter, string> = {
 		link: 'Every bill is linked to its payment.',
+		arriving: 'No order is on its way.',
 		owed: 'Nobody owes you for a bill.',
 		nocat: 'Every bill has a category.',
 		all: 'No bills yet.',
@@ -155,6 +158,7 @@
 			<button class="btn primary" use:press onclick={pick}><Icon name="camera" size={18} /> Add a bill photo</button>
 		</section>
 	{:else}
+		<SameOrder onopen={(id) => store.openViewer(id)} />
 		<ReceiptFilters bind:this={filters} bind:filter bind:q {counts} wide={store.wide} />
 		<section class="card list" class:wide={store.wide} aria-label="Bills" aria-busy={!store.snap}>
 			{#if store.wide && list.length}
@@ -175,7 +179,7 @@
 							left: r.state === 'unmatched' ? { label: 'Not a bill', tone: 'warn', run: () => void store.receiptIgnore(r.id) } : undefined
 						}}
 					>
-						<ReceiptRow {r} txn={x.txn} wide={store.wide} open={store.wide && peek === r.id} onopen={() => open(r.id)} onpeek={() => togglePeek(r.id)} onphoto={(at) => showPhoto(r.id, at)} />
+						<ReceiptRow {r} txn={x.txn} d={x.d} wide={store.wide} open={store.wide && peek === r.id} onopen={() => open(r.id)} onpeek={() => togglePeek(r.id)} onphoto={(at) => showPhoto(r.id, at)} />
 						{#if store.wide && peek === r.id}
 							<div transition:collapse={{ duration: 220 }}><ReceiptPeek receipt={r} txn={x.txn} onopen={() => open(r.id)} /></div>
 						{/if}

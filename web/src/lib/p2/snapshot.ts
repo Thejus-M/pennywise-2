@@ -375,6 +375,8 @@ export function buildSnapshot(v: Views): Any {
 			plan: d.plan
 				? { ...catNames(L, d.plan.category_id), tripId: d.plan.trip_id ?? null, note: d.plan.note ?? '' }
 				: null,
+			// The other photos of this bill, in order: { id, kind, state, error }.
+			pages: b.pages ?? [],
 			...billRows(b, d, rupees),
 			imageSaved: b.source !== 'manual',
 			storedPath: b.source !== 'manual' ? b.id : '',
@@ -494,6 +496,18 @@ export function buildSnapshot(v: Views): Any {
 		bills,
 		receiptCategories,
 		receipts,
+		sameOrder: v.bills.same_order ?? [],
+		deliveries: (v.bills.deliveries ?? []).map((d: Any) => ({
+			txnId: d.txn_id,
+			billId: d.bill_id,
+			state: d.state,
+			dueOn: d.due_on,
+			ask: d.ask,
+			byUser: d.by_user,
+			name: d.name || 'An order',
+			boughtOn: d.bought_on,
+			amount: d.amount_minor != null ? rupees(d.amount_minor) : null
+		})),
 		goods: goodsOf(v),
 		people,
 		groups,

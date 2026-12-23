@@ -5,6 +5,7 @@
 type Any = any;
 
 import { slipLines } from './bill-lines.ts';
+import type { Delivery } from './delivery.ts';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -68,11 +69,12 @@ export function billPeople(r: Any, txn: Any = null): string[] {
 	return [...new Set(Object.values(r.assign ?? {}).flatMap((a: Any) => a.people ?? []))] as string[];
 }
 
-export type Filter = 'link' | 'owed' | 'nocat' | 'all' | 'linked' | 'cash' | 'ignored';
-export type Row = { r: Any; txn: Any };
+export type Filter = 'arriving' | 'link' | 'owed' | 'nocat' | 'all' | 'linked' | 'cash' | 'ignored';
+export type Row = { r: Any; txn: Any; d?: Delivery | null };
 
-export function inFilter({ r, txn }: Row, f: Filter): boolean {
+export function inFilter({ r, txn, d }: Row, f: Filter): boolean {
 	if (f === 'all') return true;
+	if (f === 'arriving') return d?.state === 'waiting';
 	if (f === 'link') return r.state === 'unmatched';
 	if (f === 'owed') return (Number(txn?.split?.owed) || 0) > 0;
 	if (f === 'nocat') return r.state !== 'ignored' && !r.scanning && !billCategory(r, txn).category;
@@ -117,6 +119,15 @@ export function linkCandidates(r: Any, txns: Any[], taken: Set<string>): { same:
 		same: all.filter((c) => c.days === 0).sort(byFit),
 		near: all.filter((c) => c.days !== 0 && c.days !== null && Math.abs(c.days) <= 3).sort(byFit)
 	};
+}
+
+/** Bills that can be joined to this one, the nearest day first: not two that have
+ *  different payments, and not one that is no bill. */
+export function joinCandidates(r: Any, all: Any[]): Any[] {
+	const away = (x: Any) => Math.abs(daysFrom(r.date, x.date) ?? 9999);
+	return all
+		.filter((x) => x.id !== r.id && !x.scanning && x.state !== 'ignored' && !(r.transactionId && x.transactionId && r.transactionId !== x.transactionId))
+		.sort((a, b) => away(a) - away(b));
 }
 
 /** Banks not fetched since the bill's date: its payment may not be in yet. */

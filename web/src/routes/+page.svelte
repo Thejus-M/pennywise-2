@@ -15,6 +15,7 @@
 	import CategoriesCard from '#lib/home/CategoriesCard.svelte';
 	import TopPayees from '#lib/home/TopPayees.svelte';
 	import RecentCard from '#lib/home/RecentCard.svelte';
+	import ArrivingCard from '#lib/home/ArrivingCard.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 
 	import { goto } from '$app/navigation';
@@ -57,6 +58,7 @@
 	<main class="home">
 		<KpiStrip />
 		<div class="tb"><TripBanner /></div>
+		<ArrivingCard />
 		<div class="grid">
 			<div class="spend" class:stagger-in={intro} style="--i: 1"><SpendingCard /></div>
 			<div class="bills" class:stagger-in={intro} style="--i: 2"><BillsCard /></div>
@@ -73,6 +75,7 @@
 		<Header />
 		<div class:stagger-in={intro} style="--i: 0"><Top /></div>
 		<TripBanner always />
+		<ArrivingCard />
 		<div class:stagger-in={intro} style="--i: 1"><PhoneBills /></div>
 		<div class:stagger-in={intro} style="--i: 2"><Recent bind:searchEl /></div>
 	</main>

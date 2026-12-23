@@ -5,7 +5,7 @@
 	import IconBtn from '#lib/ui/IconBtn.svelte';
 	import { untrack, type Snippet } from 'svelte';
 
-	let { src, alt = 'Photo of the bill', extra }: { src: string; alt?: string; extra?: Snippet } = $props();
+	let { src, alt = 'Photo of the bill', count = 1, at: photo = 0, onat, extra }: { src: string; alt?: string; /** Photos of this bill, the one shown, and a way to another. */ count?: number; at?: number; onat?: (i: number) => void; extra?: Snippet } = $props();
 
 	const MAX = 24;
 	let box = $state<HTMLDivElement>();
@@ -128,7 +128,8 @@
 			smooth = true;
 			x = px + moves[e.key][0];
 			y = py + moves[e.key][1];
-		} else if (e.key === '+' || e.key === '=') zoomTo(z * 1.4, undefined, undefined, true);
+		} else if (count > 1 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) turnTo(photo + (e.key === 'ArrowLeft' ? -1 : 1));
+		else if (e.key === '+' || e.key === '=') zoomTo(z * 1.4, undefined, undefined, true);
 		else if (e.key === '-') zoomTo(z / 1.4, undefined, undefined, true);
 		else if (e.key === '0') reset();
 		else return;
@@ -144,6 +145,9 @@
 			z = 1;
 		});
 	});
+	const turnTo = (i: number) => {
+		if (i >= 0 && i < count) onat?.(i);
+	};
 	const MAP = 92;
 	const ms = $derived(pw && ph ? Math.min(MAP / pw, MAP / ph) : 0);
 </script>
@@ -199,6 +203,13 @@
 				</div>
 			{/if}
 		{/if}
+		{#if count > 1}
+			<div class="pager" role="group" aria-label="Photos of this bill">
+				<IconBtn icon="left" label="Previous photo" tip="top" disabled={photo <= 0} onclick={() => turnTo(photo - 1)} />
+				{#each Array(count) as _, i (i)}<button type="button" class="dot" aria-label="Photo {i + 1} of {count}" aria-current={i === photo ? 'true' : undefined} onclick={() => turnTo(i)}></button>{/each}
+				<IconBtn icon="right" label="Next photo" tip="top" disabled={photo >= count - 1} onclick={() => turnTo(photo + 1)} />
+			</div>
+		{/if}
 	</div>
 </div>
 
@@ -219,6 +230,10 @@
 	img { position: absolute; left: 50%; top: 50%; max-width: none; display: block; }
 	.map { position: absolute; right: 10px; bottom: 10px; overflow: hidden; border-radius: var(--r-xs); box-shadow: 0 0 0 1px var(--border-normal), 0 4px 14px rgb(0 0 0 / 0.4); background: var(--sunken); pointer-events: none; }
 	.map i { position: absolute; border: 2px solid var(--accent); border-radius: 2px; box-shadow: 0 0 0 100px rgb(0 0 0 / 0.4); }
+	.pager { position: absolute; left: 50%; bottom: 10px; translate: -50% 0; max-width: calc(100% - 20px); display: flex; align-items: center; padding: 2px; border-radius: var(--r-pill); background: var(--raised); box-shadow: var(--elev), inset 0 0 0 1px var(--hairline); cursor: default; }
+	.dot { width: 24px; height: 36px; display: grid; place-items: center; }
+	.dot::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--dim-3); transition: background-color var(--t-fast) var(--ease-out); }
+	.dot[aria-current]::before { background: var(--accent); }
 	.fail { position: absolute; inset: 0; margin: auto; height: fit-content; text-align: center; color: var(--dim-2); font-size: 13px; }
 	@media (prefers-reduced-motion: reduce) { .sheet.smooth, .sheet.smooth img { transition: none; } }
 </style>

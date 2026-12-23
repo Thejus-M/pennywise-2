@@ -7,6 +7,7 @@
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
+	import type { Delivery } from './delivery.ts';
 	import { billCategory, billPeople, stateMark, taxTotal } from './bill-list.ts';
 
 	let {
@@ -14,6 +15,8 @@
 		txn,
 		wide,
 		open,
+		d = null,
+		verb = 'Open',
 		onopen,
 		onpeek,
 		onphoto
@@ -23,13 +26,20 @@
 		wide: boolean;
 		/** The bill is unfolded under the row. */
 		open: boolean;
+		/** The order of this bill, while it is on its way. */
+		d?: Delivery | null;
+		/** What a click on the row does, in a word. */
+		verb?: string;
 		onopen: () => void;
-		onpeek: () => void;
+		/** Left out in a picker, where the whole row is one button. */
+		onpeek?: () => void;
 		/** Laptop: the photo to float beside the thumb; null hides it. */
-		onphoto: (at: DOMRect | null) => void;
+		onphoto?: (at: DOMRect | null) => void;
 	} = $props();
 
 	const mark = $derived(stateMark(r));
+	const photos = $derived(1 + (r.pages?.length ?? 0));
+	const coming = $derived(d?.state === 'waiting' ? (d.ask ? 'Received it?' : `By ${M.formatDate(d.dueOn)}`) : '');
 	const cat = $derived(billCategory(r, txn));
 	const people = $derived(billPeople(r, txn));
 	const owed = $derived(Number(txn?.split?.owed) || 0);
@@ -49,15 +59,15 @@
 	function over(e: PointerEvent) {
 		if (e.pointerType !== 'mouse' || !hasPhoto) return;
 		clearTimeout(wait);
-		wait = setTimeout(() => thumb && onphoto(thumb.getBoundingClientRect()), 140);
+		wait = setTimeout(() => thumb && onphoto?.(thumb.getBoundingClientRect()), 140);
 	}
 	function out() {
 		clearTimeout(wait);
-		onphoto(null);
+		onphoto?.(null);
 	}
 	$effect(() => () => clearTimeout(wait));
 	function keys(e: KeyboardEvent) {
-		if (e.key === ' ') {
+		if (e.key === ' ' && onpeek) {
 			e.preventDefault();
 			onpeek();
 		} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -85,14 +95,14 @@
 		<button type="button" class="chev" aria-label={open ? 'Fold the bill' : 'Peek at the bill'} title={open ? 'Fold' : 'Peek at the bill (Space)'} aria-expanded={open} onclick={onpeek}><Icon name="right" size={16} /></button>
 	{/if}
 	<!-- The thumb only peeks: the same bill opens with the row's own button. -->
-	{#if hasPhoto}
-		<button type="button" class="thumb" bind:this={thumb} aria-label="Peek at the photo of {name}" onpointerenter={over} onpointerleave={out} onfocus={() => { if (wide && thumb?.matches(':focus-visible')) onphoto(thumb.getBoundingClientRect()); }} onblur={out} onclick={() => { out(); onpeek(); }}>{@render pic(wide ? 40 : 46)}</button>
+	{#if hasPhoto && onpeek}
+		<button type="button" class="thumb" bind:this={thumb} aria-label="Peek at the photo of {name}" onpointerenter={over} onpointerleave={out} onfocus={() => { if (wide && thumb?.matches(':focus-visible')) onphoto?.(thumb.getBoundingClientRect()); }} onblur={out} onclick={() => { out(); onpeek(); }}>{@render pic(wide ? 40 : 46)}</button>
 	{:else}<span class="thumb">{@render pic(wide ? 40 : 46)}</span>{/if}
 
-	<button type="button" class="main" data-bill-row aria-label="Open the bill from {name}{r.date ? ', ' + M.formatDate(r.date) : ''}{r.total != null ? ', ' + rs(r.total) : ''}, {mark.label}" onclick={onopen} onkeydown={keys}>
+	<button type="button" class="main" data-bill-row aria-label="{verb} the bill from {name}{r.date ? ', ' + M.formatDate(r.date) : ''}{r.total != null ? ', ' + rs(r.total) : ''}, {mark.label}{photos > 1 ? `, ${photos} photos` : ''}{coming ? `, delivery: ${coming}` : ''}" onclick={onopen} onkeydown={keys}>
 		<span class="name">{name}</span>
-		{#if wide}<span class="sub">{names || (r.scanning ? 'The photo is being read' : r.readState === 'failed' ? 'The photo could not be read. Open it to type the bill' : 'No items')}</span>
-		{:else}<span class="sub">{[r.date ? M.formatDate(r.date) : 'No date', owed ? `${rs(owed)} owed` : '', count].filter(Boolean).join(' · ')}</span>{/if}
+		{#if wide}<span class="sub">{@render extras()}{names || (r.scanning ? 'The photo is being read' : r.readState === 'failed' ? 'The photo could not be read. Open it to type the bill' : 'No items')}</span>
+		{:else}<span class="sub">{@render extras()}{[r.date ? M.formatDate(r.date) : 'No date', owed ? `${rs(owed)} owed` : '', count].filter(Boolean).join(' · ')}</span>{/if}
 	</button>
 
 	{#if wide}
@@ -108,6 +118,10 @@
 	</span>
 	{#if wide}<span class="c st">{@render state()}</span>{/if}
 </div>
+
+{#snippet extras()}
+	{#if coming}<span class="coming" class:ask={d?.ask}><Icon name="truck" size={14} />{coming}</span>{' · '}{/if}{#if photos > 1}{photos} photos{' · '}{/if}
+{/snippet}
 
 {#snippet state()}
 	<span class="state {mark.tone}"><Icon name={mark.icon as any} size={12} />{mark.label}</span>
@@ -135,6 +149,9 @@
 	.badge { position: absolute; right: -5px; bottom: -4px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
 	.name { font-size: 14.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.sub { font-size: 12.5px; color: var(--dim-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.coming { font-weight: 600; color: var(--dim-1); }
+	.coming.ask { color: var(--pending); }
+	.coming :global(svg) { display: inline-block; vertical-align: -2px; margin-right: 4px; }
 	.c { min-width: 0; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--dim-1); }
 	.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.two { min-width: 0; display: grid; }
