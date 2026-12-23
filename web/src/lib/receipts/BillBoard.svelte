@@ -414,7 +414,7 @@
 
 {#snippet splitRow(parts: { name: string; amount: number }[])}
 	{@const tot = parts.reduce((a, w) => a + w.amount, 0)}
-	{#if parts.length && tot > 0}
+	{#if parts.length && tot > 0 && parts.some((w) => w.name !== 'You')}
 		{@const pc = (v: number) => Math.round((v / tot) * 1000) / 10}
 		{@const mine = active ? parts.find((w) => w.name === active) : null}
 		<span class="split">
