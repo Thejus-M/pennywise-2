@@ -73,6 +73,17 @@ export async function loadViews(): Promise<Views> {
 
 /** Pennywise 1's account type: a credit card is "credit", every other account is "checking". */
 const accountType = (a: Any) => (a?.kind === 'credit_card' ? 'credit' : 'checking');
+/** The bank named by the IFSC in a narration ("...-UTIB0000802-..." is Axis). */
+const IFSC_BANKS: Record<string, string> = {
+	HDFC: 'HDFC', UTIB: 'AXIS', SBIN: 'SBI', ICIC: 'ICICI', FDRL: 'Federal', UBIN: 'Union', IOBA: 'IOB', KKBK: 'Kotak',
+	IDIB: 'Indian Bank', CNRB: 'Canara', BARB: 'Bank of Baroda', PUNB: 'PNB', YESB: 'Yes Bank', INDB: 'IndusInd',
+	IBKL: 'IDBI', BKID: 'Bank of India', MAHB: 'Bank of Maharashtra', CBIN: 'Central Bank', SIBL: 'South Indian',
+	KVBL: 'Karur Vysya', IDFB: 'IDFC First', AIRP: 'Airtel Payments', PYTM: 'Paytm Payments', JIOP: 'Jio Payments'
+};
+const otherBank = (text: string): string => {
+	const m = /\b([A-Z]{4})0[A-Z0-9]{6}\b/.exec(String(text || '').toUpperCase());
+	return (m && IFSC_BANKS[m[1]]) || '';
+};
 const bankOf = (a: Any) => String(a?.institution || a?.name || 'Other').toUpperCase();
 
 export type Lookups = {
@@ -190,7 +201,10 @@ export function buildSnapshot(v: Views): Any {
 		const pair = pairOf.get(r.id);
 		if (pair) t.transferId = pair;
 		// Moved, but the other account is not in Pennywise.
-		else if (r.transfer?.state === 'linked' && !r.transfer.peer_account_id) t.transferSelf = true;
+		else if (r.transfer?.state === 'linked' && !r.transfer.peer_account_id) {
+			t.transferSelf = true;
+			t.transferOther = otherBank(r.text);
+		}
 		if (r.refund === 'linked' || r.refund === 'suggested') {
 			t.refundOf = null;
 			t.refundState = r.refund === 'linked' ? 'linked' : 'suggested';
