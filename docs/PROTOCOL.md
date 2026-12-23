@@ -68,7 +68,13 @@ it the fetch shows the QR code.
 | `sbi` | user id, password, CAPTCHA, OTP | `sbi:savings:<last4>`, `sbi:card:<last4>` |
 | `hdfc` | QR code, or customer ID + password + SMS OTP when a login is saved | `hdfc:savings:<last4>`, `hdfc:card:<last4>` (one per card) |
 | `icici` | QR code (ICICI app) | `icici:card:<last4>` (one per card; no savings account is read) |
-| `axis` | Customer ID + password, then the login OTP (`need_otp`); a security question Axis asks for a new browser comes as `need_input` kind `text` | `axis:savings:<last4>` (no card is read) |
+| `axis` | Customer ID + password, then the login OTP (`need_otp`); a security question Axis asks for a new browser comes as `need_input` kind `text` | `axis:savings:<last4>`, `axis:card:<last4>` (one per card) |
+
+Axis savings lines are the detailed statement, plus the Accounts page's "last ten" rows that
+the statement does not list yet (`status_hint` `pending`, `ordinal` from 100000). Axis card
+lines are the card page's Transactions list: a purchase is negative, a credit positive, one
+line per reference number. The card's balance is minus its Total Outstanding. A card page
+Axis stops (`/link-broken`) is a warning, and the card is sent as an account with no lines.
 
 HDFC card lines are the Unbilled > Settled table only; Unsettled lines are not
 sent (they change before they settle). The card's balance is minus its Total

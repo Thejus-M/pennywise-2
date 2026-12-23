@@ -110,19 +110,26 @@ def test_savings_failing_still_lists_the_card(axis, monkeypatch):
     # run() is driven by a browser; here only its two parts meet.
     def broken(*a):
         raise FetchError("Read 53 of 137 statement rows")
+
+    def no_page(*a):
+        raise FetchError("Axis did not open the card page for ••1234.")
     page = axis("() => [1]")
     ch = Ch()
     monkeypatch.setattr(fetch, "_savings", broken)
-    monkeypatch.setattr(fetch.cards, "list_cards", lambda p: [{"last4": "1234", "network": "visa"}])
-    counts, warnings = fetch._read_all(ch, page, None)
-    assert counts == {"savings": 0, "cards": 1} and "53 of 137" in warnings[0]
-    assert [f["ext_ref"] for t, f in ch.sent] == ["axis:card:1234"]
-    monkeypatch.setattr(fetch.cards, "list_cards", lambda p: [])
+    monkeypatch.setattr(fetch.card, "list_cards", lambda p: [{"last4": "1234", "network": "visa"}])
+    monkeypatch.setattr(fetch.card, "open_card_tab", no_page)
+    counts, warnings = fetch._read_all(ch, None, page, None)
+    assert counts == {"savings": 0, "cards": 0}
+    assert "53 of 137" in warnings[0] and "••1234 was not read" in warnings[1]
+    # the card still shows up, as an account with no payments, so the owner can map it
+    accounts = [f for t, f in ch.sent if t == "account"]
+    assert [(f["ext_ref"], f["quiet"]) for f in accounts] == [("axis:card:1234", True)]
+    monkeypatch.setattr(fetch.card, "list_cards", lambda p: [])
     with pytest.raises(FetchError, match="53 of 137"):
-        fetch._read_all(ch, page, None)
+        fetch._read_all(ch, None, page, None)
 
     def locked(*a):
         raise ActionNeeded("locked")
     monkeypatch.setattr(fetch, "_savings", locked)
     with pytest.raises(ActionNeeded):
-        fetch._read_all(ch, page, None)
+        fetch._read_all(ch, None, page, None)
