@@ -34,7 +34,8 @@
 			title: 'Refunds',
 			hint: 'Needs link: credits that still need a link to their purchase',
 			options: [{ value: 'linked', label: 'Refunds' }, { value: 'needs', label: 'Needs link' }]
-		}
+		},
+		...(store.aiWaiting.length > 0 || (f.ai ?? 'any') !== 'any' ? [{ part: 'ai', title: 'AI', hint: 'Payments whose category the AI picked or wants to change', options: [{ value: 'only', label: 'AI suggested' }] }] : [])
 	]);
 	const val = (p: string) => (f[p] || 'any') as string;
 	const label = (p: Part) => (val(p.part) === 'any' ? p.title : (p.options.find((o) => o.value === val(p.part))?.label ?? p.title));

@@ -762,7 +762,7 @@ async fn commit(state: &AppState, db: &UserDb, job: &Job, read: Read, profile: O
                 v.result = Some(o.result);
             });
             // New payments: let the local model categorise what rules left open.
-            crate::guess::kick(state.clone(), db.clone());
+            crate::guess::kick(state.clone(), db.clone(), Vec::new());
         }
         Err(e) => job.set(|v| {
             v.status = "failed";
@@ -1027,6 +1027,6 @@ pub async fn save_legacy_lines(
     if o.seq.is_some() {
         state.notify(db.vault_id(), seq);
     }
-    crate::guess::kick(state.clone(), db);
+    crate::guess::kick(state.clone(), db, Vec::new());
     Ok(o.result)
 }

@@ -8,6 +8,7 @@
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import AiLine from './AiLine.svelte';
 	import RowPanel from './RowPanel.svelte';
 
 	let { t }: { t: any } = $props();
@@ -171,6 +172,9 @@
 						>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d={cmark.d} /></svg>
 						</button>{/if}{/if}
+					{#if t.ai && !isLeg}<span class="mark" style="--m: var(--accent-text)" title={t.ai.change ? `The AI suggests ${t.ai.category}: ${t.ai.reason}` : `Category by AI: ${t.ai.reason}`}>
+							<svg viewBox="0 0 24 24" aria-label="AI"><path d="M10 15a2 2 0 0 0-1.4-1.4L2.5 12l6.1-1.6A2 2 0 0 0 10 9l1.6-6.1L13.2 9a2 2 0 0 0 1.4 1.4l6.1 1.6-6.1 1.6a2 2 0 0 0-1.4 1.4l-1.6 6.1z" /></svg>
+						</span>{/if}
 					{#if note}<span class="mark" style="--m: var(--mark-note)" title="Note: {note}">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v11l-5 5H5z M14 20v-5h5" /></svg>
 						</span>{/if}
@@ -212,6 +216,7 @@
 		</span>
 	</div>
 
+	{#if t.ai && store.filter.ai === 'only' && !(open && !store.wide)}<AiLine {t} inRow />{/if}
 	{#if open && !store.wide}
 		<div transition:slide={{ duration: 280, easing: quintOut }}>
 			{#key t.id + (store.editId ?? '')}

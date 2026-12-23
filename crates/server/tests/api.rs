@@ -95,6 +95,14 @@ case "$req" in *'"t":"classify"'*)
   if [ -e "$(dirname "$0")/no-model" ]; then echo '{"t":"error","msg":"the local model is not running"}'; exit 1; fi
   echo '{"t":"categories","category":{"category":"Food Out","subcategory":""},"items":[{"category":"Food Out","subcategory":"Cafe"}]}'
   exit 0;; esac
+# The category guess: "Shopping", or "Groceries" once the note says so.
+case "$req" in *'"t":"guess"'*)
+  case "$req" in *'"image_b64"'*) exit 1;; esac
+  id=$(printf %s "$req" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+  cat=Shopping; case "$req" in *'"note":"1kg chicken"'*) cat=Groceries;; esac
+  echo "{\"t\":\"guess\",\"model\":\"fake\",\"done\":1,\"results\":[{\"id\":\"$id\",\"category\":\"$cat\",\"subcategory\":\"\",\"reason\":\"Because of $cat.\"}]}"
+  echo '{"t":"done"}'
+  exit 0;; esac
 # A photo of zero bytes stands for a reader that dies without a word.
 case "$req" in *'"image_b64":"/9j/4AAAAAAAAAAA'*) echo run >> "$(dirname "$0")/crash.runs"; sleep 0.3; exit 1;; esac
 case "$req" in *'"image_b64":"/9j/'*) ;; *) echo '{"t":"error","msg":"no photo"}'; exit 1;; esac
@@ -1148,7 +1156,7 @@ async fn demo_login_is_made_up_and_fenced() {
             "POST",
             "/api/v1/guess/dismiss",
             &demo,
-            Some(json!({"txn_id": first})),
+            Some(json!({"ids": [first]})),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
@@ -1158,6 +1166,36 @@ async fn demo_login_is_made_up_and_fenced() {
     assert_eq!(r.body["guess"], json!(null), "{}", r.raw);
     let r = t.call("GET", "/api/v1/views/guesses", &demo, None).await;
     assert_eq!(r.body["guesses"].as_array().unwrap().len(), n - 1);
+    assert_eq!(r.body["fresh"], json!(n - 1));
+    // Undo of the no, then a yes for all of them.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/guess/restore",
+            &demo,
+            Some(json!({"ids": [first]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/guesses", &demo, None).await;
+    let ids: Vec<_> = r.body["guesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["txn_id"].clone())
+        .collect();
+    assert_eq!(ids.len(), n);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/commands",
+            &demo,
+            Some(json!({"cmd_id": "accept-all-1", "name": "guess.accept", "args": {"ids": ids}})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/guesses", &demo, None).await;
+    assert_eq!(r.body["guesses"], json!([]));
     let r = t.call("GET", "/api/v1/views/accounts", &demo, None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(r.body["accounts"].as_array().unwrap().len(), 3, "{}", r.raw);
@@ -1748,6 +1786,86 @@ async fn a_fetch_saves_after_another_login_and_an_idle_sweep() {
     // The fetch is over: the idle lock works again.
     tokio::time::sleep(Duration::from_millis(5)).await;
     assert_eq!(t.state.sweep_idle_after(Duration::from_millis(1)), 1);
+}
+
+/// The guesses once no run works any more.
+async fn guesses(t: &T, who: &Who) -> Value {
+    for _ in 0..400 {
+        let r = t.call("GET", "/api/v1/views/guesses", who, None).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        if r.body["run"]["running"] == json!(false) {
+            return r.body;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the guess run never ended");
+}
+
+#[tokio::test]
+async fn a_fetch_and_a_note_ask_the_local_model() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    fetch_at_qr(&t, &boss).await;
+    scan(&t);
+    t.wait_job(&boss, "done").await;
+    // The fetch alone starts a run; the answer waits and is new.
+    let mut g = guesses(&t, &boss).await;
+    for _ in 0..100 {
+        if g["fresh"] == json!(1) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        g = guesses(&t, &boss).await;
+    }
+    assert_eq!(g["fresh"], json!(1), "{g}");
+    assert_eq!(g["guesses"][0]["reason"], "Because of Shopping.");
+    assert_eq!(g["guesses"][0]["change"], json!(false));
+    let id = g["guesses"][0]["txn_id"].as_str().unwrap().to_string();
+    // Approved: it is the owner's pick, and the reason stays readable.
+    let cmd = |id: &str, name: &str, args: Value| json!({"cmd_id": id, "name": name, "args": args});
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/commands",
+            &boss,
+            Some(cmd("yes-0001", "guess.accept", json!({"ids": [id]}))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let g = guesses(&t, &boss).await;
+    assert_eq!(g["guesses"], json!([]));
+    assert_eq!(g["reasons"][&id], "Because of Shopping.");
+    // A note on it asks again, and the pick stays until the owner agrees.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/commands",
+            &boss,
+            Some(cmd(
+                "note-0001",
+                "txn.note",
+                json!({"id": id, "note": "1kg chicken"}),
+            )),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let g = guesses(&t, &boss).await;
+    assert_eq!(g["guesses"][0]["change"], json!(true), "{g}");
+    assert_eq!(g["run"]["answers"][&id], "waiting");
+    let r = t
+        .call("GET", &format!("/api/v1/views/txns/{id}"), &boss, None)
+        .await;
+    assert_eq!(r.body["guess"]["reason"], "Because of Groceries.");
+    // Asked by hand about a payment that does not exist.
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/guess/run",
+            &boss,
+            Some(json!({"ids": ["nope"]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
 }
 
 #[tokio::test]

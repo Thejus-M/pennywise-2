@@ -35,6 +35,7 @@ CAPPED_NUM_PREDICT = 6000
 FIELD_MAX = 200
 TAUGHT_MAX = 40
 MAX_ROWS = 200
+REASON_MAX = 120
 
 SYSTEM = (
     "You label Indian bank payments (UPI, cards, net banking). For each numbered row choose ONE "
@@ -45,6 +46,9 @@ SYSTEM = (
     "my note says; with no such clue, answer \"\". Use the bank text, the payee, the UPI remark, "
     "my note (written by the owner: trust it) and the bill (the itemised receipt for this very "
     "payment: the strongest clue). For a meal, use the time on the bill. "
+    "When my note or the remark says what was bought, that decides, even when the shop name says otherwise. "
+    "Never give a category listed after \"not\". "
+    "For each answer add \"why\": one short sentence (12 words or fewer) that names the clue you used. "
     "If you are not sure, answer \"\" for the category. Never invent a category."
 )
 
@@ -115,7 +119,7 @@ def bill_text(bill) -> str:
 def row_line(n: int, row: dict) -> str:
     amount = int(row.get("amount_minor") or 0)
     parts = [f"{n}. {'MONEY OUT' if amount < 0 else 'MONEY IN'} Rs {abs(amount) / 100:.2f}"]
-    for key, label in (("text", "bank text"), ("payee", "payee"), ("remark", "UPI remark"), ("note", "my note")):
+    for key, label in (("note", "MY NOTE"), ("remark", "UPI remark"), ("text", "bank text"), ("payee", "payee")):
         v = clip(row.get(key))
         if v:
             parts.append(f'{label}: "{v}"')
@@ -124,6 +128,9 @@ def row_line(n: int, row: dict) -> str:
         parts.append(b)
     if row.get("rail"):
         parts.append(f"paid by {clip(row['rail'], 20)}")
+    # The category it has now ("now") is left out: told of it, the model only repeats it.
+    if row.get("not"):
+        parts.append("not: " + "; ".join(clip(n, 80) for n in row["not"][-5:]))
     return " | ".join(parts)
 
 
@@ -143,7 +150,7 @@ def build_prompt(rows: list[dict], categories: list[dict], taught=None) -> str:
     if shots:
         parts += ["", "Payments the owner already labelled:", shots]
     parts += ["", "Rows:"] + [row_line(i + 1, r) for i, r in enumerate(rows)]
-    parts += ["", 'Reply with JSON only: {"results":[{"i":<row number>,"category":"...","subcategory":"..."}]}',
+    parts += ["", 'Reply with JSON only: {"results":[{"i":<row number>,"category":"...","subcategory":"...","why":"..."}]}',
               "One result for each row."]
     return "\n".join(parts)
 
@@ -157,6 +164,12 @@ def validate(row: dict, category, subcategory, categories: list[dict]) -> tuple[
         return "", ""
     subs = {s.lower(): s for s in c.get("subcategories") or []}
     return c["name"], subs.get(sub.lower(), "")
+
+
+def reason(text) -> str:
+    """The model's own words, one line, cut at a word."""
+    t = clip(text if isinstance(text, str) else "", REASON_MAX + 1)
+    return t if len(t) <= REASON_MAX else t[:REASON_MAX].rsplit(" ", 1)[0] + "…"
 
 
 def parse_results(text: str, rows: list[dict], categories: list[dict]) -> list[dict]:
@@ -177,7 +190,7 @@ def parse_results(text: str, rows: list[dict], categories: list[dict]) -> list[d
     for n, row in enumerate(rows, 1):
         it = by_i.get(n) or {}
         cat, sub = validate(row, it.get("category"), it.get("subcategory"), categories)
-        res.append({"id": row.get("id"), "category": cat, "subcategory": sub})
+        res.append({"id": row.get("id"), "category": cat, "subcategory": sub, "reason": reason(it.get("why")) if cat else ""})
     return res
 
 
@@ -221,7 +234,7 @@ def reachable() -> bool:
 
 
 def none_for(rows):
-    return [{"id": r.get("id"), "category": "", "subcategory": ""} for r in rows]
+    return [{"id": r.get("id"), "category": "", "subcategory": "", "reason": ""} for r in rows]
 
 
 def guess_batch(rows, categories, taught, gen=generate) -> list[dict]:

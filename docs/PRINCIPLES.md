@@ -103,8 +103,13 @@ order. `d_txn.cat_source` records which one won:
 5. built-in defaults (for example the bank's own transfer markers);
 6. an AI suggestion.
 
-- An AI suggestion is **never applied silently**. It shows as a suggestion. When
-  the user accepts it, it becomes a user correction (source 1 or 2).
+- An AI answer is **never applied without a mark and a reason**. For a payment
+  with no category it counts at once, shows as "AI" with the reason, and waits for
+  the user: approved, it becomes a user correction (source 1); rejected, it is
+  removed. For a payment that has a category, nothing changes until the user
+  approves ("Change to Groceries?").
+- The AI reads payments with no category, and every payment with a note or a UPI
+  remark. It asks again only when the note changes or the user asks.
 - A user correction is never overwritten by a rule, an import or the AI. Re-parsing
   a receipt never overwrites a field the user edited (`receipt.user_edited`).
 - When the user corrects a txn, the app offers to make a rule from it.

@@ -881,7 +881,7 @@ fn guesses_are_checked_and_go_when_taken() {
     }
     let out_row = rows
         .iter()
-        .find(|r| r["amount_minor"].as_i64().unwrap() < 0)
+        .find(|r| r["amount_minor"].as_i64().unwrap() < 0 && r["over"].is_null())
         .unwrap();
     let id = out_row["id"].as_str().unwrap().to_string();
     let cats = guess::categories(&v.v.main).unwrap();
@@ -905,13 +905,15 @@ fn guesses_are_checked_and_go_when_taken() {
         .to_string();
     // A made-up name and a money-in category for money out are both dropped.
     for bad in ["Made up", income.as_str()] {
-        let kept = guess::save(&v.v.main, "m", &[json!({"id": id, "category": bad})]).unwrap();
+        let kept =
+            guess::save(&v.v.main, "m", &rows, &[json!({"id": id, "category": bad})]).unwrap();
         assert_eq!(kept, 0, "{bad}");
     }
     assert!(guess::of_txn(&v.v.main, &id).unwrap().is_none());
     let kept = guess::save(
         &v.v.main,
         "m",
+        &rows,
         &[json!({"id": id, "category": expense.to_uppercase(), "subcategory": "nope"})],
     )
     .unwrap();
@@ -945,7 +947,7 @@ fn guesses_are_checked_and_go_when_taken() {
     assert_eq!(src(&v.v).1, "txn");
     // A dismissed guess is not asked about again.
     let other = demo[0].txn_id.clone();
-    guess::dismiss(&v.v.main, &other).unwrap();
+    guess::dismiss(&v.v.main, std::slice::from_ref(&other)).unwrap();
     assert!(guess::of_txn(&v.v.main, &other).unwrap().is_none());
     assert!(
         !guess::candidates(&v.v.main, 500)
@@ -953,6 +955,154 @@ fn guesses_are_checked_and_go_when_taken() {
             .iter()
             .any(|r| r["id"] == other.as_str())
     );
+}
+
+/// Category and where it came from.
+fn cat_of(v: &Vault, id: &str) -> (Option<String>, String) {
+    v.main
+        .query_row(
+            "SELECT category_id, cat_source FROM d_txn WHERE txn_id = ?1 AND line_no = 0",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+fn main_category(v: &Vault, not: &str) -> (String, String) {
+    v.main
+        .query_row(
+            "SELECT id, name FROM category WHERE parent_id IS NULL AND flow_default = 'expense' \
+             AND archived_at IS NULL AND deleted_at IS NULL AND id <> ?1 ORDER BY sort DESC LIMIT 1",
+            [not],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_payment_with_a_note_gets_a_waiting_guess() {
+    use pennywise_store::guess;
+    let mut v = vault();
+    // Today, so "the last 90 days" of the real clock holds these payments.
+    let today: String =
+        v.v.main
+            .query_row("SELECT date('now')", [], |r| r.get(0))
+            .unwrap();
+    let today = pennywise_core::calendar::Date::parse(&today).unwrap();
+    pennywise_store::demo::fill(&mut v.v, today).unwrap();
+    let asked = |v: &Vault, id: &str| {
+        guess::candidates(&v.main, 10_000)
+            .unwrap()
+            .into_iter()
+            .find(|r| r["id"] == id)
+    };
+    // One with a category from a rule and no note is left alone.
+    let id: String = v
+        .v
+        .main
+        .query_row(
+            "SELECT d.txn_id FROM d_txn d LEFT JOIN txn_user u ON u.txn_id = d.txn_id \
+             WHERE d.line_no = 0 AND d.cat_source = 'rule' AND d.flow = 'expense' AND d.amount_minor < 0 \
+             AND u.note IS NULL AND NOT EXISTS (SELECT 1 FROM category_guess g WHERE g.txn_id = d.txn_id) \
+             AND d.booked_on >= date('now', '-60 days') ORDER BY d.txn_id LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    if let Some(r) = asked(&v.v, &id) {
+        assert!(
+            r["remark"].is_string(),
+            "only a remark is a reason to ask: {r}"
+        );
+    }
+    let before = cat_of(&v.v, &id);
+    v.run("txn.note", json!({"id": id, "note": "gift for Asha"}))
+        .unwrap();
+    let row = asked(&v.v, &id).expect("a note is a reason to ask");
+    assert_eq!(row["note_now"], "gift for Asha");
+    assert!(row["now"].is_string(), "the model sees today's category");
+    let (other, name) = main_category(&v.v, before.0.as_deref().unwrap());
+    let answer = [json!({"id": id, "category": name, "reason": "It is a gift."})];
+    assert_eq!(
+        guess::save(&v.v.main, "m", std::slice::from_ref(&row), &answer).unwrap(),
+        1
+    );
+    // The rule's category stays; the answer waits.
+    assert_eq!(cat_of(&v.v, &id), before);
+    let g = guess::of_txn(&v.v.main, &id).unwrap().unwrap();
+    assert!(g.change);
+    assert_eq!(
+        (g.category_id.as_str(), g.reason.as_str()),
+        (other.as_str(), "It is a gift.")
+    );
+    // The note was read: not asked again until it changes.
+    assert!(asked(&v.v, &id).is_none());
+
+    // No, then undo of the no.
+    let ids = std::slice::from_ref(&id);
+    guess::dismiss(&v.v.main, ids).unwrap();
+    assert!(guess::of_txn(&v.v.main, &id).unwrap().is_none());
+    assert!(asked(&v.v, &id).is_none());
+    // By hand it can be asked, and the model hears what was refused.
+    let again = guess::asked(&v.v.main, ids).unwrap();
+    assert_eq!(again[0]["not"], json!([name]));
+    assert_eq!(guess::save(&v.v.main, "m", &again, &answer).unwrap(), 0);
+    assert!(guess::of_txn(&v.v.main, &id).unwrap().is_none());
+    guess::restore(&v.v.main, ids).unwrap();
+    assert_eq!(
+        guess::of_txn(&v.v.main, &id).unwrap().unwrap().category_id,
+        other
+    );
+
+    // Yes: the user's own pick, reviewed, and one undo takes it all back.
+    let (_, r) = v.run("guess.accept", json!({"ids": [id]})).unwrap();
+    assert_eq!(r["n"], 1);
+    assert_eq!(cat_of(&v.v, &id), (Some(other.clone()), "txn".into()));
+    assert!(guess::of_txn(&v.v.main, &id).unwrap().is_none());
+    assert!(v.run("guess.accept", json!({"ids": [id]})).is_err());
+
+    // An answer that repeats the category does not wait.
+    v.run("txn.note", json!({"id": id, "note": "gift for Rohan"}))
+        .unwrap();
+    let row = asked(&v.v, &id).expect("a changed note is asked about");
+    assert_eq!(
+        guess::save(&v.v.main, "m", std::slice::from_ref(&row), &answer).unwrap(),
+        0
+    );
+    assert!(guess::of_txn(&v.v.main, &id).unwrap().is_none());
+
+    // A pick made while the model was thinking wins: the answer is dropped.
+    v.run("txn.note", json!({"id": id, "note": "third note"}))
+        .unwrap();
+    let row = asked(&v.v, &id).unwrap();
+    let first = before.0.clone().unwrap();
+    v.run("txn.categorise", json!({"id": id, "category_id": first}))
+        .unwrap();
+    assert_eq!(
+        guess::save(&v.v.main, "m", std::slice::from_ref(&row), &answer).unwrap(),
+        0
+    );
+    assert_eq!(cat_of(&v.v, &id), (Some(first), "txn".into()));
+    assert!(guess::of_txn(&v.v.main, &id).unwrap().is_none());
+}
+
+#[test]
+fn approving_a_guess_can_be_undone() {
+    use pennywise_store::guess;
+    let mut v = vault();
+    let today = pennywise_core::calendar::Date::parse("2026-12-11").unwrap();
+    pennywise_store::demo::fill(&mut v.v, today).unwrap();
+    let wait = guess::list(&v.v.main).unwrap();
+    assert!(wait.iter().any(|g| g.change) && wait.iter().any(|g| !g.change));
+    assert!(wait.iter().all(|g| !g.reason.is_empty()));
+    let ids: Vec<String> = wait.iter().map(|g| g.txn_id.clone()).collect();
+    let was: Vec<_> = ids.iter().map(|i| cat_of(&v.v, i)).collect();
+    let (cmd, _) = v.run("guess.accept", json!({"ids": ids})).unwrap();
+    assert!(guess::list(&v.v.main).unwrap().is_empty());
+    assert!(ids.iter().all(|i| cat_of(&v.v, i).1 == "txn"));
+    v.run("undo", json!({"target": cmd})).unwrap();
+    assert_eq!(guess::list(&v.v.main).unwrap().len(), ids.len());
+    assert_eq!(was, ids.iter().map(|i| cat_of(&v.v, i)).collect::<Vec<_>>());
 }
 
 #[test]
