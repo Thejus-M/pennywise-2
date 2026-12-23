@@ -23,7 +23,7 @@
 
 <div class="slip" class:print style="--n: {lastStep}">
 	<div class="head">
-		<b class="shop">{receipt.merchant || 'Bill'}</b>
+		<b class="shop">{receipt.merchant || (receipt.readState === 'failed' ? 'Unread bill' : 'Bill')}</b>
 		<span class="meta">
 			{[receipt.date ? M.formatDate(receipt.date) : '', receipt.time ? M.formatClock(receipt.time) : '', receipt.platform || '', receipt.invoiceNo ? 'Bill ' + receipt.invoiceNo : '']
 				.filter(Boolean)

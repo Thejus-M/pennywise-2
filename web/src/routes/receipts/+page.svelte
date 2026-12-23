@@ -1,65 +1,112 @@
 <script lang="ts">
-	// Receipts (shop bills): add a photo, see what was read, and link each
-	// one to the payment it was for. Big screens: list | viewer.
-	import { onMount } from 'svelte';
+	// Receipts (shop bills): add a photo, find a bill, peek at it in the list,
+	// or open it over the whole screen (receipts/BillViewer) to read, edit, link
+	// and split it.
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { api } from '#lib/api.ts';
-	import { press, swipeRow, collapse, glide } from '#lib/motion.ts';
+	import { press, swipeRow, collapse, fadeQuick } from '#lib/motion.ts';
+	import { portal } from '#lib/portal.ts';
 	import Header from '#lib/sections/Header.svelte';
-	import ReceiptView from '#lib/receipts/ReceiptView.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
+	import Sheet from '#lib/split/Sheet.svelte';
 	import BillMachine from '#lib/receipts/BillMachine.svelte';
-	import WaitingPhotos from '#lib/receipts/WaitingPhotos.svelte';
-	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import ReceiptRow from '#lib/receipts/ReceiptRow.svelte';
+	import ReceiptPeek from '#lib/receipts/ReceiptPeek.svelte';
+	import ReceiptFilters from '#lib/receipts/ReceiptFilters.svelte';
+	import { inFilter, matches, type Filter, type Row } from '#lib/receipts/bill-list.ts';
 
-	type Tab = 'unmatched' | 'linked' | 'cash' | 'ignored' | 'all';
-	let tab = $state<Tab>(store.toLink > 0 ? 'unmatched' : 'all');
-	// The first tab once the data is in, so a cold load and an in-app visit
-	// open the same tab (QA R1-18). A tab the user picked stays.
-	let tabSettled = !!store.snap;
+	const PAGE = 60;
+	let filter = $state<Filter>(store.toLink > 0 ? 'link' : 'all');
+	// The first filter once the data is in, so a cold load and an in-app visit
+	// open the same one (QA R1-18). One the user picked stays.
+	let settled = !!store.snap;
 	$effect(() => {
-		if (tabSettled || !store.snap) return;
-		tabSettled = true;
-		tab = store.toLink > 0 ? 'unmatched' : 'all';
+		if (settled || !store.snap) return;
+		settled = true;
+		filter = store.toLink > 0 ? 'link' : 'all';
 	});
-	const tabs: [Tab, string][] = [
-		['unmatched', 'To link'],
-		['linked', 'Linked'],
-		['cash', 'Cash'],
-		['ignored', 'Not bills'],
-		['all', 'All']
-	];
-	const count = (t: Tab) => (t === 'all' ? store.receipts.length : store.receipts.filter((r: any) => r.state === t).length);
-	const list = $derived(tab === 'all' ? store.receipts : store.receipts.filter((r: any) => r.state === tab));
-	const selId = $derived(page.url.searchParams.get('id'));
-	const sel = $derived(selId ? store.receipts.find((r: any) => r.id === selId) : store.wide ? list[0] : null);
-	// Phone: opening a receipt adds a history entry, so Back closes it and
-	// stays on Receipts (QA R1-5). Big screens switch in place.
-	let pushed = false;
-	const open = (id: string | null) => {
-		if (!store.wide && id && !selId) {
-			pushed = true;
-			return goto(`/receipts?id=${id}`);
-		}
-		if (!store.wide && !id && pushed) {
-			pushed = false;
-			history.back();
-			return;
-		}
-		return goto(id ? `/receipts?id=${id}` : '/receipts', { replaceState: true });
-	};
+	let q = $state('');
+	let most = $state(PAGE);
+	let filters = $state<ReturnType<typeof ReceiptFilters>>();
 
+	const byId = $derived(new Map(store.transactions.map((t: any) => [t.id, t])));
+	const rows = $derived<Row[]>(store.receipts.map((r: any) => ({ r, txn: r.transactionId ? (byId.get(r.transactionId) ?? null) : null })));
+	const payee = (t: any) => (t ? M.transactionDisplayName(t, store.merchantNames) : '');
+	const counts = $derived(Object.fromEntries((['link', 'owed', 'nocat', 'all', 'linked', 'cash', 'ignored'] as Filter[]).map((f) => [f, rows.filter((x) => inFilter(x, f)).length])) as Record<Filter, number>);
+	// A search looks through every bill, whatever the filter.
+	const list = $derived(q.trim() ? rows.filter((x) => matches(x, q, payee(x.txn))) : rows.filter((x) => inFilter(x, filter)));
+	const shown = $derived(list.slice(0, most));
+	$effect(() => {
+		void filter;
+		void q;
+		untrack(() => {
+			most = PAGE;
+			peek = null;
+		});
+	});
+
+	const open = (id: string) => {
+		photo = null;
+		if (!store.wide) peek = null;
+		store.openViewer(id, list.map((x) => x.r.id));
+	};
+	// A link to one bill (/receipts?id=…) opens it over the list. The address is
+	// cleaned first, so Back from the bill lands on the plain list.
+	let asked = '';
+	$effect(() => {
+		const id = page.url.searchParams.get('id') ?? '';
+		if (!store.snap || id === asked) return;
+		asked = id;
+		if (!id) return;
+		untrack(async () => {
+			await goto('/receipts', { replace: true, reset: false });
+			if (store.receipts.some((r: any) => r.id === id)) store.openViewer(id);
+			else store.toast('That bill is no longer here.', 'debit');
+		});
+	});
+
+	// ---- peek: the bill under its row (laptop) or in a sheet (phone); the photo beside the thumb ----
+	let peek = $state<string | null>(null);
+	const togglePeek = (id: string) => {
+		photo = null;
+		peek = peek === id ? null : id;
+	};
+	const peeked = $derived(peek ? (rows.find((x) => x.r.id === peek) ?? null) : null);
+	let photo = $state<{ id: string; top: number; left: number } | null>(null);
+	const PW = 300;
+	const PH = 420;
+	function showPhoto(id: string, at: DOMRect | null) {
+		photo = at ? { id, top: Math.max(12, Math.min(innerHeight - PH - 12, at.top - 60)), left: at.right + 14 } : null;
+	}
+
+	// ---- adding photos ----
 	let reader = $state<{ reader: boolean; inbox: string } | null>(null);
 	let fileEl = $state<HTMLInputElement>();
 	onMount(async () => {
 		reader = await api.get<any>('/receipts/reader').catch(() => null);
 		if ((reader as any)?.scanning) store.scanning = true;
 	});
-	async function add(e: Event) {
-		const files = [...((e.currentTarget as HTMLInputElement).files ?? [])];
-		await store.uploadReceipts(files);
+	async function add(files: File[]) {
+		const photos = files.filter((f) => f.type.startsWith('image/'));
+		if (photos.length) await store.uploadReceipts(photos);
+		else if (files.length) store.toast('Only photos of bills can be added here.', 'debit');
 		if (fileEl) fileEl.value = '';
+	}
+	const pick = () => fileEl?.click();
+	let dropping = $state(false);
+	function drop(e: DragEvent) {
+		if (!e.dataTransfer?.types.includes('Files')) return;
+		e.preventDefault();
+		dropping = false;
+		void add([...e.dataTransfer.files]);
+	}
+	function over(e: DragEvent) {
+		if (!e.dataTransfer?.types.includes('Files')) return;
+		e.preventDefault();
+		dropping = true;
 	}
 	const scanLines = $derived(store.jobLines['scan'] ?? []);
 	// Hidden by its close button; a new scan shows it again.
@@ -67,294 +114,136 @@
 	$effect(() => {
 		if (store.scanning) machineHidden = false;
 	});
-	const r2 = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
-	const txnName = (r: any) => {
-		const t = r.transactionId ? store.transactions.find((x: any) => x.id === r.transactionId) : null;
-		return t ? M.transactionDisplayName(t, store.merchantNames) : '';
+	function keys(e: KeyboardEvent) {
+		if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || (store.viewerId && !store.viewerMin)) return;
+		if ((e.target as HTMLElement)?.closest?.('input,textarea,select')) return;
+		e.preventDefault();
+		void filters?.search();
+	}
+	const nothing: Record<Filter, string> = {
+		link: 'Every bill is linked to its payment.',
+		owed: 'Nobody owes you for a bill.',
+		nocat: 'Every bill has a category.',
+		all: 'No bills yet.',
+		linked: 'No bill is linked yet.',
+		cash: 'No bill is marked as paid in cash.',
+		ignored: 'Nothing is marked as not a bill.'
 	};
 </script>
 
 <svelte:head><title>Receipts · pennywise</title></svelte:head>
+<svelte:window onkeydown={keys} onscroll={() => (photo = null)} ondragover={over} ondragleave={(e) => { if (!e.relatedTarget) dropping = false; }} ondrop={drop} />
 
 <main class="page" class:wide={store.wide}>
 	{#if !store.wide}<Header back />{/if}
 	<header class="top">
-		<div>
-			<h1>Receipts</h1>
-			<p class="lead">Photos of shop bills. Link each one to the payment it was for.</p>
-		</div>
-		<div class="add">
-			<input bind:this={fileEl} type="file" accept="image/*" multiple hidden onchange={add} />
-			<button class="btn primary" use:press onclick={() => fileEl?.click()}>Add receipt</button>
-		</div>
+		<h1>Receipts</h1>
+		<input bind:this={fileEl} type="file" accept="image/*" multiple hidden onchange={(e) => add([...(e.currentTarget.files ?? [])])} />
+		<button class="btn primary" use:press onclick={pick}><Icon name="camera" size={18} /> Add a bill</button>
 	</header>
 
-	<WaitingPhotos />
 	{#if store.scanning || (scanLines.length && !machineHidden)}
 		<BillMachine lines={scanLines} scanning={store.scanning} onclose={() => (machineHidden = true)} />
 	{:else if reader && !reader.reader}
-		<p class="note">Photos are saved, but the receipt reader is not set up on this PC, so nothing is read yet. You can still link a receipt by hand.</p>
+		<p class="note">Photos are saved, but the receipt reader is not set up on this PC, so nothing is read yet. You can still link a bill by hand.</p>
 	{/if}
 
-	<nav class="tabs" aria-label="Receipt groups" use:glide={{ active: "button.on", bg: "var(--accent-container)", radius: "var(--r-md)" }}>
-		{#each tabs as [t, label] (t)}
-			<button class:on={tab === t} use:press onclick={() => { tabSettled = true; tab = t; }}>{label} <span class="n">{count(t)}</span></button>
-		{/each}
-	</nav>
-
-	<div class="split" class:open={!!sel}>
-		<section class="card list" aria-label="Receipts">
-			{#if list.length === 0}
-				<p class="empty">{tab === 'unmatched' ? 'Every receipt is linked.' : 'No receipts here.'}</p>
-			{:else}
-				<ul>
-					{#each list as r (r.id)}
-						<li out:collapse use:swipeRow={{ right: r.state !== 'linked' ? { label: 'Link', tone: 'ok', run: () => open(r.id) } : undefined, left: r.state === 'linked' ? undefined : { label: 'Not a bill', tone: 'warn', run: () => { store.receiptIgnore(r.id); store.toast('Marked as not a bill.', '', undefined, 'ignore', () => store.unlinkReceipt(r.id)); } } }}>
-							<button class:current={sel?.id === r.id} onclick={() => open(r.id)}>
-								{#if r.thumbPath || r.storedPath}
-									<img class="thumb" src={store.photoUrl(r.id)} alt="" loading="lazy" onload={(e) => (e.currentTarget as HTMLImageElement).classList.add("loaded")} />
-								{:else}
-									<CatAvatar category={r.category?.category} amount={-1} size={40} />
-								{/if}
-								<span class="info">
-									<span class="name">{r.merchant || txnName(r) || 'Receipt'}</span>
-									<span class="sub">{r.date ? M.formatDate(r.date) : 'No date'}{r.state === 'linked' && txnName(r) ? ' · ' + txnName(r) : ''}{r.needsReview ? ' · check' : ''}</span>
-								</span>
-								<span class="right">
-									<span class="num">{r2(r.total)}</span>
-									<span class="st s-{r.state}">{({ unmatched: 'to link', linked: 'linked', cash: 'cash', ignored: 'not a bill' } as Record<string, string>)[r.state] ?? r.state}</span>
-								</span>
-							</button>
-						</li>
-					{/each}
-				</ul>
+	{#if store.snap && !store.receipts.length}
+		<section class="first">
+			<Icon name="receipt" size={40} />
+			<p>Take a photo of a shop bill. Pennywise reads it and finds the payment it was for.</p>
+			<button class="btn primary" use:press onclick={pick}><Icon name="camera" size={18} /> Add a bill photo</button>
+		</section>
+	{:else}
+		<ReceiptFilters bind:this={filters} bind:filter bind:q {counts} wide={store.wide} />
+		<section class="card list" class:wide={store.wide} aria-label="Bills" aria-busy={!store.snap}>
+			{#if store.wide && list.length}
+				<div class="heads" aria-hidden="true">
+					<span></span><span></span><span>Shop</span><span class="h-date">Date</span><span class="h-cat">Category</span><span class="h-pay">Payment</span><span class="h-who">People</span><span class="h-gst r">GST</span><span class="r">Total</span><span>State</span>
+				</div>
+			{/if}
+			<ul>
+				{#if !store.snap}
+					{#each Array(6) as _, i (i)}<li class="ghost" aria-hidden="true"><i></i><span></span></li>{/each}
+				{/if}
+				{#each shown as x (x.r.id)}
+					{@const r = x.r}
+					<li
+						out:collapse
+						use:swipeRow={{
+							right: r.state === 'unmatched' && !r.scanning ? { label: 'Link', tone: 'ok', run: () => open(r.id) } : undefined,
+							left: r.state === 'unmatched' ? { label: 'Not a bill', tone: 'warn', run: () => void store.receiptIgnore(r.id) } : undefined
+						}}
+					>
+						<ReceiptRow {r} txn={x.txn} wide={store.wide} open={store.wide && peek === r.id} onopen={() => open(r.id)} onpeek={() => togglePeek(r.id)} onphoto={(at) => showPhoto(r.id, at)} />
+						{#if store.wide && peek === r.id}
+							<div transition:collapse={{ duration: 220 }}><ReceiptPeek receipt={r} txn={x.txn} onopen={() => open(r.id)} /></div>
+						{/if}
+					</li>
+				{:else}
+					{#if store.snap}<li class="empty">{q.trim() ? `No bill matches “${q.trim()}”.` : nothing[filter]}{#if q.trim()}<button class="btn" onclick={() => (q = '')}>Clear the search</button>{:else if filter !== 'all'}<button class="btn" onclick={() => (filter = 'all')}>Show all bills</button>{/if}</li>{/if}
+				{/each}
+			</ul>
+			{#if list.length > shown.length}
+				<button class="btn more" onclick={() => (most += PAGE)}><Icon name="down" size={16} /> Show {Math.min(PAGE, list.length - shown.length)} more of {list.length - shown.length}</button>
 			{/if}
 		</section>
-		{#if sel}
-			<section class="card viewer" aria-label="Receipt">
-				{#key sel.id}
-					<ReceiptView receipt={sel} onclose={store.wide ? undefined : () => open(null)} />
-				{/key}
-			</section>
-		{/if}
-	</div>
+	{/if}
 </main>
 
+{#if photo && store.wide}
+	<div class="float" use:portal style="top: {photo.top}px; left: {photo.left}px; width: {PW}px; max-height: {PH}px" transition:fadeQuick aria-hidden="true"><img src={store.photoUrl(photo.id)} alt="" /></div>
+{/if}
+{#if peeked && !store.wide}
+	<Sheet title={peeked.r.merchant || payee(peeked.txn) || (peeked.r.readState === 'failed' ? 'Unread bill' : 'Bill')} onclose={() => (peek = null)}>
+		<ReceiptPeek receipt={peeked.r} txn={peeked.txn} onopen={() => open(peeked.r.id)} />
+	</Sheet>
+{/if}
+{#if dropping}<div class="drop" aria-hidden="true"><span><Icon name="camera" size={22} /> Drop bill photos here</span></div>{/if}
+
 <style>
-	.page {
-		width: min(100%, 560px);
-		margin: 0 auto;
-		padding: 12px 12px 48px;
-		display: grid;
-		gap: 12px;
+	.page { width: min(100%, 560px); margin: 0 auto; padding: 12px 12px 48px; display: grid; gap: 12px; }
+	.page > :global(*) { min-width: 0; }
+	.page.wide { width: 100%; max-width: var(--page-max); padding: var(--s-4) 28px var(--s-8); }
+	.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+	h1 { margin: 0; font-size: var(--t-xl); }
+	.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: var(--r-md); font-size: 14px; font-weight: 700; background: var(--chip); }
+	.btn:hover { background: var(--chip-hover); }
+	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
+	.btn.primary:hover { background: var(--chip-active-hover); }
+	.note { margin: 0; font-size: 13px; color: var(--dim-2); }
+	.first { display: grid; justify-items: center; gap: 16px; padding: 56px 24px; text-align: center; color: var(--dim-2); }
+	.first p { margin: 0; max-width: 34ch; font-size: 15px; color: var(--fg); }
+
+	.list { padding: 6px; }
+	/* The columns of the table: every row and the heads use the same ones. */
+	.list.wide {
+		container-type: inline-size;
+		--cols: 32px 40px minmax(180px, 1fr) 82px 150px 160px 140px 74px 104px 104px;
 	}
-	.page.wide {
-		width: 100%;
-		max-width: var(--page-max);
-		padding: var(--s-4) 28px var(--s-8);
+	.heads { display: grid; grid-template-columns: var(--cols); gap: 14px; padding: 8px 12px 6px 4px; font-size: 12px; font-weight: 600; color: var(--dim-3); border-bottom: 1px solid var(--sep); margin-bottom: 4px; }
+	.heads .r { text-align: right; }
+	ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+	li { min-width: 0; }
+	@container (max-width: 1130px) {
+		.heads, .list :global(li > .row.wide) { --cols: 32px 40px minmax(160px, 1fr) 82px 140px 150px 130px 104px 104px; }
+		.h-gst, .list :global(li > .row > .gst) { display: none; }
 	}
-	.top {
-		display: flex;
-		align-items: flex-end;
-		justify-content: space-between;
-		gap: 12px;
+	@container (max-width: 960px) {
+		.heads, .list :global(li > .row.wide) { --cols: 32px 40px minmax(150px, 1fr) 76px 130px 120px 104px 104px; }
+		.h-who, .list :global(li > .row > .who) { display: none; }
 	}
-	h1 {
-		margin: 0;
-		font-size: var(--t-xl);
+	@container (max-width: 780px) {
+		.heads, .list :global(li > .row.wide) { --cols: 32px 40px minmax(140px, 1fr) 76px 120px 104px 104px; }
+		.h-pay, .list :global(li > .row > .pay) { display: none; }
 	}
-	.lead {
-		margin: 2px 0 0;
-		font-size: 13px;
-		color: var(--dim-2);
-	}
-	.btn {
-		min-height: 40px;
-		padding: 0 16px;
-		border-radius: var(--r-md);
-		font-size: 14px;
-		font-weight: 700;
-		background: var(--chip);
-	}
-	.btn.primary {
-		background: var(--accent-container);
-		color: var(--accent-text);
-	}
-	.scan {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		padding: 8px 12px;
-		border-radius: var(--r-md);
-		background: var(--accent-container);
-		color: var(--accent-text);
-		font-size: 13px;
-	}
-	.msg {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.spinner {
-		width: 14px;
-		height: 14px;
-		border-radius: 50%;
-		border: 2px solid currentColor;
-		border-right-color: transparent;
-		animation: spin 800ms linear infinite;
-		flex: none;
-	}
-	@keyframes spin {
-		to {
-			transform: rotate(1turn);
-		}
-	}
-	.note {
-		margin: 0;
-		font-size: 13px;
-		color: var(--dim-2);
-	}
-	.tabs {
-		display: flex;
-		gap: 4px;
-		flex-wrap: wrap;
-	}
-	.tabs button {
-		height: 32px;
-		padding: 0 12px;
-		border-radius: var(--r-md);
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--dim-1);
-		background: var(--chip);
-		position: relative;
-	}
-	/* Phone: one row that scrolls sideways, 44 px targets (QA R1-18, R1-9). */
-	.page:not(.wide) .tabs {
-		flex-wrap: nowrap;
-		overflow-x: auto;
-		scrollbar-width: none;
-	}
-	.page:not(.wide) .tabs button {
-		flex: none;
-		height: 44px;
-	}
-	.tabs button.on {
-		background: transparent;
-		color: var(--accent-text);
-	}
-	.n {
-		margin-left: 4px;
-		opacity: 0.75;
-	}
-	.split {
-		display: grid;
-		gap: var(--s-3);
-		align-items: start;
-	}
-	.page.wide .split {
-		grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
-	}
-	.page:not(.wide) .split.open .list {
-		display: none;
-	}
-	.viewer {
-		position: sticky;
-		top: 12px;
-	}
-	ul {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		gap: 2px;
-	}
-	li button {
-		width: 100%;
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 6px 8px;
-		border-radius: var(--r-md);
-		text-align: left;
-		transition: background-color var(--t-fast) var(--ease-out);
-	}
-	@media (hover: hover) {
-		li button:hover {
-			background: var(--fill-hover);
-		}
-	}
-	li button.current {
-		background: var(--row-selected);
-	}
-	.thumb {
-		width: 40px;
-		height: 40px;
-		border-radius: var(--r-sm);
-		object-fit: cover;
-		flex: none;
-		background: var(--sunken);
-	}
-	.info {
-		flex: 1;
-		min-width: 0;
-		display: grid;
-	}
-	.name {
-		font-size: 14px;
-		font-weight: 600;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.sub {
-		font-size: 12px;
-		color: var(--dim-2);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.right {
-		display: grid;
-		justify-items: end;
-		gap: 2px;
-		font-size: 13px;
-		font-weight: 700;
-	}
-	.st {
-		font-size: 11px;
-		font-weight: 700;
-		padding: 1px 7px;
-		border-radius: var(--r-sm);
-		background: var(--chip);
-		color: var(--dim-1);
-	}
-	.s-unmatched {
-		background: var(--accent-container);
-		color: var(--accent-text);
-	}
-	.s-linked {
-		background: var(--credit-container);
-		color: var(--credit);
-	}
-	.empty {
-		margin: 8px;
-		color: var(--dim-2);
-		font-size: 14px;
-	}
-	/* Thumbnails fade and sharpen in as they arrive. */
-	.thumb {
-		opacity: 0;
-		filter: blur(6px);
-		transform: scale(1.03);
-		transition:
-			opacity var(--t-xslow) var(--ease-out),
-			filter var(--t-xslow) var(--ease-out),
-			transform var(--t-xslow) var(--ease-out);
-	}
-	.thumb:global(.loaded) {
-		opacity: 1;
-		filter: none;
-		transform: none;
-	}
+	.empty { display: grid; justify-items: center; gap: 14px; padding: 36px 16px; color: var(--dim-2); font-size: 14px; text-align: center; }
+	.more { margin: 8px auto 4px; display: flex; }
+	.ghost { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 6px 8px; }
+	.ghost i { width: 44px; height: 44px; border-radius: var(--r-sm); background: var(--raised); }
+	.ghost span { width: 45%; height: 14px; border-radius: 6px; background: var(--raised); }
+	.float { position: fixed; z-index: 45; overflow: hidden; border-radius: var(--r-md); background: var(--sunken); box-shadow: var(--elev), 0 0 0 1px var(--border-normal); pointer-events: none; }
+	.float img { display: block; width: 100%; }
+	.drop { position: fixed; inset: 12px; z-index: 95; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: var(--r-xl); background: var(--scrim); pointer-events: none; }
+	.drop span { display: inline-flex; align-items: center; gap: 10px; padding: 14px 22px; border-radius: var(--r-lg); background: var(--raised); font-size: 16px; font-weight: 700; }
 </style>

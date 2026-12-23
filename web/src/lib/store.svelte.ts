@@ -854,6 +854,17 @@ class Store {
 	settleSplit(id: string, person: string, creditId = '') {
 		this.write(creditId ? ['split-settle', id, person, creditId] : ['split-settle', id, person]);
 	}
+	/** A person paid their part back (or not after all): with the credit it came in as, when there is one,
+	 *  about that amount and within 60 days of the payment. Else it counts as cash. */
+	markPaid(t: Any, who: string, settled: boolean) {
+		if (!settled) return this.unsettleSplit(t.id, who);
+		const share = (t.split?.people ?? []).find((p: Any) => p.person === who)?.share ?? 0;
+		const end = new Date(t.date);
+		end.setDate(end.getDate() + 60);
+		const until = end.toISOString().slice(0, 10);
+		const credit = this.transactions.find((x: Any) => x.amount > 0 && x.date >= t.date && x.date <= until && Math.abs(x.amount - share) < 1);
+		this.settleSplit(t.id, who, credit?.id ?? '');
+	}
 	unsettleSplit(id: string, person: string) {
 		this.write(['split-unsettle', id, person]);
 	}

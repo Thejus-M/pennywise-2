@@ -338,7 +338,7 @@ export function buildSnapshot(v: Views): Any {
 		return {
 			id: b.id,
 			date: b.bill_on ?? (b.created_at ?? '').slice(0, 10),
-			merchant: b.merchant ?? (b.state === 'failed' ? 'Could not be read' : ''),
+			merchant: b.merchant ?? '',
 			title: d.title ?? '',
 			// What the reader found beside the items; `details` is the stored bill, for edits (bill-patch.ts).
 			time: d.time ?? '',
