@@ -45,6 +45,11 @@
 		<button class="btn" onclick={() => store.startFetch(errorBank.id)}>Try again</button>
 		<button class="x" aria-label="Dismiss" onclick={() => (dismissed = errorKey)}><Icon name="close" /></button>
 	</div>
+{:else if store.aiRun}
+	<div class="line ai" role="status" aria-live="polite" transition:rise={{ y: 10, scale: 0.96, duration: 260 }}>
+		<span class="pulse"></span>
+		AI is looking at your payments{store.aiRun.total ? ` · ${store.aiRun.done} of ${store.aiRun.total}` : '…'}
+	</div>
 {/if}
 
 <style>

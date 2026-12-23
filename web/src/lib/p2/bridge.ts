@@ -44,6 +44,7 @@ async function rebuild() {
 	snapText = JSON.stringify(snap);
 	snapTag = `"${hash(snapText)}"`;
 	dirty = false;
+	aiSay(views.guesses);
 }
 
 async function fresh() {
@@ -230,6 +231,33 @@ function pollJob(bank: string) {
 	polling = setTimeout(tick, 600);
 }
 
+// ---- the local model's run --------------------------------------------------
+
+let aiTimer: ReturnType<typeof setTimeout> | undefined;
+let aiDone = -1;
+/** Tells the page how the run goes, and follows it while it works. The model's
+ *  answers are not in the change stream, so the page reloads as they come. */
+function aiSay(g: Any) {
+	const run = g?.run;
+	if (!run) return;
+	emit('ai', run);
+	clearTimeout(aiTimer);
+	aiDone = run.running ? run.done : -1;
+	if (run.running) aiTimer = setTimeout(aiLook, 3000);
+}
+async function aiLook() {
+	try {
+		const g = await p2('/views/guesses');
+		if (!g.run.running || g.run.done !== aiDone) {
+			invalidate();
+			emit('snapshot', {});
+		}
+		aiSay(g);
+	} catch {
+		aiTimer = setTimeout(aiLook, 10_000);
+	}
+}
+
 // ---- events -----------------------------------------------------------------
 
 type Listener = (ev: MessageEvent) => void;
@@ -405,6 +433,12 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	if (path === '/receipts/reader') return { reader: true, ready: true, inbox: '', model: 'Pennywise 2' };
 	if (path === '/receipts/scan' || path === '/receipts/pending/remove') return { ok: true };
 	if (path === '/calendar') return method === 'GET' ? p2('/calendar') : p2('/calendar', { body: body ?? {} });
+	if ((x = m(/^\/ai\/(ask|dismiss|restore)$/))) {
+		const r = await p2(`/guess/${x[1] === 'ask' ? 'run' : x[1]}`, { body: { ids: body?.ids ?? [] } });
+		invalidate();
+		emit('snapshot', {});
+		return r;
+	}
 	if (path === '/cashew/sync') throw new NotYet('Cashew sync');
 	throw new BridgeError(404, `not found: ${path}`);
 }

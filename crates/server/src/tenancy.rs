@@ -342,6 +342,8 @@ pub struct UserDb {
     entry: Arc<Entry>,
     vault_id: String,
     state: AppState,
+    /// The shared demo login: it never runs the local model.
+    pub(crate) demo: bool,
 }
 
 impl FromRequestParts<AppState> for UserDb {
@@ -356,6 +358,7 @@ impl FromRequestParts<AppState> for UserDb {
             .ok_or_else(ApiError::locked)?;
         Ok(UserDb {
             entry,
+            demo: a.session.username == pennywise_store::system::DEMO_USER,
             vault_id: a.session.vault_id,
             state: state.clone(),
         })
@@ -393,6 +396,7 @@ impl UserDb {
             entry: self.state.inner.registry.get(&self.vault_id)?,
             vault_id: self.vault_id.clone(),
             state: self.state.clone(),
+            demo: self.demo,
         })
     }
 

@@ -15,6 +15,7 @@
 	import CommandPalette from '#lib/shell/CommandPalette.svelte';
 	import TabBar from '#lib/shell/TabBar.svelte';
 	import KeyHelp from '#lib/shell/KeyHelp.svelte';
+	import AiCard from '#lib/shell/AiCard.svelte';
 	import BillViewer from '#lib/receipts/BillViewer.svelte';
 
 	let { children } = $props();
@@ -131,6 +132,7 @@
 		</div>
 	</div>
 	{#if !store.wide}<TabBar />{/if}
+	<AiCard />
 	<LoginDialog />
 	{#if store.viewerId}<BillViewer />{/if}
 	<CommandPalette />

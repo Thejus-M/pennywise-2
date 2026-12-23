@@ -50,6 +50,7 @@
 			<button onclick={selectAll}>Select all</button>
 			<button onclick={() => (store.selected = {})}>Clear</button>
 			<span class="spacer"></span>
+			{#if store.snap?.ai?.ready}<button disabled={!selectedIds.length} onclick={() => { void store.askAi(selectedIds); store.selected = {}; }}>Ask AI</button>{/if}
 			{#if !store.cashewTracks}
 				<button disabled={!selectedIds.length} onclick={() => review(true)}>Reviewed</button>
 				<button disabled={!selectedIds.length} onclick={() => review(false)}>Not reviewed</button>

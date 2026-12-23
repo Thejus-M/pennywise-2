@@ -102,6 +102,7 @@ routes! {
     GET "/api/v1/views/guesses" Vault guess::view;
     POST "/api/v1/guess/run" Vault guess::start;
     POST "/api/v1/guess/dismiss" Vault guess::dismiss;
+    POST "/api/v1/guess/restore" Vault guess::restore;
     GET "/api/v1/views/categories" Vault api::categories;
     GET "/api/v1/views/txns" Vault api::txns;
     GET "/api/v1/views/txns/{id}" Vault api::txn;

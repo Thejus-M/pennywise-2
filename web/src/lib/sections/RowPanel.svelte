@@ -5,6 +5,7 @@
 	// the side panel on wide ones. FEATURES §10.4, §10.7, §10.9.
 	import { untrack } from 'svelte';
 	import { store, M } from '#lib/store.svelte.ts';
+	import AiLine from './AiLine.svelte';
 	import CategoryPicker from './CategoryPicker.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
@@ -315,6 +316,13 @@
 				</div>
 			{/if}
 			{#if delivery && delivery.state !== 'not_online'}<DeliveryLine d={delivery} />{/if}
+			{#if t.ai && !isLeg}<AiLine {t} />
+			{:else if !isLeg && !split && t.refundOf === undefined && store.snap?.ai?.ready}
+				<p class="ask-line">
+					{#if t.aiReason}<span class="dim1">AI: {t.aiReason}</span>{/if}
+					<button class="link" disabled={!!store.aiAsking[t.id]} title="The local AI suggests a category. Nothing changes until you approve it." onclick={() => void store.askAi([t.id])}>{store.aiAsking[t.id] ? 'Asking the AI…' : t.aiReason ? 'Ask again' : 'Ask AI for a category'}</button>
+				</p>
+			{:else if t.aiReason && !isLeg}<p class="ask-line"><span class="dim1">AI: {t.aiReason}</span></p>{/if}
 			{#if note || (remark && showMore)}
 				<div class="sect note-sect">
 					<div class="sect-head"><span class="lbl">{note ? 'Note' : 'Bank remark'}</span></div>
@@ -431,6 +439,7 @@
 </div>
 
 <style>
+	.ask-line { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 	.note-text {
 		margin: 2px 0 8px;
 		padding: 10px 12px;

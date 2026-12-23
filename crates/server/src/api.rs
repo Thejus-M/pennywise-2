@@ -220,8 +220,24 @@ pub async fn month(db: UserDb, Path(m): Path<String>) -> ApiResult<Json<views::M
     Ok(Json(db.month(month_arg(Some(&m))?).await?))
 }
 
-pub async fn command(db: UserDb, Json(req): Json<CommandReq>) -> ApiResult<Json<Value>> {
-    Ok(Json(db.command(req).await?))
+pub async fn command(
+    State(state): State<AppState>,
+    db: UserDb,
+    Json(req): Json<CommandReq>,
+) -> ApiResult<Json<Value>> {
+    // A note says what the money was for: the local model reads it.
+    let noted = (req.name == "txn.note")
+        .then(|| {
+            let note = req.args["note"].as_str()?.trim();
+            let id = req.args["id"].as_str()?;
+            (!note.is_empty()).then(|| id.to_string())
+        })
+        .flatten();
+    let out = db.command(req).await?;
+    if let Some(id) = noted {
+        crate::guess::note_changed(state, db, id).await;
+    }
+    Ok(Json(out))
 }
 
 /// Server-sent events: only sequence numbers, never row content. The client

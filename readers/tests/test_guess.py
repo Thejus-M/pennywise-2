@@ -22,13 +22,25 @@ def test_prompt_lists_both_sides_and_rows():
 
 def test_bad_answers_are_dropped():
     reply = json.dumps({"results": [
-        {"i": 1, "category": "food OUT", "subcategory": "dinner"},
+        {"i": 1, "category": "food OUT", "subcategory": "dinner", "why": " Toit is a\n brewpub. "},
         {"i": 2, "category": "Food out"},  # wrong sign
         {"i": 3, "category": "Invented"},
     ]})
     r = guess.parse_results(reply, ROWS, CATS)
-    assert r[0] == {"id": "a", "category": "Food out", "subcategory": "Dinner"}
+    assert r[0] == {"id": "a", "category": "Food out", "subcategory": "Dinner", "reason": "Toit is a brewpub."}
     assert r[1]["category"] == "" and r[2]["category"] == ""
+
+
+def test_the_row_says_what_was_refused_but_not_what_it_is_filed_as():
+    line = guess.row_line(1, {**ROWS[0], "now": "Transport / Cab", "not": ["Food out"], "over": "secret-id:rule"})
+    assert "Transport" not in line and "not: Food out" in line
+    assert "secret-id" not in line
+
+
+def test_a_long_reason_is_cut_at_a_word():
+    r = guess.reason("word " * 60)
+    assert len(r) <= guess.REASON_MAX + 1 and r.endswith("word…")
+    assert guess.reason(None) == "" and guess.reason(["x"]) == ""
 
 
 def test_cut_off_reply_is_split_in_two(capsys):

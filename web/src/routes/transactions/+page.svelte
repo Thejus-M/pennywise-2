@@ -40,6 +40,7 @@
 	import TxnList from '#lib/sections/TxnList.svelte';
 	import RowPanel from '#lib/sections/RowPanel.svelte';
 	import Header from '#lib/sections/Header.svelte';
+	import AiBar from '#lib/sections/AiBar.svelte';
 	import ReviewBar from '#lib/sections/ReviewBar.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -137,6 +138,7 @@
 			</div>
 			{#if copiesOpen}<div class="copies card"><CopiesCard /></div>{/if}
 			<ReviewBar />
+			<AiBar />
 			<label class="search">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
 				<input
@@ -189,6 +191,7 @@
 		<Header back />
 		<h1 class="ptitle">Transactions</h1>
 		<ReviewBar />
+		<AiBar />
 		<FilterBar bind:searchEl showCount={false} />
 		<p class="phone-count">{store.filtered.length} of {store.transactions.length} rows <button class="link" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</button> <button class="link" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{#if exported}Exported <CheckDraw />{:else}Export CSV{/if}</span>{/key}</button></p>
 		<TxnList rows={store.rows} />
