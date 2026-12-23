@@ -8,8 +8,7 @@
 	const status = $derived(store.running ? store.fetchStatus[store.running] : null);
 	const needsOtp = $derived(status?.stage === 'otp-needed');
 	const qrStamp = $derived(status?.stage === 'qr-ready' ? status.updated || '1' : '');
-	const cardStep = $derived(status?.stage === 'card-step');
-	const open = $derived(!!runBank && (needsOtp || !!qrStamp || cardStep));
+	const open = $derived(!!runBank && (needsOtp || !!qrStamp));
 
 	let dialog = $state<HTMLDialogElement>();
 	$effect(() => {
@@ -49,7 +48,7 @@
 	{#if runBank}
 		<header>
 			<BankMark bank={runBank.txdb} size={20} />
-			<h2 id="login-title">{runBank.label} {cardStep ? 'credit card' : 'login'}</h2>
+			<h2 id="login-title">{runBank.label} login</h2>
 		</header>
 		{#if needsOtp}
 			<p class="lead">Type the code {runBank.label} sent to your phone.</p>

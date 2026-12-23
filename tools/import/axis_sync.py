@@ -1,13 +1,12 @@
 """Start the Axis fetch on your Pennywise server and follow it to its end.
 Used by scripts/axis-all.py (whole history) and scripts/axis-update.py (new
-payments only), then read the credit card (axis_card.py). Passwords and codes are asked for here and never saved."""
+payments only). The fetch reads the credit cards and the savings account. Passwords and codes are asked for here and never saved."""
 from __future__ import annotations
 
 import argparse
 import getpass
 import time
 
-import axis_card
 from common import Api
 
 END = ("done", "failed", "cancelled")
@@ -62,20 +61,10 @@ def main(full: bool) -> None:
     p = argparse.ArgumentParser(description="Fetch Axis: " + ("every payment Axis keeps." if full else "only what is new."))
     p.add_argument("--url", default="http://127.0.0.1:8640", help="your Pennywise server")
     p.add_argument("--user", required=True, help="your Pennywise user name")
-    p.add_argument("--card", choices=("ask", "yes", "no", "only"), default="ask",
-                   help="read the credit card too (you scroll its page); only: skip the savings account")
-    p.add_argument("--past", action="store_true", help="the card's past statements too")
-    p.add_argument("--keep", action="store_true", help="keep the card pictures after the save")
     a = p.parse_args()
     api = Api(a.url)
     api.login(a.user)
-    if a.card != "only":
-        savings(api, full)
-    if a.card == "ask":
-        a.card = "yes" if input("Read the credit card too? You scroll its page in your browser. (yes/no) "
-                                ).strip().lower() in ("y", "yes") else "no"
-    if a.card != "no":
-        axis_card.read_card(api, get_bank(api), full, keep=a.keep, past=a.past)
+    savings(api, full)
 
 
 def savings(api: Api, full: bool) -> None:
