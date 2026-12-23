@@ -55,6 +55,8 @@ describe('what a bill saved and taxed', () => {
 		expect(itemDiscount({ amount: 80, original: 100 })).toEqual({ original: 100, saved: 20, free: false });
 		expect(itemDiscount({ amount: 0, original: 30 })?.free).toBe(true);
 		expect(itemDiscount({ amount: 80, original: 80 })).toBeNull();
+		// Savings the prices already hold are counted once.
+		expect(savedOn({ items: [{ amount: 80, original: 100 }], discount: 20, total: 80 })).toBe(20);
 		expect(savedOn({ items: [{ amount: 80, original: 100 }], discount: 5, fees: [{ waived: true, original: 25 }] })).toBe(50);
 		expect(taxTotal({ taxes: [{ cgst: 2, sgst: 2 }] })).toBe(4);
 		expect(taxTotal({ taxTotal: 7 })).toBe(7);

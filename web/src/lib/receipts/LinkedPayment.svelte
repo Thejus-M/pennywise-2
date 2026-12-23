@@ -9,7 +9,8 @@
 	import { dateNote } from './bill-list.ts';
 
 	let { receipt, txn, guess = false, onopen }: { receipt: any; txn: any; guess?: boolean; onopen: () => void } = $props();
-	const note = $derived(dateNote(receipt.date, txn.date));
+	// A ticket is paid weeks before its day, and a salary slip often has no day: the bill's day says nothing there.
+	const note = $derived(receipt.kind === 'bill' || receipt.kind === 'upi' ? dateNote(receipt.date, txn.date) : '');
 	const off = $derived(receipt.total != null ? Math.round((Math.abs(txn.amount) - Math.abs(receipt.total)) * 100) / 100 : 0);
 </script>
 
@@ -43,7 +44,7 @@
 	@media (hover: hover) { .open:hover { background: var(--fill-hover); } }
 	.info { flex: 1; min-width: 0; display: grid; }
 	.name { font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.sub { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--dim-2); }
+	.sub { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--dim-2); white-space: nowrap; }
 	.odd { font-size: 12.5px; font-weight: 600; color: var(--pending); }
 	.amt { font-size: 15px; font-weight: 700; white-space: nowrap; }
 	.join { display: grid; justify-items: center; color: var(--credit); }

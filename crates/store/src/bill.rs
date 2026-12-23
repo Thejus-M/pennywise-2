@@ -9,6 +9,7 @@
 use crate::command::CmdError;
 use crate::{NOW_SQL, new_id};
 use pennywise_core::bill as core;
+use pennywise_core::bill_kind::Kind;
 use pennywise_core::calendar::Date;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -152,14 +153,26 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
     let old: Value = old
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null);
+    let typed: Vec<&str> = old
+        .get("edited")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
     let details = a
         .details
         .clone()
         .map(|mut d| {
             if let Some(m) = d.as_object_mut() {
-                for k in KEPT {
-                    if let Some(v) = old.get(k) {
-                        m.insert(k.to_string(), v.clone());
+                for k in KEPT.iter().chain(typed.iter()) {
+                    match old.get(k) {
+                        Some(v) => {
+                            m.insert(k.to_string(), v.clone());
+                        }
+                        // Typed empty: the reader does not fill it again.
+                        None if !KEPT.contains(k) && !COLUMNS.contains(k) => {
+                            m.remove(*k);
+                        }
+                        None => {}
                     }
                 }
             }
@@ -169,10 +182,23 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         .filter(|s| s.len() < 8_000_000);
     tx.execute(
         &format!(
-            "UPDATE bill SET state = 'read', error = NULL, merchant = ?2, bill_on = ?3, total_minor = ?4, \
-             tax_minor = ?5, details = ?6, updated_at = {NOW_SQL} WHERE id = ?1"
+            "UPDATE bill SET state = 'read', error = NULL, \
+             merchant = CASE WHEN ?7 THEN merchant ELSE ?2 END, bill_on = CASE WHEN ?8 THEN bill_on ELSE ?3 END, \
+             total_minor = CASE WHEN ?9 THEN total_minor ELSE ?4 END, \
+             tax_minor = CASE WHEN ?10 THEN tax_minor ELSE ?5 END, details = ?6, updated_at = {NOW_SQL} WHERE id = ?1"
         ),
-        params![a.id, merchant, day.map(|d| d.to_string()), total, minor(a.tax_total), details],
+        params![
+            a.id,
+            merchant,
+            day.map(|d| d.to_string()),
+            total,
+            minor(a.tax_total),
+            details,
+            typed.contains(&"merchant"),
+            typed.contains(&"date"),
+            typed.contains(&"total"),
+            typed.contains(&"tax_total")
+        ],
     )?;
     if crate::bill_page::on_read(tx, &a.id)? {
         return Ok(json!({ "id": a.id, "link": "page" }));
@@ -185,22 +211,89 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
 }
 
 /// Look for the payment of one read bill, unless the user settled that already.
+/// Each kind of photo has its own rule ([`crate::bill_kind`]).
 pub(crate) fn find_payment(tx: &Transaction, id: &str) -> R<&'static str> {
-    type Found = (i64, Option<String>, Option<String>, Option<String>);
+    type Found = (
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
     let b: Option<Found> = tx
         .query_row(
-            "SELECT total_minor, bill_on, merchant, rejected_txn_id FROM bill \
-             WHERE id = ?1 AND deleted_at IS NULL AND state = 'read' AND total_minor IS NOT NULL \
+            "SELECT total_minor, bill_on, merchant, rejected_txn_id, json_extract(details, '$.kind') FROM bill \
+             WHERE id = ?1 AND deleted_at IS NULL AND state = 'read' \
              AND link_state <> 'linked' AND filed_as IS NULL",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
-    let Some((total, day, merchant, rejected)) = b else {
+    let Some((total, day, merchant, rejected, kind)) = b else {
         return Ok("none");
     };
     let day = day.as_deref().and_then(Date::parse);
-    link_one(tx, id, total, day, merchant, rejected)
+    let kind = Kind::of(kind.as_deref());
+    if kind != Kind::Bill
+        && let Some(p) = crate::bill_kind::find(
+            tx,
+            id,
+            kind,
+            total,
+            day,
+            merchant.as_deref(),
+            rejected.as_deref(),
+        )?
+    {
+        return set_link(tx, id, Some(&p));
+    }
+    match (kind, total) {
+        // A movie ticket can be bought at the counter like any bill.
+        (Kind::Bill | Kind::Movie, Some(total)) => link_one(tx, id, total, day, merchant, rejected),
+        (Kind::Bill | Kind::Movie, None) => Ok("none"),
+        _ => set_link(tx, id, None),
+    }
+}
+
+/// Write what a kind's rule found: a sure payment is linked, else suggested.
+fn set_link(
+    tx: &Transaction,
+    id: &str,
+    p: Option<&pennywise_core::bill_kind::Pick>,
+) -> R<&'static str> {
+    match p {
+        Some(p) if p.sure => put_link(tx, id, "linked", Some((&p.txn_id, 3))),
+        Some(p) => put_link(tx, id, "suggested", Some((&p.txn_id, 2))),
+        None => put_link(tx, id, "none", None),
+    }
+}
+
+/// Save what the app found for a bill. Every import looks again at each bill
+/// that waits: the same answer writes nothing, or the log would show those
+/// payments as changed by every import.
+fn put_link(
+    tx: &Transaction,
+    id: &str,
+    state: &'static str,
+    found: Option<(&str, i64)>,
+) -> R<&'static str> {
+    tx.execute(
+        &format!(
+            "UPDATE bill SET link_state = ?2, txn_id = ?3, certainty = ?4, source = ?5, updated_at = {NOW_SQL} \
+             WHERE id = ?1 AND (link_state IS NOT ?2 OR txn_id IS NOT ?3 OR certainty IS NOT ?4 OR source IS NOT ?5)"
+        ),
+        params![
+            id,
+            state,
+            found.map(|f| f.0),
+            found.map(|f| f.1),
+            found.map(|_| "auto")
+        ],
+    )?;
+    if state == "linked" {
+        after_link(tx, id)?;
+    }
+    Ok(state)
 }
 
 /// Rank the payments for one read bill: link a sure one, else suggest the best.
@@ -241,54 +334,30 @@ fn link_one(
     }
     let txns: Vec<core::Txn> = txns.into_iter().map(|t| t.txn).collect();
     let ranked = core::rank(&b, &txns);
-    let (state, txn, certainty, source) = if let Some(t) = core::auto_pick(&ranked) {
-        ("linked", Some(t.to_string()), Some(3), Some("auto"))
+    if let Some(t) = core::auto_pick(&ranked) {
+        put_link(tx, id, "linked", Some((t, 3)))
     } else if let Some((t, s)) = ranked.first() {
-        (
-            "suggested",
-            Some(t.clone()),
-            Some(core::certainty(*s)),
-            Some("auto"),
-        )
+        put_link(tx, id, "suggested", Some((t, core::certainty(*s).into())))
     } else {
-        ("none", None, None, None)
-    };
-    tx.execute(
-        &format!(
-            "UPDATE bill SET link_state = ?2, txn_id = ?3, certainty = ?4, source = ?5, updated_at = {NOW_SQL} \
-             WHERE id = ?1"
-        ),
-        params![id, state, txn, certainty, source],
-    )?;
-    if state == "linked" {
-        after_link(tx, id)?;
+        put_link(tx, id, "none", None)
     }
-    Ok(state)
 }
-
-type Waiting = (String, i64, Option<String>, Option<String>, Option<String>);
 
 /// After new payments arrive: bills read before their payment came in find
 /// it now. Only bills not linked by hand and not yet linked are looked at.
 pub fn scan(tx: &Transaction) -> R<i64> {
-    let waiting: Vec<Waiting> = tx
+    let waiting: Vec<String> = tx
         .prepare(
-            "SELECT id, total_minor, bill_on, merchant, rejected_txn_id FROM bill \
-             WHERE deleted_at IS NULL AND state = 'read' AND total_minor IS NOT NULL \
+            "SELECT id FROM bill WHERE deleted_at IS NULL AND state = 'read' \
+             AND (total_minor IS NOT NULL OR json_extract(details, '$.kind') IN ('salary', 'petrol')) \
              AND link_state IN ('none', 'suggested') AND coalesce(source, 'auto') = 'auto'",
         )?
-        .query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?
+        .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut linked = 0;
-    for (id, total, day, merchant, rejected) in waiting {
+    for id in waiting {
         // A joined page has its payment through the main bill.
-        if crate::bill_page::main_of(tx, &id)?.is_some() {
-            continue;
-        }
-        let day = day.as_deref().and_then(Date::parse);
-        if link_one(tx, &id, total, day, merchant, rejected)? == "linked" {
+        if crate::bill_page::main_of(tx, &id)?.is_none() && find_payment(tx, &id)? == "linked" {
             linked += 1;
         }
     }
@@ -313,7 +382,8 @@ fn candidates(tx: &Transaction, day: Option<Date>) -> R<Vec<Cand>> {
     let mut st = tx.prepare(
         "SELECT t.id, t.booked_on, t.amount_minor, t.text || ' ' || coalesce(p.name, ''), \
           coalesce(a.kind = 'credit_card', 0), \
-          NOT EXISTS (SELECT 1 FROM bill o WHERE o.txn_id = t.id AND o.link_state = 'linked' AND o.deleted_at IS NULL) \
+          NOT EXISTS (SELECT 1 FROM bill o WHERE o.txn_id = t.id AND o.link_state = 'linked' AND o.deleted_at IS NULL \
+           AND coalesce(json_extract(o.details, '$.kind'), 'bill') NOT IN ('upi', 'petrol')) \
           AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
            AND l.state = 'linked' AND l.deleted_at IS NULL) \
          FROM txn t JOIN account a ON a.id = t.account_id \
@@ -664,7 +734,51 @@ pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
 // ------------------------------------------------- set before the payment
 
 /// What the user set on a bill that a new read keeps.
-const KEPT: [&str; 4] = ["assign", "assign_pending", "plan", "import_key"];
+const KEPT: [&str; 6] = [
+    "assign",
+    "assign_pending",
+    "plan",
+    "import_key",
+    "edited",
+    "kind_set",
+];
+/// Equal as the browser sees them: 5 and 5.0 are one number.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
+/// The parts of a bill that are columns, by their name in `bill.edit`.
+const COLUMNS: [&str; 4] = ["merchant", "date", "total", "tax_total"];
+/// The parts of `details` the reader fills. One the user changed is kept when
+/// the photo is read again (`details.edited` lists them).
+const READER: [&str; 17] = [
+    "upi",
+    "ticket",
+    "salary",
+    "trip",
+    "items",
+    "taxes",
+    "fees",
+    "time",
+    "gstin",
+    "invoice_no",
+    "subtotal",
+    "discount",
+    "round_off",
+    "platform",
+    "order_id",
+    "delivery_date",
+    "payment_method",
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -840,6 +954,7 @@ fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
             Err(e) => return Err(e),
         }
     }
+    crate::bill_kind::on_link(tx, &txn_id, &d)?;
     tx.execute_batch("SAVEPOINT bill_plan")?;
     match put_plan(tx, bill_id, &txn_id, false) {
         Ok(()) => tx.execute_batch("RELEASE bill_plan")?,
@@ -942,6 +1057,8 @@ pub struct BillView {
     pub charges: Vec<Value>,
     /// The other photos of this bill, in order (`bill_page`).
     pub pages: Vec<Value>,
+    /// What this kind of photo works out to (`bill_kind::facts`), or null.
+    pub facts: Value,
 }
 
 const BILL_SQL: &str = "SELECT b.id, b.state, b.error, b.merchant, b.bill_on, b.total_minor, b.tax_minor, b.details, \
@@ -978,6 +1095,7 @@ fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
         items: Vec::new(),
         charges: Vec::new(),
         pages: Vec::new(),
+        facts: Value::Null,
     })
 }
 
@@ -994,6 +1112,7 @@ fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
     let mut pages = crate::bill_page::of_mains(conn)?;
     for b in bills {
         b.pages = pages.remove(&b.id).unwrap_or_default();
+        b.facts = crate::bill_kind::facts(conn, b)?;
         b.items = items
             .query_map([&b.id], |r| {
                 Ok(json!({
@@ -1103,6 +1222,11 @@ pub fn edit(tx: &Transaction, a: &Read) -> R<Value> {
             [&a.id],
         )?;
     }
+    let was: (Option<String>, Option<String>, Option<i64>, Option<i64>) = tx.query_row(
+        "SELECT merchant, bill_on, total_minor, tax_minor FROM bill WHERE id = ?1",
+        [&a.id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
     if let Some(m) = &a.merchant {
         let m: String = m.trim().chars().take(120).collect();
         tx.execute(
@@ -1133,20 +1257,56 @@ pub fn edit(tx: &Transaction, a: &Read) -> R<Value> {
             params![a.id, t.max(0)],
         )?;
     }
-    if let Some(d) = &a.details {
-        // The import key (and anything else the screen did not send) stays.
-        let old: Option<String> =
-            tx.query_row("SELECT details FROM bill WHERE id = ?1", [&a.id], |r| {
-                r.get(0)
-            })?;
-        let mut merged = old
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .filter(Value::is_object)
-            .unwrap_or_else(|| json!({}));
-        if let (Some(m), Some(n)) = (merged.as_object_mut(), d.as_object()) {
-            for (k, v) in n {
-                m.insert(k.clone(), v.clone());
+    // The import key (and anything else the screen did not send) stays.
+    let mut merged = bill_details(tx, &a.id)?;
+    let mut typed: Vec<String> = merged
+        .get("edited")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let mut mark = |k: &str| {
+        if !typed.iter().any(|t| t == k) {
+            typed.push(k.to_string());
+        }
+    };
+    for (k, set) in [
+        (
+            "merchant",
+            a.merchant
+                .as_deref()
+                .is_some_and(|m| m.trim() != was.0.as_deref().unwrap_or("")),
+        ),
+        (
+            "date",
+            a.date
+                .as_deref()
+                .is_some_and(|d| d.get(..10).unwrap_or(d) != was.1.as_deref().unwrap_or("")),
+        ),
+        ("total", a.total.is_some() && minor(a.total) != was.2),
+        (
+            "tax_total",
+            a.tax_total.is_some() && minor(a.tax_total) != was.3,
+        ),
+    ] {
+        if set {
+            mark(k);
+        }
+    }
+    if let (Some(m), Some(n)) = (
+        merged.as_object_mut(),
+        a.details.as_ref().and_then(Value::as_object),
+    ) {
+        for (k, v) in n {
+            if READER.contains(&k.as_str()) && !m.get(k).is_some_and(|w| same(w, v)) {
+                mark(k);
             }
+            m.insert(k.clone(), v.clone());
+        }
+    }
+    if a.details.is_some() || !typed.is_empty() {
+        if !typed.is_empty()
+            && let Some(m) = merged.as_object_mut()
+        {
+            m.insert("edited".into(), json!(typed));
         }
         let s = serde_json::to_string(&merged).unwrap_or_default();
         if s.len() >= 8_000_000 {
@@ -1161,5 +1321,16 @@ pub fn edit(tx: &Transaction, a: &Read) -> R<Value> {
         &format!("UPDATE bill SET updated_at = {NOW_SQL} WHERE id = ?1"),
         [&a.id],
     )?;
+    // A typed UPI number, net pay or day can be what its payment is found by.
+    if Kind::of(merged["kind"].as_str()) != Kind::Bill
+        && crate::bill_page::main_of(tx, &a.id)?.is_none()
+        && tx.query_row(
+            "SELECT link_state IN ('none', 'suggested') FROM bill WHERE id = ?1",
+            [&a.id],
+            |r| r.get(0),
+        )?
+    {
+        find_payment(tx, &a.id)?;
+    }
     Ok(json!({ "id": a.id }))
 }

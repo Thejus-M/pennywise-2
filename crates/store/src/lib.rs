@@ -19,6 +19,7 @@ pub mod activity;
 pub mod audit;
 pub mod bank;
 pub mod bill;
+pub mod bill_kind;
 pub mod bill_page;
 pub mod card;
 pub mod category;

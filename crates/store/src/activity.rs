@@ -127,6 +127,7 @@ fn title_of(name: &str) -> String {
         "bill.edit" => "Edited a bill".into(),
         "bill.categories" => "Found the categories of a bill".into(),
         "bill.link" | "bill.confirm" => "Linked a bill".into(),
+        "bill.kind" => "Said what a photo is".into(),
         "bill.unlink" => "Unlinked a bill".into(),
         "bill.remove" => "Removed a bill".into(),
         "bill.join" => "Joined two photos of one bill".into(),
@@ -137,6 +138,7 @@ fn title_of(name: &str) -> String {
         "transfer.scan" => "Looked for transfers between your accounts".into(),
         "transfer.link" | "transfer.confirm" => "Matched a transfer".into(),
         "transfer.reject" => "Said a payment is not a transfer".into(),
+        "import.commit" => "Checked the bank".into(),
         "undo" => "Undid an earlier change".into(),
         other => {
             let t = other.replace(['.', '_'], " ");
@@ -505,6 +507,14 @@ pub fn list(
                     "bill" => {
                         let id = text_of(&n, "txn_id").or_else(|| text_of(&o, "txn_id"));
                         let Some(id) = id else { continue };
+                        // Imports once saved each waiting bill again as it was.
+                        if op == "update"
+                            && n.iter()
+                                .filter(|(k, _)| k.as_str() != "updated_at")
+                                .all(|(k, v)| o.get(k) == Some(v))
+                        {
+                            continue;
+                        }
                         let what = {
                             let m = text_of(&n, "merchant")
                                 .or_else(|| text_of(&o, "merchant"))
@@ -523,7 +533,7 @@ pub fn list(
                             }
                             s
                         };
-                        if changed("link_state") {
+                        if changed("link_state") || changed("txn_id") {
                             let c = match text_of(&n, "link_state").as_deref() {
                                 Some("linked") => Change::text("Bill", format!("Linked: {what}")),
                                 Some("suggested") => {

@@ -104,6 +104,8 @@ export function slipLines(r: any): {
 	printed: number | null;
 	gap: number | null;
 	taxIncluded: boolean;
+	/** The item prices already hold the discount: it is shown, not taken off again. */
+	discountIncluded: boolean;
 	ok: boolean;
 	/** The tax lines cannot be right as read: IGST with CGST/SGST in one
 	 *  slab, or more tax than half the bill. Shown as a hint, not fixed. */
@@ -133,12 +135,23 @@ export function slipLines(r: any): {
 		computed = m2(computed - tax);
 		taxIncluded = true;
 	}
+	// The same for a discount (savings on MRP): the prices reach the total without it.
+	let discountIncluded = false;
+	if (printed != null && discount && items.length && Math.abs(computed - printed) > tol) {
+		const without = [m2(computed + discount), m2(computed + discount - tax)];
+		const at = without.findIndex((v) => Math.abs(v - printed) <= tol);
+		if (at >= 0) {
+			computed = without[at];
+			taxIncluded = at === 1 && tax > 0;
+			discountIncluded = true;
+		}
+	}
 	const lines: SlipLine[] = [];
 	const extras = discount || fees.length || tax || roundOff;
 	// With no item lines the base is the bill's own subtotal (QA R1-3).
 	if (extras && items.length) lines.push({ label: 'Items', amount: itemsSum, kind: 'sub' });
 	else if (extras && r.subtotal != null) lines.push({ label: 'Subtotal', amount: base, kind: 'sub' });
-	if (discount) lines.push({ label: 'Discount', amount: -discount, kind: 'discount', workedOut: worked.has('discount') });
+	if (discount) lines.push({ label: 'Discount', amount: -discount, kind: 'discount', note: discountIncluded ? 'in prices' : undefined, workedOut: worked.has('discount') });
 	for (const f of fees)
 		lines.push({ label: f.label || 'Charge', amount: f.waived ? 0 : Number(f.amount), kind: 'fee', note: f.waived ? 'free' : undefined, workedOut: worked.has(`fee:${f.line}`) });
 	if (slabs.length) {
@@ -160,7 +173,7 @@ export function slipLines(r: any): {
 	const bill = printed ?? computed;
 	const taxDoubtful = mixed || (tax > 0 && bill > 0 && tax > bill / 2);
 	const empty = items.length === 0 && lines.length === 0;
-	return { lines, computed, printed, gap, taxIncluded, ok: gap == null || Math.abs(gap) < 0.01, taxDoubtful, empty, tol };
+	return { lines, computed, printed, gap, taxIncluded, discountIncluded, ok: gap == null || Math.abs(gap) < 0.01, taxDoubtful, empty, tol };
 }
 
 /** The reader's notes on a receipt in plain words (QA R2-8). A note the

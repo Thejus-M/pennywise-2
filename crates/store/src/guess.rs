@@ -75,7 +75,9 @@ fn rows_of(conn: &Connection, which: &str, ids: Option<&str>) -> crate::Result<V
           (SELECT json_object('merchant', b.merchant, 'time', json_extract(b.details, '$.time'), \
             'items', (SELECT json_group_array(json_extract(i.value, '$.description')) \
                       FROM json_each(coalesce(json_extract(b.details, '$.items'), '[]')) i)) \
-           FROM bill b WHERE b.txn_id = d.txn_id AND b.link_state = 'linked' AND b.deleted_at IS NULL LIMIT 1), \
+           FROM bill b WHERE b.txn_id = d.txn_id AND b.link_state = 'linked' AND b.deleted_at IS NULL \
+            AND coalesce(json_extract(b.details, '$.kind'), 'bill') NOT IN ('petrol', 'salary') \
+            ORDER BY coalesce(json_extract(b.details, '$.kind'), 'bill') = 'upi', b.created_at LIMIT 1), \
           (SELECT coalesce(a.institution, a.name) FROM account a WHERE a.id = t.account_id), \
           {OVER}, g.txn_id IS NOT NULL, g.note_seen, \
           g.reason IS NULL AND g.category_id IS NOT NULL AND d.cat_source = 'guess' AND NOT d.reviewed, \
