@@ -44,7 +44,7 @@
 	@media (hover: hover) { .open:hover { background: var(--fill-hover); } }
 	.info { flex: 1; min-width: 0; display: grid; }
 	.name { font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.sub { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--dim-2); }
+	.sub { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--dim-2); white-space: nowrap; }
 	.odd { font-size: 12.5px; font-weight: 600; color: var(--pending); }
 	.amt { font-size: 15px; font-weight: 700; white-space: nowrap; }
 	.join { display: grid; justify-items: center; color: var(--credit); }
