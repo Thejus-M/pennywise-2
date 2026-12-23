@@ -88,7 +88,7 @@ pub fn account_audit(conn: &Connection, account_id: &str) -> crate::Result<Optio
         "ledger_minor": ledger.unwrap_or(opening), "reading_minor": reading, "reading_on": reading_on, "gap_minor": gap,
         "bank_days": bank.len(), "last_bank_day": bank.last().map(|b| b.0.clone()),
         "last_bank_balance_minor": bank.last().map(|b| b.1),
-        "ok": changes.is_empty() && gap.is_none_or(|g| g == 0),
+        "ok": diffs.last().is_none_or(|d| d.diff_minor == 0) && gap.is_none_or(|g| g == 0),
         "payments": n_txn, "held_lines": n_held, "observations": n_obs,
         "moves": moves,
     })))
