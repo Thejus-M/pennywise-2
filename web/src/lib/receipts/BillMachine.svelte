@@ -71,7 +71,7 @@
 	{:else if shown?.bill}
 		<div class="paper" class:streaming={live}>
 			{#key shown.name}
-				<div class="feed"><BillSlip receipt={shown.bill} readonly /></div>
+				<div class="feed"><BillSlip receipt={shown.bill} /></div>
 			{/key}
 		</div>
 	{:else if shown?.stage === 'failed'}

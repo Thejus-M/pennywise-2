@@ -4,6 +4,7 @@
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
 import { BridgeEvents, uploadBill, billPhoto, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
+import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import { cacheGet, cacheSet } from '#lib/cache.ts';
@@ -44,11 +45,18 @@ class Store {
 	openId = $state<string | null>(null);
 	/** The bill open in the full-screen viewer (BillViewer), or null. */
 	viewerId = $state<string | null>(null);
-	openViewer(id: string) {
+	/** The bills the viewer steps through (the list it was opened from), or [] for all. */
+	viewerList = $state.raw<string[]>([]);
+	/** The viewer as a small card in the corner. */
+	viewerMin = $state(false);
+	openViewer(id: string, list: string[] = []) {
 		this.viewerId = id;
+		this.viewerList = list;
+		this.viewerMin = false;
 	}
 	closeViewer() {
 		this.viewerId = null;
+		this.viewerMin = false;
 	}
 	editId = $state<string | null>(null);
 	infoId = $state<string | null>(null);
@@ -621,10 +629,10 @@ class Store {
 
 	/** Applies `patch` to the snapshot at once, then runs the command. A
 	 *  failed write reloads the real snapshot, which undoes the patch. */
-	async write(args: string[], patch?: (s: Any) => Any) {
+	async write(args: string[], patch?: (s: Any) => Any): Promise<{ cmd?: string } | null> {
 		if (this.offline) {
 			this.toast('Needs the server. Try again when it is back.', 'debit');
-			return;
+			return null;
 		}
 		if (patch && this.snap) this.snap = patch(this.snap);
 		this.pendingWrites++;
@@ -632,14 +640,16 @@ class Store {
 		let failed = false;
 		const seen = this.snapSeen;
 		try {
-			await api.post('/txdb', { args, write_no: writeNo });
+			const done = await api.post<Any>('/txdb', { args, write_no: writeNo });
 			// the snapshot event normally follows; if it does not come (a lost event), fetch anyway
 			setTimeout(() => {
 				if (this.snapSeen === seen && this.pendingWrites === 0) this.refresh();
 			}, 4000);
+			return done ?? {};
 		} catch (e) {
 			failed = true;
 			this.toast(`Could not save: ${(e as Error).message}`, 'debit', () => this.write(args, patch));
+			return null;
 		} finally {
 			this.pendingWrites--;
 			if (this.pendingWrites === 0 && (this.stale || failed)) {
@@ -867,8 +877,28 @@ class Store {
 		this.write(['group-delete', name], (s) => ({ ...s, groups: (s.groups ?? []).filter((g: Any) => g.name !== name) }));
 	}
 
+	/** A write on a bill that says what it did, with Undo. */
+	private async billWrite(text: string, args: string[], patch?: (s: Any) => Any) {
+		const done = await this.write(args, patch);
+		if (!done) return;
+		const cmd = done.cmd;
+		this.toast(text, '', undefined, 'bill', cmd ? () => void this.write(['undo', cmd]) : undefined);
+	}
 	linkReceipt(id: string, txnId: string) {
-		this.write(['receipt-link', id, txnId], this.patchReceipt(id, { state: 'linked', transactionId: txnId }));
+		return this.billWrite('Linked to the payment.', ['receipt-link', id, txnId], this.patchReceipt(id, { state: 'linked', transactionId: txnId, suggestedTxn: null }));
+	}
+	/** One hand edit of a bill, saved at once with Undo (receipts/bill-patch.ts). False: nothing to save. */
+	editBill(id: string, ops: BillOp[], text = 'Saved.'): boolean {
+		const r = this.receipts.find((x: Any) => x.id === id);
+		if (!r) return false;
+		if (ops.some((o) => o.op === 'item-remove') && r.transactionId && this.transactions.find((t: Any) => t.id === r.transactionId)?.split) {
+			this.toast('This bill is split. Remove the split first, then the item.', 'debit', undefined, 'bill');
+			return false;
+		}
+		const patch = billPatch(r.details, { merchant: r.merchant, date: r.date, total: r.total }, ops, (k) => !!r.items?.[k]?.photo);
+		if (!patch) return false;
+		void this.billWrite(text, ['receipt-patch', id, JSON.stringify(patch)], this.patchReceipt(id, patchedReceipt(r, patch)));
+		return true;
 	}
 	/** Yes, the payment Pennywise found for this bill is the one. */
 	confirmReceipt(id: string, txnId: string) {
@@ -884,16 +914,16 @@ class Store {
 		return this.write(['receipt-plan', id, JSON.stringify(plan)], this.patchReceipt(id, { plan }));
 	}
 	unlinkReceipt(id: string) {
-		this.write(['receipt-unlink', id], this.patchReceipt(id, { state: 'unmatched', transactionId: null }));
+		return this.billWrite('Moved back to the bills to link.', ['receipt-unlink', id], this.patchReceipt(id, { state: 'unmatched', transactionId: null, suggestedTxn: null }));
 	}
 	receiptCash(id: string) {
-		this.write(['receipt-cash', id], this.patchReceipt(id, { state: 'cash', transactionId: null }));
+		return this.billWrite('Marked as paid in cash.', ['receipt-cash', id], this.patchReceipt(id, { state: 'cash', transactionId: null }));
 	}
 	receiptIgnore(id: string) {
-		this.write(['receipt-ignore', id], this.patchReceipt(id, { state: 'ignored', transactionId: null }));
+		return this.billWrite('Marked as not a bill.', ['receipt-ignore', id], this.patchReceipt(id, { state: 'ignored', transactionId: null }));
 	}
 	removeReceipt(id: string) {
-		this.write(['receipt-remove', id], (s: Any) => ({ ...s, receipts: (s.receipts ?? []).filter((r: Any) => r.id !== id) }));
+		return this.billWrite('Bill removed.', ['receipt-remove', id], (s: Any) => ({ ...s, receipts: (s.receipts ?? []).filter((r: Any) => r.id !== id) }));
 	}
 	/** A bill typed as lines ("Milk 60", one item per line), filed on the transaction. */
 	noteBill(txnId: string, text: string) {
@@ -920,6 +950,10 @@ class Store {
 		this.cropping = true;
 		try {
 			const r = await cropBill(id);
+			// New photos are cut for the lines as they are now: forget the older line numbers (bill-patch.ts).
+			const d = this.receipts.find((x: Any) => x.id === id)?.details;
+			if ((d?.items ?? []).some((x: Any) => x.photo_line !== undefined))
+				await this.write(['receipt-patch', id, JSON.stringify({ details: { items: d.items.map(({ photo_line: _, ...x }: Any) => x) } })]);
 			this.toast(r.found ? `Made ${r.found} product photo${r.found === 1 ? '' : 's'} (of ${r.lines} items).` : 'No product photos found on this bill.', r.found ? 'credit' : undefined);
 		} catch (e) {
 			this.toast((e as Error).message, 'debit');

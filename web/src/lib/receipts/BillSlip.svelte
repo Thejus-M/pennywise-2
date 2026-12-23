@@ -1,15 +1,13 @@
 <script lang="ts">
 	// The bill slip: a torn top edge, every item (names wrap), then the bill's own lines (discount, charges, GST, round off)
 	// and the total. Lines pennywise worked out so the bill adds up carry a
-	// small mark. When the lines still do not add up, the gap shows, with a
-	// button that fills it in (txdb receipt-balance).
-	import { M, store } from '#lib/store.svelte.ts';
+	// small mark. When the lines still do not add up, the gap shows.
+	import { M } from '#lib/store.svelte.ts';
 	import { slipLines } from './bill-lines.ts';
 	import { countUp, firstTime } from '#lib/motion.ts';
 	import { untrack } from 'svelte';
 
-	// readonly: the slip only shows the bill (the row panel). Edits happen in the view-bill page.
-	let { receipt, readonly = false }: { receipt: any; readonly?: boolean } = $props();
+	let { receipt }: { receipt: any } = $props();
 	const items = $derived(receipt.items ?? []);
 	const s = $derived(slipLines(receipt));
 	// Hero: the first time a bill is opened in this visit, it prints out:
@@ -21,10 +19,6 @@
 	const r = (n: number | null | undefined) => (n == null ? '' : (n < 0 ? '-' : '') + '₹' + M.formatGrouped(Math.abs(Number(n))));
 	/** 2, 0.486, 1.098: whole counts plain, weights to three places at most. */
 	const qtyText = (q: number) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 1000) / 1000));
-	function balance() {
-		store.write(['receipt-balance', receipt.id]);
-		store.toast('Filling in what the bill is missing…');
-	}
 </script>
 
 <div class="slip" class:print style="--n: {lastStep}">
@@ -75,7 +69,6 @@
 	{#if !s.ok && s.gap != null}
 		<div class="gap">
 			<span>{s.empty ? 'No items on this bill yet' : s.gap > 0 ? `${r(s.gap)} is not on the bill lines` : `The lines add up to ${r(-s.gap)} more than was paid`}</span>
-			{#if !readonly}<button type="button" class="fix" onclick={(e) => { e.preventDefault(); e.stopPropagation(); balance(); }}>Make it add up</button>{/if}
 		</div>
 	{/if}
 </div>
@@ -208,15 +201,6 @@
 		border-radius: var(--r-sm);
 		background: color-mix(in srgb, var(--pending) 14%, transparent);
 		font-size: 12px;
-	}
-	.fix {
-		min-height: 40px;
-		padding: 0 12px;
-		border-radius: var(--r-md);
-		background: var(--accent-container);
-		color: var(--accent-text);
-		font-weight: 700;
-		border: 0;
 	}
 	/* ---- the print (hero) ---- */
 	@keyframes unroll {
