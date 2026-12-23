@@ -122,3 +122,24 @@ def test_the_card_click_opens_the_card_tab(page):
     page.set_content(MENU)
     tab = card.open_card_tab(Ch(), page.context, page, "1234")
     assert tab is not page and "card" in tab.url
+
+
+def test_the_error_classes_of_both_libraries_are_caught(page):
+    """Patchright raises its own Error and TimeoutError; guard.PlaywrightError must catch them too."""
+    import pytest
+    from patchright.sync_api import Error as PrError, TimeoutError as PrTimeout
+    from playwright.sync_api import Error as PwError
+
+    from pwfetch.banks import guard
+    for exc in (PwError("x"), PrError("x"), PrTimeout("x")):
+        try:
+            raise exc
+        except guard.PlaywrightError:
+            pass
+    with pytest.raises(PrTimeout):
+        try:
+            raise PrTimeout("x")
+        except guard.PlaywrightTimeoutError:
+            raise
+    page.set_content("<div id=d role=dialog aria-modal=true style='display:none'>x</div>")
+    assert guard.handle_popups(page, "[role=dialog]") == []  # a hidden dialog is no popup

@@ -120,7 +120,7 @@ def test_savings_failing_still_lists_the_card(axis, monkeypatch):
     monkeypatch.setattr(fetch.card, "open_card_tab", no_page)
     counts, warnings = fetch._read_all(ch, None, page, None)
     assert counts == {"savings": 0, "cards": 0}
-    assert "53 of 137" in warnings[0] and "••1234 was not read" in warnings[1]
+    assert "••1234 was not read" in warnings[0] and "53 of 137" in warnings[1]
     # the card still shows up, as an account with no payments, so the owner can map it
     accounts = [f for t, f in ch.sent if t == "account"]
     assert [(f["ext_ref"], f["quiet"]) for f in accounts] == [("axis:card:1234", True)]
