@@ -93,6 +93,38 @@ def _value_after(lines: list[str], label: str, start: int = 0, window: int = 4) 
     return None
 
 
+def rounded_figure(text: str) -> tuple[int, int] | None:
+    """A headline figure -> (paise, the size of its last digit in paise): "₹4.93K" -> (493000, 1000).
+    Only good for a check, never as money. Lakhs are None: one step there is ₹1,000 or more."""
+    m = re.search(r"([+-]?)\s*₹\s*([\d,]+)(?:\.(\d+))?\s*([A-Za-z]*)", (text or "").replace("\xa0", " "))
+    if not m or m.group(4).upper() not in ("", "K"):
+        return None
+    unit = Decimal(100_000 if m.group(4) else 100)
+    decimals = m.group(3) or ""
+    value = int(Decimal(m.group(2).replace(",", "") + "." + (decimals or "0")) * unit)
+    step = max(1, int(unit / 10 ** len(decimals)))
+    return (-value if m.group(1) == "-" else value), step
+
+
+def owed_from_rows(overview: dict, rows: list[dict], announced: int | None) -> tuple[int | None, str]:
+    """(what is owed, "") as the net sum of the card's payments, else (None, why not).
+
+    Before the first bill every payment of the card is in the list, so spends minus credits is what is
+    owed. It counts only when the whole list was read, no bill exists (a bill's amount is not in the
+    list) and the page's own rounded headline says the same."""
+    if overview.get("bill_generated"):
+        return None, "a bill exists, so the payment list alone does not give it"
+    if announced is None or announced != len(rows):
+        return None, f"{len(rows)} of {announced if announced is not None else '?'} payments were read"
+    if overview.get("outstanding_rounded") is None:
+        return None, "the page showed no figure to check the payment list against"
+    owed = -sum(r["amount_minor"] for r in rows)
+    value, step = overview["outstanding_rounded"]
+    if abs(owed - value) > step:
+        return None, "the payment list and the page's figure disagree"
+    return owed, ""
+
+
 def parse_overview(lines: list[str]) -> dict:
     """The card page's text lines -> {last4, outstanding, unbilled, available, limit, bill_generated}
     in paise (None when the page does not show one). Read by label, not by position."""
@@ -109,6 +141,10 @@ def parse_overview(lines: list[str]) -> dict:
             out[key] = _value_after(lines, label, info)
     else:  # the headline shows rounded figures ("₹9.99K"): not used as money
         out.update(unbilled=None, outstanding=None, available=None, limit=None)
+    head = next((i for i, ln in enumerate(lines) if ln == "Total Outstanding"), None)
+    out["outstanding_rounded"] = None
+    if head is not None and (info is None or head < info):
+        out["outstanding_rounded"] = next((f for f in map(rounded_figure, lines[head + 1: head + 3]) if f), None)
     out["bill_generated"] = not any(ln.lower().startswith("no bill generated") for ln in lines)
     return out
 
@@ -217,17 +253,25 @@ def open_card_tab(ch, context, page: Page, last4: str) -> Page:
     return tab
 
 
-def skip_tour(tab: Page) -> None:
-    """The card page starts a tour ("Did you know?" … Skip) that covers its menu."""
-    for _ in range(4):
-        btn = tab.locator("button, [role=button], a").filter(has_text=re.compile(r"^\s*skip\s*$", re.I))
+def skip_tour(tab: Page, wait_s: float = 0) -> None:
+    """Close the card page's tour ("Did you know?" … Skip), which covers the page. It can start some
+    seconds after the page: `wait_s` is how long to wait for it."""
+    btn = tab.locator("#skipLimitInfo").or_(
+        tab.locator("button, [role=button], a").filter(has_text=re.compile(r"^\s*skip\s*$", re.I)))
+    deadline = time.monotonic() + wait_s
+    closed = 0
+    while closed < 4:
         shown = [btn.nth(i) for i in range(btn.count()) if btn.nth(i).is_visible()]
         if not shown:
-            return
+            if closed or time.monotonic() >= deadline:
+                return
+            tab.wait_for_timeout(300)
+            continue
         try:
             human.click(shown[0])
         except Exception:
             shown[0].click(force=True, timeout=3000)
+        closed += 1
         tab.wait_for_timeout(800)
 
 
@@ -261,8 +305,7 @@ def _open_transactions(tab: Page) -> None:
     raise FetchError("Nothing opened the Transactions page of the Axis card.")
 
 
-# The exact figures sit in a drawer ("Credit Limit Information") that the page builds only when its headline
-# is tapped. Each row is a section with a labelled button and a value.
+# The exact figures sit in a drawer ("Credit Limit Information") behind the headline. Each row is a section with a labelled button and a value.
 DRAWER_JS = """() => [...document.querySelectorAll('.credit-limit-info__card section')].map(s => {
   const b = s.querySelector('button.credit-limit-info__table-label'), v = s.querySelector('.credit-limit-info__table-value');
   return {label: b ? (b.getAttribute('aria-label') || b.textContent || '').trim() : '',
@@ -284,60 +327,33 @@ def parse_drawer(rows: list[dict]) -> dict:
     return out
 
 
-def _tap_headline(tab: Page) -> bool:
-    """Tap the headline (what the page's own hint says) until the drawer has its figures."""
-    head = tab.locator("#credit-limit-details")
-    targets = [head.get_by_text("Total Outstanding", exact=True), head.get_by_text("Available Limit", exact=True), head]
-    for loc in targets:
-        if not loc.count():
-            continue
-        el = loc.first
-        for do in (lambda: human.click(el), lambda: el.click(force=True, timeout=3000), lambda: el.evaluate("e => e.click()")):
-            try:
-                do()
-            except Exception:
-                continue
-            for _ in range(10):  # it may open empty: a second tap would close it again
-                tab.wait_for_timeout(500)
-                if tab.locator("#credit-limit-info__container, .credit-limit-info__table-value").count():
-                    return True
-    return False
+DRAWER_WAIT_S = 10
 
 
 def read_overview(ch, tab: Page) -> dict:
-    """The card's figures. The headline shows only rounded ones (₹4.93K); the exact ones are in the
-    drawer behind it. Read the page text first (the drawer may be there already), else tap the headline,
-    read the drawer, and close it again. Reading never changes anything on the account."""
+    """The card's figures. The headline shows only a rounded one (₹4.93K); the exact ones are in the
+    drawer behind it. One bounded try to open the drawer: when it stays shut, `outstanding` is None and
+    read_card works it out from the payment list."""
+    skip_tour(tab, wait_s=5)
     overview = parse_overview(text_lines(tab))
     if overview["outstanding"] is not None:
         return overview
-    skip_tour(tab)
-    for attempt in range(3):
-        ch.poll()
-        tab.wait_for_timeout(2000)
-        if _tap_headline(tab):
+    head = tab.locator("#credit-limit-details").get_by_text("Total Outstanding", exact=True)
+    try:
+        if head.count():
+            human.click(head.first)
+            deadline = time.monotonic() + DRAWER_WAIT_S
             exact: dict = {}
-            for _ in range(24):  # the drawer opens empty and fills when Axis answers: wait for the figure
-                exact = parse_drawer(tab.evaluate(DRAWER_JS))
-                if exact.get("outstanding") is not None:
-                    break
+            while exact.get("outstanding") is None and time.monotonic() < deadline:
                 ch.poll()
                 tab.wait_for_timeout(500)
+                exact = parse_drawer(tab.evaluate(DRAWER_JS))  # it can open empty and fill later
+            tab.keyboard.press("Escape")  # leave the page as it was
+            tab.wait_for_timeout(500)
+            overview = parse_overview(text_lines(tab))  # the page has had time to fill
             overview.update({k: v for k, v in exact.items() if v is not None})
-            try:
-                tab.keyboard.press("Escape")  # close the drawer; the page stays as it was
-            except Exception:
-                pass
-            if overview["outstanding"] is not None:
-                return overview
-        again = parse_overview(text_lines(tab))
-        if again["outstanding"] is not None:
-            return again
-        skip_tour(tab)
-    seen = [ln for ln in text_lines(tab) if re.search(r"outstanding|limit|₹|bill", ln, re.I)][:14]
-    seen += [f"drawer {r['label']}={r['value']}" for r in tab.evaluate(DRAWER_JS)]
-    ch.send("progress", stage="card", msg="Axis card page: the amount owed was not found; the page shows: "
-            + " | ".join(guard.mask_digits(ln) for ln in seen))
+    except guard.PlaywrightError:
+        pass
     return overview
 
 
@@ -373,4 +389,7 @@ def read_card(ch, tab: Page, today: date | None = None) -> tuple[dict, list[dict
             break
     announced = re.search(r"All Transactions\s*\(\s*(\d+)\s*\)", " ".join(text_lines(tab)))
     rows = dedupe(parse_rows(tab.evaluate(ROWS_JS), today))
-    return overview, rows, int(announced.group(1)) if announced else None
+    count = int(announced.group(1)) if announced else None
+    if overview["outstanding"] is None:
+        overview["outstanding"], overview["why_no_owed"] = owed_from_rows(overview, rows, count)
+    return overview, rows, count

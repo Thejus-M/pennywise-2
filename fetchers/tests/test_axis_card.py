@@ -196,13 +196,35 @@ def test_the_exact_figures_come_from_the_drawer_behind_the_headline(page):
     assert (o["outstanding"], o["unbilled"], o["available"], o["limit"]) == (493000, 123450, 9507000, 10000000)
 
 
-def test_when_no_exact_figure_comes_the_page_labels_are_reported_without_digits(page):
-    page.set_content("<div id=credit-limit-details><div>Total Outstanding</div><div>₹4.93K</div></div>")
-    ch = QuietCh()
-    o = card.read_overview(ch, page)
-    assert o["outstanding"] is None
-    (t, f), = ch.msgs
-    assert t == "progress" and "Total Outstanding" in f["msg"] and "4.93" not in f["msg"]
+def owed(head="₹1.28K", bill=False, announced=3, rows=(-123450, 905, -5000)):
+    lines = ["••1234", "Total Outstanding", head] + ([] if bill else ["No Bill Generated"])
+    return card.owed_from_rows(card.parse_overview(lines), [{"amount_minor": m} for m in rows], announced)
+
+
+def test_the_owed_amount_from_the_payment_list_needs_every_check():
+    assert card.rounded_figure("₹4.93K") == (493000, 1000)
+    assert owed() == (127545, "")  # 1,234.50 + 50.00 - 9.05, and the headline says 1.28K
+    assert owed(announced=4)[0] is None and "3 of 4" in owed(announced=4)[1]
+    assert owed(announced=None)[0] is None
+    assert owed(bill=True)[0] is None and "a bill exists" in owed(bill=True)[1]
+    assert owed(head="₹1.35K")[0] is None and "disagree" in owed(head="₹1.35K")[1]
+    assert owed(head="₹0.01L")[0] is None  # a lakh figure is too coarse to check with
+    assert owed(head="--")[0] is None
+
+
+def test_a_card_whose_drawer_never_opens_still_gets_its_owed_amount(page, monkeypatch):
+    """The whole read: a tour that starts late, a dead headline, then the Transactions list."""
+    monkeypatch.setattr(card, "DRAWER_WAIT_S", 1)
+    rows = fixture_html("axis", "card_transactions.html").split("<body>")[1].split("</body>")[0]
+    page.set_content("""<body><div>••1234</div><div id="credit-limit-details"><div>Total Outstanding</div><div>₹1.28K</div></div>
+<div>No Bill Generated</div><div class="navbar__link--transactions"><button aria-label="Transactions" onclick="
+this.setAttribute('aria-label','Transactions, current page');document.getElementById('list').style.display='block'">T</button></div>
+<div id="list" style="display:none">""" + rows + """</div>
+<script>setTimeout(() => document.body.insertAdjacentHTML('beforeend',
+'<div id=tour style="position:fixed;inset:0"><button id=skipLimitInfo onclick="this.parentElement.remove()">Skip</button></div>'), 4500)</script></body>""")
+    overview, got, count = card.read_card(QuietCh(), page, TODAY)
+    assert (len(got), count, overview["outstanding"]) == (3, 3, 127545)
+    assert page.locator("#tour").count() == 0
 
 
 def test_the_drawer_that_opens_empty_is_waited_for(page):
