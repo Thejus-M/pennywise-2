@@ -2,7 +2,7 @@
 	// A quick look at a bill without opening it: the photo next to the text bill.
 	import { store } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
-	import BillPaper from './BillPaper.svelte';
+	import KindBody from './KindBody.svelte';
 
 	let { receipt, txn, onopen }: { receipt: any; txn: any; onopen: () => void } = $props();
 	const hasPhoto = $derived(!!(receipt.thumbPath || receipt.storedPath));
@@ -13,7 +13,7 @@
 		<button type="button" class="photo" aria-label="Open the bill with its photo" onclick={onopen}><img src={store.photoUrl(receipt.id)} alt="The bill" loading="lazy" /></button>
 	{/if}
 	<div class="text">
-		<BillPaper {receipt} {txn} compact />
+		<KindBody {receipt} {txn} compact />
 		<button type="button" class="open" onclick={onopen}><Icon name="expand" size={16} /> Open and edit</button>
 	</div>
 </div>

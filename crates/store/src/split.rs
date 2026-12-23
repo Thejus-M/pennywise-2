@@ -697,6 +697,9 @@ pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
     let details: Value = details
         .and_then(|d| serde_json::from_str(&d).ok())
         .unwrap_or(Value::Null);
+    if matches!(details["kind"].as_str(), Some("salary" | "petrol")) {
+        return Err(rejected("this photo has no items to share"));
+    }
     let Some(txn_id) = txn_id.filter(|_| link_state == "linked") else {
         // No payment yet (the bank has not sent it): check the picks and keep
         // them on the bill; linking the payment later applies them.

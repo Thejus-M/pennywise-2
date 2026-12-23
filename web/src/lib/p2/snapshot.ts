@@ -8,6 +8,7 @@
 import { p2 } from './client.ts';
 import { catIconName, seedIcons, spareIcons } from './catIcons.ts';
 import { billLines, itemDetail } from '../split/state.ts';
+import { mainBill } from '../receipts/kinds.ts';
 
 type Any = any;
 
@@ -357,7 +358,7 @@ export function buildSnapshot(v: Views): Any {
 			warnings: Array.isArray(d.warnings) ? d.warnings : [],
 			details: d,
 			needsReview: b.state === 'failed' || b.link_state === 'suggested',
-			total: b.total_minor != null ? rupees(b.total_minor) : null,
+			total: b.total_minor != null ? rupees(b.total_minor) : netPay(d),
 			tax: b.tax_minor != null ? rupees(b.tax_minor) : null,
 			taxTotal: b.tax_minor != null ? rupees(b.tax_minor) : null,
 			state,
@@ -385,6 +386,9 @@ export function buildSnapshot(v: Views): Any {
 			// The other photos of this bill, in order: { id, kind, state, error }.
 			pages: b.pages ?? [],
 			...billRows(b, d, rupees),
+			...kindBlocks(d),
+			kindSure: d.kind_sure !== false || !!d.kind_set,
+			facts: b.facts ?? null,
 			imageSaved: b.source !== 'manual',
 			storedPath: b.source !== 'manual' ? b.id : '',
 			thumbPath: b.source !== 'manual' ? b.id : ''
@@ -392,7 +396,9 @@ export function buildSnapshot(v: Views): Any {
 	});
 
 	// Who had which item of each split, for the bill, the splitter and sharing.
-	const billOf = new Map<string, Any>(receipts.filter((r: Any) => r.transactionId).map((r: Any) => [r.transactionId, r]));
+	const linked: Record<string, Any[]> = {};
+	for (const r of receipts) if (r.transactionId) (linked[r.transactionId] ??= []).push(r);
+	const billOf = new Map<string, Any>(Object.entries(linked).map(([id, list]) => [id, mainBill(list)]));
 	for (const t of transactions) {
 		if (!t.split) continue;
 		const bill = billOf.get(t.id) ?? null;
@@ -601,6 +607,11 @@ function itemMore(x: Any): Any {
 	}
 	return out;
 }
+
+/** The fields of a bill that is not a shop's: one block for each kind (receipts/kinds.ts). */
+export const kindBlocks = (d: Any) => ({ kind: d.kind ?? 'bill', upi: d.upi ?? null, salary: d.salary ?? null, ticket: d.ticket ?? null, trip: d.trip ?? null });
+/** A salary slip has no total; what it paid is its net. */
+export const netPay = (d: Any): number | null => (d.kind === 'salary' && d.salary?.net != null ? d.salary.net / 100 : null);
 
 /** One shape for a bill's items and charges, from the rows the server sends (d_bill_item, d_bill_charge).
  *  A server that sends no rows yet (an older one) falls back to the bill's JSON. */

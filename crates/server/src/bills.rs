@@ -579,6 +579,12 @@ fn bill_args(id: &str, b: Value) -> Value {
         "saved",
         "warnings",
         "confidence",
+        "kind",
+        "kind_sure",
+        "upi",
+        "ticket",
+        "salary",
+        "trip",
     ] {
         if let Some(v) = b.get(k).filter(|v| !v.is_null()) {
             details.insert(k.into(), v.clone());
@@ -603,10 +609,11 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         .map_err(|_| "the server is stopping".to_string())?;
     live_set(st, id, |l| l.stage = "reading");
     let id2 = id.to_string();
-    let (photo, cats) = db
+    let (photo, cats, kind) = db
         .with(move |v| {
             let p = bill::photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found)?;
-            Ok((p, bill::reader_categories(&v.main)?))
+            let kind = pennywise_store::bill_kind::chosen(&v.main, &id2)?;
+            Ok((p, bill::reader_categories(&v.main)?, kind))
         })
         .await
         .map_err(|_| "the bill is no longer there".to_string())?;
@@ -616,7 +623,7 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         _ => "bill.jpg",
     };
     let mut req = json!({
-        "t": "read", "name": ext, "categories": cats,
+        "t": "read", "name": ext, "categories": cats, "kind": kind,
         "image_b64": data_encoding::BASE64.encode(&photo.1),
     })
     .to_string();

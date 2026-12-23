@@ -15,6 +15,8 @@
 	import DeliveryLine from '#lib/receipts/DeliveryLine.svelte';
 	import { deliveryOf } from '#lib/receipts/delivery.ts';
 	import BillPaper from '#lib/receipts/BillPaper.svelte';
+	import KindBody from '#lib/receipts/KindBody.svelte';
+	import { kindLine, kindOf, needsLink } from '#lib/receipts/kinds.ts';
 	import { replay, glide } from '#lib/motion.ts';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import { shareModel } from '#lib/split/share.ts';
@@ -88,6 +90,8 @@
 
 	// Bill (receipt) on this payment: open it, link one, or type the lines.
 	const receipt = $derived(store.receiptByTxn[t.id] ?? null);
+	/** The other photos of this payment: a UPI screen, a petrol dashboard. */
+	const others = $derived<any[]>((store.receiptsByTxn[t.id] ?? []).filter((r: any) => r.id !== receipt?.id));
 	const delivery = $derived(deliveryOf(store.deliveries, { txnId: t.id }));
 	const sm = $derived(split ? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), split, receipt) : null);
 	// Bills are edited only in the view-bill page (/receipts). The row can link, unlink or add a photo.
@@ -95,7 +99,7 @@
 	const dayDiff = (a: string, b: string) => Math.abs((new Date(a).getTime() - new Date(b).getTime()) / 86_400_000);
 	const nearby = $derived(
 		store.receipts
-			.filter((r: any) => r.state === 'unmatched')
+			.filter((r: any) => needsLink(r) && !kindOf(r).income)
 			.map((r: any) => ({ r, d: r.date ? dayDiff(r.date, t.date) : 99, diff: Math.abs(Math.abs(Number(r.total) || 0) - Math.abs(t.amount)) }))
 			.sort((a: any, b: any) => a.diff - b.diff || a.d - b.d)
 			.slice(0, 6)
@@ -266,9 +270,9 @@
 					}}
 				></textarea>
 			</label>
-			{#if receipt}
+			{#if receipt && (kindOf(receipt).paper || (receipt.items ?? []).length)}
 				<div class="field">
-					<span class="label">Bill</span>
+					<span class="label">{kindOf(receipt).label}</span>
 					<BillItemsEdit {receipt} />
 					<BillBoard {receipt} txn={t} bind:active startUnlocked />
 					{#if split}<a class="link cap" href="/split/{t.id}">Exact amounts, percent and shares</a>{/if}
@@ -305,7 +309,10 @@
 			{/if}
 			{#if receipt}
 				<div class="sect bill-first">
-					{#if panelReceipt && (receipt.items ?? []).length}
+					{#if !(receipt.items ?? []).length && kindOf(receipt).id !== 'bill'}
+						<KindBody {receipt} txn={t} />
+						<button class="link cap" onclick={() => store.openViewer(receipt.id)}>Open with the photo</button>
+					{:else if panelReceipt && (receipt.items ?? []).length}
 						<BillPaper {receipt} txn={t} ontoggle={() => setPanelBill(false)} toggleLabel="Show the table: split and categories" />
 					{:else}
 					{#if (receipt.items ?? []).length}<button class="link cap" onclick={() => setPanelBill(true)}>Receipt view</button>{/if}
@@ -315,6 +322,9 @@
 					{/if}
 				</div>
 			{/if}
+			{#each others as o (o.id)}
+				<button type="button" class="other" onclick={() => store.openViewer(o.id)}><Icon name={kindOf(o).icon} size={16} /><span><b>{kindOf(o).label}</b>{#if kindLine(o)} <span class="dim2">{kindLine(o)}</span>{/if}</span><Icon name="right" size={14} /></button>
+			{/each}
 			{#if delivery && delivery.state !== 'not_online'}<DeliveryLine d={delivery} />{/if}
 			{#if t.ai && !isLeg}<AiLine {t} />
 			{:else if !isLeg && !split && t.refundOf === undefined && store.snap?.ai?.ready}
@@ -819,4 +829,7 @@
 	.rec-ok { color: var(--credit); }
 	.trip-pick { display: flex; align-items: center; gap: 10px; }
 	.trip-pick select { height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; }
+	.other { width: 100%; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13.5px; text-align: left; }
+	.other > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.other:hover { background: var(--chip-hover); }
 </style>

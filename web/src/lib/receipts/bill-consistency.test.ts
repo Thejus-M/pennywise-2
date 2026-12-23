@@ -8,9 +8,10 @@ const src = (f: string) => files[f] ?? '';
 describe('bill table consistency', () => {
 	it('the bill window draws every bill with the one text bill, whatever its state', () => {
 		const v = src('./BillViewer.svelte');
-		expect(v.match(/<BillPaper /g)?.length).toBe(1);
-		expect(v).not.toMatch(/\{#if txn\}\s*<BillPaper/);
-		expect(src('./ReceiptPeek.svelte')).toContain('<BillPaper {receipt} {txn} compact />');
+		expect(v.match(/<KindBody /g)?.length).toBe(1);
+		expect(v).not.toMatch(/\{#if txn\}\s*<KindBody/);
+		expect(src('./ReceiptPeek.svelte')).toContain('<KindBody {receipt} {txn} compact />');
+		expect(src('./KindBody.svelte').match(/<BillPaper /g)?.length).toBe(1);
 	});
 	it('the text bill takes its sums from slipLines, never its own', () => {
 		const p = src('./BillPaper.svelte');

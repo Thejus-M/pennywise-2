@@ -1,0 +1,50 @@
+<script lang="ts">
+	// A movie ticket: the film and the seats on the ticket, and under the tear
+	// line the whole cost, on the same paper as any bill.
+	import { store, M } from '#lib/store.svelte.ts';
+	import InlineEdit from '../InlineEdit.svelte';
+	import BillPaper from '../BillPaper.svelte';
+	import Fact from './Fact.svelte';
+
+	let { receipt, txn = null, editable = false, arrange = false, compact = false, active = $bindable(null), onsplit }: { receipt: any; txn?: any; editable?: boolean; arrange?: boolean; compact?: boolean; active?: string | null; onsplit?: () => void } = $props();
+	const t = $derived(receipt.ticket ?? {});
+	const save = (name: string, what: string) => (v: string | number | null) => store.editBill(receipt.id, [{ op: 'block', block: 'ticket', set: { [name]: v } }], `${what} saved.`);
+	const meta = $derived([t.rating, t.language, t.format].filter(Boolean));
+</script>
+
+<article class="ticket" aria-label="Movie ticket{t.film ? ': ' + t.film : ''}">
+	<div class="stub">
+		<header>
+			<h3><InlineEdit value={t.film} label="Film" {editable} empty="Add the film" onsave={save('film', 'Film')} /></h3>
+			{#if meta.length}<p class="meta">{#each meta as m (m)}<span>{m}</span>{/each}</p>{/if}
+			<p class="hall"><InlineEdit value={receipt.merchant} label="Theatre" {editable} empty="Add the theatre" onsave={(value) => store.editBill(receipt.id, [{ op: 'head', field: 'merchant', value }], 'Theatre saved.')} /></p>
+		</header>
+		<div class="seats"><small>{t.tickets ? `${t.tickets} ticket${t.tickets === 1 ? '' : 's'}` : 'Seats'}</small><b class="num"><InlineEdit value={t.seats} label="Seats" {editable} empty="Add seats" allowEmpty align="right" onsave={save('seats', 'Seats')} /></b></div>
+		<dl>
+			<Fact label="Show date" value={t.date} text={t.date ? M.formatDate(t.date) : ''} kind="date" {editable} onsave={save('date', 'Show date')} />
+			<Fact label="Show time" value={t.time} text={t.time ? M.formatClock(t.time) : ''} kind="time" {editable} onsave={save('time', 'Show time')} />
+			<Fact label="Screen" value={t.screen} {editable} onsave={save('screen', 'Screen')} />
+			<Fact label="Booking ID" value={t.booking_id} mono {editable} onsave={save('booking_id', 'Booking ID')} />
+		</dl>
+	</div>
+	<div class="tear" aria-hidden="true"></div>
+	<div class="cost"><BillPaper {receipt} {txn} {editable} {arrange} {compact} bare bind:active {onsplit} /></div>
+</article>
+
+<style>
+	.ticket { --notch: 9px; container-type: inline-size; min-width: 0; filter: drop-shadow(0 0 0.5px rgb(var(--fg-rgb) / 0.55)); }
+	.stub { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px 20px; padding: 20px 20px 18px; border-radius: var(--r-lg) var(--r-lg) 0 0; background: radial-gradient(circle var(--notch) at 0 100%, transparent 97%, var(--surface)) left / 51% 100% no-repeat, radial-gradient(circle var(--notch) at 100% 100%, transparent 97%, var(--surface)) right / 51% 100% no-repeat; }
+	.cost { padding: 4px 0 0; border-radius: 0 0 var(--r-lg) var(--r-lg); background: radial-gradient(circle var(--notch) at 0 0, transparent 97%, var(--surface)) left / 51% 100% no-repeat, radial-gradient(circle var(--notch) at 100% 0, transparent 97%, var(--surface)) right / 51% 100% no-repeat; }
+	.tear { height: 0; margin: 0 16px -2px; border-top: 2px dashed rgb(var(--fg-rgb) / 0.24); position: relative; z-index: 1; }
+	header { min-width: 0; display: grid; gap: 4px; justify-items: start; align-content: start; }
+	h3, p { margin: 0; }
+	h3 { font-size: 22px; line-height: 1.2; font-weight: 750; letter-spacing: -0.015em; overflow-wrap: anywhere; }
+	.meta { display: flex; flex-wrap: wrap; gap: 6px; }
+	.meta span { padding: 1px 8px; border-radius: var(--r-sm); background: var(--chip); font-size: 12px; font-weight: 700; color: var(--dim-1); }
+	.hall { font-size: 14px; color: var(--dim-1); overflow-wrap: anywhere; }
+	.seats { max-width: 9em; display: grid; justify-items: end; align-content: start; gap: 1px; text-align: right; }
+	.seats small { font-size: 12px; color: var(--dim-2); }
+	.seats b { font-size: 20px; font-weight: 750; overflow-wrap: anywhere; }
+	dl { grid-column: 1 / -1; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+	@container (min-width: 480px) { dl { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+</style>

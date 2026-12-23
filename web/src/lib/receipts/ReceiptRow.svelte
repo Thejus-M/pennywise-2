@@ -8,6 +8,7 @@
 	import Icon from '#lib/ui/Icon.svelte';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import type { Delivery } from './delivery.ts';
+	import { kindLine, kindOf, kindTitle } from './kinds.ts';
 	import { billCategory, billPeople, stateMark, taxTotal } from './bill-list.ts';
 
 	let {
@@ -46,10 +47,11 @@
 	const tax = $derived(taxTotal(r));
 	const items = $derived<any[]>(r.items ?? []);
 	const payee = $derived(txn ? M.transactionDisplayName(txn, store.merchantNames) : '');
-	const name = $derived(r.merchant || payee || (r.scanning ? 'New photo' : r.readState === 'failed' ? 'Unread bill' : 'Bill'));
+	const name = $derived(kindTitle(r) || payee || (r.scanning ? 'New photo' : r.readState === 'failed' ? 'Unread bill' : 'Bill'));
 	const hasPhoto = $derived(!!(r.thumbPath || r.storedPath));
+	const kind = $derived(kindOf(r));
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
-	const names = $derived(items.map((i) => i.description).filter(Boolean).join(', '));
+	const names = $derived(kindLine(r) || items.map((i) => i.description).filter(Boolean).join(', '));
 	const count = $derived(items.length ? `${items.length} item${items.length === 1 ? '' : 's'}` : '');
 	/** What was paid, when it is not the bill's total. */
 	const paid = $derived(txn && r.total != null && Math.abs(Math.abs(txn.amount) - r.total) >= 0.5 ? Math.abs(txn.amount) : null);
@@ -102,7 +104,7 @@
 	<button type="button" class="main" data-bill-row aria-label="{verb} the bill from {name}{r.date ? ', ' + M.formatDate(r.date) : ''}{r.total != null ? ', ' + rs(r.total) : ''}, {mark.label}{photos > 1 ? `, ${photos} photos` : ''}{coming ? `, delivery: ${coming}` : ''}" onclick={onopen} onkeydown={keys}>
 		<span class="name">{name}</span>
 		{#if wide}<span class="sub">{@render extras()}{names || (r.scanning ? 'The photo is being read' : r.readState === 'failed' ? 'The photo could not be read. Open it to type the bill' : 'No items')}</span>
-		{:else}<span class="sub">{@render extras()}{[r.date ? M.formatDate(r.date) : 'No date', owed ? `${rs(owed)} owed` : '', count].filter(Boolean).join(' · ')}</span>{/if}
+		{:else}<span class="sub">{@render extras()}{[r.date ? M.formatDate(r.date) : 'No date', owed ? `${rs(owed)} owed` : '', kind.id === 'bill' ? count : kindLine(r)].filter(Boolean).join(' · ')}</span>{/if}
 	</button>
 
 	{#if wide}
@@ -113,14 +115,14 @@
 		<span class="c gst num">{tax ? rs(tax) : ''}</span>
 	{/if}
 	<span class="right">
-		<span class="total num">{r.total != null ? rs(r.total) : '–'}</span>
+		<span class="total num">{r.total != null ? rs(r.total) : txn && kind.id === 'petrol' ? rs(txn.amount) : '–'}</span>
 		{#if !wide}{@render state()}{/if}
 	</span>
 	{#if wide}<span class="c st">{@render state()}</span>{/if}
 </div>
 
 {#snippet extras()}
-	{#if coming}<span class="coming" class:ask={d?.ask}><Icon name="truck" size={14} />{coming}</span>{' · '}{/if}{#if photos > 1}{photos} photos{' · '}{/if}
+	{#if kind.id !== 'bill'}<span class="kind"><Icon name={kind.icon} size={14} /></span>{/if}{#if coming}<span class="coming" class:ask={d?.ask}><Icon name="truck" size={14} />{coming}</span>{' · '}{/if}{#if photos > 1}{photos} photos{' · '}{/if}
 {/snippet}
 
 {#snippet state()}
@@ -149,6 +151,7 @@
 	.badge { position: absolute; right: -5px; bottom: -4px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
 	.name { font-size: 14.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.sub { font-size: 12.5px; color: var(--dim-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.kind :global(svg) { display: inline-block; vertical-align: -2px; margin-right: 6px; }
 	.coming { font-weight: 600; color: var(--dim-1); }
 	.coming.ask { color: var(--pending); }
 	.coming :global(svg) { display: inline-block; vertical-align: -2px; margin-right: 4px; }

@@ -5,6 +5,7 @@ import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
 import { BridgeEvents, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { answered, answerText, type Answer, type Delivery, type Target } from './receipts/delivery.ts';
+import { kindOf, mainBill, needsLink, type KindId } from './receipts/kinds.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
@@ -198,13 +199,21 @@ class Store {
 	receipts: Any[] = $derived(
 		[...(this.snap?.receipts ?? [])].sort((a: Any, b: Any) => String(b.date ?? '').localeCompare(String(a.date ?? '')))
 	);
-	/** transaction id → its linked receipt. */
-	receiptByTxn: Record<string, Any> = $derived.by(() => {
-		const m: Record<string, Any> = {};
+	/** transaction id → every photo linked to it: a UPI screen or a petrol photo can be beside the shop's bill. */
+	receiptsByTxn: Record<string, Any[]> = $derived.by(() => {
+		const m: Record<string, Any[]> = {};
 		for (const r of this.snap?.receipts ?? []) {
 			if (r.state !== 'linked' || !r.transactionId) continue;
-			m[r.transactionId] = r;
-			for (const id of r.refundIds ?? []) m[id] = r;
+			for (const id of [r.transactionId, ...(r.refundIds ?? [])]) (m[id] ??= []).push(r);
+		}
+		return m;
+	});
+	/** transaction id → the bill its items and shares come from. */
+	receiptByTxn: Record<string, Any> = $derived.by(() => {
+		const m: Record<string, Any> = {};
+		for (const [id, list] of Object.entries(this.receiptsByTxn)) {
+			const r = mainBill(list);
+			if (r) m[id] = r;
 		}
 		return m;
 	});
@@ -217,7 +226,7 @@ class Store {
 	aiRun: { running: boolean; done: number; total: number } | null = $state(null);
 	/** Payments asked about by hand, until the answer is here. */
 	aiAsking: Record<string, boolean> = $state({});
-	toLink: number = $derived((this.snap?.receipts ?? []).filter((r: Any) => r.state === 'unmatched').length);
+	toLink: number = $derived((this.snap?.receipts ?? []).filter(needsLink).length);
 	scanning = $state(false);
 	linkedIds: Record<string, boolean> = $derived.by(() => {
 		const m: Record<string, boolean> = {};
@@ -987,6 +996,15 @@ class Store {
 	receiptIgnore(id: string) {
 		return this.billWrite('Marked as not a bill.', ['receipt-ignore', id], this.patchReceipt(id, { state: 'ignored', transactionId: null }));
 	}
+	/** Yes, the kind the reader was not sure of is right. Nothing is read again. */
+	keepBillKind(id: string, kind: KindId) {
+		return this.billWrite('Saved.', ['bill-kind', id, kind], this.patchReceipt(id, { kindSure: true }));
+	}
+	/** The user says what the photo is; it is read again as that. */
+	async setBillKind(id: string, kind: KindId) {
+		if (!(await this.write(['bill-kind', id, kind], this.patchReceipt(id, { kind, kindSure: true })))) return;
+		await this.rereadReceipt(id, `Reading the photo again as: ${kindOf({ kind }).label.toLowerCase()}.`);
+	}
 	/** `pageId` becomes one more photo of the bill `id`. */
 	joinBills(id: string, pageId: string) {
 		return this.billWrite('Joined into one bill.', ['bill-join', id, pageId], this.withoutPair(id, pageId));
@@ -1081,12 +1099,12 @@ class Store {
 		}
 	}
 	/** Read a bill's photo again (the model's new reading replaces the old one). */
-	async rereadReceipt(id: string) {
+	async rereadReceipt(id: string, text = 'Reading the photo again.') {
 		try {
 			await rereadBill(id);
 			this.scanning = true;
 			this.jobLines = { ...this.jobLines, scan: [] };
-			this.toast('Reading the photo again.', 'credit');
+			this.toast(text, 'credit');
 			// A read takes minutes: check every 10 s until the bill is read or failed.
 			const started = Date.now();
 			const tick = setInterval(async () => {

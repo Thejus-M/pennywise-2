@@ -19,7 +19,9 @@
 	import { deliveryOf } from './delivery.ts';
 	import LinkedPayment from './LinkedPayment.svelte';
 	import BillBoard from './BillBoard.svelte';
-	import BillPaper from './BillPaper.svelte';
+	import KindBody from './KindBody.svelte';
+	import KindChip from './KindChip.svelte';
+	import { kindOf, kindTitle, needsLink } from './kinds.ts';
 	import BillMenu, { type MenuItem } from './BillMenu.svelte';
 	import PhotoPane from './PhotoPane.svelte';
 	import { checkLine, slipLines } from './bill-lines.ts';
@@ -37,15 +39,19 @@
 	const readingPage = $derived(!!receipt?.pages?.some((p: any) => p.state === 'reading'));
 	const badPage = $derived((receipt?.pages ?? []).findIndex((p: any) => p.state === 'failed') + 2);
 	const delivery = $derived(receipt ? deliveryOf(store.deliveries, { txnId: receipt.transactionId, billId: receipt.id }) : null);
+	const kind = $derived(kindOf(receipt));
 	const mark = $derived(receipt ? stateMark(receipt) : null);
 	const cat = $derived(receipt ? billCategory(receipt, txn) : null);
+	/** Other photos of the same payment: a UPI screen or a dashboard beside the bill. */
+	const others = $derived<any[]>(receipt?.transactionId ? (store.receiptsByTxn[receipt.transactionId] ?? []).filter((r: any) => r.id !== receipt.id) : []);
 	const waiting = $derived(receipt?.state === 'unmatched' && !receipt?.scanning);
-	const canSplit = $derived(items.length > 0 && (txn ? txn.amount < 0 : waiting));
-	const title = $derived(receipt?.merchant || (txn ? M.transactionDisplayName(txn, store.merchantNames) : '') || (receipt?.readState === 'failed' ? 'Unread bill' : 'Bill'));
+	const canSplit = $derived(!!kind.split && items.length > 0 && (txn ? txn.amount < 0 : waiting));
+	const title = $derived((receipt && kindTitle(receipt)) || (txn ? M.transactionDisplayName(txn, store.merchantNames) : '') || (receipt?.readState === 'failed' ? 'Unread bill' : 'Bill'));
 	const rs = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.abs(Number(n))));
 	// Side by side already on a tablet or a phone held sideways, where the rest of the app is still the phone one.
 	const wide = $derived(store.wide || (winW.current ?? 0) >= 700);
 	const min = $derived(store.viewerMin);
+	const canArrange = $derived(!!kind.paper || kind.id === 'salary');
 
 	// ---- the bills to step through ----
 	const ids = $derived.by(() => {
@@ -185,31 +191,31 @@
 		!receipt
 			? []
 			: [
-					...(items.length ? [{ icon: 'tag' as const, label: 'Find the categories again', run: () => void store.findCategories(receipt.id) }] : []),
+					...(items.length && kind.category ? [{ icon: 'tag' as const, label: 'Find the categories again', run: () => void store.findCategories(receipt.id) }] : []),
 					...(hasPhoto ? [{ icon: 'image' as const, label: 'Read the photo again', ask: 'Your edits will be replaced. Read again?', run: () => void store.rereadReceipt(receipt.id) }] : [])
 				]
 	);
 	const finding = $derived(!!receipt && store.finding.includes(receipt.id));
-	const noCats = $derived(!!receipt && items.length > 0 && !cat?.category && !items.some((i: any) => i.category || receipt.assign?.[i.line]?.category));
+	const noCats = $derived(!!receipt && !!kind.category && items.length > 0 && !cat?.category && !items.some((i: any) => i.category || receipt.assign?.[i.line]?.category));
 	const more = $derived<MenuItem[]>(
 		!receipt
 			? []
 			: [
-					...(wide ? [] : [{ icon: 'calculator' as const, label: 'Check the sums', run: recalc }]),
+					...(wide || !kind.paper ? [] : [{ icon: 'calculator' as const, label: 'Check the sums', run: recalc }]),
 					...(!wide && hasPhoto ? [{ icon: 'info' as const, label: 'Photo info', run: () => { tab = 'bill'; void toggleInfo(); } }] : []),
 					...(receipt.state === 'cash' || receipt.state === 'ignored' ? [{ icon: 'undo' as const, label: 'Back to the bills to link', run: () => store.unlinkReceipt(receipt.id) }] : []),
-					...(receipt.state !== 'cash' && receipt.state !== 'linked' ? [{ icon: 'cash' as const, label: 'Paid in cash', run: () => store.receiptCash(receipt.id) }] : []),
-					...(receipt.state !== 'ignored' && receipt.state !== 'linked' ? [{ icon: 'ban' as const, label: 'Not a bill', run: () => store.receiptIgnore(receipt.id) }] : []),
-					...(hasPhoto && items.length ? [{ icon: 'crop' as const, label: store.cropping ? 'Cutting product photos…' : 'Cut product photos again', run: () => store.recropPhotos(receipt.id), disabled: store.cropping }] : []),
+					...(receipt.state !== 'cash' && receipt.state !== 'linked' && !kind.income ? [{ icon: 'cash' as const, label: 'Paid in cash', run: () => store.receiptCash(receipt.id) }] : []),
+					...(receipt.state !== 'ignored' && receipt.state !== 'linked' ? [{ icon: 'ban' as const, label: kind.id === 'bill' ? 'Not a bill' : 'Not needed', run: () => store.receiptIgnore(receipt.id) }] : []),
+					...(hasPhoto && items.length && kind.id === 'bill' ? [{ icon: 'crop' as const, label: store.cropping ? 'Cutting product photos…' : 'Cut product photos again', run: () => store.recropPhotos(receipt.id), disabled: store.cropping }] : []),
 					...(wide ? [] : again.map((m) => ({ ...m, disabled: receipt.scanning || finding }))),
-					...(!receipt.scanning && receipt.state !== 'ignored'
+					...(!receipt.scanning && receipt.state !== 'ignored' && kind.joins
 						? [
 								{ icon: 'join' as const, label: 'Join with another bill', run: startJoin },
 								{ icon: 'image' as const, label: 'Add another screenshot', run: () => fileEl?.click() }
 							]
 						: []),
 					...(loose ? [{ icon: 'unlink' as const, label: photo === loose ? 'Separate this photo' : 'Separate the second photo', run: () => { shot = 0; void store.separatePage(loose); } }] : []),
-					...(!receipt.scanning && receipt.state !== 'ignored' && (!delivery || delivery.state === 'not_online') ? [{ icon: 'truck' as const, label: 'Wait for delivery', run: () => void store.setDelivery(txn ? { txnId: txn.id } : { billId: receipt.id }, 'wait') }] : []),
+					...(kind.joins && !receipt.scanning && receipt.state !== 'ignored' && (!delivery || delivery.state === 'not_online') ? [{ icon: 'truck' as const, label: 'Wait for delivery', run: () => void store.setDelivery(txn ? { txnId: txn.id } : { billId: receipt.id }, 'wait') }] : []),
 					{ icon: 'trash' as const, label: 'Remove', ask: 'Tap again to remove it', danger: true, run: remove }
 				]
 	);
@@ -392,7 +398,7 @@
 <input bind:this={fileEl} type="file" accept="image/*" hidden onchange={(e) => addShot(e.currentTarget.files)} />
 
 {#snippet mainAction()}
-	{#if waiting && !guess}
+	{#if waiting && !guess && (needsLink(receipt) || kind.waits)}
 		<button type="button" class="btn main" aria-pressed={linking} onclick={toggleLink}><Icon name="link" size={17} /> Link<span class="long">&nbsp;to a payment</span></button>
 	{:else if waiting}
 		<button type="button" class="btn" aria-pressed={linking} onclick={toggleLink}><Icon name="search" size={17} /> Another<span class="long">&nbsp;payment</span></button>
@@ -414,6 +420,7 @@
 				{#if !wide}<IconBtn icon="left" label="Back" tip="end" onclick={close} />{/if}
 				<div class="ttl">
 					<h2>{title}</h2>
+						<KindChip {receipt} busy={finding} />
 					<span class="state {mark.tone}"><Icon name={mark.icon as any} size={13} />{mark.label}</span>
 				</div>
 				{#if ids.length > 1}
@@ -431,7 +438,7 @@
 
 			{#if !wide && hasPhoto}
 				<div class="tabs" role="tablist" aria-label="Bill or photo">
-					<button role="tab" aria-selected={tab === 'bill'} onclick={() => (tab = 'bill')}><Icon name="receipt" size={16} /> Bill</button>
+					<button role="tab" aria-selected={tab === 'bill'} onclick={() => (tab = 'bill')}><Icon name={kind.icon} size={16} /> {kind.tab}</button>
 					<button role="tab" aria-selected={tab === 'photo'} onclick={() => (tab = 'photo')}><Icon name="image" size={16} /> Photo</button>
 				</div>
 			{/if}
@@ -463,8 +470,8 @@
 								{#if hasPhoto && folded === 'photo'}<IconBtn icon="photoside" label="Show the photo" tip="end" onclick={() => (folded = '')} />{/if}
 								{@render mainAction()}
 								{#if canSplit}<IconBtn icon="users" label="Split with people" on={splitting} onclick={toggleSplit} />{/if}
-								<IconBtn icon="pencil" label={arrange ? 'Done adding and removing' : 'Add or remove lines'} on={arrange} disabled={receipt.scanning} onclick={toggleArrange} />
-								<IconBtn icon="calculator" label="Check the sums" disabled={!items.length} onclick={recalc} />
+								{#if canArrange}<IconBtn icon="pencil" label={arrange ? 'Done adding and removing' : 'Add or remove lines'} on={arrange} disabled={receipt.scanning} onclick={toggleArrange} />{/if}
+								{#if kind.paper}<IconBtn icon="calculator" label="Check the sums" disabled={!items.length} onclick={recalc} />{/if}
 								{#if again.length}<BillMenu icon="refresh" label="Read again" items={again} disabled={receipt.scanning || finding} />{/if}
 								<span class="sp"></span>
 								{#if hasPhoto && !folded}<IconBtn icon="billside" label="Hide the bill" tip="left" onclick={() => (folded = 'bill')} />{/if}
@@ -476,7 +483,7 @@
 						<div class="scroll" bind:this={body} onpointerdown={swDown} onpointerup={swUp} onpointercancel={() => (sw = null)}>
 							{#key receipt.id}
 								<div class="col" in:rise={{ x: side * 22, y: 0, duration: 200 }}>
-									{#if hint && items.length && !linking && !splitting}
+									{#if hint && (items.length || kind.id !== 'bill') && !linking && !splitting}
 										<p class="hint"><Icon name="pencil" size={15} /><span>Something read wrong? Tap any value to correct it.</span><button type="button" onclick={gotIt}>Got it</button></p>
 									{/if}
 									{#if joining}
@@ -500,6 +507,9 @@
 
 									{#if !wide && showInfo}{@render facts()}{/if}
 
+									{#each others as o (o.id)}
+										<button type="button" class="also" onclick={() => (store.viewerId = o.id)}><Icon name={kindOf(o).icon} size={16} /><span>This payment also has: <b>{kindOf(o).label.toLowerCase()}</b></span><Icon name="right" size={14} /></button>
+									{/each}
 									{#if splitting}
 										<BillBoard {receipt} {txn} startUnlocked bind:active />
 										<div class="after">
@@ -507,7 +517,7 @@
 											<button type="button" class="btn" onclick={() => (splitting = false)}><Icon name="receipt" size={16} /> Back to the bill</button>
 										</div>
 									{:else}
-										<BillPaper {receipt} {txn} editable={!receipt.scanning} {arrange} bind:active onsplit={toggleSplit} />
+										<KindBody {receipt} {txn} editable={!receipt.scanning} {arrange} bind:active onsplit={toggleSplit} />
 									{/if}
 
 									{#if finding}
@@ -518,11 +528,11 @@
 
 									{#if receipt.state !== 'ignored' && !receipt.scanning}
 										<div class="file" aria-label="Where this bill goes">
-											<button type="button" class="chip" aria-expanded={picking} onclick={() => (picking = !picking)} aria-label="Category: {cat.category || 'none'}. Change">
+											{#if kind.category}<button type="button" class="chip" aria-expanded={picking} onclick={() => (picking = !picking)} aria-label="Category: {cat.category || 'none'}. Change">
 												<CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} size={24} badge={false} />
 												{cat.category ? cat.category + (cat.subcategory ? ' › ' + cat.subcategory : '') : 'Pick a category'}{#if cat.by === 'suggested'}<small>suggested</small>{/if}
-											</button>
-											{#if store.trips.length}
+											</button>{/if}
+											{#if store.trips.length && !kind.income}
 												<label class="chip" class:unset={!tripId}>
 													<Icon name="plane" size={16} />
 													<select value={String(tripId)} onchange={(e) => setTrip(e.currentTarget.value)} aria-label="Trip">
@@ -558,7 +568,7 @@
 					{@render mainAction()}
 					<span class="sp"></span>
 					{#if canSplit}<IconBtn icon="users" label="Split with people" tip="top" on={splitting} size={21} onclick={toggleSplit} />{/if}
-					<IconBtn icon="pencil" label={arrange ? 'Done' : 'Add or remove lines'} tip="top" on={arrange} disabled={receipt.scanning} size={21} onclick={toggleArrange} />
+					{#if canArrange}<IconBtn icon="pencil" label={arrange ? 'Done' : 'Add or remove lines'} tip="top" on={arrange} disabled={receipt.scanning} size={21} onclick={toggleArrange} />{/if}
 					<BillMenu items={more} up />
 				</div>
 			{/if}
@@ -586,7 +596,9 @@
 	.viewer:not(.wide) .top { padding-left: 4px; border-bottom: 0; }
 	.ttl { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
 	h2 { margin: 0; font-size: 18px; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.viewer:not(.wide) h2 { font-size: 17px; }
+	/* Phone: the name on its own line, the kind and the state under it. */
+	.viewer:not(.wide) .ttl { flex-wrap: wrap; gap: 4px 8px; }
+	.viewer:not(.wide) h2 { flex: 1 0 100%; font-size: 17px; }
 	.state { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: var(--r-pill); font-size: 12px; font-weight: 700; background: var(--chip); color: var(--dim-1); }
 	.state.accent { background: var(--accent-container); color: var(--accent-text); }
 	.state.credit { background: var(--credit-container); color: var(--credit); }
@@ -627,6 +639,9 @@
 	.hint span { flex: 1; }
 	.hint button { min-height: 32px; padding: 0 11px; border-radius: var(--r-sm); font-weight: 750; background: rgb(var(--fg-rgb) / 0.09); }
 
+	.also { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 14px; border-radius: var(--r-md); background: var(--surface); font-size: 13.5px; text-align: left; }
+	.also span { flex: 1; }
+	.also:hover { background: var(--chip-hover); }
 	.file { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 	.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; max-width: 100%; padding: 0 13px 0 8px; border-radius: var(--r-pill); background: var(--chip); font-size: 13.5px; font-weight: 600; text-align: left; }
 	label.chip { padding-left: 13px; }

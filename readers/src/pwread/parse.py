@@ -318,7 +318,7 @@ def _llm_candidates(data: dict) -> tuple[dict, dict]:
             "amount_candidates": one(item.get("amount")),
             "qty": split_qty(item)[0], "unit": split_qty(item)[1],
             "rate": num(item.get("rate")), "hsn": text(item.get("hsn")),
-            "gst_rate": num(item.get("gst_rate")), "original": num(item.get("original"))}
+            "gst_rate": num(item.get("gst_rate")), "original": _original_of_line(item, data.get("platform"))}
            for item in (data.get("items") or []) if isinstance(item, dict)]
     rows = [r for r in rows if r["amount_candidates"]]
     return candidates, ({"llm": [rows]} if rows else {})
@@ -358,6 +358,16 @@ def _discount_in_items(data: dict) -> dict:
         if without is not None and without <= TOLERANCE_PAISE:
             return {**data, "discount": 0, "saved": data.get("saved") or abs(discount)}
     return data
+
+
+def _original_of_line(item: dict, platform) -> float | None:
+    """The struck price for the whole line. A shop's MRP column prints it for one
+    piece; an app order prints it for the line."""
+    original, amount, qty, rate = (_num(item.get(k)) for k in ("original", "amount", "qty", "rate"))
+    if not original or amount is None or not qty or qty <= 1 or qty != int(qty):
+        return original
+    column = not platform and rate and abs(rate * qty - amount) < 0.01
+    return round(original * qty, 2) if original <= amount or column else original
 
 
 def _combine(app: dict | None, data: dict) -> dict:

@@ -22,6 +22,7 @@
 		editable = false,
 		arrange = false,
 		compact = false,
+		bare = false,
 		active = $bindable(null),
 		onsplit,
 		ontoggle,
@@ -33,6 +34,8 @@
 		arrange?: boolean;
 		/** A peek: long bills fold after a few items. */
 		compact?: boolean;
+		/** Only the lines and sums: the ticket above it has the rest. */
+		bare?: boolean;
 		/** The person whose part of the bill is lit. */
 		active?: string | null;
 		onsplit?: () => void;
@@ -157,8 +160,8 @@
 	{#if arrange}<button type="button" class="cut" aria-label="Remove {label}" title="Remove {label}" onclick={run}><Icon name="close" size={14} /></button>{/if}
 {/snippet}
 
-<article class="paper" class:compact class:arrange class:gst={anyGst} aria-label="Bill of {receipt.merchant || 'the shop'}">
-	<header>
+<article class="paper" class:compact class:arrange class:bare class:gst={anyGst} aria-label="Bill of {receipt.merchant || 'the shop'}">
+	{#if !bare}<header>
 		<h3><InlineEdit value={receipt.merchant} label="Shop" {editable} empty="Add the shop" align="center" onsave={saveHead('merchant', 'Shop')} /></h3>
 		{#if ontoggle}<button class="tg" type="button" aria-label={toggleLabel} title={toggleLabel} onclick={ontoggle}><Icon name="down" size={16} /></button>{/if}
 		<p class="facts">
@@ -168,10 +171,10 @@
 			{#if receipt.orderId || arrange}<span><Icon name="hash" size={13} /><InlineEdit value={receipt.orderId} label="Order number" {editable} empty="Order number" allowEmpty onsave={saveHead('order_id', 'Order number')} /></span>{/if}
 			{#if receipt.invoiceNo && !compact}<span><Icon name="receipt" size={13} /><InlineEdit value={receipt.invoiceNo} label="Bill number" {editable} allowEmpty onsave={saveHead('invoice_no', 'Bill number')} /></span>{/if}
 		</p>
-	</header>
+	</header>{/if}
 
 	{#if items.length}
-		<div class="rule"></div>
+		{#if !bare}<div class="rule"></div>{/if}
 		<div class="row head" aria-hidden="true"><span class="d">Item</span><span class="q">Qty</span><span class="r">Rate</span>{#if anyGst}<span class="g">GST</span>{/if}<span class="a">Amount</span></div>
 	{/if}
 	{#each shownItems as it (it.line)}
@@ -357,6 +360,7 @@
 		font-size: 14px;
 		line-height: 1.4;
 	}
+	.paper.bare { background: none; box-shadow: none; }
 	.paper.compact { padding: 14px 14px 12px; font-size: 13px; }
 	header { position: relative; display: grid; gap: 6px; justify-items: center; }
 	h3 { margin: 0; padding: 0 28px; font-size: 17px; font-weight: 750; text-align: center; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }

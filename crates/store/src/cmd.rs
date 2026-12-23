@@ -159,6 +159,8 @@ pub enum Command {
     BillConfirm(bill::BillId),
     #[serde(rename = "bill.assign")]
     BillAssign(split::BillAssign),
+    #[serde(rename = "bill.kind")]
+    BillKind(crate::bill_kind::SetKind),
     #[serde(rename = "bill.unlink")]
     BillUnlink(bill::BillId),
     #[serde(rename = "bill.remove")]
@@ -303,6 +305,7 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "bill.link",
     "bill.confirm",
     "bill.assign",
+    "bill.kind",
     "bill.unlink",
     "bill.remove",
     "bill.file",
@@ -474,6 +477,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::BillLink(a) => command::execute(db, meta, |tx| bill::link(tx, &a)),
         Command::BillConfirm(a) => command::execute(db, meta, |tx| bill::confirm(tx, &a)),
         Command::BillAssign(a) => command::execute(db, meta, |tx| split::assign(tx, &a)),
+        Command::BillKind(a) => command::execute(db, meta, |tx| crate::bill_kind::set(tx, &a)),
         Command::BillUnlink(a) => command::execute(db, meta, |tx| bill::unlink(tx, &a)),
         Command::BillRemove(a) => command::execute(db, meta, |tx| bill::remove(tx, &a)),
         Command::BillFile(a) => command::execute(db, meta, |tx| bill::file(tx, &a)),

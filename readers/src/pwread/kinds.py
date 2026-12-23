@@ -293,7 +293,7 @@ def read(kind: str, image, text: str, model: str, source: str, on_chunk=None) ->
         t = train(reply, text)
         # An unreserved ticket is bought on the day; a reserved one weeks before.
         paid = t["booked_on"] or (t["date"] if not t["pnr"] else None)
-        out.update(ticket=t, merchant="Indian Railways", date=paid, total=rupees(t["fare"]))
+        out.update(ticket=t, merchant="Indian Railways", date=paid, total=rupees(t["fare"]), category=_train_category())
         if t["fare"] is None:
             out["warnings"].append("no grand total could be read")
     else:
@@ -305,6 +305,15 @@ def read(kind: str, image, text: str, model: str, source: str, on_chunk=None) ->
             out["warnings"].append("the decimal point of the trip distance is not clear")
     out["warnings"].extend(_missing(kind, out))
     return out
+
+
+def _train_category() -> dict | None:
+    """A train ticket needs no model to be filed: the category that names trains."""
+    for name, subs in llm.CATEGORIES.items():
+        for sub in subs:
+            if re.search(r"\b(?:train|rail)", sub, re.I):
+                return {"category": name, "subcategory": sub}
+    return next(({"category": n, "subcategory": ""} for n in llm.CATEGORIES if re.search(r"travel|transport", n, re.I)), None)
 
 
 def _missing(kind: str, out: dict) -> list[str]:

@@ -7,14 +7,15 @@
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import IconBtn from '#lib/ui/IconBtn.svelte';
-	import { dateNote, linkCandidates, notFetchedSince, type Candidate } from './bill-list.ts';
+	import { kindOf } from './kinds.ts';
+	import { dateNote, linkCandidates, notFetchedSince, takenFor, type Candidate } from './bill-list.ts';
 
 	let { receipt, onpick, oncancel }: { receipt: any; onpick: (txnId: string) => void; oncancel: () => void } = $props();
 	let q = $state('');
 	let nearby = $state(false);
 
 	const name = (t: any) => M.transactionDisplayName(t, store.merchantNames);
-	const taken = $derived(new Set(Object.keys(store.receiptByTxn)));
+	const taken = $derived(takenFor(receipt, store.receiptsByTxn));
 	const found = $derived(linkCandidates(receipt, store.transactions, taken));
 	const fits = (c: Candidate) => c.diff < 0.5;
 	// Nothing fits on the day itself: the days around it show at once.
@@ -23,7 +24,7 @@
 		const s = q.trim().toLowerCase().replace(/[₹,]/g, '');
 		if (!s) return (showNear ? [...found.same, ...found.near] : found.same).slice(0, 24);
 		return store.transactions
-			.filter((t: any) => t.amount < 0 && (name(t).toLowerCase().includes(s) || String(Math.abs(t.amount)).includes(s)))
+			.filter((t: any) => t.amount > 0 === !!kindOf(receipt).income && (name(t).toLowerCase().includes(s) || String(Math.abs(t.amount)).includes(s)))
 			.slice(0, 24)
 			.map((t: any) => ({ t, diff: Math.abs(Math.abs(t.amount) - Math.abs(Number(receipt.total) || 0)), days: null, taken: taken.has(t.id) }));
 	});
@@ -32,7 +33,7 @@
 
 <section class="picker" aria-label="Link to a payment">
 	<header>
-		<h3>Which payment was this for?</h3>
+		<h3>{kindOf(receipt).ask}</h3>
 		<IconBtn icon="close" label="Close" tip="left" onclick={oncancel} />
 	</header>
 	<label class="search">

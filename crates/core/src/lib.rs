@@ -60,6 +60,7 @@ pub mod account;
 pub mod balance;
 pub mod bill;
 pub mod bill_join;
+pub mod bill_kind;
 pub mod calendar;
 pub mod category;
 pub mod delivery;
