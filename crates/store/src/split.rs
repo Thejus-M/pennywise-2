@@ -683,6 +683,7 @@ pub struct BillAssign {
 /// My part becomes one line per category; each person's part a `lent` line,
 /// with a split for paying back. The picks stay on the bill for the screen.
 pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
+    crate::bill::whole_bill(tx, &a.id)?;
     let row: Option<(Option<String>, String, Option<String>)> = tx
         .query_row(
             "SELECT txn_id, link_state, details FROM bill WHERE id = ?1 AND deleted_at IS NULL",

@@ -6,10 +6,12 @@
 
 use crate::bank;
 use crate::bill;
+use crate::bill_page;
 use crate::card;
 use crate::category;
 use crate::command::{self, CmdError, CmdMeta, Outcome};
 use crate::db::Db;
+use crate::delivery;
 use crate::envelope;
 use crate::goal;
 use crate::held;
@@ -163,6 +165,14 @@ pub enum Command {
     BillFile(bill::File),
     #[serde(rename = "bill.plan")]
     BillPlan(bill::Plan),
+    #[serde(rename = "bill.join")]
+    BillJoin(bill_page::Join),
+    #[serde(rename = "bill.separate")]
+    BillSeparate(bill::BillId),
+    #[serde(rename = "bill.not_same")]
+    BillNotSame(bill_page::NotSame),
+    #[serde(rename = "delivery.set")]
+    DeliverySet(delivery::Set),
     #[serde(rename = "payee.scan")]
     PayeeScan(payee::Scan),
     #[serde(rename = "payee.teach")]
@@ -294,6 +304,10 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "bill.remove",
     "bill.file",
     "bill.plan",
+    "bill.join",
+    "bill.separate",
+    "bill.not_same",
+    "delivery.set",
     "payee.scan",
     "payee.teach",
     "payee.set_category",
@@ -460,6 +474,10 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::BillRemove(a) => command::execute(db, meta, |tx| bill::remove(tx, &a)),
         Command::BillFile(a) => command::execute(db, meta, |tx| bill::file(tx, &a)),
         Command::BillPlan(a) => command::execute(db, meta, |tx| bill::plan(tx, &a)),
+        Command::BillJoin(a) => command::execute(db, meta, |tx| bill_page::join(tx, &a)),
+        Command::BillSeparate(a) => command::execute(db, meta, |tx| bill_page::separate(tx, &a)),
+        Command::BillNotSame(a) => command::execute(db, meta, |tx| bill_page::not_same(tx, &a)),
+        Command::DeliverySet(a) => command::execute(db, meta, |tx| delivery::set(tx, &a)),
         Command::PayeeScan(_) => command::execute(db, meta, payee::scan),
         Command::PayeeTeach(a) => command::execute(db, meta, |tx| payee::teach(tx, &a)),
         Command::PayeeSetCategory(a) => {

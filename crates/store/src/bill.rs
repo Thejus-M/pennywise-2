@@ -134,16 +134,7 @@ fn minor(rupees: Option<f64>) -> Option<i64> {
 /// `bill.read` (the server, when the reader is done): keep what it found and
 /// link the bill when the matcher is sure.
 pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
-    let row: Option<(String, Option<String>)> = tx
-        .query_row(
-            "SELECT link_state, rejected_txn_id FROM bill WHERE id = ?1 AND deleted_at IS NULL",
-            [&a.id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((link_state, rejected_txn)) = row else {
-        return Err(rejected("that bill no longer exists"));
-    };
+    let (link_state, _) = live_bill(tx, &a.id)?;
     let merchant = a
         .merchant
         .as_deref()
@@ -183,14 +174,33 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         ),
         params![a.id, merchant, day.map(|d| d.to_string()), total, minor(a.tax_total), details],
     )?;
+    if crate::bill_page::on_read(tx, &a.id)? {
+        return Ok(json!({ "id": a.id, "link": "page" }));
+    }
     if link_state == "linked" {
         return Ok(json!({ "id": a.id, "link": "kept" }));
     }
-    let Some(total) = total else {
-        return Ok(json!({ "id": a.id, "link": "none" }));
-    };
-    let state = link_one(tx, &a.id, total, day, merchant, rejected_txn)?;
+    let state = find_payment(tx, &a.id)?;
     Ok(json!({ "id": a.id, "link": state }))
+}
+
+/// Look for the payment of one read bill, unless the user settled that already.
+pub(crate) fn find_payment(tx: &Transaction, id: &str) -> R<&'static str> {
+    type Found = (i64, Option<String>, Option<String>, Option<String>);
+    let b: Option<Found> = tx
+        .query_row(
+            "SELECT total_minor, bill_on, merchant, rejected_txn_id FROM bill \
+             WHERE id = ?1 AND deleted_at IS NULL AND state = 'read' AND total_minor IS NOT NULL \
+             AND link_state <> 'linked' AND filed_as IS NULL",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((total, day, merchant, rejected)) = b else {
+        return Ok("none");
+    };
+    let day = day.as_deref().and_then(Date::parse);
+    link_one(tx, id, total, day, merchant, rejected)
 }
 
 /// Rank the payments for one read bill: link a sure one, else suggest the best.
@@ -273,6 +283,10 @@ pub fn scan(tx: &Transaction) -> R<i64> {
         .collect::<rusqlite::Result<_>>()?;
     let mut linked = 0;
     for (id, total, day, merchant, rejected) in waiting {
+        // A joined page has its payment through the main bill.
+        if crate::bill_page::main_of(tx, &id)?.is_some() {
+            continue;
+        }
         let day = day.as_deref().and_then(Date::parse);
         if link_one(tx, &id, total, day, merchant, rejected)? == "linked" {
             linked += 1;
@@ -354,7 +368,7 @@ pub fn failed(tx: &Transaction, a: &Failed) -> R<Value> {
     Ok(json!({ "id": a.id }))
 }
 
-fn item_name(i: &Value) -> &str {
+pub(crate) fn item_name(i: &Value) -> &str {
     i["description"]
         .as_str()
         .or(i["name"].as_str())
@@ -482,10 +496,11 @@ pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
 /// One item for the cropper: line, name, quantity, amount in rupees.
 pub type CropItem = (i64, String, Option<f64>, Option<f64>);
 
-/// What the cropper needs: every item of the bill.
+/// What the cropper needs: every item on the bill's own photo (a page's are on another).
 pub fn items_for_crop(conn: &Connection, bill_id: &str) -> crate::Result<Vec<CropItem>> {
     let mut st = conn.prepare(
-        "SELECT line, name, qty_e6, amount_minor FROM d_bill_item WHERE bill_id = ?1 ORDER BY line",
+        "SELECT i.line, i.name, i.qty_e6, i.amount_minor FROM d_bill_item i JOIN bill b ON b.id = i.bill_id \
+         WHERE i.bill_id = ?1 AND json_extract(b.details, '$.items[' || i.line || '].from') IS NULL ORDER BY i.line",
     )?;
     let rows = st
         .query_map([bill_id], |r| {
@@ -546,9 +561,19 @@ fn live_bill(tx: &Transaction, id: &str) -> R<(String, Option<String>)> {
     .ok_or_else(|| rejected("that bill no longer exists"))
 }
 
+/// Like [`live_bill`], for what only a whole bill has: a payment, a plan, picks.
+pub(crate) fn whole_bill(tx: &Transaction, id: &str) -> R<(String, Option<String>)> {
+    if crate::bill_page::main_of(tx, id)?.is_some() {
+        return Err(rejected(
+            "this photo is part of another bill; separate it first",
+        ));
+    }
+    live_bill(tx, id)
+}
+
 /// `bill.link`: this bill is for that payment.
 pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
-    live_bill(tx, &a.id)?;
+    whole_bill(tx, &a.id)?;
     live_txn(tx, &a.txn_id)?;
     tx.execute(
         &format!(
@@ -602,7 +627,7 @@ pub struct File {
 /// `bill.file`: the bill is paid in cash or is not a bill, so it waits for no
 /// payment; null puts it back with the bills to link. A link it had is dropped.
 pub fn file(tx: &Transaction, a: &File) -> R<Value> {
-    live_bill(tx, &a.id)?;
+    whole_bill(tx, &a.id)?;
     if let Some(f) = a.filed_as.as_deref()
         && f != "cash"
         && f != "ignored"
@@ -628,6 +653,7 @@ pub fn file(tx: &Transaction, a: &File) -> R<Value> {
 /// `bill.remove`: the bill is hidden (soft); undo brings it back.
 pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
     live_bill(tx, &a.id)?;
+    crate::bill_page::on_remove(tx, &a.id)?;
     tx.execute(
         &format!("UPDATE bill SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE id = ?1"),
         [&a.id],
@@ -665,7 +691,7 @@ fn bill_details(tx: &Transaction, id: &str) -> R<Value> {
 /// the bank sends the payment, they wait on the bill and go onto the payment
 /// when the two are linked; on a linked bill they go onto it now.
 pub fn plan(tx: &Transaction, a: &Plan) -> R<Value> {
-    let (state, txn) = live_bill(tx, &a.id)?;
+    let (state, txn) = whole_bill(tx, &a.id)?;
     if let Some(c) = &a.category_id {
         let ok: Option<i64> = tx
             .query_row(
@@ -914,12 +940,15 @@ pub struct BillView {
     pub items: Vec<Value>,
     /// Discount, fees, tax and round-off as rows (`d_bill_charge`).
     pub charges: Vec<Value>,
+    /// The other photos of this bill, in order (`bill_page`).
+    pub pages: Vec<Value>,
 }
 
 const BILL_SQL: &str = "SELECT b.id, b.state, b.error, b.merchant, b.bill_on, b.total_minor, b.tax_minor, b.details, \
      b.link_state, b.certainty, b.source, b.created_at, t.id, t.booked_on, t.amount_minor, t.text, \
      (SELECT p.name FROM d_txn d JOIN payee p ON p.id = d.payee_id WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1), b.filed_as \
-     FROM bill b LEFT JOIN txn t ON t.id = b.txn_id WHERE b.deleted_at IS NULL";
+     FROM bill b LEFT JOIN txn t ON t.id = b.txn_id WHERE b.deleted_at IS NULL \
+     AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = b.id AND p.deleted_at IS NULL)";
 
 fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
     let txn = match r.get::<_, Option<String>>(12)? {
@@ -948,10 +977,11 @@ fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
         txn,
         items: Vec::new(),
         charges: Vec::new(),
+        pages: Vec::new(),
     })
 }
 
-/// Put each bill's item and charge rows on it.
+/// Put each bill's item and charge rows and its pages on it.
 fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
     let mut items = conn.prepare_cached(
         "SELECT line, name, qty_e6, rate_minor, amount_minor, unit, category, subcategory, \
@@ -961,7 +991,9 @@ fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
     let mut charges = conn.prepare_cached(
         "SELECT kind, label, rate_bps, amount_minor, waived FROM d_bill_charge WHERE bill_id = ?1 ORDER BY pos",
     )?;
+    let mut pages = crate::bill_page::of_mains(conn)?;
     for b in bills {
+        b.pages = pages.remove(&b.id).unwrap_or_default();
         b.items = items
             .query_map([&b.id], |r| {
                 Ok(json!({

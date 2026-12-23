@@ -73,7 +73,9 @@ pub fn list(conn: &Connection) -> Result<Vec<Good>> {
         "SELECT b.id, b.bill_on, b.merchant, i.name, i.amount_minor, i.qty_e6, i.rate_minor, i.unit, \
          coalesce(nullif(i.subcategory, ''), i.category) \
          FROM d_bill_item i JOIN bill b ON b.id = i.bill_id \
-         WHERE b.deleted_at IS NULL ORDER BY b.bill_on, b.created_at, i.line",
+         WHERE b.deleted_at IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = b.id AND p.deleted_at IS NULL) \
+         ORDER BY b.bill_on, b.created_at, i.line",
     )?;
     type Row = (
         String,

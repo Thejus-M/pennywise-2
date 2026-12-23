@@ -1,0 +1,601 @@
+//! Several photos of one order as one bill (`bill_page`). The rules are in
+//! `pennywise_core::bill_join`; this lays a page over the main bill and takes
+//! it out again.
+//!
+//! The main bill holds the joined content, so every screen, split and total
+//! reads one bill. Each line that came from a page says so (`from`), and the
+//! `bill_page` row keeps the fields it filled. Taking the page out removes
+//! exactly those, and what the user changed since stays.
+
+use crate::bill;
+use crate::command::CmdError;
+use crate::{NOW_SQL, new_id};
+use pennywise_core::bill_join::{self as core, Line};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+
+type R<T> = Result<T, CmdError>;
+
+fn rejected(msg: impl Into<String>) -> CmdError {
+    CmdError::Rejected(msg.into())
+}
+
+/// Columns of `bill`, then keys of `bill.details`, that a page may fill.
+const COLUMNS: [&str; 4] = ["merchant", "bill_on", "total_minor", "tax_minor"];
+const DETAILS: [&str; 12] = [
+    "time",
+    "gstin",
+    "invoice_no",
+    "subtotal",
+    "discount",
+    "round_off",
+    "platform",
+    "order_id",
+    "payment_method",
+    "saved",
+    "delivery_date",
+    "category",
+];
+
+/// A bill's columns and details as one map, to compare and fill them alike.
+struct Content {
+    columns: Map<String, Value>,
+    details: Map<String, Value>,
+}
+
+fn load(tx: &Transaction, id: &str) -> R<Content> {
+    let (columns, details): (String, Option<String>) = tx.query_row(
+        "SELECT json_object('merchant', merchant, 'bill_on', bill_on, 'total_minor', total_minor, \
+         'tax_minor', tax_minor), details FROM bill WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let map = |s: String| serde_json::from_str::<Map<String, Value>>(&s).unwrap_or_default();
+    Ok(Content {
+        columns: map(columns),
+        details: details.map(map).unwrap_or_default(),
+    })
+}
+
+fn save(tx: &Transaction, id: &str, c: &Content) -> R<()> {
+    let col = |k: &str| c.columns.get(k).unwrap_or(&Value::Null);
+    tx.execute(
+        &format!(
+            "UPDATE bill SET merchant = ?2, bill_on = ?3, total_minor = ?4, tax_minor = ?5, details = ?6, \
+             updated_at = {NOW_SQL} WHERE id = ?1"
+        ),
+        params![
+            id,
+            col("merchant").as_str(),
+            col("bill_on").as_str(),
+            col("total_minor").as_i64(),
+            col("tax_minor").as_i64(),
+            Value::Object(c.details.clone()).to_string()
+        ],
+    )?;
+    Ok(())
+}
+
+fn empty(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s.trim().is_empty(),
+        _ => false,
+    }
+}
+
+type ToLine = fn(&Value) -> Line;
+
+/// The key of a list in `details` and how two of its lines are compared.
+const LISTS: [(&str, ToLine); 3] = [
+    ("items", |v| {
+        Line::new(bill::item_name(v), minor(&v["amount"]))
+    }),
+    ("fees", |v| {
+        Line::new(v["label"].as_str().unwrap_or_default(), minor(&v["amount"]))
+    }),
+    // One GST line for each rate.
+    ("taxes", |v| Line::new(&v["rate"].to_string(), None)),
+];
+
+fn minor(v: &Value) -> Option<i64> {
+    v.as_f64()
+        .filter(|r| r.is_finite() && r.abs() < 1e9)
+        .map(|r| (r * 100.0).round() as i64)
+}
+
+fn is_from(line: &Value, page_id: &str) -> bool {
+    line["from"].as_str() == Some(page_id)
+}
+
+/// Lay one page over the main bill. Returns the fields it filled.
+fn lay(main: &mut Content, page: &Content, page_id: &str, view: bool) -> Value {
+    let mut filled = Map::new();
+    let mut fill = |to: &mut Map<String, Value>, from: &Map<String, Value>, keys: &[&str]| {
+        for k in keys {
+            if empty(to.get(*k))
+                && let Some(v) = from.get(*k).filter(|v| !empty(Some(v)))
+            {
+                to.insert((*k).into(), v.clone());
+                filled.insert((*k).into(), v.clone());
+            }
+        }
+    };
+    fill(&mut main.columns, &page.columns, &COLUMNS);
+    fill(&mut main.details, &page.details, &DETAILS);
+    // The reader's remarks were about one photo ("no total found").
+    main.details.remove("warnings");
+    if !view {
+        for (key, line) in LISTS {
+            let own = |c: &Content| -> Vec<Value> {
+                c.details
+                    .get(key)
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let (mut have, new) = (own(main), own(page));
+            let lines = |v: &[Value]| v.iter().map(line).collect::<Vec<_>>();
+            let add = core::missing(&lines(&have), &lines(&new));
+            if add.is_empty() {
+                continue;
+            }
+            for i in add {
+                let mut l = new[i].clone();
+                if let Some(m) = l.as_object_mut() {
+                    m.insert("from".into(), json!(page_id));
+                }
+                have.push(l);
+            }
+            main.details.insert(key.into(), Value::Array(have));
+        }
+    }
+    Value::Object(filled)
+}
+
+/// Take what a page gave out of the main bill. A field the user changed since stays.
+fn lift(main: &mut Content, page_id: &str, filled: &Value) {
+    for (k, v) in filled.as_object().into_iter().flatten() {
+        let side = if COLUMNS.contains(&k.as_str()) {
+            &mut main.columns
+        } else {
+            &mut main.details
+        };
+        if side.get(k) == Some(v) {
+            side.remove(k);
+        }
+    }
+    for (key, _) in LISTS {
+        if let Some(a) = main.details.get_mut(key).and_then(Value::as_array_mut) {
+            a.retain(|l| !is_from(l, page_id));
+        }
+    }
+}
+
+/// The page's own content, as far as the reader has read it.
+fn page_content(tx: &Transaction, id: &str) -> R<Option<Content>> {
+    let read: bool = tx.query_row("SELECT state = 'read' FROM bill WHERE id = ?1", [id], |r| {
+        r.get(0)
+    })?;
+    if read {
+        Ok(Some(load(tx, id)?))
+    } else {
+        Ok(None)
+    }
+}
+
+struct Page {
+    row: String,
+    id: String,
+    view: bool,
+    filled: Value,
+}
+
+fn pages(tx: &Transaction, main_id: &str) -> R<Vec<Page>> {
+    Ok(tx
+        .prepare(
+            "SELECT id, page_id, kind = 'view', filled FROM bill_page \
+             WHERE main_id = ?1 AND deleted_at IS NULL ORDER BY page_no, id",
+        )?
+        .query_map([main_id], |r| {
+            Ok(Page {
+                row: r.get(0)?,
+                id: r.get(1)?,
+                view: r.get(2)?,
+                filled: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or(Value::Null),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The main bill of a page.
+pub fn main_of(conn: &Connection, page_id: &str) -> crate::Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT main_id FROM bill_page WHERE page_id = ?1 AND deleted_at IS NULL",
+            [page_id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn set_filled(tx: &Transaction, row: &str, filled: &Value) -> R<()> {
+    tx.execute(
+        &format!("UPDATE bill_page SET filled = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
+        params![row, filled.to_string()],
+    )?;
+    Ok(())
+}
+
+/// The first line (from 0) that a pick or the payment's split goes by, at or
+/// after `from`. Those go by line number, so such a line must not move.
+fn picked_from(
+    tx: &Transaction,
+    main_id: &str,
+    details: &Map<String, Value>,
+    from: usize,
+) -> R<bool> {
+    let picked = details
+        .get("assign")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|p| {
+            p["line"].as_u64().is_some_and(|l| l as usize >= from)
+                && (p["category_id"].is_string()
+                    || p["people"].as_array().is_some_and(|a| !a.is_empty())
+                    || p["me"].as_bool() == Some(false))
+        });
+    if picked {
+        return Ok(true);
+    }
+    // The splitter counts lines from 1; a club is a set of lines.
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM bill b JOIN split s ON s.txn_id = b.txn_id AND s.deleted_at IS NULL \
+          WHERE b.id = ?1 AND b.link_state = 'linked' AND ( \
+           EXISTS (SELECT 1 FROM d_split_item i WHERE i.split_id = s.id AND i.line NOT GLOB '*[^0-9]*' \
+             AND CAST(i.line AS INTEGER) > ?2) \
+           OR EXISTS (SELECT 1 FROM d_split_club c WHERE c.split_id = s.id AND c.line > ?2)))",
+        params![main_id, from as i64],
+        |r| r.get(0),
+    )?)
+}
+
+/// The first item of the bill that came from this page.
+fn first_line(c: &Content, page_id: &str) -> Option<usize> {
+    c.details
+        .get("items")?
+        .as_array()?
+        .iter()
+        .position(|l| is_from(l, page_id))
+}
+
+fn link_of(tx: &Transaction, id: &str) -> R<(String, Option<String>, String)> {
+    tx.query_row(
+        "SELECT link_state, txn_id, state FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()?
+    .ok_or_else(|| rejected("that bill no longer exists"))
+}
+
+fn has_picks(tx: &Transaction, id: &str) -> R<bool> {
+    let c = load(tx, id)?;
+    picked_from(tx, id, &c.details, 0)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Join {
+    /// The bill to join into; when only the other one has a payment, that one.
+    pub id: String,
+    /// The bill that becomes its page.
+    pub page_id: String,
+    /// `page` carries on the bill; `view` shows the same order another way.
+    #[serde(default)]
+    pub kind: Option<String>,
+}
+
+/// `bill.join`: these two photos are one bill.
+pub fn join(tx: &Transaction, a: &Join) -> R<Value> {
+    if a.id == a.page_id {
+        return Err(rejected("a bill cannot be joined with itself"));
+    }
+    let view = match a.kind.as_deref() {
+        None | Some("page") => false,
+        Some("view") => true,
+        Some(_) => return Err(rejected("a joined photo is a page or a view")),
+    };
+    let (mut main, mut page) = (a.id.clone(), a.page_id.clone());
+    let (mut lm, mut lp) = (link_of(tx, &main)?, link_of(tx, &page)?);
+    for id in [&main, &page] {
+        if main_of(tx, id)?.is_some() {
+            return Err(rejected("this photo is part of another bill already"));
+        }
+    }
+    let linked = |l: &(String, Option<String>, String)| l.0 == "linked";
+    if linked(&lm) && linked(&lp) && lm.1 != lp.1 {
+        return Err(rejected(
+            "these bills belong to two different payments; unlink one first",
+        ));
+    }
+    if linked(&lp) && !linked(&lm) {
+        std::mem::swap(&mut main, &mut page);
+        std::mem::swap(&mut lm, &mut lp);
+    }
+    if has_picks(tx, &page)? {
+        // Its picks go by its own line numbers, and it leaves the screens.
+        return Err(rejected("the other bill is split; remove that split first"));
+    }
+    // The page's own pages come along.
+    let own = pages(tx, &page)?;
+    for p in &own {
+        take_out(tx, &page, p)?;
+    }
+    tx.execute(
+        &format!(
+            "UPDATE bill SET link_state = 'none', txn_id = NULL, certainty = NULL, source = NULL, filed_as = NULL, \
+             updated_at = {NOW_SQL} WHERE id = ?1"
+        ),
+        [&page],
+    )?;
+    for (id, view) in
+        std::iter::once((page.clone(), view)).chain(own.into_iter().map(|p| (p.id, p.view)))
+    {
+        put_in(tx, &main, &id, view)?;
+    }
+    relink(tx, &main)?;
+    Ok(json!({ "id": main, "page_id": page }))
+}
+
+fn put_in(tx: &Transaction, main_id: &str, page_id: &str, view: bool) -> R<()> {
+    let no: i64 = tx.query_row(
+        "SELECT coalesce(max(page_no), 1) + 1 FROM bill_page WHERE main_id = ?1 AND deleted_at IS NULL",
+        [main_id],
+        |r| r.get(0),
+    )?;
+    let filled = match page_content(tx, page_id)? {
+        Some(p) => {
+            let mut m = load(tx, main_id)?;
+            let f = lay(&mut m, &p, page_id, view);
+            save(tx, main_id, &m)?;
+            f
+        }
+        None => json!({}),
+    };
+    tx.execute(
+        &format!(
+            "INSERT INTO bill_page (id, page_id, main_id, page_no, kind, filled, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, {NOW_SQL}, {NOW_SQL})"
+        ),
+        params![new_id(), page_id, main_id, no, if view { "view" } else { "page" }, filled.to_string()],
+    )?;
+    Ok(())
+}
+
+fn take_out(tx: &Transaction, main_id: &str, p: &Page) -> R<()> {
+    let mut m = load(tx, main_id)?;
+    lift(&mut m, &p.id, &p.filled);
+    // Picks that say nothing may point past the last line now.
+    let n = m
+        .details
+        .get("items")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    if let Some(a) = m.details.get_mut("assign").and_then(Value::as_array_mut) {
+        a.retain(|x| x["line"].as_u64().is_some_and(|l| (l as usize) < n));
+    }
+    save(tx, main_id, &m)?;
+    tx.execute(
+        &format!(
+            "UPDATE bill_page SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE id = ?1"
+        ),
+        [&p.row],
+    )?;
+    // What this page gave first, another page may give now.
+    lay_fields_again(tx, main_id)
+}
+
+/// Pages fill the fields that are empty now (after another page left).
+fn lay_fields_again(tx: &Transaction, main_id: &str) -> R<()> {
+    for p in pages(tx, main_id)? {
+        let Some(c) = page_content(tx, &p.id)? else {
+            continue;
+        };
+        let mut m = load(tx, main_id)?;
+        let new = lay(&mut m, &c, &p.id, true);
+        let new = new.as_object().cloned().unwrap_or_default();
+        if new.is_empty() {
+            continue;
+        }
+        save(tx, main_id, &m)?;
+        let mut filled = p.filled.as_object().cloned().unwrap_or_default();
+        filled.extend(new);
+        set_filled(tx, &p.row, &Value::Object(filled))?;
+    }
+    Ok(())
+}
+
+/// A bill that got its total from a page looks for its payment.
+fn relink(tx: &Transaction, id: &str) -> R<()> {
+    bill::find_payment(tx, id)?;
+    Ok(())
+}
+
+/// `bill.separate`: this photo is a bill of its own again. The pair is not
+/// suggested again.
+pub fn separate(tx: &Transaction, a: &bill::BillId) -> R<Value> {
+    let main =
+        main_of(tx, &a.id)?.ok_or_else(|| rejected("this photo is not part of another bill"))?;
+    let m = load(tx, &main)?;
+    if let Some(n) = first_line(&m, &a.id)
+        && picked_from(tx, &main, &m.details, n)?
+    {
+        return Err(rejected(
+            "this bill is split and the split uses lines of this photo; change the split first",
+        ));
+    }
+    let page = pages(tx, &main)?
+        .into_iter()
+        .find(|p| p.id == a.id)
+        .ok_or_else(|| rejected("this photo is not part of another bill"))?;
+    take_out(tx, &main, &page)?;
+    mark(tx, &main, &a.id)?;
+    Ok(json!({ "id": a.id, "main_id": main }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotSame {
+    pub a_id: String,
+    pub b_id: String,
+}
+
+fn mark(tx: &Transaction, a: &str, b: &str) -> R<()> {
+    let (a, b) = core::pair_key(a, b);
+    let known: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM bill_not_same WHERE a_id = ?1 AND b_id = ?2 AND deleted_at IS NULL)",
+        params![a, b],
+        |r| r.get(0),
+    )?;
+    if !known {
+        tx.execute(
+            &format!(
+                "INSERT INTO bill_not_same (id, a_id, b_id, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, {NOW_SQL}, {NOW_SQL})"
+            ),
+            params![new_id(), a, b],
+        )?;
+    }
+    Ok(())
+}
+
+/// `bill.not_same`: these two are not one order; never ask again.
+pub fn not_same(tx: &Transaction, a: &NotSame) -> R<Value> {
+    if a.a_id == a.b_id {
+        return Err(rejected("name two bills"));
+    }
+    link_of(tx, &a.a_id)?;
+    link_of(tx, &a.b_id)?;
+    mark(tx, &a.a_id, &a.b_id)?;
+    Ok(json!({ "a_id": a.a_id, "b_id": a.b_id }))
+}
+
+/// A bill was read. A page: the main bill takes its new content. A main bill:
+/// its pages are laid over the new reading. True when it is a page (it has no
+/// payment of its own to look for).
+pub(crate) fn on_read(tx: &Transaction, id: &str) -> R<bool> {
+    if let Some(main) = main_of(tx, id)? {
+        let Some(c) = page_content(tx, id)? else {
+            return Ok(true);
+        };
+        let Some(p) = pages(tx, &main)?.into_iter().find(|p| p.id == id) else {
+            return Ok(true);
+        };
+        let mut m = load(tx, &main)?;
+        // Lines that a split goes by stay as they are; only fields follow.
+        let keep = match first_line(&m, id) {
+            Some(n) => picked_from(tx, &main, &m.details, n)?,
+            None => false,
+        };
+        if keep {
+            lift(&mut m, "", &p.filled);
+        } else {
+            lift(&mut m, id, &p.filled);
+        }
+        let filled = lay(&mut m, &c, id, p.view || keep);
+        save(tx, &main, &m)?;
+        set_filled(tx, &p.row, &filled)?;
+        relink(tx, &main)?;
+        return Ok(true);
+    }
+    for p in pages(tx, id)? {
+        if let Some(c) = page_content(tx, &p.id)? {
+            let mut m = load(tx, id)?;
+            let filled = lay(&mut m, &c, &p.id, p.view);
+            save(tx, id, &m)?;
+            set_filled(tx, &p.row, &filled)?;
+        }
+    }
+    Ok(false)
+}
+
+/// A bill is about to be removed: a page leaves its main bill, a main bill
+/// frees its pages, and nothing keeps pointing at the bill.
+pub(crate) fn on_remove(tx: &Transaction, id: &str) -> R<()> {
+    if main_of(tx, id)?.is_some() {
+        separate(tx, &bill::BillId { id: id.into() })?;
+    }
+    for t in [
+        "bill_page SET deleted_at = {now}, updated_at = {now} WHERE main_id = ?1",
+        "bill_not_same SET deleted_at = {now}, updated_at = {now} WHERE (a_id = ?1 OR b_id = ?1)",
+        "delivery SET deleted_at = {now}, updated_at = {now} WHERE bill_id = ?1",
+    ] {
+        tx.execute(
+            &format!(
+                "UPDATE {} AND deleted_at IS NULL",
+                t.replace("{now}", NOW_SQL)
+            ),
+            [id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Each main bill's pages, in order: `{id, kind, state, merchant}`.
+pub fn of_mains(conn: &Connection) -> crate::Result<HashMap<String, Vec<Value>>> {
+    let mut st = conn.prepare_cached(
+        "SELECT p.main_id, p.page_id, p.kind, b.state, b.error FROM bill_page p JOIN bill b ON b.id = p.page_id \
+         WHERE p.deleted_at IS NULL AND b.deleted_at IS NULL ORDER BY p.main_id, p.page_no, p.id",
+    )?;
+    let mut out: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut q = st.query([])?;
+    while let Some(r) = q.next()? {
+        out.entry(r.get(0)?).or_default().push(json!({
+            "id": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?,
+            "state": r.get::<_, String>(3)?, "error": r.get::<_, Option<String>>(4)?,
+        }));
+    }
+    Ok(out)
+}
+
+/// Bills that look like one order, for the "Same order?" question.
+pub fn suggest(conn: &Connection) -> crate::Result<Vec<Value>> {
+    let not: HashSet<(String, String)> = conn
+        .prepare("SELECT a_id, b_id FROM bill_not_same WHERE deleted_at IS NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let seen: Vec<core::Seen> = conn
+        .prepare(
+            "SELECT b.id, b.bill_on, coalesce(nullif(json_extract(b.details, '$.platform'), ''), b.merchant, ''), \
+             CAST(json_extract(b.details, '$.order_id') AS TEXT), b.total_minor IS NOT NULL, \
+             (SELECT count(*) FROM d_bill_item i WHERE i.bill_id = b.id), \
+             CASE WHEN b.link_state = 'linked' THEN b.txn_id END, \
+             coalesce(json_extract(b.details, '$.time'), ''), \
+             CASE WHEN json_extract(b.details, '$.import_key') IS NULL THEN CAST(strftime('%s', b.created_at) AS INTEGER) END \
+             FROM bill b WHERE b.deleted_at IS NULL AND b.state = 'read' AND b.filed_as IS NOT 'ignored' \
+             AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = b.id AND p.deleted_at IS NULL) \
+             ORDER BY b.created_at DESC, b.id LIMIT 500",
+        )?
+        .query_map([], |r| {
+            Ok(core::Seen {
+                id: r.get(0)?,
+                day: r.get(1)?,
+                shop: r.get(2)?,
+                order_id: r.get(3)?,
+                has_total: r.get(4)?,
+                items: r.get::<_, i64>(5)? as usize,
+                txn_id: r.get(6)?,
+                time: r.get(7)?,
+                added: r.get(8)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(core::suggest(&seen, &not)
+        .into_iter()
+        .map(|p| json!({ "id": p.main, "page_id": p.page, "same_id": p.same_id }))
+        .collect())
+}

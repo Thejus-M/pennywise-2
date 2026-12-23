@@ -1613,3 +1613,447 @@ fn categories_found_later_leave_the_rest_of_the_bill() {
     assert_eq!(bill(&v)["details"]["import_key"], "old-1");
     v.healthy();
 }
+
+// ------------------------------------------------- several photos of one bill
+
+fn details(v: &V, id: &str) -> Value {
+    let s: String =
+        v.v.main
+            .query_row("SELECT details FROM bill WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap();
+    serde_json::from_str(&s).unwrap()
+}
+
+fn total(v: &V, id: &str) -> Option<i64> {
+    v.v.main
+        .query_row("SELECT total_minor FROM bill WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap()
+}
+
+fn names(v: &V, id: &str) -> Vec<String> {
+    details(v, id)["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["description"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The two screenshots of one order: the items, then the rest with the total.
+fn two_shots(v: &mut V) -> (String, String) {
+    let (a, b) = (add_bill(v, None), add_bill(v, None));
+    v.run(
+        "bill.read",
+        json!({ "id": a, "merchant": "Demo Kirana", "date": "2026-12-09", "details": {
+            "platform": "Demo App", "warnings": ["no total found"],
+            "items": [{ "description": "Rice", "amount": 200.0 }, { "description": "Soap", "amount": 40.0 }] } }),
+    )
+    .unwrap();
+    v.run(
+        "bill.read",
+        json!({ "id": b, "date": "2026-12-09", "total": 402.0, "details": {
+            "platform": "Demo App", "order_id": 5512, "delivery_date": "2026-12-12",
+            "items": [{ "description": "soap", "amount": 40.0 }, { "description": "Tea", "amount": 150.0 }],
+            "fees": [{ "label": "Handling fee", "amount": 12.0 }] } }),
+    )
+    .unwrap();
+    (a, b)
+}
+
+#[test]
+fn two_screenshots_become_one_bill_and_come_apart_again() {
+    let mut v = bill_vault();
+    let (a, b) = two_shots(&mut v);
+    // The total alone finds the payment; the joined bill keeps it.
+    assert_eq!(bill_state(&v, &b).0, "linked");
+    let pair = pennywise_store::bill_page::suggest(&v.v.main).unwrap();
+    assert_eq!(
+        pair,
+        vec![json!({ "id": b, "page_id": a, "same_id": false })]
+    );
+
+    let (join, r) = v
+        .run("bill.join", json!({ "id": a, "page_id": b }))
+        .unwrap();
+    assert_eq!(
+        (&r["id"], &r["page_id"]),
+        (&json!(b), &json!(a)),
+        "the linked one is the main bill"
+    );
+    assert_eq!(
+        names(&v, &b),
+        ["soap", "Tea", "Rice"],
+        "the soap is on both photos and counts once"
+    );
+    let d = details(&v, &b);
+    assert_eq!(d["items"][2]["from"], json!(a));
+    assert!(d["items"][0].get("from").is_none() && d.get("warnings").is_none());
+    let list = pennywise_store::bill::list(&v.v.main).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(
+        (list[0].merchant.as_deref(), list[0].pages[0]["id"].as_str()),
+        (Some("Demo Kirana"), Some(a.as_str()))
+    );
+    assert!(
+        pennywise_store::bill_page::suggest(&v.v.main)
+            .unwrap()
+            .is_empty()
+    );
+    // Item prices count a joined item once.
+    let goods = pennywise_store::goods::list(&v.v.main).unwrap();
+    assert!(goods.iter().all(|g| {
+        serde_json::to_value(g).unwrap()["history"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 1
+    }));
+    // A page has no payment of its own.
+    let t = v.txn_id(OTHER);
+    assert!(v.run("bill.link", json!({ "id": a, "txn_id": t })).is_err());
+    assert!(
+        v.run("bill.assign", json!({ "id": a, "items": [] }))
+            .is_err()
+    );
+    v.healthy();
+
+    // What the user changes on the joined bill stays when the photo leaves.
+    let mut items = d["items"].clone();
+    items[1]["amount"] = json!(155.0);
+    v.run(
+        "bill.edit",
+        json!({ "id": b, "merchant": "My Kirana", "details": { "items": items } }),
+    )
+    .unwrap();
+    let (sep, _) = v.run("bill.separate", json!({ "id": a })).unwrap();
+    assert_eq!(names(&v, &b), ["soap", "Tea"]);
+    assert_eq!(details(&v, &b)["items"][1]["amount"], json!(155.0));
+    let list = pennywise_store::bill::list(&v.v.main).unwrap();
+    assert_eq!(list.len(), 2);
+    assert!(
+        list.iter()
+            .any(|x| x.merchant.as_deref() == Some("My Kirana"))
+    );
+    assert_eq!(
+        names(&v, &a),
+        ["Rice", "Soap"],
+        "the photo's own bill never changed"
+    );
+    // Separated by hand: not asked again.
+    assert!(
+        pennywise_store::bill_page::suggest(&v.v.main)
+            .unwrap()
+            .is_empty()
+    );
+    v.healthy();
+
+    v.run("undo", json!({ "target": sep })).unwrap();
+    assert_eq!(names(&v, &b), ["soap", "Tea", "Rice"]);
+    v.healthy();
+    let _ = join;
+}
+
+#[test]
+fn undo_of_a_join_and_a_view_that_only_fills_fields() {
+    let mut v = bill_vault();
+    let (a, b) = two_shots(&mut v);
+    let before = (details(&v, &a), details(&v, &b), bill_state(&v, &b));
+    let (c, _) = v
+        .run(
+            "bill.join",
+            json!({ "id": b, "page_id": a, "kind": "view" }),
+        )
+        .unwrap();
+    assert_eq!(
+        names(&v, &b),
+        ["soap", "Tea"],
+        "the lines of a view never count"
+    );
+    assert_eq!(
+        pennywise_store::bill::list(&v.v.main).unwrap()[0]
+            .merchant
+            .as_deref(),
+        Some("Demo Kirana")
+    );
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(
+        (details(&v, &a), details(&v, &b), bill_state(&v, &b)),
+        before
+    );
+    assert_eq!(pennywise_store::bill::list(&v.v.main).unwrap().len(), 2);
+    // "Not the same" is remembered.
+    v.run("bill.not_same", json!({ "a_id": b, "b_id": a }))
+        .unwrap();
+    assert!(
+        pennywise_store::bill_page::suggest(&v.v.main)
+            .unwrap()
+            .is_empty()
+    );
+    v.healthy();
+}
+
+#[test]
+fn a_page_gives_an_unlinked_bill_its_total_and_its_payment() {
+    let mut v = bill_vault();
+    let a = add_bill(&mut v, None);
+    v.run(
+        "bill.read",
+        json!({ "id": a, "merchant": "Demo Kirana", "date": "2026-12-09", "details": {
+        "items": [{ "description": "Rice", "amount": 402.0 }] } }),
+    )
+    .unwrap();
+    // A screenshot added straight into the bill is a page before it is read.
+    let p = add_bill(&mut v, None);
+    v.run("bill.join", json!({ "id": a, "page_id": p }))
+        .unwrap();
+    assert_eq!(bill_state(&v, &a).0, "none");
+    let (_, r) = v
+        .run(
+            "bill.read",
+            json!({ "id": p, "total": 402.0, "date": "2026-12-09", "details": { "items": [] } }),
+        )
+        .unwrap();
+    assert_eq!(r["link"], "page");
+    assert_eq!(
+        bill_state(&v, &a),
+        ("linked".into(), Some(v.txn_id(KIRANA)))
+    );
+    assert_eq!(bill_state(&v, &p), ("none".into(), None));
+    // Read again: the page follows its new reading, and so does the bill.
+    v.run("bill.read", json!({ "id": p, "total": 402.0, "details": { "items": [{ "description": "Tea", "amount": 9.0 }] } })).unwrap();
+    assert_eq!(names(&v, &a), ["Rice", "Tea"]);
+    v.run("bill.read", json!({ "id": a, "merchant": "Demo Kirana", "details": { "items": [{ "description": "Red rice", "amount": 393.0 }] } })).unwrap();
+    assert_eq!(
+        (names(&v, &a), total(&v, &a)),
+        (vec!["Red rice".into(), "Tea".into()], Some(402_00))
+    );
+    // Removing the page takes its lines and total along; undo brings all back.
+    let (c, _) = v.run("bill.remove", json!({ "id": p })).unwrap();
+    assert_eq!(
+        (names(&v, &a), total(&v, &a)),
+        (vec!["Red rice".into()], None)
+    );
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!((names(&v, &a).len(), total(&v, &a)), (2, Some(402_00)));
+    // Removing the main bill frees its page.
+    v.run("bill.remove", json!({ "id": a })).unwrap();
+    let list = pennywise_store::bill::list(&v.v.main).unwrap();
+    assert_eq!((list.len(), list[0].id.as_str()), (1, p.as_str()));
+    v.healthy();
+}
+
+#[test]
+fn a_split_holds_the_lines_it_uses() {
+    let mut v = bill_vault();
+    let (a, b) = two_shots(&mut v);
+    v.run("bill.join", json!({ "id": b, "page_id": a }))
+        .unwrap();
+    let pick = |line: i64| json!({ "id": b, "items": [{ "line": line, "category_id": null, "people": ["Asha"], "me": true }] });
+    v.run("bill.assign", pick(2)).unwrap();
+    assert!(
+        matches!(v.run("bill.separate", json!({ "id": a })), Err(CmdError::Rejected(m)) if m.contains("split"))
+    );
+    assert!(v.run("bill.remove", json!({ "id": a })).is_err());
+    // Split by a line of the first photo: the other photo may leave.
+    v.run("bill.assign", pick(0)).unwrap();
+    v.run("bill.separate", json!({ "id": a })).unwrap();
+    assert_eq!(names(&v, &b), ["soap", "Tea"]);
+    v.healthy();
+}
+
+#[test]
+fn bills_of_two_payments_are_not_joined() {
+    let mut v = bill_vault();
+    let (x, y) = (v.txn_id(KIRANA), v.txn_id(OTHER));
+    let (a, b) = (add_bill(&mut v, Some(&x)), add_bill(&mut v, Some(&y)));
+    assert!(
+        v.run("bill.join", json!({ "id": a, "page_id": b }))
+            .is_err()
+    );
+    assert!(
+        v.run("bill.join", json!({ "id": a, "page_id": a }))
+            .is_err()
+    );
+    v.run("bill.unlink", json!({ "id": b })).unwrap();
+    v.run("bill.join", json!({ "id": a, "page_id": b }))
+        .unwrap();
+    // A photo is part of one bill only.
+    let c = add_bill(&mut v, None);
+    assert!(
+        v.run("bill.join", json!({ "id": c, "page_id": b }))
+            .is_err()
+    );
+    // A bill with pages brings them along.
+    v.run("bill.join", json!({ "id": c, "page_id": a }))
+        .unwrap();
+    let list = pennywise_store::bill::list(&v.v.main).unwrap();
+    assert_eq!(
+        (list.len(), list[0].id.as_str(), list[0].pages.len()),
+        (1, a.as_str(), 2)
+    );
+    v.healthy();
+}
+
+// ------------------------------------------------------------- "Received it?"
+
+type Row = (String, String, bool, bool);
+
+/// Name, state and date of each delivery on `day`: (name, state + date, ask, by the user).
+fn deliveries(v: &V, day: &str) -> Vec<Row> {
+    let day = pennywise_core::calendar::Date::parse(day).unwrap();
+    pennywise_store::delivery::list(&v.v.main, day)
+        .unwrap()
+        .into_iter()
+        .map(|d| {
+            (
+                d.name,
+                format!("{} {}", d.state, d.due_on),
+                d.ask,
+                d.by_user,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn an_order_waits_until_it_is_received() {
+    let mut v = bill_vault();
+    assert!(
+        deliveries(&v, "2026-12-11").is_empty(),
+        "a shop next door sends nothing"
+    );
+    let (_, b) = two_shots(&mut v);
+    let kirana = v.txn_id(KIRANA);
+    let row = |s: &str, ask, user| vec![(String::from("UPI/DR"), s.to_string(), ask, user)];
+    let on = |v: &V, day: &str| -> Vec<Row> {
+        deliveries(v, day)
+            .into_iter()
+            .map(|r| ("UPI/DR".into(), r.1, r.2, r.3))
+            .collect()
+    };
+    assert_eq!(
+        on(&v, "2026-12-11"),
+        row("waiting 2026-12-12", false, false)
+    );
+    assert_eq!(on(&v, "2026-12-12"), row("waiting 2026-12-12", true, false));
+    // Old guesses fall off the list; an answer stays.
+    assert!(on(&v, "2027-01-20").is_empty());
+
+    v.run(
+        "delivery.set",
+        json!({ "txn_id": kirana, "action": "date", "due_on": "2026-12-20" }),
+    )
+    .unwrap();
+    assert_eq!(on(&v, "2026-12-12"), row("waiting 2026-12-20", false, true));
+    assert_eq!(on(&v, "2027-01-20"), row("waiting 2026-12-20", true, true));
+    // An answer on the linked bill is the payment's.
+    let (c, _) = v
+        .run(
+            "delivery.set",
+            json!({ "bill_id": b, "action": "received" }),
+        )
+        .unwrap();
+    assert_eq!(
+        on(&v, "2026-12-21"),
+        row("received 2026-12-20", false, true)
+    );
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(on(&v, "2026-12-21"), row("waiting 2026-12-20", true, true));
+    v.run(
+        "delivery.set",
+        json!({ "txn_id": kirana, "action": "auto" }),
+    )
+    .unwrap();
+    assert_eq!(on(&v, "2026-12-12"), row("waiting 2026-12-12", true, false));
+    v.run(
+        "delivery.set",
+        json!({ "txn_id": kirana, "action": "not_online" }),
+    )
+    .unwrap();
+    assert_eq!(
+        on(&v, "2026-12-12"),
+        row("not_online 2026-12-12", false, true)
+    );
+    for bad in [
+        json!({ "action": "received" }),
+        json!({ "txn_id": kirana, "bill_id": b, "action": "received" }),
+        json!({ "txn_id": kirana, "action": "date" }),
+        json!({ "txn_id": kirana, "action": "date", "due_on": "soon" }),
+        json!({ "txn_id": "nobody", "action": "wait" }),
+    ] {
+        assert!(v.run("delivery.set", bad).is_err());
+    }
+    v.healthy();
+}
+
+#[test]
+fn not_yet_asks_again_in_two_days() {
+    let mut v = bill_vault();
+    let t = v.txn_id(OTHER);
+    // Any payment can be waited for by hand.
+    v.run("delivery.set", json!({ "txn_id": t, "action": "wait" }))
+        .unwrap();
+    v.run("delivery.set", json!({ "txn_id": t, "action": "not_yet" }))
+        .unwrap();
+    let today = pennywise_store::delivery::today(&v.v.main).unwrap();
+    let d = &pennywise_store::delivery::list(&v.v.main, today).unwrap()[0];
+    let due = today.add_days(2).unwrap().max("2026-12-17".parse_date());
+    assert_eq!((d.due_on.clone(), d.ask), (due.to_string(), false));
+    v.healthy();
+}
+
+trait ParseDate {
+    fn parse_date(&self) -> pennywise_core::calendar::Date;
+}
+impl ParseDate for str {
+    fn parse_date(&self) -> pennywise_core::calendar::Date {
+        pennywise_core::calendar::Date::parse(self).unwrap()
+    }
+}
+
+#[test]
+fn an_answer_given_before_the_payment_comes_goes_with_the_bill() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": id, "merchant": "Demo Shop", "date": "2026-12-10", "total": 999.0, "details": {
+        "platform": "Demo App", "order_id": "X-1" } })).unwrap();
+    let was = deliveries(&v, "2026-12-11");
+    assert_eq!(
+        was,
+        [(
+            "Demo Shop".into(),
+            "waiting 2026-12-17".into(),
+            false,
+            false
+        )]
+    );
+    v.run(
+        "delivery.set",
+        json!({ "bill_id": id, "action": "received" }),
+    )
+    .unwrap();
+    let t = v.txn_id(OTHER);
+    v.run("bill.link", json!({ "id": id, "txn_id": t }))
+        .unwrap();
+    let now = pennywise_store::delivery::list(&v.v.main, "2026-12-11".parse_date()).unwrap();
+    assert_eq!(
+        (now.len(), now[0].txn_id.as_deref(), now[0].state.as_str()),
+        (1, Some(t.as_str()), "received")
+    );
+    // The payment's own answer wins, and "auto" clears both.
+    v.run("delivery.set", json!({ "txn_id": t, "action": "wait" }))
+        .unwrap();
+    assert_eq!(deliveries(&v, "2026-12-11")[0].1, "waiting 2026-12-17");
+    v.run("delivery.set", json!({ "txn_id": t, "action": "auto" }))
+        .unwrap();
+    assert_eq!(deliveries(&v, "2026-12-11"), was);
+    // The bill goes: nothing waits for it.
+    v.run("bill.unlink", json!({ "id": id })).unwrap();
+    v.run("delivery.set", json!({ "bill_id": id, "action": "wait" }))
+        .unwrap();
+    v.run("bill.remove", json!({ "id": id })).unwrap();
+    assert!(deliveries(&v, "2026-12-11").is_empty());
+    v.healthy();
+}
