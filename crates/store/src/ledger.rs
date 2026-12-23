@@ -690,6 +690,16 @@ pub struct TxnCategorise {
 pub fn txn_categorise(tx: &Transaction, a: &TxnCategorise) -> R<Value> {
     txn(tx, &a.id)?;
     set_category(tx, &a.id, &a.category_id, a.flow)?;
+    // A split payment keeps a category on each of its parts, so the pick goes to my
+    // part too. Other people's parts have no category and stay as they are.
+    tx.execute(
+        &format!(
+            "UPDATE txn_alloc SET category_id = ?2, updated_at = {NOW_SQL} \
+             WHERE txn_id = ?1 AND deleted_at IS NULL AND flow IS NULL AND note = 'My part' \
+             AND category_id IS NOT ?2"
+        ),
+        params![a.id, a.category_id],
+    )?;
     // The flow this choice gives: the user's, else the category's.
     let flow: Option<String> = match (a.flow, &a.category_id) {
         (Some(f), _) => Some(f.as_str().to_string()),
