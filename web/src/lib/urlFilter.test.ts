@@ -45,4 +45,9 @@ describe('subcategory in the URL', () => {
 		expect(filterToQuery(M.defaultFilter(), '', 'Movies')).toBe('');
 		expect(queryToFilter(new URLSearchParams('sub=Movies&q=a'), M.defaultFilter(), [])!.subcategory).toBe('');
 	});
+	it('several categories go in and come back', () => {
+		const picks = [{ c: 'Food', s: 'Lunch' }, { c: 'Travel', s: '' }];
+		const q = filterToQuery(M.defaultFilter(), picks);
+		expect(queryToFilter(new URLSearchParams(q), M.defaultFilter(), [])!.picks).toEqual(picks);
+	});
 });

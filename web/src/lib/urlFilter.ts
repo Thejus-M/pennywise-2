@@ -1,3 +1,4 @@
+import type { Pick } from './categories';
 // Filters in the URL (TR11): the Transactions filter as a query string, so
 // a link, a bookmark and the back button keep it.
 
@@ -15,7 +16,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH = /^(\d{4}-(0[1-9]|1[0-2])|30d)$/;
 
 /** Only the parts that differ from the default go in. */
-export function filterToQuery(f: any, category = '', subcategory = ''): string {
+export function filterToQuery(f: any, category: Pick[] | string = '', subcategory = ''): string {
 	const p = new URLSearchParams();
 	if (f.q) p.set('q', f.q);
 	for (const k of Object.keys(CHOICES)) if (f[k] && f[k] !== 'any') p.set(k, f[k]);
@@ -27,14 +28,16 @@ export function filterToQuery(f: any, category = '', subcategory = ''): string {
 		if (f.from) p.set('from', f.from);
 		if (f.to) p.set('to', f.to);
 	}
-	if (category) p.set('cat', category);
-	if (category && subcategory) p.set('sub', subcategory);
+	const picks: Pick[] = typeof category === 'string' ? (category ? [{ c: category, s: subcategory }] : []) : category;
+	// One `cat` per pick; `sub` lines up by position ('' = the whole category).
+	for (const k of picks) p.append('cat', k.c);
+	if (picks.some((k) => k.s)) for (const k of picks) p.append('sub', k.s);
 	return p.toString();
 }
 
 /** The filter a query string asks for, on top of `base` (the default
  *  filter). Unknown or broken values are dropped. null: nothing in it. */
-export function queryToFilter(params: URLSearchParams, base: any, accountKeys: string[]): { filter: any; category: string; subcategory: string } | null {
+export function queryToFilter(params: URLSearchParams, base: any, accountKeys: string[]): { filter: any; category: string; subcategory: string; picks: Pick[] } | null {
 	const keys = ['q', 'acct', 'min', 'max', 'month', 'from', 'to', 'cat', ...Object.keys(CHOICES)];
 	if (!keys.some((k) => params.has(k))) return null;
 	const f = JSON.parse(JSON.stringify(base));
@@ -59,8 +62,15 @@ export function queryToFilter(params: URLSearchParams, base: any, accountKeys: s
 		if (DATE.test(from)) f.from = from;
 		if (DATE.test(to)) f.to = to;
 	}
-	const category = (params.get('cat') ?? '').slice(0, 80);
-	return { filter: f, category, subcategory: category ? (params.get('sub') ?? '').slice(0, 80) : '' };
+	const cats = params.getAll('cat');
+	const subs = params.getAll('sub');
+	const picks: Pick[] = [];
+	cats.slice(0, 40).forEach((c, i) => {
+		const k = { c: c.slice(0, 80), s: (subs[i] ?? '').slice(0, 80) };
+		if (k.c && !picks.some((p) => p.c === k.c && p.s === k.s)) picks.push(k);
+	});
+	const category = picks[0]?.c ?? '';
+	return { filter: f, category, subcategory: picks[0]?.s ?? '', picks };
 }
 
 /** Two query strings ask for the same thing: same parameters, any order,

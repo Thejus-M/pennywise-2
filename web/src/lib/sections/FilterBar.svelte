@@ -55,7 +55,7 @@
 		if (t === 'show') return SHOW_PARTS.some((p) => (f[p] || 'any') !== 'any');
 		if (t === 'accounts') return f.accounts.length > 0;
 		if (t === 'amount') return f.min != null || f.max != null;
-		return !!store.category;
+		return store.picks.length > 0;
 	}
 
 	const monthLabel = $derived(
@@ -191,7 +191,7 @@
 		{/if}
 		{#if tab === 'category'}
 		<div class="group">
-			<CategoryList ondone={() => (panelOpen = false)} />
+			<CategoryList />
 		</div>
 		{/if}
 		<div class="foot">

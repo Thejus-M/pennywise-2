@@ -17,14 +17,14 @@
 	let { rows: real, scroller }: { rows: any[]; scroller?: HTMLElement } = $props();
 	// Payments Cashew has but the bank data does not yet, on their day (only in the unfiltered list).
 	const rows = $derived(
-		withPending(real, store.filterCount === 0 && !store.category && !store.filter?.q ? (store.snap?.bankPending ?? []) : [], (d: string) => M.dateGroupLabel(d, store.today))
+		withPending(real, store.filterCount === 0 && store.picks.length === 0 && !store.filter?.q ? (store.snap?.bankPending ?? []) : [], (d: string) => M.dateGroupLabel(d, store.today))
 	);
 
 	let listEl = $state<HTMLDivElement>();
 	// Motion: when the filter changes, the list settles into its new rows.
 	let lastFilterKey = '';
 	$effect(() => {
-		const k = JSON.stringify(store.filter) + '|' + store.category + '|' + store.subcategory;
+		const k = JSON.stringify(store.filter) + '|' + JSON.stringify(store.picks);
 		if (lastFilterKey && k !== lastFilterKey) replay(listEl, 'refilter');
 		lastFilterKey = k;
 	});
