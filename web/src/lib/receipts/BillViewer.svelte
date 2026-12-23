@@ -11,7 +11,8 @@
 	import BillEditor from './BillEditor.svelte';
 	import BillBoard from './BillBoard.svelte';
 	import BillSlip from './BillSlip.svelte';
-	import { receiptCommands, receiptNotes, rowsFromItems, slipLines, type BillRow } from './bill-lines';
+	import BillReceipt from './BillReceipt.svelte';
+	import { draftReceipt, receiptCommands, receiptNotes, rowsFromItems, slipLines, type BillRow } from './bill-lines';
 
 	let editing = $state(false);
 	const receipt = $derived<any>(store.receipts.find((r: any) => r.id === store.viewerId));
@@ -85,9 +86,17 @@
 	}
 
 	// ---- tools ----
+	// Receipt (the printed look) or Table (split and categories); kept on this device.
+	let view = $state<'receipt' | 'table'>(localStorage.getItem('pw.billview') === 'table' ? 'table' : 'receipt');
+	const setView = (v: 'receipt' | 'table') => {
+		view = v;
+		localStorage.setItem('pw.billview', v);
+	};
 	let linking = $state(false);
 	let rows = $state<BillRow[]>([]);
 	let head = $state({ merchant: '', date: '', total: '' });
+	// While editing, the receipt below follows the typed numbers.
+	const draft = $derived(editing && receipt ? draftReceipt(receipt, rows, head) : receipt);
 	function startEdit() {
 		rows = rowsFromItems(receipt.items ?? []);
 		if (rows.length === 0) rows = [{ d: '', q: '', p: '' }];
@@ -267,7 +276,11 @@
 								<label><span>Total</span><input class="num" bind:value={head.total} inputmode="decimal" /></label>
 							</div>
 							<BillEditor bind:rows target={Number(head.total) || null} saveLabel="Save changes" onsave={saveEdit} ondone={() => (editing = false)} oncancel={() => (editing = false)} />
+							<BillReceipt receipt={draft} {txn} />
+						{:else if view === 'receipt' && (items.length || !slipLines(receipt).empty)}
+							<BillReceipt {receipt} {txn} ontoggle={() => setView('table')} toggleLabel="Show the table: split and categories" />
 						{:else if items.length || txn}
+							{#if items.length}<button class="mini" onclick={() => setView('receipt')}>Receipt view</button>{/if}
 							<BillBoard {receipt} txn={txn ?? null} />
 						{:else if !slipLines(receipt).empty}
 							<BillSlip {receipt} />

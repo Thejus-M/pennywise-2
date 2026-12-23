@@ -11,6 +11,7 @@
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import { slide } from 'svelte/transition';
 	import BillBoard from '#lib/receipts/BillBoard.svelte';
+	import BillReceipt from '#lib/receipts/BillReceipt.svelte';
 	import { replay, glide } from '#lib/motion.ts';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import { shareModel } from '#lib/split/share.ts';
@@ -179,6 +180,12 @@
 		// Review run: a category answer also checks the row, then the next one opens.
 		if (store.reviewRun && store.openId === t.id) store.reviewNext(t.id);
 	}
+	// The bill as a printed receipt in this panel (kept on this device); the table is the default here.
+	let panelReceipt = $state(localStorage.getItem('pw.panelbill') === 'receipt');
+	const setPanelBill = (on: boolean) => {
+		panelReceipt = on;
+		localStorage.setItem('pw.panelbill', on ? 'receipt' : 'table');
+	};
 </script>
 
 <div
@@ -303,9 +310,14 @@
 			{/if}
 			{#if receipt}
 				<div class="sect bill-first">
+					{#if panelReceipt && (receipt.items ?? []).length}
+						<BillReceipt {receipt} txn={t} ontoggle={() => setPanelBill(false)} toggleLabel="Show the table: split and categories" />
+					{:else}
+					{#if (receipt.items ?? []).length}<button class="link cap" onclick={() => setPanelBill(true)}>Receipt view</button>{/if}
 					<BillBoard {receipt} txn={t} readonly bind:active onmark={markPaid} onexpand={() => store.openViewer(receipt.id)}>
 						{#snippet aside()}{#if fanPeople.length > 0 && !isLeg}<AvatarFan people={fanPeople} bind:active />{/if}{/snippet}
 					</BillBoard>
+					{/if}
 				</div>
 			{/if}
 			{#if note || (remark && showMore)}

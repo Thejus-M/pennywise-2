@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { billLines, billSum, billValid, parseAmount, receiptCommands, receiptNotes, rowsFromItems } from './bill-lines';
+import { checkLine, draftReceipt, billLines, billSum, billValid, parseAmount, receiptCommands, receiptNotes, rowsFromItems } from './bill-lines';
 
 describe('bill lines', () => {
 	it('parses amounts liberally', () => {
@@ -125,5 +125,32 @@ describe('itemsFromRows / namedRows', () => {
 		expect(new Set(it.map((x) => x.line)).size).toBe(3);
 		const again = itemsFromRows([...rows.slice(0, 1), { line: 1000, d: 'X', q: '', p: '5' }, { d: 'Y', q: '', p: '6' }]);
 		expect(again.map((x) => x.line)).toEqual([1, 1000, 1001]);
+	});
+});
+
+describe('check line and live draft', () => {
+	const bill = {
+		items: [{ line: 1, description: 'A', qty: 1, amount: 523.81 }, { line: 2, description: 'B', qty: 1, amount: 314.29 }, { line: 3, description: 'C', qty: 2, amount: 323.8 }],
+		taxes: [{ rate: 5, cgst: 29.05, sgst: 29.05 }],
+		total: 1220
+	};
+	it('says the parts add up', () => {
+		const c = checkLine(slipLines(bill));
+		expect(c.ok).toBe(true);
+		expect(c.text.startsWith('Parts add to ₹1220')).toBe(true);
+	});
+	it('says when something is missing or too much', () => {
+		expect(checkLine(slipLines({ ...bill, taxes: [], total: 1220 })).text).toBe('₹58.10 not explained: add a charge or a tax');
+		expect(checkLine(slipLines({ ...bill, total: 1000 })).text).toContain('more than the bill says');
+		expect(checkLine(slipLines({ items: bill.items })).ok).toBe(false);
+		expect(checkLine(slipLines({ items: [] })).text).toBe('No total printed on the bill');
+	});
+	it('a draft follows the typed numbers', () => {
+		const rows = [{ line: 1, d: 'A', q: '1', p: '500' }, { d: ' ', q: '', p: '9' }, { d: 'B', q: '2', p: '700' }];
+		const d = draftReceipt(bill, rows, { merchant: 'X', date: '2026-12-22', total: '1300' });
+		expect(d.items.map((i: any) => i.amount)).toEqual([500, 700]);
+		expect(d.items[1].line).toBe(1001);
+		expect(slipLines(d).computed).toBe(1258.1);
+		expect(checkLine(slipLines(d)).ok).toBe(false);
 	});
 });
