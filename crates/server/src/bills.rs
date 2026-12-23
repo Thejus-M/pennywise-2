@@ -234,6 +234,22 @@ pub async fn photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
     Ok((h, bytes).into_response())
 }
 
+/// `GET /api/v1/bills/{id}/photo/info`: size, camera and time taken.
+pub async fn photo_info(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let (mime, bytes) = db
+        .with(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
+        .await?;
+    let i = pennywise_store::exif::photo_info(&bytes);
+    Ok(Json(json!({
+        "mime": mime,
+        "bytes": bytes.len(),
+        "width": i.width,
+        "height": i.height,
+        "taken": i.taken,
+        "camera": i.camera,
+    })))
+}
+
 /// `GET /api/v1/views/bills`.
 pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
     let bills = db.with(|v| Ok(bill::list(&v.main)?)).await?;

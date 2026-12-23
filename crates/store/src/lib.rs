@@ -27,6 +27,7 @@ pub mod db;
 pub mod demo;
 pub mod derive;
 pub mod enrich;
+pub mod exif;
 pub mod envelope;
 pub mod feed;
 pub mod goal;

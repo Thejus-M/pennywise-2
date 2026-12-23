@@ -123,6 +123,14 @@
 		close();
 	}
 	let more = $state(false);
+	// Photo info: size, camera and time taken (read on the server from the photo).
+	let info = $state<{ mime: string; bytes: number; width: number | null; height: number | null; taken: string | null; camera: string | null } | null>(null);
+	let showInfo = $state(false);
+	async function toggleInfo() {
+		showInfo = !showInfo;
+		if (showInfo && !info) info = await fetch(store.photoUrl(receipt.id) + '/info', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+	}
+	const kb = (n: number) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 
 	// ---- open and close: Back closes the viewer ----
 	let pushed = false;
@@ -215,6 +223,7 @@
 							<button class="tool" aria-expanded={more} onclick={() => (more = !more)}>More</button>
 						{/if}
 						{#if wide || more}
+							{#if hasPhoto}<button class="tool" aria-pressed={showInfo} onclick={toggleInfo}>Photo info</button>{/if}
 							{#if receipt.state !== 'cash'}<button class="tool" onclick={() => store.receiptCash(receipt.id)}>Paid in cash</button>{/if}
 							{#if receipt.state !== 'ignored'}<button class="tool" onclick={() => store.receiptIgnore(receipt.id)}>Not a bill</button>{/if}
 							{#if receipt.imageSaved !== false}<button class="tool" onclick={readAgain}>{rereadArmed ? 'Click again: edits are replaced' : 'Read again'}</button>{/if}
@@ -223,6 +232,18 @@
 					</div>
 
 					<div class="scroll body">
+						{#if showInfo}
+							<dl class="facts info">
+								{#if info}
+									<dt>Taken</dt><dd>{info.taken ?? 'Not in the photo'}</dd>
+									<dt>Camera</dt><dd>{info.camera ?? 'Not in the photo'}</dd>
+									<dt>Size</dt><dd>{info.width && info.height ? `${info.width} × ${info.height} · ` : ''}{kb(info.bytes)}</dd>
+									<dt>Type</dt><dd>{info.mime}</dd>
+								{:else}
+									<dt>Photo</dt><dd>Could not read the photo info</dd>
+								{/if}
+							</dl>
+						{/if}
 						{#if linking}
 							<LinkPicker {receipt} oncancel={() => (linking = false)} onpick={(id) => { store.linkReceipt(receipt.id, id); linking = false; }} />
 						{/if}
