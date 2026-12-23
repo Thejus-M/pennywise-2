@@ -44,6 +44,24 @@ const taxSum = (d: Any) => r2((d.taxes ?? []).reduce((a: number, t: Any) => a + 
 /** The reader's notes about sums that no longer hold, dropped once the bill adds up. */
 const isSumNote = (w: unknown) => /add (up )?to |totals agree|not the total/i.test(String(w));
 
+/** How much more than quantity × rate a line costs. On many bills the rate is
+ *  before GST and the amount has it inside (1 × 46.61 = 48.94 at 5%); a change of
+ *  the quantity must not lose that. Weighed items are off by less than half a
+ *  percent: that is rounding. Same rule as the widget's receiptLineFactor. */
+export function lineFactor(it: Any): number {
+	const [q, r, a] = [num(it?.qty) ?? 1, num(it?.rate), num(it?.amount)];
+	if (r === null || a === null || !(q * r > 0)) return 1;
+	const f = a / (q * r);
+	return f > 1.005 && f < 1.5 ? f : 1;
+}
+
+/** The struck price after a change of quantity. A count prints it for the whole
+ *  line, a weighed item prints it for one kilo (`itemDiscount` reads it so). */
+function originalFor(original: number, was: number, now: number): number {
+	const one = Number.isInteger(was) ? original / was : original;
+	return r2(Number.isInteger(now) ? one * now : one);
+}
+
 function setItem(it: Any, field: ItemField, value: string | number | null): Any {
 	const out = { ...it };
 	if (field === 'description') {
@@ -61,11 +79,12 @@ function setItem(it: Any, field: ItemField, value: string | number | null): Any 
 		const rate = field === 'rate' ? n : (num(it.rate) ?? (num(it.amount) !== null ? num(it.amount)! / oldQty : null));
 		if (rate !== null) {
 			out.rate = r2(rate);
-			out.amount = r2(rate * qty);
+			out.amount = r2(rate * qty * lineFactor(it));
 		}
+		if (field === 'qty' && num(it.original) !== null && qty > 0) out.original = originalFor(num(it.original)!, oldQty, qty);
 	}
 	// An amount typed by hand leads the rate, so the line agrees with itself.
-	if (field === 'amount' && n !== null && num(it.rate) !== null && qty > 0) out.rate = r2(n / qty);
+	if (field === 'amount' && n !== null && num(it.rate) !== null && qty > 0) out.rate = r2(n / qty / lineFactor(it));
 	return out;
 }
 
@@ -82,8 +101,12 @@ function removeItem(d: Any, i: number, hasPhoto: (line: number) => boolean): Any
 	return out;
 }
 
-/** What `ops` change on a bill. `null`: nothing changes. */
-export function billPatch(details: Any, head: BillHead, ops: BillOp[], hasPhoto: (line: number) => boolean = () => false): BillPatch | null {
+const itemsSum = (d: Any) => (d?.items ?? []).reduce((a: number, it: Any) => a + (num(it.amount) ?? 0), 0);
+
+/** What `ops` change on a bill. `null`: nothing changes. With `follow`, the total
+ *  moves with the items, as long as the bill added up before (a bill that is linked
+ *  to its payment has a known total, so nothing follows there). */
+export function billPatch(details: Any, head: BillHead, ops: BillOp[], hasPhoto: (line: number) => boolean = () => false, follow = false): BillPatch | null {
 	const d: Any = { ...(details ?? {}) };
 	d.items = [...(d.items ?? [])];
 	const touched = new Set<string>();
@@ -184,7 +207,7 @@ export function billPatch(details: Any, head: BillHead, ops: BillOp[], hasPhoto:
 				const items = d.items.map((it: Any) => {
 					const q = num(it.qty) ?? 1;
 					if (num(it.amount) === null && num(it.rate) !== null) return { ...it, amount: r2(num(it.rate)! * q) };
-					if (num(it.amount) !== null && num(it.rate) !== null && q > 0 && Math.abs(num(it.rate)! * q - num(it.amount)!) > 0.05) return { ...it, rate: r2(num(it.amount)! / q) };
+					if (num(it.amount) !== null && num(it.rate) !== null && q > 0 && lineFactor(it) === 1 && Math.abs(num(it.rate)! * q - num(it.amount)!) > 0.05) return { ...it, rate: r2(num(it.amount)! / q) };
 					return it;
 				});
 				if (JSON.stringify(items) !== JSON.stringify(d.items)) put('items', items);
@@ -194,6 +217,11 @@ export function billPatch(details: Any, head: BillHead, ops: BillOp[], hasPhoto:
 				setTotal(slipLines({ ...receiptOf(d, now()), total: null, printedTotal: null }).computed);
 				break;
 		}
+	}
+	if (follow && touched.has('items') && h.total === undefined && head.total !== null) {
+		const before = slipLines(receiptOf(details, head));
+		const moved = r2(itemsSum(d) - itemsSum(details));
+		if (moved && !before.empty && Math.abs(before.gap ?? Infinity) <= before.tol && head.total + moved >= 0) setTotal(head.total + moved);
 	}
 	if (Array.isArray(d.warnings) && d.warnings.some(isSumNote)) {
 		const s = slipLines(receiptOf(d, now()));

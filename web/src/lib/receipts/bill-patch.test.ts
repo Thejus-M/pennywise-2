@@ -30,7 +30,23 @@ describe('billPatch', () => {
 	});
 	it('a quantity on an item with no rate takes the rate from its old amount', () => {
 		const p = billPatch(details(), head, [{ op: 'item', line: 2, field: 'qty', value: 2 }])!;
-		expect(p.details.items[1]).toMatchObject({ qty: 2, rate: 100, amount: 200, original: 120 });
+		expect(p.details.items[1]).toMatchObject({ qty: 2, rate: 100, amount: 200, original: 240 });
+	});
+	it('a new quantity keeps the GST inside the amount, and the total follows', () => {
+		// The rate is before GST: 46.61 + 5% = 48.94.
+		const bill = { items: [{ description: 'Gum', qty: 1, rate: 46.61, amount: 48.94, original: 50, gst_rate: 5 }, { description: 'Guava', qty: 0.394, rate: 89, amount: 35.07, original: 110 }], round_off: -0.01 };
+		const h = { merchant: 'Demo Mart', date: '2026-12-09', total: 84 };
+		const two: any = [{ op: 'item', line: 1, field: 'qty', value: 2 }];
+		const p = billPatch(bill, h, two, undefined, true)!;
+		expect(p.details.items[0]).toMatchObject({ qty: 2, rate: 46.61, amount: 97.88, original: 100 });
+		expect(p.total).toBe(132.94);
+		// Linked to its payment, or not adding up before: the total is what it was.
+		expect(billPatch(bill, h, two)!.total).toBeUndefined();
+		expect(billPatch(bill, { ...h, total: 500 }, two, undefined, true)!.total).toBeUndefined();
+		// Going back gives the same line.
+		expect(billPatch(p.details, h, [{ op: 'item', line: 1, field: 'qty', value: 1 }])!.details.items[0]).toMatchObject({ amount: 48.94, original: 50 });
+		// "Check the sums" leaves a rate before GST alone.
+		expect(billPatch(bill, h, [{ op: 'recalc' }])).toBeNull();
 	});
 	it('removing an item keeps every pick on its own item', () => {
 		const p = billPatch(details(), head, [{ op: 'item-remove', line: 1 }])!;
