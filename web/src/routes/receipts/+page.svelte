@@ -217,7 +217,7 @@
 	.first p { margin: 0; max-width: 34ch; font-size: 15px; color: var(--fg); }
 
 	.list { padding: 6px; }
-	/* The columns of the table: every row and the heads use the same ones. */
+	/* The columns of the table: every row and the heads use the same ones. Each step below starts before the fixed widths, gaps and padding stop fitting. */
 	.list.wide {
 		container-type: inline-size;
 		--cols: 32px 40px minmax(180px, 1fr) 82px 150px 160px 140px 74px 104px 104px;
@@ -226,15 +226,15 @@
 	.heads .r { text-align: right; }
 	ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
 	li { min-width: 0; }
-	@container (max-width: 1130px) {
+	@container (max-width: 1220px) {
 		.heads, .list :global(li > .row.wide) { --cols: 32px 40px minmax(160px, 1fr) 82px 132px 140px 150px 104px 104px; }
 		.h-gst, .list :global(li > .row > .gst) { display: none; }
 	}
-	@container (max-width: 960px) {
+	@container (max-width: 1085px) {
 		.heads, .list :global(li > .row.wide) { --cols: 32px 40px minmax(150px, 1fr) 76px 130px 120px 104px 104px; }
 		.h-who, .list :global(li > .row > .who) { display: none; }
 	}
-	@container (max-width: 780px) {
+	@container (max-width: 885px) {
 		.heads, .list :global(li > .row.wide) { --cols: 32px 40px minmax(140px, 1fr) 76px 120px 104px 104px; }
 		.h-pay, .list :global(li > .row > .pay) { display: none; }
 	}
