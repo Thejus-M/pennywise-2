@@ -19,14 +19,14 @@
 	const named = $derived(category.toLowerCase());
 	const icon = $derived(
 		transfer
-			? '⇄'
+			? 'arrow-left-right'
 			: /^(unknown|uncategori[sz]ed)/.test(named)
-				? '?'
+				? 'circle-question-mark'
 				: /^(misc|other)/.test(named)
-					? '⊞'
+					? 'layout-grid'
 					: cat
 						? M.categoryIcon(category, store.categories)
-						: '?'
+						: 'circle-question-mark'
 	);
 	const subIcon = $derived(cat && sub ? M.subcategoryIcon(category, sub, store.categories) : '');
 </script>

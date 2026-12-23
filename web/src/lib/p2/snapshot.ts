@@ -6,7 +6,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { p2 } from './client.ts';
-import { iconGlyph } from './icons.ts';
+import { catIconName, seedIcons, spareIcons } from './catIcons.ts';
 import { billLines, itemDetail } from '../split/state.ts';
 
 type Any = any;
@@ -299,19 +299,23 @@ export function buildSnapshot(v: Views): Any {
 
 	// ---- categories --------------------------------------------------------
 	const cats: Any[] = v.categories.categories ?? [];
+	// Each one its own icon: the seed's, or its own pick, or a spare nobody uses.
+	const ownIcon = (c: Any) => catIconName(c.icon, c.key);
+	const spare = spareIcons([...Object.values(seedIcons()), ...cats.map(ownIcon).filter(Boolean)]);
+	const iconOf = (c: Any) => ownIcon(c) || spare();
 	const receiptCategories = cats
 		.filter((c) => !c.parent_id && !c.archived)
 		.sort((a, b) => a.sort - b.sort)
 		.map((c) => {
 			const subs = cats.filter((s) => s.parent_id === c.id && !s.archived).sort((a, b) => a.sort - b.sort);
 			const subIcons: Record<string, string> = {};
-			for (const s of subs) subIcons[s.name] = iconGlyph(s.icon || s.key);
+			for (const s of subs) subIcons[s.name] = iconOf(s);
 			return {
 				id: c.id,
 				name: c.name,
 				type: c.flow === 'income' ? 'income' : c.flow === 'transfer' ? 'balance' : 'expense',
 				color: c.color,
-				icon: iconGlyph(c.icon || c.key),
+				icon: iconOf(c),
 				subcategories: subs.map((s) => s.name),
 				subIcons
 			};
