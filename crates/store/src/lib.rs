@@ -16,6 +16,7 @@
 //! - [`system`]: logins, key slots and vault provisioning in `system.db`.
 
 pub mod activity;
+pub mod audit;
 pub mod bank;
 pub mod bill;
 pub mod card;

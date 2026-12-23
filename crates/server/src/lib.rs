@@ -79,6 +79,7 @@ routes! {
     GET "/api/v1/views/wealth" Vault api::wealth;
     GET "/api/v1/views/cards" Vault api::cards;
     GET "/api/v1/views/accounts" Vault api::accounts;
+    GET "/api/v1/views/accounts/{id}/audit" Vault api::account_audit;
     GET "/api/v1/views/held" Vault api::held;
     GET "/api/v1/views/payees" Vault api::payees;
     GET "/api/v1/views/bills" Vault bills::list;

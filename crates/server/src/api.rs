@@ -71,6 +71,14 @@ pub async fn accounts(db: UserDb) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "accounts": accounts, "health": health })))
 }
 
+/// `GET /api/v1/views/accounts/{id}/audit`: the ledger against the bank, day by day.
+pub async fn account_audit(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let v = db
+        .with(move |v| pennywise_store::audit::account_audit(&v.main, &id).map_err(Into::into))
+        .await?;
+    v.map(Json).ok_or_else(crate::error::ApiError::not_found)
+}
+
 /// Bank lines waiting for the user, each with the payments it could be.
 pub async fn held(db: UserDb) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "held": db.held().await? })))
