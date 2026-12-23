@@ -59,6 +59,7 @@ fn read(lines: Vec<ReadLine>, balance: i64, as_of: &str) -> Read {
             as_of: as_of.into(),
             amount_minor: balance,
         }],
+        cards: Vec::new(),
         notes: Vec::new(),
     }
 }
@@ -480,6 +481,7 @@ fn axis_card_payments_set_the_opening_and_older_ones_keep_what_is_owed() {
         .unwrap()
         .to_string();
     let card = |lines: &[(&str, i64, &str)], owed: Option<i64>| Read {
+        cards: Vec::new(),
         notes: Vec::new(),
         accounts: vec![ReadAccount {
             ext_ref: CARD.into(),

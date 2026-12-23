@@ -787,6 +787,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         "account.reconcile",
         json!({"account_id": bank, "up_to": up_to.to_string(), "balance_minor": bal}),
     )?;
+    crate::card::demo_page(f.db, &card, today, closes, due)?;
     Ok(())
 }
 

@@ -14,6 +14,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::tenancy::UserDb;
 use pennywise_store::bank::{self, Read, ReadAccount, ReadBalance, ReadLine};
+use pennywise_store::card::ReadCard;
 use pennywise_store::command::CmdMeta;
 use pennywise_store::settings;
 use serde::{Deserialize, Serialize};
@@ -489,6 +490,22 @@ fn get_i64(m: &Value, k: &str) -> Result<i64, String> {
         .ok_or_else(|| "the fetcher sent a message Pennywise could not read".to_string())
 }
 
+/// The card a `card_state` or `card_cycle` message is about.
+fn read_card<'a>(read: &'a mut Read, m: &Value) -> Result<&'a mut ReadCard, String> {
+    let ext_ref = get_str(m, "ext_ref")?;
+    let at = match read.cards.iter().position(|c| c.ext_ref == ext_ref) {
+        Some(i) => i,
+        None => {
+            read.cards.push(ReadCard {
+                ext_ref,
+                ..Default::default()
+            });
+            read.cards.len() - 1
+        }
+    };
+    Ok(&mut read.cards[at])
+}
+
 /// Read the fetcher's stdout until `end` (Ok) or `error` / a broken stream (Err).
 async fn read_lines(
     job: &Arc<Job>,
@@ -530,7 +547,36 @@ async fn read_lines(
             });
         }
         match t {
-            "hello" | "card_state" | "card_cycle" | "window" => {}
+            "hello" | "window" => {}
+            "card_state" => {
+                let c = read_card(&mut read, &m)?;
+                let n = |k: &str| m.get(k).and_then(Value::as_i64);
+                let text = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_string);
+                c.figures.outstanding = n("outstanding");
+                c.figures.unsettled = n("unsettled");
+                c.figures.purchases = n("purchases");
+                c.figures.unbilled = n("unbilled");
+                c.figures.credits = n("credits").map(i64::abs);
+                c.figures.limit = n("limit");
+                c.figures.available = n("available");
+                c.estimated = m.get("estimated").and_then(Value::as_bool).unwrap_or(false);
+                c.status = text("status_text")
+                    .unwrap_or_default()
+                    .chars()
+                    .take(60)
+                    .collect();
+                c.last_payment = n("last_payment");
+                c.last_payment_on = text("last_payment_on");
+                c.statement_day = n("statement_day");
+            }
+            "card_cycle" => {
+                let c = read_card(&mut read, &m)?;
+                let text = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_string);
+                c.closes_on = text("period_to");
+                c.due_on = text("due_on");
+                c.figures.statement = m.get("statement_minor").and_then(Value::as_i64);
+                c.min_due = m.get("min_due_minor").and_then(Value::as_i64);
+            }
             "screen" => {
                 let b64 = get_str(&m, "jpeg_b64")?;
                 if b64.len() > MAX_SCREEN_B64 {
@@ -986,6 +1032,7 @@ fn legacy_read(bank: &str, b: LegacyLines) -> ApiResult<Read> {
         accounts,
         lines,
         balances: Vec::new(),
+        cards: Vec::new(),
         notes: vec!["copied from Pennywise 1".into()],
     })
 }
