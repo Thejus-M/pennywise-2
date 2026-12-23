@@ -110,6 +110,8 @@ export function slipLines(r: any): {
 	taxDoubtful: boolean;
 	/** No item lines and nothing else under them: a total only. */
 	empty: boolean;
+	/** How far the parts may be from the printed total and still count as adding up. */
+	tol: number;
 } {
 	const items = r.items ?? [];
 	const itemsSum = m2(items.reduce((s: number, it: any) => s + (Number(it.amount) || 0), 0));
@@ -158,7 +160,7 @@ export function slipLines(r: any): {
 	const bill = printed ?? computed;
 	const taxDoubtful = mixed || (tax > 0 && bill > 0 && tax > bill / 2);
 	const empty = items.length === 0 && lines.length === 0;
-	return { lines, computed, printed, gap, taxIncluded, ok: gap == null || Math.abs(gap) < 0.01, taxDoubtful, empty };
+	return { lines, computed, printed, gap, taxIncluded, ok: gap == null || Math.abs(gap) < 0.01, taxDoubtful, empty, tol };
 }
 
 /** The reader's notes on a receipt in plain words (QA R2-8). A note the
@@ -198,4 +200,31 @@ export function itemsFromRows(rows: BillRow[]): { line: number; description: str
 		qty: r.q === '' ? null : parseAmount(r.q),
 		amount: r.p === '' ? null : parseAmount(r.p)
 	}));
+}
+
+/** The quiet line under the printed total (the widget's receiptCheckLine). */
+export function checkLine(s: ReturnType<typeof slipLines>, sym = '₹'): { text: string; ok: boolean } {
+	const f = (n: number) => sym + Math.abs(n).toFixed(2);
+	if (s.printed == null || s.gap == null) return { text: 'No total printed on the bill', ok: false };
+	if (Math.abs(s.gap) <= s.tol) return { text: `Parts add to ${f(s.computed)}` + (s.gap !== 0 ? ` · round off ${f(s.gap)}` : ''), ok: true };
+	if (s.gap > 0) return { text: `${f(s.gap)} not explained: add a charge or a tax`, ok: false };
+	return { text: `Parts add to ${f(s.computed)}, ${f(s.gap)} more than the bill says`, ok: false };
+}
+
+/** The bill as it would be with the editor's rows and header: what the
+ *  receipt shows while typing, so every total follows the numbers at once.
+ *  Discount, charges, tax and round off stay as the bill has them. */
+export function draftReceipt(receipt: any, rows: BillRow[], head: HeaderFields): any {
+	const items = rows
+		.filter((r) => clean(r.d) !== '')
+		.map((r, i) => ({ line: r.line ?? 1000 + i, description: clean(r.d), qty: parseAmount(r.q), amount: parseAmount(r.p), rate: null }));
+	const total = parseAmount(head.total);
+	return {
+		...receipt,
+		items,
+		merchant: head.merchant,
+		date: head.date,
+		total: total ?? receipt.total,
+		printedTotal: total ?? receipt.printedTotal ?? null
+	};
 }
