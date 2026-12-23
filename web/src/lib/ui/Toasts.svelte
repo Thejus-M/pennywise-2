@@ -24,10 +24,11 @@
 	.toasts {
 		position: fixed;
 		left: 50%;
-		bottom: calc(16px + env(safe-area-inset-bottom));
+		/* A page with its own bar at the bottom (the bill viewer on a phone) lifts the toasts over it. */
+		bottom: calc(16px + var(--toast-lift, 0px) + env(safe-area-inset-bottom));
 		transform: translateX(-50%);
 		display: grid;
-		z-index: 50;
+		z-index: 100;
 		pointer-events: none;
 		width: min(calc(100vw - 32px), var(--col));
 	}

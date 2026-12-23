@@ -173,7 +173,7 @@ export function receiptNotes(r: any, slipShown: boolean): string[] {
 		const w = String(raw).trim();
 		if (!w) continue;
 		if (/^no grand total could be read/i.test(w)) {
-			if (r.total == null) out.push('No total could be read. Type it under Edit bill.');
+			if (r.total == null) out.push('No total could be read. Tap the total to type it.');
 		} else if (/^(parts|items) add (up )?to /i.test(w)) {
 			if (!slipShown) out.push('The lines do not add up to the total.');
 		} else if (/totals agree/i.test(w)) out.push('The totals printed on the bill do not agree. Check the total.');

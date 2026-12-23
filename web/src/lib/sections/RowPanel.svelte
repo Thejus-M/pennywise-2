@@ -11,7 +11,7 @@
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import { slide } from 'svelte/transition';
 	import BillBoard from '#lib/receipts/BillBoard.svelte';
-	import BillReceipt from '#lib/receipts/BillReceipt.svelte';
+	import BillPaper from '#lib/receipts/BillPaper.svelte';
 	import { replay, glide } from '#lib/motion.ts';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import { shareModel } from '#lib/split/share.ts';
@@ -55,13 +55,6 @@
 	// The bill shows first; the split's settle list sits under it.
 	let sharing = $state(false);
 	let focusP = $state<string | null>(null);
-	// A credit of about that amount within 60 days after the payment (a friend paying back), else cash.
-	function creditFor(share: number) {
-		const end = new Date(t.date);
-		end.setDate(end.getDate() + 60);
-		const until = end.toISOString().slice(0, 10);
-		return store.transactions.find((x: any) => x.amount > 0 && x.date >= t.date && x.date <= until && Math.abs(x.amount - share) < 1) ?? null;
-	}
 	// The avatar fan: everyone on the split or picked on the bill, "You" first.
 	let active = $state<string | null>(null);
 	const fanPeople = $derived.by(() => {
@@ -86,9 +79,7 @@
 		});
 	});
 	function markPaid(who: string, settled: boolean) {
-		const share = (split?.people ?? []).find((p: any) => p.person === who)?.share ?? 0;
-		if (settled) store.settleSplit(t.id, who, creditFor(share)?.id ?? '');
-		else store.unsettleSplit(t.id, who);
+		store.markPaid(t, who, settled);
 	}
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.round((Number(n) || 0) * 100) / 100);
 
@@ -311,7 +302,7 @@
 			{#if receipt}
 				<div class="sect bill-first">
 					{#if panelReceipt && (receipt.items ?? []).length}
-						<BillReceipt {receipt} txn={t} ontoggle={() => setPanelBill(false)} toggleLabel="Show the table: split and categories" />
+						<BillPaper {receipt} txn={t} ontoggle={() => setPanelBill(false)} toggleLabel="Show the table: split and categories" />
 					{:else}
 					{#if (receipt.items ?? []).length}<button class="link cap" onclick={() => setPanelBill(true)}>Receipt view</button>{/if}
 					<BillBoard {receipt} txn={t} readonly bind:active onmark={markPaid} onexpand={() => store.openViewer(receipt.id)}>

@@ -1,31 +1,54 @@
 <script lang="ts">
-	// The bill viewer: the whole screen for one bill. Laptop: the photo on the
-	// left (zoom, resize, collapse) and the bill on the right; each side scrolls
-	// alone. Phone: one side at a time, with Bill | Photo tabs.
-	import { onMount, untrack } from 'svelte';
+	// One bill, over the whole screen. Laptop: the photo on the left (zoom, turn,
+	// resize, fold) and the text bill on the right. Phone: the bill first, the
+	// photo one tap away, the main tools at the bottom. Arrow keys or a sideways
+	// swipe go through the list it was opened from; on a laptop it also shrinks
+	// to a card in the corner while you look at something else.
+	import { onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { holdConfirm } from '#lib/motion.ts';
+	import { rise, collapse } from '#lib/motion.ts';
 	import Icon from '#lib/ui/Icon.svelte';
+	import IconBtn from '#lib/ui/IconBtn.svelte';
+	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
 	import LinkPicker from './LinkPicker.svelte';
-	import BillEditor from './BillEditor.svelte';
+	import LinkedPayment from './LinkedPayment.svelte';
 	import BillBoard from './BillBoard.svelte';
-	import BillSlip from './BillSlip.svelte';
-	import BillReceipt from './BillReceipt.svelte';
-	import { draftReceipt, receiptCommands, receiptNotes, rowsFromItems, slipLines, type BillRow } from './bill-lines';
+	import BillPaper from './BillPaper.svelte';
+	import BillMenu, { type MenuItem } from './BillMenu.svelte';
+	import PhotoPane from './PhotoPane.svelte';
+	import { checkLine, slipLines } from './bill-lines.ts';
+	import { billCategory, stateMark, sumsHold } from './bill-list.ts';
 
-	let editing = $state(false);
 	const receipt = $derived<any>(store.receipts.find((r: any) => r.id === store.viewerId));
-	const txn = $derived(receipt?.transactionId ? store.transactions.find((t: any) => t.id === receipt.transactionId) : null);
+	const txn = $derived(receipt?.transactionId ? (store.transactions.find((t: any) => t.id === receipt.transactionId) ?? null) : null);
+	const guess = $derived(!txn && receipt?.suggestedTxn ? store.transactions.find((t: any) => t.id === receipt.suggestedTxn) : null);
 	const items = $derived<any[]>(receipt?.items ?? []);
 	const hasPhoto = $derived(!!receipt && (!!receipt.storedPath || !!receipt.imageSaved));
-	const stateText: Record<string, string> = { unmatched: 'To link', linked: 'Linked', cash: 'Paid in cash', ignored: 'Not a bill' };
-	const billCat = $derived(receipt?.category?.category ? receipt.category : null);
-	const catDiffers = $derived(!!(txn && billCat && (txn.category !== billCat.category || (txn.subcategory || '') !== (billCat.subcategory || ''))));
-	const canSplit = $derived(!!txn && txn.amount < 0 && !txn.split);
-	const notes = $derived(receipt ? receiptNotes(receipt, !slipLines(receipt).empty && !editing) : []);
-	const title = $derived(receipt?.merchant || (txn ? M.transactionDisplayName(txn, store.merchantNames) : '') || 'Receipt');
-	const clock = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.abs(Number(n))));
+	const mark = $derived(receipt ? stateMark(receipt) : null);
+	const cat = $derived(receipt ? billCategory(receipt, txn) : null);
+	const waiting = $derived(receipt?.state === 'unmatched' && !receipt?.scanning);
+	const canSplit = $derived(items.length > 0 && (txn ? txn.amount < 0 : waiting));
+	const title = $derived(receipt?.merchant || (txn ? M.transactionDisplayName(txn, store.merchantNames) : '') || (receipt?.readState === 'failed' ? 'Unread bill' : 'Bill'));
+	const rs = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.abs(Number(n))));
+	const wide = $derived(store.wide);
+	const min = $derived(store.viewerMin);
+
+	// ---- the bills to step through ----
+	const ids = $derived.by(() => {
+		const have = new Set(store.receipts.map((r: any) => r.id));
+		const list = store.viewerList.filter((id) => have.has(id));
+		return list.includes(store.viewerId ?? '') ? list : store.receipts.map((r: any) => r.id);
+	});
+	const at = $derived(ids.indexOf(store.viewerId ?? ''));
+	let side = $state(1);
+	function step(by: number) {
+		const next = ids[at + by];
+		if (!next) return;
+		side = by;
+		store.viewerId = next;
+	}
 
 	// ---- layout: saved on this device ----
 	const KEY = 'pw.billviewer';
@@ -36,18 +59,259 @@
 			return {};
 		}
 	})();
-	let paneW = $state<number>(Math.min(900, Math.max(260, Number(saved.w) || 420)));
-	let folded = $state<boolean>(!!saved.folded);
+	let paneW = $state<number>(Math.min(1100, Math.max(280, Number(saved.w) || 520)));
+	let folded = $state<'' | 'photo' | 'bill'>(saved.folded === true ? 'photo' : saved.folded === 'bill' ? 'bill' : saved.folded === 'photo' ? 'photo' : '');
 	let tab = $state<'bill' | 'photo'>('bill');
 	$effect(() => {
 		localStorage.setItem(KEY, JSON.stringify({ w: Math.round(paneW), folded }));
 	});
+	const widest = () => Math.max(300, innerWidth - 460);
 	function drag(e: PointerEvent) {
 		const el = e.currentTarget as HTMLElement;
 		el.setPointerCapture(e.pointerId);
 		const x0 = e.clientX;
-		const w0 = paneW;
-		const move = (m: PointerEvent) => (paneW = Math.min(Math.max(260, w0 + m.clientX - x0), Math.max(300, innerWidth - 420)));
+		const w0 = Math.min(paneW, widest());
+		const move = (m: PointerEvent) => (paneW = Math.min(Math.max(280, w0 + m.clientX - x0), widest()));
+		const up = () => {
+			el.removeEventListener('pointermove', move);
+			el.removeEventListener('pointerup', up);
+			el.removeEventListener('pointercancel', up);
+		};
+		el.addEventListener('pointermove', move);
+		el.addEventListener('pointerup', up);
+		el.addEventListener('pointercancel', up);
+	}
+	function gripKey(e: KeyboardEvent) {
+		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+		e.preventDefault();
+		e.stopPropagation();
+		paneW = Math.min(Math.max(280, paneW + (e.key === 'ArrowLeft' ? -40 : 40)), widest());
+	}
+
+	// ---- tools ----
+	let linking = $state(false);
+	let arrange = $state(false);
+	let splitting = $state(false);
+	let picking = $state(false);
+	let active = $state<string | null>(null);
+	let info = $state<{ mime: string; bytes: number; width: number | null; height: number | null; taken: string | null; camera: string | null } | null>(null);
+	let showInfo = $state(false);
+	let body = $state<HTMLElement>();
+	$effect(() => {
+		void store.viewerId;
+		untrack(() => {
+			linking = arrange = splitting = picking = showInfo = false;
+			active = null;
+			info = null;
+			body?.scrollTo(0, 0);
+		});
+	});
+	async function toggleInfo() {
+		showInfo = !showInfo;
+		const id = receipt.id;
+		if (showInfo && !info) {
+			const got = await fetch(store.photoUrl(id) + '/info', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+			if (store.viewerId === id) info = got;
+		}
+	}
+	const kb = (n: number) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+	function toggleLink() {
+		linking = !linking;
+		if (linking) {
+			tab = 'bill';
+			if (folded === 'bill') folded = '';
+			body?.scrollTo({ top: 0, behavior: 'smooth' });
+		}
+	}
+	function toggleSplit() {
+		splitting = !splitting;
+		arrange = false;
+		tab = 'bill';
+	}
+	function toggleArrange() {
+		arrange = !arrange;
+		splitting = false;
+		tab = 'bill';
+	}
+	function recalc() {
+		const changed = store.editBill(receipt.id, [{ op: 'recalc' }], 'Worked out again.');
+		if (changed) return;
+		const s = slipLines(receipt);
+		store.toast(sumsHold(receipt) ? 'Checked: the bill adds up.' : checkLine(s).text + '.', sumsHold(receipt) ? 'credit' : 'debit', undefined, 'bill');
+	}
+	const more = $derived<MenuItem[]>(
+		!receipt
+			? []
+			: [
+					...(wide ? [] : [{ icon: 'calculator' as const, label: 'Check the sums', run: recalc }]),
+					...(!wide && hasPhoto ? [{ icon: 'info' as const, label: 'Photo info', run: () => { tab = 'bill'; void toggleInfo(); } }] : []),
+					...(receipt.state === 'cash' || receipt.state === 'ignored' ? [{ icon: 'undo' as const, label: 'Back to the bills to link', run: () => store.unlinkReceipt(receipt.id) }] : []),
+					...(receipt.state !== 'cash' && receipt.state !== 'linked' ? [{ icon: 'cash' as const, label: 'Paid in cash', run: () => store.receiptCash(receipt.id) }] : []),
+					...(receipt.state !== 'ignored' && receipt.state !== 'linked' ? [{ icon: 'ban' as const, label: 'Not a bill', run: () => store.receiptIgnore(receipt.id) }] : []),
+					...(hasPhoto && items.length ? [{ icon: 'crop' as const, label: store.cropping ? 'Cutting product photos…' : 'Cut product photos again', run: () => store.recropPhotos(receipt.id), disabled: store.cropping }] : []),
+					...(hasPhoto ? [{ icon: 'refresh' as const, label: 'Read the photo again', ask: 'Your edits will be replaced. Read again?', run: () => store.rereadReceipt(receipt.id), disabled: receipt.scanning }] : []),
+					{ icon: 'trash' as const, label: 'Remove', ask: 'Tap again to remove it', danger: true, run: remove }
+				]
+	);
+	function remove() {
+		const id = receipt.id;
+		// The next bill of the list takes its place; the last one closes the window.
+		if (ids.length > 1) step(ids[at + 1] ? 1 : -1);
+		else close();
+		store.removeReceipt(id);
+	}
+
+	// ---- category, trip and note: on the payment, or waiting on the bill for it ----
+	const plan = $derived(receipt?.plan ?? { category: '', subcategory: '', tripId: null, note: '' });
+	const tripId = $derived(txn ? (txn.tripId ?? '') : (plan.tripId ?? ''));
+	function setCat(category: string, subcategory: string) {
+		picking = false;
+		if (txn) store.setCategory(txn, category, subcategory, true);
+		else store.planReceipt(receipt.id, { ...plan, category, subcategory });
+	}
+	function setTrip(v: string) {
+		if (!txn) return void store.planReceipt(receipt.id, { ...plan, tripId: v || null });
+		if (v) store.addToTrip(v, txn.id);
+		else if (txn.tripId != null) store.removeFromTrip(txn.tripId, txn.id);
+	}
+	function openPayment(id: string) {
+		store.clearFilters();
+		store.openId = id;
+		leave('/transactions');
+	}
+	/** Close, then go: the Back entry of this window goes first. */
+	function leave(path: string) {
+		close();
+		setTimeout(() => goto(path), 60);
+	}
+
+	// ---- a new bill learns one thing: the values can be tapped ----
+	const HINT = 'pw.billhint';
+	let hint = $state(!localStorage.getItem(HINT));
+	const gotIt = () => (hint = false);
+	// Shown for one visit only, whether or not it was closed.
+	$effect(() => {
+		if (hint && items.length) localStorage.setItem(HINT, '1');
+	});
+
+	// ---- open and close: Back closes the window ----
+	let pushed = false;
+	let quiet = false;
+	let box = $state<HTMLElement>();
+	function close() {
+		store.closeViewer();
+		dropEntry();
+	}
+	function dropEntry() {
+		if (!pushed) return;
+		pushed = false;
+		quiet = true;
+		history.back();
+	}
+	function minimise() {
+		store.viewerMin = true;
+		dropEntry();
+	}
+	async function restore() {
+		store.viewerMin = false;
+		enter();
+		await tick();
+		box?.focus();
+	}
+	function enter() {
+		history.pushState({ ...history.state, billViewer: true }, '');
+		pushed = true;
+	}
+	onMount(() => {
+		const before = document.activeElement as HTMLElement | null;
+		enter();
+		box?.focus();
+		const pop = () => {
+			if (quiet) {
+				quiet = false;
+				return;
+			}
+			if (!pushed) return;
+			pushed = false;
+			store.closeViewer();
+		};
+		addEventListener('popstate', pop);
+		return () => {
+			setTimeout(() => removeEventListener('popstate', pop), 300);
+			before?.focus?.({ preventScroll: true });
+		};
+	});
+	// Opened again from the list while it was a card in the corner.
+	$effect(() => {
+		if (!store.viewerMin && !untrack(() => pushed)) untrack(() => enter());
+	});
+	$effect(() => {
+		const cover = !min;
+		document.documentElement.style.setProperty('--toast-lift', cover && !wide ? '64px' : '0px');
+		document.body.style.overflow = cover ? 'hidden' : '';
+		return () => {
+			document.documentElement.style.removeProperty('--toast-lift');
+			document.body.style.overflow = '';
+		};
+	});
+	// A bill that is gone (removed elsewhere) closes the window.
+	$effect(() => {
+		if (!receipt && store.snap) untrack(() => close());
+	});
+	function keys(e: KeyboardEvent) {
+		if (min || e.defaultPrevented) return;
+		const el = e.target as HTMLElement;
+		if (el?.closest?.('input,textarea,select,dialog')) return;
+		if (e.key === 'Tab' && box) {
+			const all = [...box.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,a[href],[tabindex="0"]')].filter((x) => x.offsetParent);
+			const [a, z] = [all[0], all[all.length - 1]];
+			if (e.shiftKey && (document.activeElement === a || document.activeElement === box)) { e.preventDefault(); z?.focus(); }
+			else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a?.focus(); }
+			return;
+		}
+		if (e.ctrlKey || e.metaKey || e.altKey) return;
+		if (e.key === 'Escape') {
+			if (linking) linking = false;
+			else if (picking) picking = false;
+			else if (splitting) splitting = false;
+			else if (arrange) arrange = false;
+			else close();
+		} else if (e.key === 'ArrowLeft') step(-1);
+		else if (e.key === 'ArrowRight') step(1);
+		else return;
+		e.preventDefault();
+	}
+
+	// ---- phone: a sideways swipe on the bill goes to the next one ----
+	let sw: { x: number; y: number; id: number } | null = null;
+	const swDown = (e: PointerEvent) => {
+		if (e.pointerType === 'touch' && !(e.target as HTMLElement).closest('input,select')) sw = { x: e.clientX, y: e.clientY, id: e.pointerId };
+	};
+	const swUp = (e: PointerEvent) => {
+		if (!sw || sw.id !== e.pointerId) return;
+		const dx = e.clientX - sw.x;
+		const dy = e.clientY - sw.y;
+		sw = null;
+		if (Math.abs(dx) < 80 || Math.abs(dx) < Math.abs(dy) * 2) return;
+		// The click that ends the swipe must not open a field.
+		(e.currentTarget as HTMLElement).addEventListener('click', (c) => { c.stopPropagation(); c.preventDefault(); }, { capture: true, once: true });
+		step(dx < 0 ? 1 : -1);
+	};
+
+	// ---- the card in the corner: drag it out of the way ----
+	let cx = $state(0);
+	let cy = $state(0);
+	function cardDrag(e: PointerEvent) {
+		if ((e.target as HTMLElement).closest('button')) return;
+		const el = e.currentTarget as HTMLElement;
+		el.setPointerCapture(e.pointerId);
+		const r = el.getBoundingClientRect();
+		const [x0, y0, ox, oy] = [e.clientX, e.clientY, cx, cy];
+		const lim = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+		const move = (m: PointerEvent) => {
+			cx = ox + lim(m.clientX - x0, 8 - r.left, innerWidth - 8 - r.right);
+			cy = oy + lim(m.clientY - y0, 8 - r.top, innerHeight - 8 - r.bottom);
+		};
 		const up = () => {
 			el.removeEventListener('pointermove', move);
 			el.removeEventListener('pointerup', up);
@@ -55,538 +319,255 @@
 		el.addEventListener('pointermove', move);
 		el.addEventListener('pointerup', up);
 	}
-
-	// ---- photo zoom: buttons, wheel with Ctrl, two-finger pinch ----
-	let zoom = $state(1);
-	const clamp = (z: number) => Math.min(6, Math.max(1, Math.round(z * 100) / 100));
-	const pointers = new Map<number, { x: number; y: number }>();
-	let pinch0 = 0;
-	let zoom0 = 1;
-	const dist = () => {
-		const [a, b] = [...pointers.values()];
-		return Math.hypot(a.x - b.x, a.y - b.y);
-	};
-	function pdown(e: PointerEvent) {
-		pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-		if (pointers.size === 2) {
-			pinch0 = dist();
-			zoom0 = zoom;
-		}
-	}
-	function pmove(e: PointerEvent) {
-		if (!pointers.has(e.pointerId)) return;
-		pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-		if (pointers.size === 2 && pinch0 > 0) zoom = clamp((zoom0 * dist()) / pinch0);
-	}
-	const pup = (e: PointerEvent) => pointers.delete(e.pointerId);
-	function wheel(e: WheelEvent) {
-		if (!e.ctrlKey) return;
-		e.preventDefault();
-		zoom = clamp(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
-	}
-
-	// ---- tools ----
-	// Receipt (the printed look) or Table (split and categories); kept on this device.
-	let view = $state<'receipt' | 'table'>(localStorage.getItem('pw.billview') === 'table' ? 'table' : 'receipt');
-	const setView = (v: 'receipt' | 'table') => {
-		view = v;
-		localStorage.setItem('pw.billview', v);
-	};
-	let linking = $state(false);
-	let rows = $state<BillRow[]>([]);
-	let head = $state({ merchant: '', date: '', total: '' });
-	// While editing, the receipt below follows the typed numbers.
-	const draft = $derived(editing && receipt ? draftReceipt(receipt, rows, head) : receipt);
-	function startEdit() {
-		rows = rowsFromItems(receipt.items ?? []);
-		if (rows.length === 0) rows = [{ d: '', q: '', p: '' }];
-		head = { merchant: receipt.merchant ?? '', date: receipt.date ?? '', total: String(receipt.total ?? '') };
-		editing = true;
-		tab = 'bill';
-	}
-	async function saveEdit() {
-		const before = { merchant: receipt.merchant ?? '', date: receipt.date ?? '', total: String(receipt.total ?? '') };
-		const cmds = receiptCommands(receipt.id, rowsFromItems(receipt.items ?? []), rows, before, head);
-		const list = rows.filter((r) => r.d.trim()).map((r, i) => ({ line: r.line ?? 1000 + i, description: r.d.trim(), qty: r.q === '' ? null : Number(r.q), amount: r.p === '' ? null : Number(r.p) }));
-		await store.saveReceiptItems(receipt.id, cmds, list, { merchant: head.merchant, date: head.date, total: Number(head.total) || receipt.total });
-		editing = false;
-	}
-	let rereadArmed = $state(false);
-	let rereadTimer: ReturnType<typeof setTimeout>;
-	function readAgain() {
-		if (!rereadArmed) {
-			rereadArmed = true;
-			clearTimeout(rereadTimer);
-			rereadTimer = setTimeout(() => (rereadArmed = false), 4000);
-			return;
-		}
-		rereadArmed = false;
-		store.rereadReceipt(receipt.id);
-	}
-	function recalc() {
-		store.write(['receipt-balance', receipt.id]);
-		store.toast('Checking the sums…');
-	}
-	function remove() {
-		store.removeReceipt(receipt.id);
-		close();
-	}
-	let more = $state(false);
-	// Photo info: size, camera and time taken (read on the server from the photo).
-	let info = $state<{ mime: string; bytes: number; width: number | null; height: number | null; taken: string | null; camera: string | null } | null>(null);
-	let showInfo = $state(false);
-	async function toggleInfo() {
-		showInfo = !showInfo;
-		if (showInfo && !info) info = await fetch(store.photoUrl(receipt.id) + '/info', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-	}
-	const kb = (n: number) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
-
-	// ---- open and close: Back closes the viewer ----
-	let pushed = false;
-	function close() {
-		if (pushed) {
-			pushed = false;
-			history.back();
-		} else store.closeViewer();
-	}
-	onMount(() => {
-		history.pushState({ billViewer: true }, '');
-		pushed = true;
-		const pop = () => {
-			pushed = false;
-			store.closeViewer();
-		};
-		addEventListener('popstate', pop);
-		return () => removeEventListener('popstate', pop);
-	});
-	function keys(e: KeyboardEvent) {
-		if (e.key === 'Escape' && !linking && !(e.target as HTMLElement)?.closest('input,textarea,select')) close();
-	}
-	// A bill that is gone (removed elsewhere) closes the viewer.
-	$effect(() => {
-		if (!receipt && store.snap) untrack(() => store.closeViewer());
-	});
-	const wide = $derived(store.wide);
 </script>
 
 <svelte:window onkeydown={keys} />
 
-{#if receipt}
-	<div class="viewer" role="dialog" aria-modal="true" aria-label="Bill viewer" class:wide>
-		<header class="top">
-			<button class="back hit" aria-label="Close the bill" onclick={close}><Icon name="left" /></button>
-			<div class="ttl">
-				<h2>{title}</h2>
-				<span class="sub">
-					{items.length} item{items.length === 1 ? '' : 's'}{receipt.date ? ' · ' + M.formatDate(receipt.date) : ''}{receipt.time ? ' · ' + M.formatClock(receipt.time) : ''}{receipt.platform ? ' · ' + receipt.platform : ''}
-				</span>
-			</div>
-			<div class="tot">
-				<span class="num big">{clock(receipt.total)}</span>
-				<span class="state s-{receipt.state}">{stateText[receipt.state] ?? receipt.state}</span>
-			</div>
-			{#if wide}<button class="x hit" aria-label="Close" onclick={close}><Icon name="close" /></button>{/if}
-		</header>
+{#snippet mainAction()}
+	{#if waiting && !guess}
+		<button type="button" class="btn main" aria-pressed={linking} onclick={toggleLink}><Icon name="link" size={17} /> Link to a payment</button>
+	{:else if waiting}
+		<button type="button" class="btn" aria-pressed={linking} onclick={toggleLink}><Icon name="search" size={17} /> Another payment</button>
+	{/if}
+{/snippet}
 
-		{#if !wide && hasPhoto}
-			<div class="tabs" role="tablist">
-				<button role="tab" aria-selected={tab === 'bill'} class:on={tab === 'bill'} onclick={() => (tab = 'bill')}>Bill</button>
-				<button role="tab" aria-selected={tab === 'photo'} class:on={tab === 'photo'} onclick={() => (tab = 'photo')}>Photo</button>
-			</div>
-		{/if}
+{#if receipt && mark && cat}
+	{#if min}
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<aside class="mini" aria-label="Open bill" style="transform: translate({cx}px, {cy}px)" onpointerdown={cardDrag} in:rise={{ y: 16, duration: 220 }}>
+			{#if hasPhoto}<img src={store.photoUrl(receipt.id)} alt="" draggable="false" />{:else}<CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} size={40} />{/if}
+			<span class="mt"><b>{title}</b><span class="num">{rs(receipt.total)}</span></span>
+			<IconBtn icon="expand" label="Open the bill again" tip="top" onclick={restore} />
+			<IconBtn icon="close" label="Close" tip="left" onclick={close} />
+		</aside>
+	{:else}
+		<div class="viewer" bind:this={box} role="dialog" aria-modal="true" aria-label="Bill: {title}" class:wide tabindex="-1" in:rise={{ y: 14, duration: 220 }}>
+			<header class="top">
+				{#if !wide}<IconBtn icon="left" label="Back" tip="end" onclick={close} />{/if}
+				<div class="ttl">
+					<h2>{title}</h2>
+					<span class="state {mark.tone}"><Icon name={mark.icon as any} size={13} />{mark.label}</span>
+				</div>
+				{#if ids.length > 1}
+					<nav aria-label="Other bills">
+						{#if wide}<IconBtn icon="left" label="Previous bill" disabled={at <= 0} onclick={() => step(-1)} />{/if}
+						<span class="num pos">{at + 1} / {ids.length}</span>
+						{#if wide}<IconBtn icon="right" label="Next bill" disabled={at >= ids.length - 1} onclick={() => step(1)} />{/if}
+					</nav>
+				{/if}
+				{#if wide}
+					<IconBtn icon="minimise" label="Keep it in the corner" tip="left" onclick={minimise} />
+					<IconBtn icon="close" label="Close" tip="left" onclick={close} />
+				{/if}
+			</header>
 
-		<div class="panes" class:folded style="--pw: {folded ? 44 : paneW}px">
-			{#if hasPhoto && (wide || tab === 'photo')}
-				<section class="photo-pane" aria-label="Photo of the bill">
-					{#if wide && folded}
-						<button class="rail" aria-label="Show the photo" title="Show the photo" onclick={() => (folded = false)}><Icon name="right" size={18} /></button>
-					{:else}
-						<div class="zbar">
-							<button class="z" aria-label="Zoom out" onclick={() => (zoom = clamp(zoom / 1.25))} disabled={zoom <= 1}>−</button>
-							<button class="z fit" onclick={() => (zoom = 1)}>{Math.round(zoom * 100)}%</button>
-							<button class="z" aria-label="Zoom in" onclick={() => (zoom = clamp(zoom * 1.25))} disabled={zoom >= 6}>+</button>
-							<span class="sp"></span>
-							{#if wide}<button class="z" aria-label="Hide the photo" title="Hide the photo: more room for the bill" onclick={() => (folded = true)}><Icon name="left" size={16} /></button>{/if}
-						</div>
-						<!-- svelte-ignore a11y_no_static_element_interactions -->
-						<div class="scroll photo" onpointerdown={pdown} onpointermove={pmove} onpointerup={pup} onpointercancel={pup} onwheel={wheel}>
-							<img src={store.photoUrl(receipt.id)} alt="The bill" style="width:{zoom * 100}%" draggable="false" />
-						</div>
-					{/if}
-				</section>
-				{#if wide && !folded}<div class="grip" role="separator" aria-orientation="vertical" aria-label="Resize the photo" onpointerdown={drag}></div>{/if}
+			{#if !wide && hasPhoto}
+				<div class="tabs" role="tablist" aria-label="Bill or photo">
+					<button role="tab" aria-selected={tab === 'bill'} onclick={() => (tab = 'bill')}><Icon name="receipt" size={16} /> Bill</button>
+					<button role="tab" aria-selected={tab === 'photo'} onclick={() => (tab = 'photo')}><Icon name="image" size={16} /> Photo</button>
+				</div>
 			{/if}
 
-			{#if wide || tab === 'bill' || !hasPhoto}
-				<section class="bill-pane" aria-label="The bill">
-					<div class="tools" role="toolbar" aria-label="Bill tools">
-						{#if receipt.state === 'linked'}
-							<button class="tool" onclick={() => store.unlinkReceipt(receipt.id)}>Unlink</button>
-						{:else}
-							<button class="tool primary" aria-pressed={linking} onclick={() => (linking = !linking)}>Link</button>
-						{/if}
-						{#if canSplit}<button class="tool" onclick={() => { const id = txn.id; close(); setTimeout(() => goto(`/split/${id}`), 60); }}>Split</button>{/if}
-						<button class="tool" aria-pressed={editing} onclick={() => (editing ? (editing = false) : startEdit())}>{editing ? 'Done' : 'Products'}</button>
-						<button class="tool" onclick={recalc}>Recalculate</button>
-						{#if !wide}
-							<button class="tool" aria-expanded={more} onclick={() => (more = !more)}>More</button>
-						{/if}
-						{#if wide || more}
-							{#if hasPhoto}<button class="tool" aria-pressed={showInfo} onclick={toggleInfo}>Photo info</button>{/if}
-							{#if hasPhoto && items.length}<button class="tool" disabled={store.cropping} onclick={() => store.recropPhotos(receipt.id)}>{store.cropping ? 'Cropping…' : 'Re-crop product photos'}</button>{/if}
-							{#if receipt.state !== 'cash'}<button class="tool" onclick={() => store.receiptCash(receipt.id)}>Paid in cash</button>{/if}
-							{#if receipt.state !== 'ignored'}<button class="tool" onclick={() => store.receiptIgnore(receipt.id)}>Not a bill</button>{/if}
-							{#if receipt.imageSaved !== false}<button class="tool" onclick={readAgain}>{rereadArmed ? 'Click again: edits are replaced' : 'Read again'}</button>{/if}
-							<button class="tool danger" use:holdConfirm={{ onConfirm: remove }}>Hold to delete</button>
-						{/if}
-					</div>
-
-					<div class="scroll body">
-						{#if showInfo}
-							<dl class="facts info">
-								{#if info}
-									<dt>Taken</dt><dd>{info.taken ?? 'Not in the photo'}</dd>
-									<dt>Camera</dt><dd>{info.camera ?? 'Not in the photo'}</dd>
-									<dt>Size</dt><dd>{info.width && info.height ? `${info.width} × ${info.height} · ` : ''}{kb(info.bytes)}</dd>
-									<dt>Type</dt><dd>{info.mime}</dd>
-								{:else}
-									<dt>Photo</dt><dd>Could not read the photo info</dd>
+			<div class="panes fold-{hasPhoto ? folded : 'photo'}" class:nophoto={!hasPhoto} style="--pw: {paneW}px">
+				{#if hasPhoto && (wide ? folded !== 'photo' : tab === 'photo')}
+					<section class="photo-pane" aria-label="Photo">
+						<PhotoPane src={store.photoUrl(receipt.id)} alt="Photo of the bill from {title}">
+							{#snippet extra()}
+								{#if wide}
+									<IconBtn icon="info" label="Photo info" on={showInfo} onclick={toggleInfo} />
+									{#if folded === 'bill'}<IconBtn icon="billside" label="Show the bill" tip="left" onclick={() => (folded = '')} />
+									{:else}<IconBtn icon="photoside" label="Hide the photo" tip="left" onclick={() => (folded = 'photo')} />{/if}
 								{/if}
-							</dl>
-						{/if}
-						{#if linking}
-							<LinkPicker {receipt} oncancel={() => (linking = false)} onpick={(id) => { store.linkReceipt(receipt.id, id); linking = false; }} />
-						{/if}
+							{/snippet}
+						</PhotoPane>
+						{#if wide && showInfo}{@render facts()}{/if}
+					</section>
+					{#if wide && !folded}
+						<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+						<div class="grip" role="separator" aria-orientation="vertical" aria-label="Width of the photo" aria-valuenow={Math.round(paneW)} tabindex="0" onpointerdown={drag} onkeydown={gripKey}></div>
+					{/if}
+				{/if}
 
-						{#if billCat}
-							<div class="cat">
-								<span class="chip">{billCat.category}{billCat.subcategory ? ' › ' + billCat.subcategory : ''}{#if !txn}<em> (suggested)</em>{/if}</span>
-								{#if catDiffers}
-									<button class="mini" onclick={() => store.setCategory(txn, billCat.category, billCat.subcategory ?? '', false)}>Use on the payment</button>
-								{/if}
+				{#if wide ? folded !== 'bill' : tab === 'bill' || !hasPhoto}
+					<section class="bill-pane" aria-label="Bill">
+						{#if wide}
+							<div class="tools" role="toolbar" aria-label="Bill tools">
+								{#if hasPhoto && folded === 'photo'}<IconBtn icon="photoside" label="Show the photo" tip="end" onclick={() => (folded = '')} />{/if}
+								{@render mainAction()}
+								{#if canSplit}<IconBtn icon="users" label="Split with people" on={splitting} onclick={toggleSplit} />{/if}
+								<IconBtn icon="pencil" label={arrange ? 'Done adding and removing' : 'Add or remove lines'} on={arrange} disabled={receipt.scanning} onclick={toggleArrange} />
+								<IconBtn icon="calculator" label="Check the sums" disabled={!items.length} onclick={recalc} />
+								<span class="sp"></span>
+								{#if hasPhoto && !folded}<IconBtn icon="billside" label="Hide the bill" tip="left" onclick={() => (folded = 'bill')} />{/if}
+								<BillMenu items={more} />
 							</div>
 						{/if}
-						{#if canSplit && items.length}
-							<a class="friends" href="/split/{txn.id}" onclick={close}>Split with friends</a>
-						{/if}
 
-						{#if editing}
-							<div class="head-fields">
-								<label><span>Shop</span><input bind:value={head.merchant} placeholder="Shop name" /></label>
-								<label><span>Date</span><input type="date" bind:value={head.date} /></label>
-								<label><span>Total</span><input class="num" bind:value={head.total} inputmode="decimal" /></label>
-							</div>
-							<BillEditor bind:rows target={Number(head.total) || null} saveLabel="Save changes" onsave={saveEdit} ondone={() => (editing = false)} oncancel={() => (editing = false)} />
-							<BillReceipt receipt={draft} {txn} />
-						{:else if view === 'receipt' && (items.length || !slipLines(receipt).empty)}
-							<BillReceipt {receipt} {txn} ontoggle={() => setView('table')} toggleLabel="Show the table: split and categories" />
-						{:else if items.length || txn}
-							{#if items.length}<button class="mini" onclick={() => setView('receipt')}>Receipt view</button>{/if}
-							<BillBoard {receipt} txn={txn ?? null} />
-						{:else if !slipLines(receipt).empty}
-							<BillSlip {receipt} />
-						{:else}
-							<p class="empty">No items on this bill yet. Press Products to type them.</p>
-						{/if}
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
+						<div class="scroll" bind:this={body} onpointerdown={swDown} onpointerup={swUp} onpointercancel={() => (sw = null)}>
+							{#key receipt.id}
+								<div class="col" in:rise={{ x: side * 22, y: 0, duration: 200 }}>
+									{#if hint && items.length && !linking && !splitting}
+										<p class="hint"><Icon name="pencil" size={15} /><span>Something read wrong? Tap any value to correct it.</span><button type="button" onclick={gotIt}>Got it</button></p>
+									{/if}
+									{#if linking}
+										<div transition:collapse={{ duration: 200 }}>
+											<LinkPicker {receipt} oncancel={() => (linking = false)} onpick={(id) => { linking = false; void store.linkReceipt(receipt.id, id); }} />
+										</div>
+									{:else if txn}
+										<LinkedPayment {receipt} {txn} onopen={() => openPayment(txn.id)} />
+									{:else if guess && waiting}
+										<LinkedPayment {receipt} txn={guess} guess onopen={() => openPayment(guess.id)} />
+									{/if}
 
-						<dl class="facts">
-							<dt>Items</dt><dd class="num">{items.length}</dd>
-							{#if receipt.paymentMethod}<dt>Paid by</dt><dd>{receipt.paymentMethod}</dd>{/if}
-							{#if txn}<dt>Payment</dt><dd>{M.transactionDisplayName(txn, store.merchantNames)} · {M.formatDate(txn.date)}</dd>{/if}
-						</dl>
-						{#if notes.length}
-							<ul class="warn">{#each notes as w, i (i)}<li>{w}</li>{/each}</ul>
-						{/if}
-					</div>
-				</section>
+									{#if !wide && showInfo}{@render facts()}{/if}
+
+									{#if splitting}
+										<BillBoard {receipt} {txn} startUnlocked bind:active />
+										<div class="after">
+											{#if txn}<button type="button" class="btn" onclick={() => leave(`/split/${txn.id}`)}><Icon name="percent" size={16} /> Exact amounts and shares</button>{/if}
+											<button type="button" class="btn" onclick={() => (splitting = false)}><Icon name="receipt" size={16} /> Back to the bill</button>
+										</div>
+									{:else}
+										<BillPaper {receipt} {txn} editable={!receipt.scanning} {arrange} bind:active onsplit={toggleSplit} />
+									{/if}
+
+									{#if receipt.state !== 'ignored' && !receipt.scanning}
+										<div class="file" aria-label="Where this bill goes">
+											<button type="button" class="chip" aria-expanded={picking} onclick={() => (picking = !picking)} aria-label="Category: {cat.category || 'none'}. Change">
+												<CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} size={24} badge={false} />
+												{cat.category ? cat.category + (cat.subcategory ? ' › ' + cat.subcategory : '') : 'Pick a category'}{#if cat.by === 'suggested'}<small>suggested</small>{/if}
+											</button>
+											{#if store.trips.length}
+												<label class="chip" class:unset={!tripId}>
+													<Icon name="plane" size={16} />
+													<select value={String(tripId)} onchange={(e) => setTrip(e.currentTarget.value)} aria-label="Trip">
+														<option value="">No trip</option>
+														{#each store.trips as tr (tr.id)}<option value={String(tr.id)}>{tr.name}</option>{/each}
+													</select>
+												</label>
+											{/if}
+											{#if !txn}
+												<label class="chip note" class:unset={!plan.note}>
+													<Icon name="note" size={16} />
+													<input value={plan.note ?? ''} placeholder="Add a note" maxlength="1000" aria-label="Note" onchange={(e) => store.planReceipt(receipt.id, { ...plan, note: e.currentTarget.value.trim() })} onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+												</label>
+											{/if}
+										</div>
+										{#if picking}
+											<div class="pick" transition:collapse={{ duration: 200 }} onintroend={(e) => e.currentTarget.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}>
+												{#if !txn && plan.category}<button type="button" class="btn" onclick={() => setCat('', '')}><Icon name="undo" size={16} /> Clear my choice</button>{/if}
+												<CategoryPicker amount={-1} current={cat.category} onpick={setCat} />
+											</div>
+										{/if}
+										{#if waiting}<p class="later">These go onto the payment when the bill is linked.</p>{/if}
+									{/if}
+								</div>
+							{/key}
+						</div>
+					</section>
+				{/if}
+			</div>
+
+			{#if !wide}
+				<div class="bottom" role="toolbar" aria-label="Bill tools">
+					{@render mainAction()}
+					<span class="sp"></span>
+					{#if canSplit}<IconBtn icon="users" label="Split with people" tip="top" on={splitting} size={21} onclick={toggleSplit} />{/if}
+					<IconBtn icon="pencil" label={arrange ? 'Done' : 'Add or remove lines'} tip="top" on={arrange} disabled={receipt.scanning} size={21} onclick={toggleArrange} />
+					<BillMenu items={more} up />
+				</div>
 			{/if}
 		</div>
-	</div>
+	{/if}
 {/if}
 
+{#snippet facts()}
+	<dl class="facts" transition:collapse={{ duration: 180 }}>
+		{#if info}
+			<dt>Taken</dt><dd>{info.taken ?? 'Not in the photo'}</dd>
+			<dt>Camera</dt><dd>{info.camera ?? 'Not in the photo'}</dd>
+			<dt>Size</dt><dd>{info.width && info.height ? `${info.width} × ${info.height}, ` : ''}{kb(info.bytes)}</dd>
+			<dt>Type</dt><dd>{info.mime}</dd>
+		{:else}
+			<dt>Photo</dt><dd>No info to show</dd>
+		{/if}
+	</dl>
+{/snippet}
+
 <style>
-	.viewer {
-		position: fixed;
-		inset: 0;
-		z-index: 80;
-		display: grid;
-		grid-template-rows: auto auto minmax(0, 1fr);
-		background: var(--bg);
-		color: var(--fg);
-		height: 100dvh;
-		padding-bottom: env(safe-area-inset-bottom);
-	}
-	.top {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 10px 14px;
-		padding-top: max(10px, env(safe-area-inset-top));
-		border-bottom: 1px solid var(--line, rgb(127 127 127 / 0.2));
-	}
-	.hit {
-		width: 40px;
-		height: 40px;
-		border-radius: var(--r-md);
-		display: grid;
-		place-items: center;
-		color: var(--dim-1);
-	}
-	.hit:hover {
-		background: var(--fill-hover);
-	}
-	.ttl {
-		flex: 1;
-		min-width: 0;
-		display: grid;
-	}
-	h2 {
-		margin: 0;
-		font-size: 18px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.sub {
-		font-size: 12px;
-		color: var(--dim-2);
-	}
-	.tot {
-		display: grid;
-		justify-items: end;
-		gap: 2px;
-	}
-	.big {
-		font-size: 20px;
-		font-weight: 700;
-	}
-	.state {
-		font-size: 11px;
-		font-weight: 700;
-		padding: 2px 8px;
-		border-radius: var(--r-sm);
-		background: var(--chip);
-	}
-	.s-unmatched {
-		background: var(--accent-container);
-		color: var(--accent-text);
-	}
-	.s-linked {
-		background: var(--credit-container);
-		color: var(--credit);
-	}
-	.tabs {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		border-bottom: 1px solid var(--line, rgb(127 127 127 / 0.2));
-	}
-	.tabs button {
-		min-height: 44px;
-		font-weight: 600;
-		color: var(--dim-2);
-		border-bottom: 2px solid transparent;
-	}
-	.tabs button.on {
-		color: var(--accent-text);
-		border-bottom-color: var(--accent);
-	}
-	.panes {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		min-height: 0;
-	}
-	.wide .panes {
-		grid-template-columns: var(--pw) 8px minmax(0, 1fr);
-	}
-	.wide .panes:not(:has(.grip)) {
-		grid-template-columns: var(--pw) minmax(0, 1fr);
-	}
-	.photo-pane,
-	.bill-pane {
-		display: grid;
-		grid-template-rows: auto minmax(0, 1fr);
-		min-height: 0;
-		min-width: 0;
-	}
-	.bill-pane {
-		grid-template-rows: auto minmax(0, 1fr);
-	}
-	.scroll {
-		overflow: auto;
-		min-height: 0;
-		overscroll-behavior: contain;
-	}
-	.photo {
-		touch-action: pan-x pan-y;
-		background: var(--sunken);
-		margin: 0 8px 8px;
-		border-radius: var(--r-md);
-	}
-	.photo img {
-		display: block;
-		max-width: none;
-		user-select: none;
-	}
-	.zbar {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		padding: 8px;
-	}
-	.sp {
-		flex: 1;
-	}
-	.z {
-		min-width: 36px;
-		min-height: 36px;
-		padding: 0 8px;
-		border-radius: var(--r-md);
-		background: var(--chip);
-		font-weight: 700;
-	}
-	.z:disabled {
-		opacity: 0.4;
-	}
-	.rail {
-		width: 44px;
-		height: 44px;
-		margin: 8px 0 0;
-		display: grid;
-		place-items: center;
-		border-radius: var(--r-md);
-		background: var(--chip);
-	}
-	.grip {
-		cursor: col-resize;
-		position: relative;
-		touch-action: none;
-	}
-	.grip::after {
-		content: '';
-		position: absolute;
-		inset: 0 3px;
-		border-radius: 2px;
-		background: var(--line, rgb(127 127 127 / 0.25));
-	}
-	.grip:hover::after {
-		background: var(--accent);
-	}
-	.tools {
-		display: flex;
-		gap: 6px;
-		padding: 8px 14px;
-		overflow-x: auto;
-		flex-wrap: nowrap;
-		scrollbar-width: none;
-	}
-	.wide .tools {
-		flex-wrap: wrap;
-		overflow: visible;
-	}
-	.tool {
-		flex: none;
-		min-height: 36px;
-		padding: 0 12px;
-		border-radius: var(--r-md);
-		background: var(--chip);
-		font-weight: 600;
-		font-size: 13px;
-		white-space: nowrap;
-	}
-	.tool.primary,
-	.tool[aria-pressed='true'] {
-		background: var(--accent-container);
-		color: var(--accent-text);
-	}
-	.tool.danger {
-		color: var(--debit, #d33);
-	}
-	.body {
-		display: grid;
-		gap: 12px;
-		align-content: start;
-		padding: 4px 14px 24px;
-	}
-	.cat {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		flex-wrap: wrap;
-	}
-	.chip {
-		padding: 4px 10px;
-		border-radius: 999px;
-		background: var(--chip);
-		font-size: 13px;
-		font-weight: 600;
-	}
-	.chip em {
-		font-style: normal;
-		color: var(--dim-2);
-		font-weight: 500;
-	}
-	.mini,
-	.friends {
-		min-height: 32px;
-		padding: 0 10px;
-		display: inline-flex;
-		align-items: center;
-		border-radius: var(--r-md);
-		background: var(--chip);
-		font-size: 13px;
-		font-weight: 600;
-		justify-self: start;
-		color: inherit;
-		text-decoration: none;
-	}
-	.head-fields {
-		display: grid;
-		grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr);
-		gap: 8px;
-	}
-	.head-fields label {
-		display: grid;
-		gap: 3px;
-		font-size: 11px;
-		font-weight: 600;
-		color: var(--dim-3);
-	}
-	.head-fields input {
-		min-height: 36px;
-		padding: 0 8px;
-		border-radius: var(--r-md);
-		border: 1px solid var(--line, rgb(127 127 127 / 0.3));
-		background: var(--raised);
-		color: inherit;
-		font: inherit;
-	}
-	.facts {
-		margin: 0;
-		display: grid;
-		grid-template-columns: 1fr auto;
-		gap: 4px 16px;
-		font-size: 13px;
-	}
-	.facts dt {
-		color: var(--dim-2);
-	}
-	.facts dd {
-		margin: 0;
-		text-align: right;
-	}
-	.empty {
-		color: var(--dim-2);
-		font-size: 13px;
-	}
-	.warn {
-		margin: 0;
-		padding-left: 18px;
-		font-size: 12px;
-		color: var(--dim-2);
-	}
-	@media (max-width: 520px) {
-		.head-fields {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
+	.viewer { position: fixed; inset: 0; z-index: 80; height: 100dvh; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; background: var(--bg); color: var(--fg); outline: none; }
+	.viewer.wide { grid-template-rows: auto minmax(0, 1fr); }
+	.top { position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 20px; padding-top: max(8px, env(safe-area-inset-top)); border-bottom: 1px solid var(--sep); }
+	.viewer:not(.wide) .top { padding-left: 4px; border-bottom: 0; }
+	.ttl { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+	h2 { margin: 0; font-size: 18px; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.viewer:not(.wide) h2 { font-size: 17px; }
+	.state { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: var(--r-pill); font-size: 12px; font-weight: 700; background: var(--chip); color: var(--dim-1); }
+	.state.accent { background: var(--accent-container); color: var(--accent-text); }
+	.state.credit { background: var(--credit-container); color: var(--credit); }
+	.state.debit { background: var(--debit-container); color: var(--debit); }
+	.state.pending { background: color-mix(in srgb, var(--pending) 15%, transparent); color: var(--pending); }
+	nav { display: flex; align-items: center; gap: 2px; }
+	.pos { padding: 0 6px; font-size: 13px; color: var(--dim-2); white-space: nowrap; }
+
+	.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 0 12px 8px; padding: 3px; border-radius: var(--r-md); background: var(--raised); }
+	.tabs button { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 9px; font-size: 14px; font-weight: 650; color: var(--dim-2); transition: background-color var(--t-fast) var(--ease-out); }
+	.tabs button[aria-selected='true'] { background: var(--fill-selected); color: var(--fg); }
+
+	.panes { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-row: -2 / -1; }
+	.viewer:not(.wide) .panes { grid-row: 3; }
+	.wide .panes { grid-template-columns: min(var(--pw), calc(100vw - 460px)) 9px minmax(0, 1fr); }
+	.wide .panes.fold-photo, .wide .panes.fold-bill, .wide .panes.nophoto { grid-template-columns: minmax(0, 1fr); }
+	.photo-pane { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+	.grip { position: relative; cursor: col-resize; touch-action: none; }
+	.grip::after { content: ''; position: absolute; inset: 0 4px; background: var(--sep); transition: background-color var(--t-fast) var(--ease-out); }
+	.grip:hover::after, .grip:focus-visible::after { background: var(--accent); }
+	.bill-pane { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+	.viewer:not(.wide) .bill-pane { grid-template-rows: minmax(0, 1fr); }
+	.tools { position: relative; z-index: 2; display: flex; align-items: center; gap: 4px; padding: 6px 12px; }
+	.sp { flex: 1; }
+	.scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 20px 32px; touch-action: pan-y; }
+	.viewer:not(.wide) .scroll { padding: 2px 12px 24px; }
+	.col { width: min(100%, 720px); margin: 0 auto; display: grid; gap: 10px; align-content: start; }
+
+	.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; font-weight: 700; white-space: nowrap; }
+	.btn:hover { background: var(--chip-hover); }
+	.btn.main { background: var(--accent); color: var(--on-accent); }
+	.btn[aria-pressed='true'] { background: var(--accent-container); color: var(--accent-text); }
+	.bottom { position: relative; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--sep); }
+	.bottom .btn { min-height: 46px; padding: 0 18px; }
+	.after { display: flex; flex-wrap: wrap; gap: 8px; }
+	.hint { margin: 0; display: flex; align-items: center; gap: 9px; padding: 8px 8px 8px 13px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13px; font-weight: 600; }
+	.hint span { flex: 1; }
+	.hint button { min-height: 32px; padding: 0 11px; border-radius: var(--r-sm); font-weight: 750; background: rgb(var(--fg-rgb) / 0.09); }
+
+	.file { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+	.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; max-width: 100%; padding: 0 13px 0 8px; border-radius: var(--r-pill); background: var(--chip); font-size: 13.5px; font-weight: 600; text-align: left; }
+	label.chip { padding-left: 13px; }
+	.chip:hover { background: var(--chip-hover); }
+	.chip small { font-size: 12px; font-weight: 500; color: var(--dim-2); }
+	.chip :global(svg) { flex: none; }
+	.chip.unset { color: var(--dim-2); }
+	.chip select, .chip input { min-width: 0; border: 0; padding: 0; background: none; color: inherit; font-weight: 600; font-size: 13.5px; }
+	.chip select option { background: var(--raised); color: var(--fg); }
+	.chip.note { flex: 1 1 12em; }
+	.chip.note input { width: 100%; outline: none; }
+	.chip:focus-within { box-shadow: 0 0 0 2px var(--focus); }
+	.pick { display: grid; gap: 10px; justify-items: start; }
+	.pick > :global(.picker) { width: 100%; }
+	.later { margin: -2px 4px 0; font-size: 12.5px; color: var(--dim-2); }
+	.facts { margin: 0; padding: 10px 14px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 18px; font-size: 13px; background: var(--surface); border-radius: var(--r-md); }
+	.photo-pane .facts { margin: 0 8px 8px; }
+	.facts dt { color: var(--dim-2); }
+	.facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+
+	.mini { position: fixed; z-index: 70; right: 20px; bottom: 20px; width: 300px; display: flex; align-items: center; gap: 4px; padding: 8px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev), inset 0 0 0 1px var(--hairline); cursor: grab; touch-action: none; user-select: none; }
+	.mini:active { cursor: grabbing; }
+	.mini img { width: 40px; height: 48px; object-fit: cover; object-position: top; border-radius: var(--r-sm); background: var(--sunken); }
+	.mt { flex: 1; min-width: 0; padding-left: 8px; display: grid; font-size: 13px; }
+	.mt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.mt .num { color: var(--dim-1); }
+	@media (pointer: coarse) { .chip { min-height: 44px; } }
+	@media (max-width: 380px) { .bottom .btn { padding: 0 12px; } }
 </style>

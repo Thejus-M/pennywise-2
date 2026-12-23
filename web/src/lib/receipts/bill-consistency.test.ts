@@ -6,18 +6,21 @@ const files = import.meta.glob('./*.svelte', { query: '?raw', import: 'default',
 const src = (f: string) => files[f] ?? '';
 
 describe('bill table consistency', () => {
-	it('ReceiptView picks the table by items, never by the payment being loaded', () => {
-		const v = src('./ReceiptView.svelte');
-		const table = v.indexOf('{:else if slip && (txn || hasItems)}');
-		const slip = v.indexOf('<BillSlip {receipt} />');
-		expect(table).toBeGreaterThan(0);
-		expect(slip).toBeGreaterThan(table);
-		expect(v).toContain('<BillBoard {receipt} txn={txn ?? null} />');
+	it('the bill window draws every bill with the one text bill, whatever its state', () => {
+		const v = src('./BillViewer.svelte');
+		expect(v.match(/<BillPaper /g)?.length).toBe(1);
+		expect(v).not.toMatch(/\{#if txn\}\s*<BillPaper/);
+		expect(src('./ReceiptPeek.svelte')).toContain('<BillPaper {receipt} {txn} compact />');
+	});
+	it('the text bill takes its sums from slipLines, never its own', () => {
+		const p = src('./BillPaper.svelte');
+		expect(p).toContain('slipLines(receipt)');
+		expect(p).not.toMatch(/items\.reduce/);
 	});
 	it('the Item/Qty/Price/Amount grid is defined in one place', () => {
 		const b = src('./BillBoard.svelte');
 		expect(b).toContain('--cols: minmax(0, 1fr) 3.2em 5.6em 5.6em');
 		expect(b.match(/grid-template-columns: var\(--cols\)/g)?.length).toBe(2);
-		for (const f of ['./BillSlip.svelte', './ReceiptView.svelte', './BillEditor.svelte']) expect(src(f)).not.toMatch(/\.row5\s*\{/);
+		for (const f of ['./BillSlip.svelte', './BillPaper.svelte', './BillEditor.svelte']) expect(src(f)).not.toMatch(/\.row5\s*\{/);
 	});
 });

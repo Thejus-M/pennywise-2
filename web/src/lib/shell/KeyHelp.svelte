@@ -24,6 +24,17 @@
 				...(store.cashewTracks ? [] : ([['R', 'mark reviewed or not']] as Key[])),
 				['X or Space', 'select the row (selection mode)']
 			]
+		},
+		'/receipts': {
+			title: 'Receipts',
+			keys: [
+				['/', 'search'],
+				['↑ ↓', 'move between bills'],
+				['Space', 'peek at the bill'],
+				['Enter', 'open the bill'],
+				['← →', 'in an open bill: the one before or after'],
+				['Esc', 'close what is open']
+			]
 		}
 	});
 	const here = $derived(byPage[page.url.pathname] ?? null);

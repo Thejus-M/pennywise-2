@@ -1,0 +1,462 @@
+<script lang="ts">
+	// The text bill, one look everywhere: the shop, when and where, every item,
+	// the charges and taxes under them, the total, and whether it all adds up.
+	// With `editable`, a click on any value changes it in place (InlineEdit) and
+	// each change saves at once with Undo. `arrange` adds the marks that remove a
+	// line and the rows that add one. The sums come only from `slipLines`.
+	import { store, M } from '#lib/store.svelte.ts';
+	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import ItemThumb from '#lib/ui/ItemThumb.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
+	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
+	import { lineShares, personInitials, splitColor } from '#lib/split/maths.ts';
+	import { collapse } from '#lib/motion.ts';
+	import InlineEdit from './InlineEdit.svelte';
+	import { checkLine, parseAmount, receiptNotes, slipLines } from './bill-lines.ts';
+	import { billCategory, itemDiscount, savedOn, sumsHold } from './bill-list.ts';
+	import type { BillOp, HeadField, ItemField, TaxKey } from './bill-patch.ts';
+
+	let {
+		receipt,
+		txn = null,
+		editable = false,
+		arrange = false,
+		compact = false,
+		active = $bindable(null),
+		onsplit,
+		ontoggle,
+		toggleLabel = 'Show the table'
+	}: {
+		receipt: any;
+		txn?: any;
+		editable?: boolean;
+		arrange?: boolean;
+		/** A peek: long bills fold after a few items. */
+		compact?: boolean;
+		/** The person whose part of the bill is lit. */
+		active?: string | null;
+		onsplit?: () => void;
+		ontoggle?: () => void;
+		toggleLabel?: string;
+	} = $props();
+
+	const FOLD = 8;
+	let unfolded = $state(false);
+	const items = $derived<any[]>(receipt.items ?? []);
+	const shownItems = $derived(compact && !unfolded && items.length > FOLD + 2 ? items.slice(0, FOLD) : items);
+	const s = $derived(slipLines(receipt));
+	const check = $derived(checkLine(s));
+	const holds = $derived(sumsHold(receipt));
+	const itemsLine = $derived(s.lines.find((l) => l.kind === 'sub'));
+	const saved = $derived(savedOn(receipt));
+	const notes = $derived(compact ? [] : receiptNotes(receipt, !s.empty));
+	const cat = $derived(billCategory(receipt, txn));
+	const anyGst = $derived(items.some((i) => i.gstRate != null));
+	const single = $derived(items.length === 1 && items[0].photo && !compact);
+	const slabs = $derived(
+		(receipt.taxes ?? []).flatMap((t: any) =>
+			(['cgst', 'sgst', 'igst', 'cess'] as TaxKey[]).filter((k) => Number(t[k])).map((key) => {
+				const rate = Number(t.rate) || 0;
+				const shown = key === 'cgst' || key === 'sgst' ? rate / 2 : rate;
+				return { rate, key, amount: Number(t[key]), label: (key === 'cess' ? 'Cess' : key.toUpperCase()) + (rate && key !== 'cess' ? ` ${Math.round(shown * 100) / 100}%` : '') };
+			})
+		)
+	);
+
+	const money = (n: number) => Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+	const rs = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0) * 100) / 100);
+	const qtyText = (q: number) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 1000) / 1000));
+	const rateOf = (it: any) => (it.rate != null ? Number(it.rate) : (Number(it.amount) || 0) / (Number(it.qty) || 1));
+
+	// ---- saving: one value, one change, with Undo ----
+	const save = (ops: BillOp[], text: string) => store.editBill(receipt.id, ops, text);
+	const saveHead = (field: HeadField, what: string) => (value: string | number | null) => save([{ op: 'head', field, value }], `${what} saved.`);
+	const saveItem = (it: any, field: ItemField, what: string) => (value: string | number | null) => save([{ op: 'item', line: it.line, field, value }], `${what} saved.`);
+
+	// ---- the category of one item ----
+	let picking = $state<number | null>(null);
+	const split = $derived(txn?.split ?? null);
+	/** Picks by item are saved with who had them: on a split payment the split screen does both. */
+	const canPick = $derived(editable && (txn ? txn.amount < 0 : receipt.state === 'unmatched'));
+	const itemCat = (it: any) => {
+		const a = receipt.assign?.[it.line];
+		const own = a?.category ? a : it.category ? it : null;
+		return own ? { category: own.category, subcategory: own.subcategory ?? '', own: true } : { category: cat.category, subcategory: cat.subcategory, own: false };
+	};
+	function tapCat(it: any) {
+		if (split) return onsplit?.();
+		picking = picking === it.line ? null : it.line;
+	}
+	function pickCat(line: number, category: string, subcategory: string) {
+		picking = null;
+		const picks = items.map((it) => {
+			const a = receipt.assign?.[it.line];
+			const c = it.line === line ? { category, subcategory } : { category: (a ?? it).category ?? '', subcategory: (a ?? it).subcategory ?? '' };
+			return { line: it.line, ...c, people: txn ? [] : (a?.people ?? []), me: txn ? true : a?.me !== false };
+		});
+		void store.assignReceipt(receipt.id, picks);
+	}
+
+	// ---- who had what ----
+	const waitingPeople = $derived<string[]>(txn ? [] : ([...new Set(Object.values(receipt.assign ?? {}).flatMap((a: any) => a.people ?? []))] as string[]));
+	const order = $derived<string[]>(['You', ...(split ? split.people.map((p: any) => p.person) : waitingPeople)]);
+	function parts(it: any): { name: string; amount: number }[] {
+		const amount = Number(it.amount) || 0;
+		if (split?.detail) return (lineShares(split.detail, it.line, amount) as any[]).filter((x) => x.amount > 0);
+		const a = receipt.assign?.[it.line];
+		if (!a?.people?.length) return [];
+		const who = [...(a.me === false ? [] : ['You']), ...a.people];
+		return who.map((name) => ({ name, amount: amount / who.length }));
+	}
+
+	// ---- adding a line ----
+	let adding = $state<'' | 'item' | 'fee' | 'tax'>('');
+	let addName = $state('');
+	let addQty = $state('');
+	let addAmount = $state('');
+	let addFree = $state(false);
+	let addIgst = $state(false);
+	let addError = $state('');
+	function openAdd(kind: 'item' | 'fee' | 'tax', amount = '') {
+		adding = kind;
+		addName = '';
+		addQty = '';
+		addAmount = amount;
+		addFree = false;
+		addError = '';
+	}
+	function add(e: Event) {
+		e.preventDefault();
+		const amount = parseAmount(addAmount);
+		if (amount === null || amount < 0) {
+			if (!(adding === 'fee' && addFree && !addAmount.trim())) return void (addError = 'Type the amount as a number');
+		}
+		let done = false;
+		if (adding === 'item') {
+			if (!addName.trim()) return void (addError = 'Type what was bought');
+			done = save([{ op: 'item-add', description: addName, qty: parseAmount(addQty) ?? 1, amount }], 'Item added.');
+		} else if (adding === 'fee') done = save([{ op: 'fee-add', label: addName, amount: amount ?? 0, waived: addFree }], 'Charge added.');
+		else {
+			const rate = parseAmount(addName) ?? 0;
+			const half = Math.round((amount ?? 0) * 50) / 100;
+			done = save([addIgst ? { op: 'tax-add', rate, igst: amount ?? 0 } : { op: 'tax-add', rate, cgst: half, sgst: Math.round(((amount ?? 0) - half) * 100) / 100 }], 'Tax added.');
+		}
+		if (done) adding = '';
+	}
+	const focus = (n: HTMLElement) => n.focus();
+	/** A change of bill closes what was open on the last one. */
+	$effect(() => {
+		void receipt.id;
+		picking = null;
+		adding = '';
+		unfolded = false;
+	});
+</script>
+
+{#snippet cut(label: string, run: () => void)}
+	{#if arrange}<button type="button" class="cut" aria-label="Remove {label}" title="Remove {label}" onclick={run}><Icon name="close" size={14} /></button>{/if}
+{/snippet}
+
+<article class="paper" class:compact class:arrange class:gst={anyGst} aria-label="Bill of {receipt.merchant || 'the shop'}">
+	<header>
+		<h3><InlineEdit value={receipt.merchant} label="Shop" {editable} empty="Add the shop" align="center" onsave={saveHead('merchant', 'Shop')} /></h3>
+		{#if ontoggle}<button class="tg" type="button" aria-label={toggleLabel} title={toggleLabel} onclick={ontoggle}><Icon name="down" size={16} /></button>{/if}
+		<p class="facts">
+			{#if receipt.date || editable}<span><Icon name="calendar" size={13} /><InlineEdit value={receipt.date} text={receipt.date ? M.formatDate(receipt.date) : ''} kind="date" label="Date" {editable} empty="Add the date" onsave={saveHead('date', 'Date')} /></span>{/if}
+			{#if receipt.time || arrange}<span><Icon name="clock" size={13} /><InlineEdit value={receipt.time} text={receipt.time ? M.formatClock(receipt.time) : ''} kind="time" label="Time" {editable} empty="Time" allowEmpty onsave={saveHead('time', 'Time')} /></span>{/if}
+			{#if receipt.platform || arrange}<span><Icon name="store" size={13} /><InlineEdit value={receipt.platform} label="Bought through" {editable} empty="Bought through" allowEmpty onsave={saveHead('platform', 'Platform')} /></span>{/if}
+			{#if receipt.orderId || arrange}<span><Icon name="hash" size={13} /><InlineEdit value={receipt.orderId} label="Order number" {editable} empty="Order number" allowEmpty onsave={saveHead('order_id', 'Order number')} /></span>{/if}
+			{#if receipt.invoiceNo && !compact}<span><Icon name="receipt" size={13} /><InlineEdit value={receipt.invoiceNo} label="Bill number" {editable} allowEmpty onsave={saveHead('invoice_no', 'Bill number')} /></span>{/if}
+		</p>
+	</header>
+
+	{#if items.length}
+		<div class="rule"></div>
+		<div class="row head" aria-hidden="true"><span class="d">Item</span><span class="q">Qty</span><span class="r">Rate</span>{#if anyGst}<span class="g">GST</span>{/if}<span class="a">Amount</span></div>
+	{/if}
+	{#each shownItems as it (it.line)}
+		{@const c = itemCat(it)}
+		{@const off = itemDiscount(it)}
+		{@const who = parts(it)}
+		{@const mine = active ? who.find((w) => w.name === active) : null}
+		{@const nm = it.description || 'Item'}
+		{@const q = Number(it.qty) || 1}
+		<div class="item" class:single class:dim={!!active && !mine} out:collapse={{ duration: 200 }}>
+			<div class="row">
+				<span class="d">
+					{#if canPick}
+						<button type="button" class="pic" aria-label="Category of {nm}: {c.category || 'none'}. Change" title="{c.category || 'No category'}{c.subcategory ? ' › ' + c.subcategory : ''}. Click to change" aria-expanded={picking === it.line} onclick={() => tapCat(it)}>
+							{#if it.photo}<ItemThumb id={receipt.id} line={it.photoLine ?? it.line} size={single ? 72 : 36} /><i class="badge"><CatAvatar category={c.category} sub={c.subcategory} amount={-1} size={18} badge={false} /></i>
+							{:else}<CatAvatar category={c.category} sub={c.subcategory} amount={-1} size={28} />{/if}
+						</button>
+					{:else}
+						<span class="pic">
+							{#if it.photo}<ItemThumb id={receipt.id} line={it.photoLine ?? it.line} size={single ? 72 : 36} />{:else}<CatAvatar category={c.category} sub={c.subcategory} amount={-1} size={28} />{/if}
+						</span>
+					{/if}
+					<span class="nm">
+						<InlineEdit value={it.description} text={nm} label="Name" {editable} onsave={saveItem(it, 'description', 'Name')} />
+						<!-- Narrow paper: quantity and rate sit under the name. -->
+						<span class="under num">
+							<InlineEdit value={it.qty} text={qtyText(q)} kind="number" label="Quantity of {nm}" {editable} onsave={saveItem(it, 'qty', 'Quantity')} /> × <InlineEdit value={it.rate ?? rateOf(it)} text={money(rateOf(it))} kind="number" label="Rate of {nm}" {editable} onsave={saveItem(it, 'rate', 'Rate')} />{#if it.gstRate != null || (arrange && anyGst)}<i>GST</i> <InlineEdit value={it.gstRate} text={it.gstRate != null ? it.gstRate + '%' : ''} kind="number" label="GST of {nm}" {editable} empty="add" allowEmpty onsave={saveItem(it, 'gst_rate', 'GST')} />{/if}
+						</span>
+						{#if off}<span class="off num"><s>₹{money(off.original)}</s> {off.free ? 'FREE' : `−₹${money(off.saved)}`}</span>{/if}
+						{#if who.length > 0 && who.some((w) => w.name !== 'You')}
+							<span class="who" aria-label="Shared by {who.map((w) => w.name).join(', ')}">
+								{#each who as w (w.name)}<i class:fade={!!active && active !== w.name} style="--c: {splitColor(w.name, order)}" title="{w.name} {rs(w.amount)}">{w.name === 'You' ? 'Y' : personInitials(w.name)}</i>{/each}
+							</span>
+						{/if}
+					</span>
+				</span>
+				<span class="q"><InlineEdit value={it.qty} text={qtyText(q)} kind="number" label="Quantity of {nm}" {editable} align="right" onsave={saveItem(it, 'qty', 'Quantity')} /></span>
+				<span class="r"><InlineEdit value={it.rate ?? rateOf(it)} text={money(rateOf(it))} kind="number" label="Rate of {nm}" {editable} align="right" onsave={saveItem(it, 'rate', 'Rate')} /></span>
+				{#if anyGst}<span class="g"><InlineEdit value={it.gstRate} text={it.gstRate != null ? it.gstRate + '%' : ''} kind="number" label="GST of {nm}" {editable} empty="–" allowEmpty align="right" onsave={saveItem(it, 'gst_rate', 'GST')} /></span>{/if}
+				<span class="a"><InlineEdit value={it.amount} text={(it.amount < 0 ? '-' : '') + money(Number(it.amount) || 0)} kind="number" signed label="Amount of {nm}" {editable} align="right" onsave={saveItem(it, 'amount', 'Amount')} />{#if mine && who.length > 1}<small class="num" style="color: {splitColor(mine.name, order)}">{rs(mine.amount)}</small>{/if}</span>
+				{@render cut(nm, () => save([{ op: 'item-remove', line: it.line }], `${nm} removed.`))}
+			</div>
+			{#if picking === it.line}
+				<div class="pick" transition:collapse={{ duration: 200 }}>
+					{#if c.own && cat.category}<button type="button" class="link" onclick={() => pickCat(it.line, '', '')}><Icon name="undo" size={14} /> Same as the bill</button>{/if}
+					<CategoryPicker amount={-1} current={c.category} onpick={(a, b) => pickCat(it.line, a, b)} />
+				</div>
+			{/if}
+		</div>
+	{/each}
+	{#if shownItems.length < items.length}
+		<button type="button" class="link more" onclick={() => (unfolded = true)}><Icon name="down" size={14} /> {items.length - shownItems.length} more items</button>
+	{/if}
+	{#if !items.length && !compact}
+		<p class="none">{receipt.scanning ? 'The photo is being read. Its items show here when it is done.' : receipt.readState === 'failed' ? 'The photo could not be read. Add the items by hand, or read it again.' : 'No items on this bill yet.'}</p>
+	{/if}
+
+	{#if editable && (arrange || !items.length) && adding !== 'item' && !receipt.scanning}
+		<button type="button" class="link addrow" onclick={() => openAdd('item')}><Icon name="plus" size={15} /> Item</button>
+	{/if}
+	{#if adding === 'item'}{@render addForm()}{/if}
+
+	{#if s.lines.length || (editable && arrange)}
+		<div class="rule"></div>
+		<div class="sums">
+			{#if itemsLine}<div class="sum"><span>{itemsLine.label}</span><span class="v">{money(itemsLine.amount ?? 0)}</span></div>{/if}
+			{#if receipt.discount || arrange}
+				<div class="sum"><span>Discount</span><span class="v good"><InlineEdit value={receipt.discount || null} text={receipt.discount ? '−' + money(receipt.discount) : ''} kind="number" label="Discount" {editable} empty="Add" allowEmpty align="right" onsave={saveHead('discount', 'Discount')} /></span></div>
+			{/if}
+			{#each (receipt.fees ?? []).filter((f: any) => f.waived || Number(f.amount)) as f, i (f.index ?? i)}
+				{@const at = f.index ?? i}
+				<div class="sum">
+					<span><InlineEdit value={f.label} label="Name of the charge" {editable} onsave={(v) => save([{ op: 'fee', index: at, field: 'label', value: v }], 'Charge saved.')} /></span>
+					<span class="v">
+						{#if f.waived}{#if f.original}<s>{money(f.original)}</s>{/if} <b class="good">FREE</b>{#if editable && arrange}<button type="button" class="link sm" onclick={() => save([{ op: 'fee', index: at, field: 'waived', value: false }], 'Charge counts again.')}>Charge it</button>{/if}
+						{:else}{#if editable && arrange}<button type="button" class="link sm" onclick={() => save([{ op: 'fee', index: at, field: 'waived', value: true }], 'Marked as free.')}>Free</button>{/if}<InlineEdit value={f.amount} text={money(f.amount)} kind="number" label="Amount of {f.label}" {editable} align="right" onsave={(v) => save([{ op: 'fee', index: at, field: 'amount', value: v }], 'Charge saved.')} />{/if}
+					</span>
+					{@render cut(f.label, () => save([{ op: 'fee-remove', index: at }], `${f.label} removed.`))}
+				</div>
+			{/each}
+			{#each slabs as t (`${t.rate}:${t.key}`)}
+				<div class="sum">
+					<span>{t.label}{#if s.taxIncluded}<small>in the prices</small>{/if}</span>
+					<span class="v"><InlineEdit value={t.amount} text={money(t.amount)} kind="number" label={t.label} {editable} align="right" onsave={(v) => save([{ op: 'tax', rate: t.rate, key: t.key, value: v as number }], 'Tax saved.')} /></span>
+					{@render cut(t.label, () => save([{ op: 'tax', rate: t.rate, key: t.key, value: null }], `${t.label} removed.`))}
+				</div>
+			{:else}
+				{#if Number(receipt.tax)}
+					<div class="sum"><span>GST{#if s.taxIncluded}<small>in the prices</small>{/if}</span><span class="v"><InlineEdit value={receipt.tax} text={money(receipt.tax)} kind="number" label="GST" {editable} align="right" onsave={(v) => save([{ op: 'tax', rate: 0, key: 'igst', value: v as number }], 'Tax saved.')} /></span></div>
+				{/if}
+			{/each}
+			{#if receipt.roundOff || arrange}
+				<div class="sum"><span>Round off</span><span class="v"><InlineEdit value={receipt.roundOff || null} text={receipt.roundOff ? (receipt.roundOff < 0 ? '−' : '') + money(receipt.roundOff) : ''} kind="number" signed label="Round off" {editable} empty="Add" allowEmpty align="right" onsave={saveHead('round_off', 'Round off')} /></span></div>
+			{/if}
+		</div>
+		{#if editable && arrange && adding !== 'fee' && adding !== 'tax'}
+			<div class="adds">
+				<button type="button" class="link addrow" onclick={() => openAdd('fee')}><Icon name="plus" size={15} /> Charge</button>
+				<button type="button" class="link addrow" onclick={() => openAdd('tax')}><Icon name="plus" size={15} /> Tax</button>
+			</div>
+		{/if}
+	{/if}
+	{#if adding === 'fee' || adding === 'tax'}{@render addForm()}{/if}
+
+	<div class="rule solid"></div>
+	<div class="grand">
+		<span>Total</span>
+		<b><InlineEdit value={s.printed ?? receipt.total} text={s.printed != null ? '₹' + money(s.printed) : ''} kind="number" label="Total" {editable} empty="Add the total" align="right" onsave={saveHead('total', 'Total')} /></b>
+	</div>
+	{#if receipt.paymentMethod || saved > 0 || arrange}
+		<div class="foot">
+			{#if receipt.paymentMethod || arrange}<span><Icon name="card" size={14} /><InlineEdit value={receipt.paymentMethod} text={receipt.paymentMethod ? `Paid by ${receipt.paymentMethod}` : ''} label="Paid by" {editable} empty="Paid by" allowEmpty onsave={saveHead('payment_method', 'Payment method')} /></span>{/if}
+			{#if saved > 0}<span class="good"><Icon name="tag" size={14} />You saved <span class="num">{rs(saved)}</span></span>{/if}
+		</div>
+	{/if}
+
+	{#if !s.empty && !receipt.scanning}
+		<div class="check" class:bad={!holds}>
+			<Icon name={holds ? 'checkcircle' : 'warning'} size={15} />
+			<span>{s.taxDoubtful ? 'These tax lines look wrong as read. Check them against the photo.' : holds ? 'Adds up' : check.text}</span>
+			{#if !holds && editable && !!s.computed && (s.gap == null || Math.abs(s.gap) > s.tol)}
+				<span class="fixes">
+					{#if s.gap != null && s.gap > 0}<button type="button" class="link" onclick={() => openAdd('fee', String(s.gap))}><Icon name="plus" size={14} /> Charge of {rs(s.gap)}</button>{/if}
+					<button type="button" class="link" onclick={() => save([{ op: 'use-computed' }], 'Total changed to what the lines add up to.')}><Icon name="calculator" size={14} /> Use {rs(s.computed)} as the total</button>
+				</span>
+			{/if}
+		</div>
+	{/if}
+	{#if notes.length}<ul class="notes">{#each notes as w (w)}<li>{w}</li>{/each}</ul>{/if}
+
+	{#if split?.people?.length}
+		<div class="rule"></div>
+		<section class="split" aria-label="Split">
+			{#each [{ person: 'You', share: split.myShare, settled: true }, ...split.people] as p (p.person)}
+				<div class="person" class:on={active === p.person}>
+					<button type="button" class="pname" aria-pressed={active === p.person} title="Show what {p.person === 'You' ? 'you' : p.person} had" onclick={() => (active = active === p.person ? null : p.person)}>
+						<i style="--c: {splitColor(p.person, order)}">{p.person === 'You' ? 'Y' : personInitials(p.person)}</i>{p.person}
+					</button>
+					<span class="num">{rs(p.share)}</span>
+					{#if p.person !== 'You'}
+						{#if p.settled}<span class="paid"><Icon name="check" size={13} /> Paid back</span>{#if editable}<button type="button" class="link sm" aria-label="{p.person} has not paid back" onclick={() => store.markPaid(txn, p.person, false)}>Undo</button>{/if}
+						{:else if editable}<button type="button" class="link sm" aria-label="{p.person} paid back" onclick={() => store.markPaid(txn, p.person, true)}>Mark paid</button>
+						{:else}<span class="owes">owes you</span>{/if}
+					{/if}
+				</div>
+			{/each}
+		</section>
+	{:else if waitingPeople.length}
+		<p class="none"><Icon name="users" size={14} /> Split with {waitingPeople.join(', ')} once the payment is linked.</p>
+	{/if}
+</article>
+
+{#snippet addForm()}
+	<form class="add" onsubmit={add} transition:collapse={{ duration: 180 }}>
+		{#if adding === 'tax'}
+			<label class="n"><span>Rate %</span><input class="num" use:focus bind:value={addName} inputmode="decimal" placeholder="5" /></label>
+			<label class="n"><span>Tax amount</span><input class="num" bind:value={addAmount} inputmode="decimal" placeholder="0.00" /></label>
+			<label class="tick"><input type="checkbox" bind:checked={addIgst} /> IGST (one line, not CGST and SGST)</label>
+		{:else}
+			<label class="w"><span>{adding === 'item' ? 'Item' : 'Charge'}</span><input use:focus bind:value={addName} placeholder={adding === 'item' ? 'What was bought' : 'Delivery, packing…'} /></label>
+			{#if adding === 'item'}<label class="n"><span>Qty</span><input class="num" bind:value={addQty} inputmode="decimal" placeholder="1" /></label>{/if}
+			<label class="n"><span>Amount</span><input class="num" bind:value={addAmount} inputmode="decimal" placeholder="0.00" /></label>
+			{#if adding === 'fee'}<label class="tick"><input type="checkbox" bind:checked={addFree} /> Free (shown, not charged)</label>{/if}
+		{/if}
+		<span class="go">
+			<button type="submit" class="btn primary"><Icon name="check" size={15} /> Add</button>
+			<button type="button" class="btn" onclick={() => (adding = '')}>Cancel</button>
+		</span>
+		{#if addError}<p class="err" role="alert">{addError}</p>{/if}
+	</form>
+{/snippet}
+
+<style>
+	.paper {
+		container-type: inline-size;
+		min-width: 0;
+		display: grid;
+		gap: 8px;
+		padding: 18px 18px 14px;
+		border-radius: var(--r-lg);
+		background: var(--surface);
+		box-shadow: inset 0 0 0 1px var(--hairline);
+		font-size: 14px;
+		line-height: 1.4;
+	}
+	.paper.compact { padding: 14px 14px 12px; font-size: 13px; }
+	header { position: relative; display: grid; gap: 6px; justify-items: center; }
+	h3 { margin: 0; padding: 0 28px; font-size: 17px; font-weight: 750; text-align: center; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+	.compact h3 { font-size: 15px; }
+	.tg { position: absolute; right: -6px; top: -6px; width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--r-md); color: var(--dim-1); }
+	.tg:hover { background: var(--fill-hover); }
+	.facts { margin: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 12.5px; color: var(--dim-1); }
+	.facts > span, .foot > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+	.facts :global(svg), .foot :global(svg) { color: var(--dim-3); }
+	.rule { border-top: 1px dashed rgb(var(--fg-rgb) / 0.22); }
+	.rule.solid { border-top: 1px solid rgb(var(--fg-rgb) / 0.3); }
+
+	.row { display: grid; grid-template-columns: minmax(0, 1fr) 46px 84px 94px; column-gap: 10px; align-items: start; }
+	.gst .row { grid-template-columns: minmax(0, 1fr) 46px 84px 50px 94px; }
+	.arrange .row { grid-template-columns: minmax(0, 1fr) 46px 84px 94px 28px; }
+	.arrange.gst .row { grid-template-columns: minmax(0, 1fr) 46px 84px 50px 94px 28px; }
+	.row > :not(.d):not(.cut) { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 0.93em; padding-top: 5px; min-width: 0; }
+	.row.head { font-size: 12px; font-weight: 600; color: var(--dim-3); }
+	.row.head > :not(.d) { font-family: var(--sans); padding-top: 0; font-size: 1em; }
+	.item { padding: 3px 0; transition: opacity var(--t-mid) var(--ease-out); }
+	.item.dim { opacity: 0.35; }
+	.d { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+	.pic { position: relative; flex: none; display: grid; border-radius: var(--r-sm); }
+	button.pic::after { content: ''; position: absolute; inset: -6px; }
+	@media (hover: hover) { button.pic:hover { outline: 2px solid var(--fill-pressed); outline-offset: 2px; } }
+	.badge { position: absolute; right: -5px; bottom: -5px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
+	.nm { min-width: 0; display: grid; gap: 1px; justify-items: start; padding-top: 4px; font-weight: 550; }
+	.single .nm { font-size: 15px; padding-top: 8px; }
+	.under { display: none; font-size: 12px; font-weight: 400; color: var(--dim-2); }
+	.under i { font-style: normal; font-family: var(--sans); margin-left: 8px; }
+	.a { font-weight: 700; }
+	.a small { display: block; font-size: 11.5px; font-weight: 600; }
+	.off { font-size: 12px; font-weight: 500; color: var(--credit); }
+	s { color: var(--dim-3); font-weight: 400; }
+	.who { display: flex; gap: 0; margin-top: 3px; }
+	.who i, .pname i {
+		width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; font-size: 9.5px; font-weight: 750; font-style: normal; letter-spacing: -0.02em;
+		background: color-mix(in srgb, var(--c) 30%, var(--surface)); color: color-mix(in srgb, var(--c) 70%, var(--fg)); box-shadow: 0 0 0 2px var(--surface);
+	}
+	.who i + i { margin-left: -4px; }
+	.who .fade { opacity: 0.3; }
+	.cut { width: 28px; height: 28px; margin-top: 1px; display: grid; place-items: center; border-radius: var(--r-sm); color: var(--dim-3); }
+	.cut:hover { background: var(--debit-container); color: var(--debit); }
+	.pick { padding: 10px 0 6px; display: grid; gap: 8px; }
+
+	.sums { display: grid; gap: 5px; }
+	.sum { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: baseline; color: var(--dim-1); }
+	.arrange .sum { grid-template-columns: minmax(0, 1fr) auto 28px; align-items: center; }
+	.sum .v { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 0.93em; text-align: right; color: var(--fg); display: inline-flex; align-items: baseline; justify-content: flex-end; gap: 8px; }
+	.sum small { margin-left: 8px; font-size: 12px; color: var(--dim-3); }
+	.good, .sum .v.good { color: var(--credit); }
+	.sum b { font-size: 0.93em; }
+	.grand { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 16px; font-weight: 750; }
+	.grand b { font-size: 24px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; min-width: 0; }
+	.grand b :global(.num) { font-family: var(--sans); letter-spacing: -0.02em; }
+	.compact .grand b { font-size: 19px; }
+	.foot { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--dim-1); }
+	.foot .good :global(svg) { color: inherit; }
+	.check { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; font-size: 13px; font-weight: 600; color: var(--credit); }
+	.check > span:first-of-type { flex: 1 1 12em; }
+	.check.bad { padding: 9px 11px; border-radius: var(--r-md); background: color-mix(in srgb, var(--pending) 12%, transparent); color: var(--pending); }
+	.fixes { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+	.notes { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--dim-2); }
+	.none { margin: 4px 0; font-size: 13px; color: var(--dim-2); display: flex; align-items: center; gap: 6px; }
+	.link { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 10px; border-radius: var(--r-sm); background: var(--chip); color: var(--fg); font-family: var(--sans); font-size: 13px; font-weight: 650; }
+	.link:hover { background: var(--chip-hover); }
+	.link.sm { min-height: 26px; padding: 0 8px; font-size: 12px; }
+	.link.more, .link.addrow { justify-self: start; }
+	.adds { display: flex; gap: 6px; }
+	.add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 10px; border-radius: var(--r-md); background: var(--raised); }
+	.add label { display: grid; gap: 3px; font-size: 12px; font-weight: 600; color: var(--dim-2); min-width: 0; }
+	.add .w { flex: 1 1 11em; }
+	.add .n { flex: 0 1 6.5em; }
+	.add .tick { flex-basis: 100%; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--fg); min-height: 28px; }
+	.add input:not([type='checkbox']) { width: 100%; min-width: 0; height: 36px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--border-normal); background: var(--surface); font-size: 14px; }
+	.add input:focus { border-color: var(--accent); }
+	.add input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px; }
+	.go { display: flex; gap: 6px; }
+	.btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 700; }
+	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
+	.err { flex-basis: 100%; margin: 0; font-size: 12.5px; font-weight: 600; color: var(--debit); }
+
+	.split { display: grid; gap: 2px; }
+	.person { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px; min-height: 36px; font-size: 13.5px; }
+	.pname { display: inline-flex; align-items: center; gap: 9px; justify-self: start; min-height: 36px; padding-right: 8px; border-radius: var(--r-pill); font-weight: 600; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+	.pname i { width: 24px; height: 24px; font-size: 10.5px; flex: none; }
+	.person.on .pname { color: var(--accent-text); }
+	.paid { display: inline-flex; align-items: center; gap: 4px; color: var(--credit); font-size: 12.5px; font-weight: 600; }
+	.owes { font-size: 12.5px; color: var(--dim-2); }
+
+	/* Narrow paper (a phone, a peek): two columns, the rest goes under the name. */
+	@container (max-width: 460px) {
+		.row, .gst .row { grid-template-columns: minmax(0, 1fr) auto; }
+		.arrange .row, .arrange.gst .row { grid-template-columns: minmax(0, 1fr) auto 28px; }
+		.row > .q, .row > .r, .row > .g { display: none; }
+		.under { display: block; }
+	}
+	@media (pointer: coarse) {
+		.link, .btn { min-height: 40px; }
+		.cut { width: 36px; height: 36px; margin: -3px -8px 0 0; }
+	}
+	@media (prefers-reduced-motion: reduce) { .item { transition: none; } }
+</style>
