@@ -181,7 +181,13 @@
 	}
 	const known = $derived<string[]>((store.people ?? []).map((p: any) => p.name).filter((n: string) => !names.includes(n)));
 	// The people you split with most, to tap instead of typing.
-	const quick = $derived(known.slice(0, 8));
+	const quick = $derived(
+		[...(store.people ?? [])]
+			.sort((x: any, y: any) => (y.count ?? 0) - (x.count ?? 0) || String(y.lastDate ?? '').localeCompare(String(x.lastDate ?? '')))
+			.map((p: any) => p.name as string)
+			.filter((n: string) => !names.includes(n))
+			.slice(0, 8)
+	);
 	// Nobody on the bill yet: one clear button starts the split.
 	function startSplit() {
 		adding = true;
@@ -517,11 +523,12 @@
 						<!-- svelte-ignore a11y_autofocus -->
 						<input class="add-in" bind:value={newName} list={listId} placeholder="Name" maxlength="60" autofocus
 							onkeydown={(e) => { if (e.key === 'Enter') addPerson(); if (e.key === 'Escape') { adding = false; newName = ''; } }}
-							onblur={addPerson} />
+							onblur={() => { if (newName.trim()) addPerson(); }} />
 						<datalist id={listId}>{#each known as n (n)}<option value={n}></option>{/each}</datalist>
 						{#each quick as n (n)}
-							<button class="badge add known" onpointerdown={(e) => e.preventDefault()} onclick={() => addKnown(n)}>+ {n}</button>
+							<button class="badge add known" onpointerdown={(e) => e.preventDefault()} onmousedown={(e) => e.preventDefault()} onclick={() => addKnown(n)}>+ {n}</button>
 						{/each}
+						<button class="badge add" onpointerdown={(e) => e.preventDefault()} onclick={() => { adding = false; newName = ''; }}>Cancel</button>
 					{:else}
 						<button class="badge add" onclick={() => (adding = true)}>+ Add</button>
 					{/if}
@@ -1505,37 +1512,21 @@
 		background: var(--accent-container);
 		color: var(--accent-text, var(--fg));
 	}
+	/* Narrow: Price goes first (it is Amount / Qty); Qty stays. */
 	@container (max-width: 330px) {
 		.row5,
 		.cfold {
-			grid-template-columns: minmax(0, 1fr) 6.6em 5.4em;
+			grid-template-columns: minmax(0, 1fr) 2.6em 5.6em;
 		}
-		.row5 .c.q {
-			display: none;
-		}
-		.cfold {
-			grid-template-columns: minmax(0, 1fr) 5.4em;
-		}
-		.cfold .cq,
+		.row5 .c:not(.q),
 		.cfold .cp {
 			display: none;
-		}
-		.cfold .ceq {
-			display: block;
 		}
 	}
 	@container (max-width: 280px) {
 		.row5,
 		.cfold {
-			grid-template-columns: minmax(0, 1fr) 5.4em;
-		}
-		.row5 .c,
-		.cfold .cq,
-		.cfold .cp {
-			display: none;
-		}
-		.cfold .ceq {
-			display: block;
+			grid-template-columns: minmax(0, 1fr) 2.2em 5em;
 		}
 	}
 </style>

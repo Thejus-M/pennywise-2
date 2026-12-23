@@ -73,8 +73,12 @@
 			<!-- svelte-ignore a11y_autofocus -->
 			<input class="add-in" bind:value={newName} list={listId} placeholder="Name" maxlength="60" autofocus
 				onkeydown={(e) => { if (e.key === 'Enter') addPerson(); if (e.key === 'Escape') { adding = false; newName = ''; } }}
-				onblur={addPerson} />
+				onblur={() => { if (newName.trim()) addPerson(); }} />
 			<datalist id={listId}>{#each known as n (n)}<option value={n}></option>{/each}</datalist>
+			{#each known.filter((n) => !everyone.includes(n)).slice(0, 6) as n (n)}
+				<button class="chip add" onpointerdown={(e) => e.preventDefault()} onmousedown={(e) => e.preventDefault()} onclick={() => { newName = n; addPerson(); }}>+ {n}</button>
+			{/each}
+			<button class="chip add" onpointerdown={(e) => e.preventDefault()} onclick={() => { adding = false; newName = ''; }}>Cancel</button>
 		{:else}
 			<button class="chip add" onclick={() => (adding = true)}>+ Add</button>
 		{/if}
