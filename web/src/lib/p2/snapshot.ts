@@ -52,11 +52,12 @@ export type Views = {
 	recurring: Any;
 	settings: Any;
 	goods: Any;
+	guesses: Any;
 };
 
 export async function loadViews(): Promise<Views> {
 	const today = todayIso();
-	const [accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods] = await Promise.all([
+	const [accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses] = await Promise.all([
 		p2('/views/accounts'),
 		soft(p2(`/views/cards?today=${today}`), { cards: [] }),
 		p2('/views/categories'),
@@ -66,9 +67,10 @@ export async function loadViews(): Promise<Views> {
 		soft(p2(`/views/trips?today=${today}`), { trips: [], never: [] }),
 		soft(p2(`/views/recurring?today=${today}`), { series: [], suggestions: [] }),
 		soft(p2('/views/settings'), { settings: {} }),
-		soft(p2('/views/goods'), { goods: [] })
+		soft(p2('/views/goods'), { goods: [] }),
+		soft(p2('/views/guesses'), { guesses: [] })
 	]);
-	return { accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods };
+	return { accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses };
 }
 
 /** Pennywise 1's account type: a credit card is "credit", every other account is "checking". */
@@ -165,6 +167,7 @@ export function buildSnapshot(v: Views): Any {
 
 	const txnNotes: Record<string, string> = {};
 	const dupes: string[][] = [];
+	const guessOf = new Map<string, Any>((v.guesses?.guesses ?? []).map((g: Any) => [g.txn_id, g]));
 	const transactions = v.txns.map((r: Any) => {
 		const a = L.accounts.get(r.account_id);
 		const { category, subcategory } = catNames(L, (r.split_lines > 0 ? r.my_category_id : r.category_id) ?? r.bill_category_id);
@@ -198,6 +201,10 @@ export function buildSnapshot(v: Views): Any {
 			// Pennywise 2 ids, for writes that need them.
 			p2: { categoryId: r.category_id, payee: r.payee, transferLink: r.transfer?.id ?? null }
 		};
+		// The local model's answer, while it waits for a yes or a no.
+		const g = guessOf.get(r.id);
+		if (g) t.ai = { ...catNames(L, g.category_id), reason: g.reason, change: g.change };
+		else if (v.guesses?.reasons?.[r.id]) t.aiReason = v.guesses.reasons[r.id];
 		const pair = pairOf.get(r.id);
 		if (pair) t.transferId = pair;
 		// Moved, but the other account is not in Pennywise.
@@ -497,6 +504,7 @@ export function buildSnapshot(v: Views): Any {
 		receiptCategories,
 		receipts,
 		sameOrder: v.bills.same_order ?? [],
+		ai: { fresh: v.guesses?.fresh ?? 0, newest: v.guesses?.newest ?? '', ready: !!v.guesses?.ready },
 		deliveries: (v.bills.deliveries ?? []).map((d: Any) => ({
 			txnId: d.txn_id,
 			billId: d.bill_id,

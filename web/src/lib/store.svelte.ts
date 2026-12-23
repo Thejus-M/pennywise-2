@@ -211,6 +211,12 @@ class Store {
 	/** Pairs of bills that look like one order, and the orders on their way. */
 	sameOrder: { id: string; page_id: string; same_id: boolean }[] = $derived(this.snap?.sameOrder ?? []);
 	deliveries: Delivery[] = $derived(this.snap?.deliveries ?? []);
+	/** Payments whose category the local model picked, or wants to change. */
+	aiWaiting: Any[] = $derived(this.transactions.filter((t: Any) => t.ai));
+	/** The model's run, while it works. */
+	aiRun: { running: boolean; done: number; total: number } | null = $state(null);
+	/** Payments asked about by hand, until the answer is here. */
+	aiAsking: Record<string, boolean> = $state({});
 	toLink: number = $derived((this.snap?.receipts ?? []).filter((r: Any) => r.state === 'unmatched').length);
 	scanning = $state(false);
 	linkedIds: Record<string, boolean> = $derived.by(() => {
@@ -454,6 +460,7 @@ class Store {
 		on('resync', () => this.refresh(true));
 		on('ping', () => {});
 		on('snapshot-error', (d) => (this.refreshError = d.error || 'the data refresh failed'));
+		on('ai', (d) => this.aiProgress(d));
 		on('day-changed', () => (this.today = M.todayIso()));
 		on('fetch-start', (d) => (this.running = d.bank));
 		on('fetch-status', (d) => (this.fetchStatus = { ...this.fetchStatus, [d.bank]: d.status }));
@@ -698,6 +705,73 @@ class Store {
 					: x
 			)
 		}));
+	}
+
+	// ---- the local model's categories --------------------------------------
+
+	/** Yes: each answer becomes the user's own pick, and the payment is reviewed. */
+	async approveAi(ids: string[]) {
+		const set = new Set(ids);
+		const n = ids.length;
+		const done = await this.write(['ai-accept', ...ids], (s) => ({
+			...s,
+			transactions: s.transactions.map((t: Any) => (set.has(t.id) && t.ai ? { ...t, category: t.ai.category, subcategory: t.ai.subcategory, categoryBy: 'txn', aiReason: t.ai.reason, ai: undefined, tracked: true } : t))
+		}));
+		if (!done) return;
+		const cmd = done.cmd;
+		this.toast(n === 1 ? 'Category approved.' : `${n} categories approved.`, 'credit', undefined, 'ai', cmd ? () => void this.write(['undo', cmd]) : undefined);
+	}
+	/** No: a category the model gave goes; one it wanted to change stays. */
+	async rejectAi(id: string) {
+		const t = this.transactions.find((x: Any) => x.id === id);
+		if (!t?.ai || this.offline) return;
+		const change = t.ai.change;
+		this.snap = { ...this.snap, transactions: this.snap.transactions.map((x: Any) => (x.id === id ? { ...x, ai: undefined, ...(change ? {} : { category: '', subcategory: '', categoryBy: '', tracked: false }) } : x)) };
+		try {
+			await api.post('/ai/dismiss', { ids: [id] });
+			this.toast(change ? 'Kept the category it has.' : 'Category removed.', '', undefined, 'ai', () => void api.post('/ai/restore', { ids: [id] }).catch((e) => this.toast(`Could not undo: ${(e as Error).message}`, 'debit')));
+		} catch (e) {
+			this.toast(`Could not save: ${(e as Error).message}`, 'debit');
+			this.refresh(true);
+		}
+	}
+	/** Ask the model about some payments, whatever category they have. */
+	async askAi(ids: string[]) {
+		const now = ids.slice(0, 500);
+		this.aiAsking = { ...this.aiAsking, ...Object.fromEntries(now.map((i) => [i, true])) };
+		try {
+			const r = await api.post<Any>('/ai/ask', { ids: now });
+			const n = r?.asked ?? now.length;
+			this.toast(n === 1 ? 'The AI looks at this payment. This takes about a minute.' : `The AI looks at ${n} payments. This takes a few minutes.`, '', undefined, 'ai');
+		} catch (e) {
+			this.aiAsking = Object.fromEntries(Object.entries(this.aiAsking).filter(([i]) => !now.includes(i)));
+			this.toast((e as Error).message, 'debit', undefined, 'ai');
+		}
+	}
+	private aiProgress(run: Any) {
+		this.aiRun = run.running ? { running: true, done: run.done, total: run.total } : null;
+		const back = Object.keys(this.aiAsking).filter((i) => run.answers?.[i] || !run.running);
+		if (!back.length) return;
+		const got = back.map((i) => run.answers?.[i]);
+		this.aiAsking = Object.fromEntries(Object.entries(this.aiAsking).filter(([i]) => !back.includes(i)));
+		if (run.error && !got.some(Boolean)) return this.toast(`The AI could not answer: ${run.error}`, 'debit', undefined, 'ai');
+		const wait = got.filter((a) => a === 'waiting').length;
+		if (back.length === 1) this.toast(wait ? 'The AI has an answer for this payment.' : got[0] === 'same' ? 'The AI agrees with the category it has.' : 'The AI found no better category.', wait ? 'credit' : '', undefined, 'ai');
+		else this.toast(wait ? `The AI has ${wait} answers for you to check.` : 'The AI found nothing to change.', wait ? 'credit' : '', undefined, 'ai');
+	}
+	/** The card at the top was read or put away: it comes back only for newer answers. */
+	aiSeen() {
+		const at = this.snap?.ai?.newest;
+		if (at && this.snap.ai.fresh) this.write(['ai-seen', at], (s) => ({ ...s, ai: { ...s.ai, fresh: 0 } }));
+	}
+	/** Transactions with only the answers that wait. */
+	showAi() {
+		this.aiSeen();
+		this.closeRow();
+		this.category = '';
+		this.subcategory = '';
+		this.picks = [];
+		this.filter = M.filterWithPart(M.defaultFilter(), 'ai', 'only');
 	}
 
 	setBillPaid(last4: string, value: boolean) {

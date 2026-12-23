@@ -47,7 +47,7 @@
 		{ id: 'category', name: 'Category' }
 	];
 	let tab = $state<Tab>('date');
-	const SHOW_PARTS = ['dir', 'tracked', 'transfers', 'pending', 'bill', 'refund'];
+	const SHOW_PARTS = ['dir', 'tracked', 'transfers', 'pending', 'bill', 'refund', 'ai'];
 	/** A dot on a tab whose group has a value. */
 	function tabSet(t: Tab): boolean {
 		const f = store.filter;

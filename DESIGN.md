@@ -139,6 +139,11 @@ Rules:
   kind segment and "Not a transfer". Money out with no transfer offers "Card
   bill" and "UPI Lite" chips. In lists a suggestion reads "Transfer?" in
   `--warn`; linked transfers are not red and stay out of day totals.
+- **AI answer** (`AiLine.svelte`, under a row with the "AI suggested" filter
+  and in the payment sheet): a sparkle, the category (or "Change to X?" when
+  the payment has one), the reason as its own line, Approve and Reject, on
+  `--accent-container`. A row shows only the sparkle. `AiCard.svelte` floats on
+  top of any page when a run left new answers: one sentence, Review and Later.
 - **Refund and copy block** (`RefundBlock.svelte`, in the payment sheet):
   same box as the transfer block. Money in: "Looks like a refund" with
   certainty dots and the purchase, Yes / No; once linked, "Refund" with "Not
