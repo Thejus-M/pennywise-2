@@ -13,7 +13,7 @@ import calendar
 import re
 from collections import Counter
 from contextlib import suppress
-from datetime import date
+from datetime import date, timedelta
 from typing import Callable
 
 from playwright.sync_api import Error as PlaywrightError
@@ -50,6 +50,39 @@ def last_bill_day(billing_cycle: str, today: date) -> date | None:
             return d
         y, mo = (y, mo - 1) if mo > 1 else (y - 1, 12)
     return None
+
+
+_DUE_ON = re.compile(r"Due on\s+(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,})(?:\s+(\d{4}))?", re.I)
+
+
+def last_bill(billing_cycle: str, due_text: str, today: date) -> dict:
+    """The dates of the bill the Overview tab shows, from "Billing cycle : 12th of every month" and
+    "Due on 1st Nov": {statement_day, closes, opens, due}, each None when the page does not say it.
+
+    On the bill day itself the page can still show the bill before. The due day tells which one it is:
+    a bill is due after it closes and within 45 days."""
+    out: dict = {"statement_day": None, "closes": None, "opens": None, "due": None}
+    closes = last_bill_day(billing_cycle, today)
+    if closes is None:
+        return out
+    day = int(re.search(r"\b(\d{1,2})(?:st|nd|rd|th)\b", billing_cycle).group(1))
+
+    def month_before(d: date) -> date:
+        y, mo = (d.year, d.month - 1) if d.month > 1 else (d.year - 1, 12)
+        return date(y, mo, min(day, calendar.monthrange(y, mo)[1]))
+
+    m = _DUE_ON.search(due_text or "")
+    month = next((i for i, n in enumerate(MONTHS, 1) if m and m.group(2)[:3].title() == n), None)
+    if m and month:
+        years = [int(m.group(3))] if m.group(3) else [today.year - 1, today.year, today.year + 1]
+        dues = [date(y, month, min(int(m.group(1)), calendar.monthrange(y, month)[1])) for y in years]
+        for c in (closes, month_before(closes)):
+            due = next((d for d in dues if 0 < (d - c).days <= 45), None)
+            if due:
+                closes, out["due"] = c, due
+                break
+    out.update(statement_day=day, closes=closes, opens=month_before(closes) + timedelta(days=1))
+    return out
 
 
 def month_plan(years: list[str], today: date, since: date | None = None) -> list[tuple[int, int]]:
