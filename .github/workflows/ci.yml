@@ -13,5 +13,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Install web deps
         run: cd web && bun install --frozen-lockfile
+      - name: Install the test browser
+        run: cd fetchers && uv run playwright install --with-deps chromium
       - name: just ci
         run: just ci

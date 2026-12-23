@@ -1,7 +1,6 @@
 """The user ID / password login: logs in, or stops and says why (CAPTCHA, OTP, refused) so the run can fall
 back to the QR. Never answers a CAPTCHA or an OTP, never shows the values typed."""
 import pytest
-from playwright.sync_api import sync_playwright
 
 from pwfetch.banks.icici.password_login import MESSAGES, password_login
 
@@ -17,12 +16,10 @@ def logged_in(page):
     return "Logout" in page.locator("body").inner_text()
 
 
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as p:
-        b = p.chromium.launch(headless=True)
-        yield b
-        b.close()
+@pytest.fixture
+def browser(_browser):
+    """The shared browser (conftest): a second Playwright cannot start while that one runs."""
+    return _browser
 
 
 def run(browser, onclick, extra=""):
