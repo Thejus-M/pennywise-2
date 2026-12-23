@@ -166,13 +166,40 @@ def test_a_rounded_figure_is_not_money():
     assert card.parse_overview(["Total Outstanding", "₹4.93K"])["outstanding"] is None
 
 
-def test_the_figures_are_waited_for(page):
-    """The panel with the exact figures is added a moment after the page loads."""
-    class Ch:
-        def poll(self):
-            pass
+DRAWER_PAGE = """<!doctype html><html><body>
+<div id="credit-limit-details" onclick="
+  if (!document.getElementById('credit-limit-info__container')) document.body.insertAdjacentHTML('beforeend',
+  '<article id=credit-limit-info__container><div class=credit-limit-info__card>'
+  + '<section><button class=credit-limit-info__table-label aria-label=\\'Unbilled Spends\\'>Unbilled Spends</button><div class=credit-limit-info__table-value>₹ 1,234.50</div></section>'
+  + '<section><button class=credit-limit-info__table-label aria-label=\\'Total Outstanding\\'>Total Outstanding</button><div class=credit-limit-info__table-value>₹ 4,930.00</div></section>'
+  + '<section><button class=credit-limit-info__table-label aria-label=\\'Available Credit Limit\\'>Available Credit Limit</button><div class=credit-limit-info__table-value>₹ 95,070.00</div></section>'
+  + '<section><button class=credit-limit-info__table-label aria-label=\\'Credit Limit\\'>Credit Limit</button><div class=credit-limit-info__table-value>₹ 1,00,000.00</div></section>'
+  + '</div></article>')">
+  <div>Total Outstanding</div><div>₹4.93K</div><div>Available Limit</div><div>₹95K</div></div>
+</body></html>"""
 
-    page.set_content("<div id=credit-limit-details><div>Total Outstanding</div><div>₹4.93K</div></div><div id=slot></div>"
-                     "<script>setTimeout(() => document.getElementById('slot').innerHTML = "
-                     "'<div>Credit Limit Information</div><div>Total Outstanding</div><div>₹4,930.00</div>', 1500)</script>")
-    assert card.read_overview(Ch(), page)["outstanding"] == 493000
+
+class QuietCh:
+    def __init__(self):
+        self.msgs = []
+
+    def poll(self):
+        pass
+
+    def send(self, t, **f):
+        self.msgs.append((t, f))
+
+
+def test_the_exact_figures_come_from_the_drawer_behind_the_headline(page):
+    page.set_content(DRAWER_PAGE)
+    o = card.read_overview(QuietCh(), page)
+    assert (o["outstanding"], o["unbilled"], o["available"], o["limit"]) == (493000, 123450, 9507000, 10000000)
+
+
+def test_when_no_exact_figure_comes_the_page_labels_are_reported_without_digits(page):
+    page.set_content("<div id=credit-limit-details><div>Total Outstanding</div><div>₹4.93K</div></div>")
+    ch = QuietCh()
+    o = card.read_overview(ch, page)
+    assert o["outstanding"] is None
+    (t, f), = ch.msgs
+    assert t == "progress" and "Total Outstanding" in f["msg"] and "4.93" not in f["msg"]
