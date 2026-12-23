@@ -19,6 +19,7 @@ from decimal import Decimal
 
 from playwright.sync_api import Page
 
+from ... import screen
 from .. import guard
 from ..guard import FetchError
 from . import human, popups
@@ -212,6 +213,7 @@ def open_card_tab(ch, context, page: Page, last4: str) -> Page:
     tab = tabs[-1]
     guard.install_dialog_guard(tab)
     tab.set_default_timeout(20000)
+    screen.show(tab)  # the owner's live view follows the card tab
     return tab
 
 
