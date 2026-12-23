@@ -3,6 +3,7 @@
 	// the theme in every browser. A glyph with no drawing (a user's own emoji)
 	// is shown as text.
 	import { glyphIcon } from '#lib/p2/icons.ts';
+	import { iconNodes } from '#lib/p2/catIcons.ts';
 	let { glyph = '', size = 18 }: { glyph?: string; size?: number } = $props();
 	const P: Record<string, string> = {
 		bag: 'M6 8h12l-1 12H7L6 8zM9 8V6a3 3 0 0 1 6 0v2',
@@ -47,10 +48,15 @@
 		help: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.7 9.5a2.4 2.4 0 1 1 3.4 2.2c-.7.4-1.1.9-1.1 1.7M12 17h.01',
 		dot: 'M12 12h.01'
 	};
+	const nodes = $derived(iconNodes(glyph));
 	const name = $derived(glyphIcon(glyph));
 </script>
 
-{#if name && P[name]}
+{#if nodes}
+	<svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+		{#each nodes as [tag, attrs]}<svelte:element this={tag} {...attrs} />{/each}
+	</svg>
+{:else if name && P[name]}
 	<svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true"><path d={P[name]} /></svg>
 {:else}
 	<span class="txt">{glyph}</span>
