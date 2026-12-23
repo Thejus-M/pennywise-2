@@ -155,6 +155,9 @@
 		font-size: 13px;
 		color: var(--dim-2);
 	}
+	.meta > .route {
+		flex: 0 0 auto; /* never squeezed: the tag wraps below instead */
+	}
 	.route {
 		display: flex;
 		align-items: center;
