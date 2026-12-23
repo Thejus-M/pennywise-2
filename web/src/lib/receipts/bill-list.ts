@@ -41,8 +41,10 @@ export function itemDiscount(it: Any): { original: number; saved: number; free: 
 	if (it?.original == null) return null;
 	const amount = Number(it.amount) || 0;
 	const qty = Number(it.qty) || 1;
-	// A weighed item (0.66 kg) prints its price for one kilo, a counted one for the line.
-	const original = r2(Number(it.original) * (Number.isInteger(qty) ? 1 : qty));
+	// A weighed item (0.66 kg) prints its price for one kilo. A counted one prints it for
+	// one piece beside a rate (or when it is below the line's amount), else for the line.
+	const each = !Number.isInteger(qty) || (qty > 1 && (Number(it.original) <= amount || Math.abs(Number(it.rate) * qty - amount) < 0.01));
+	const original = r2(Number(it.original) * (each ? qty : 1));
 	if (!(original > amount)) return null;
 	return { original, saved: r2(original - amount), free: amount === 0 };
 }
@@ -52,7 +54,9 @@ export function savedOn(r: Any): number {
 	if (Number(r.saved) > 0) return r2(Number(r.saved));
 	const items = (r.items ?? []).reduce((a: number, it: Any) => a + (itemDiscount(it)?.saved ?? 0), 0);
 	const fees = (r.fees ?? []).reduce((a: number, f: Any) => a + (f.waived ? Number(f.original) || 0 : 0), 0);
-	return r2(items + fees + Math.abs(Number(r.discount) || 0));
+	const discount = Math.abs(Number(r.discount) || 0);
+	// A discount the prices already hold is the same money as the struck prices.
+	return r2(fees + (slipLines(r).discountIncluded ? Math.max(items, discount) : items + discount));
 }
 
 /** The category of a bill and who chose it. The payment's own category wins once there is one. */

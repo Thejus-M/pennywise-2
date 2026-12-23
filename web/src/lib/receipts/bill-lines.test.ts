@@ -56,6 +56,14 @@ describe('whole bill lines', () => {
 		fees: [{ line: 1, label: 'Packaging', amount: 0, original: 9, waived: true }, { line: 2, label: 'Platform fee', amount: 17.98 }],
 		taxes: [{ rate: 5, cgst: 3.38, sgst: 3.37 }], workedOut: []
 	};
+	it('does not take off a discount the prices already hold', () => {
+		const s = slipLines({ items: [{ amount: 300 }, { amount: 50 }], discount: 450, printedTotal: 350 });
+		expect([s.computed, s.gap, s.discountIncluded, s.ok]).toEqual([350, 0, true, true]);
+		const t = slipLines({ items: [{ amount: 105 }], discount: 20, tax: 5, printedTotal: 105 });
+		expect([t.gap, t.discountIncluded, t.taxIncluded]).toEqual([0, true, true]);
+		expect(slipLines({ items: [{ amount: 100 }], discount: 20, printedTotal: 80 }).discountIncluded).toBe(false);
+	});
+
 	it('lists discount, charges, each GST half and adds up to the total', () => {
 		const s = slipLines({ ...kottayam, roundOff: 0.27, workedOut: [{ kind: 'round_off', amount: 0.27 }] });
 		expect(s.lines.map((l) => l.label)).toEqual(['Items', 'Discount', 'Packaging', 'Platform fee', 'CGST 2.5%', 'SGST 2.5%', 'Round off']);

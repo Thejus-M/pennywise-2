@@ -152,14 +152,26 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
     let old: Value = old
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null);
+    let typed: Vec<&str> = old
+        .get("edited")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
     let details = a
         .details
         .clone()
         .map(|mut d| {
             if let Some(m) = d.as_object_mut() {
-                for k in KEPT {
-                    if let Some(v) = old.get(k) {
-                        m.insert(k.to_string(), v.clone());
+                for k in KEPT.iter().chain(typed.iter()) {
+                    match old.get(k) {
+                        Some(v) => {
+                            m.insert(k.to_string(), v.clone());
+                        }
+                        // Typed empty: the reader does not fill it again.
+                        None if !KEPT.contains(k) && !COLUMNS.contains(k) => {
+                            m.remove(*k);
+                        }
+                        None => {}
                     }
                 }
             }
@@ -169,10 +181,23 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         .filter(|s| s.len() < 8_000_000);
     tx.execute(
         &format!(
-            "UPDATE bill SET state = 'read', error = NULL, merchant = ?2, bill_on = ?3, total_minor = ?4, \
-             tax_minor = ?5, details = ?6, updated_at = {NOW_SQL} WHERE id = ?1"
+            "UPDATE bill SET state = 'read', error = NULL, \
+             merchant = CASE WHEN ?7 THEN merchant ELSE ?2 END, bill_on = CASE WHEN ?8 THEN bill_on ELSE ?3 END, \
+             total_minor = CASE WHEN ?9 THEN total_minor ELSE ?4 END, \
+             tax_minor = CASE WHEN ?10 THEN tax_minor ELSE ?5 END, details = ?6, updated_at = {NOW_SQL} WHERE id = ?1"
         ),
-        params![a.id, merchant, day.map(|d| d.to_string()), total, minor(a.tax_total), details],
+        params![
+            a.id,
+            merchant,
+            day.map(|d| d.to_string()),
+            total,
+            minor(a.tax_total),
+            details,
+            typed.contains(&"merchant"),
+            typed.contains(&"date"),
+            typed.contains(&"total"),
+            typed.contains(&"tax_total")
+        ],
     )?;
     if crate::bill_page::on_read(tx, &a.id)? {
         return Ok(json!({ "id": a.id, "link": "page" }));
@@ -664,7 +689,40 @@ pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
 // ------------------------------------------------- set before the payment
 
 /// What the user set on a bill that a new read keeps.
-const KEPT: [&str; 4] = ["assign", "assign_pending", "plan", "import_key"];
+const KEPT: [&str; 5] = ["assign", "assign_pending", "plan", "import_key", "edited"];
+/// Equal as the browser sees them: 5 and 5.0 are one number.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
+/// The parts of a bill that are columns, by their name in `bill.edit`.
+const COLUMNS: [&str; 4] = ["merchant", "date", "total", "tax_total"];
+/// The parts of `details` the reader fills. One the user changed is kept when
+/// the photo is read again (`details.edited` lists them).
+const READER: [&str; 13] = [
+    "items",
+    "taxes",
+    "fees",
+    "time",
+    "gstin",
+    "invoice_no",
+    "subtotal",
+    "discount",
+    "round_off",
+    "platform",
+    "order_id",
+    "delivery_date",
+    "payment_method",
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1103,6 +1161,11 @@ pub fn edit(tx: &Transaction, a: &Read) -> R<Value> {
             [&a.id],
         )?;
     }
+    let was: (Option<String>, Option<String>, Option<i64>, Option<i64>) = tx.query_row(
+        "SELECT merchant, bill_on, total_minor, tax_minor FROM bill WHERE id = ?1",
+        [&a.id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
     if let Some(m) = &a.merchant {
         let m: String = m.trim().chars().take(120).collect();
         tx.execute(
@@ -1133,20 +1196,56 @@ pub fn edit(tx: &Transaction, a: &Read) -> R<Value> {
             params![a.id, t.max(0)],
         )?;
     }
-    if let Some(d) = &a.details {
-        // The import key (and anything else the screen did not send) stays.
-        let old: Option<String> =
-            tx.query_row("SELECT details FROM bill WHERE id = ?1", [&a.id], |r| {
-                r.get(0)
-            })?;
-        let mut merged = old
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .filter(Value::is_object)
-            .unwrap_or_else(|| json!({}));
-        if let (Some(m), Some(n)) = (merged.as_object_mut(), d.as_object()) {
-            for (k, v) in n {
-                m.insert(k.clone(), v.clone());
+    // The import key (and anything else the screen did not send) stays.
+    let mut merged = bill_details(tx, &a.id)?;
+    let mut typed: Vec<String> = merged
+        .get("edited")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let mut mark = |k: &str| {
+        if !typed.iter().any(|t| t == k) {
+            typed.push(k.to_string());
+        }
+    };
+    for (k, set) in [
+        (
+            "merchant",
+            a.merchant
+                .as_deref()
+                .is_some_and(|m| m.trim() != was.0.as_deref().unwrap_or("")),
+        ),
+        (
+            "date",
+            a.date
+                .as_deref()
+                .is_some_and(|d| d.get(..10).unwrap_or(d) != was.1.as_deref().unwrap_or("")),
+        ),
+        ("total", a.total.is_some() && minor(a.total) != was.2),
+        (
+            "tax_total",
+            a.tax_total.is_some() && minor(a.tax_total) != was.3,
+        ),
+    ] {
+        if set {
+            mark(k);
+        }
+    }
+    if let (Some(m), Some(n)) = (
+        merged.as_object_mut(),
+        a.details.as_ref().and_then(Value::as_object),
+    ) {
+        for (k, v) in n {
+            if READER.contains(&k.as_str()) && !m.get(k).is_some_and(|w| same(w, v)) {
+                mark(k);
             }
+            m.insert(k.clone(), v.clone());
+        }
+    }
+    if a.details.is_some() || !typed.is_empty() {
+        if !typed.is_empty()
+            && let Some(m) = merged.as_object_mut()
+        {
+            m.insert("edited".into(), json!(typed));
         }
         let s = serde_json::to_string(&merged).unwrap_or_default();
         if s.len() >= 8_000_000 {

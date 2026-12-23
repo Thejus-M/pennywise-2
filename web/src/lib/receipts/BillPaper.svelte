@@ -239,7 +239,7 @@
 		<div class="sums">
 			{#if itemsLine}<div class="sum"><span>{itemsLine.label}</span><span class="v">{money(itemsLine.amount ?? 0)}</span></div>{/if}
 			{#if receipt.discount || arrange}
-				<div class="sum"><span>Discount</span><span class="v good"><InlineEdit value={receipt.discount || null} text={receipt.discount ? '−' + money(receipt.discount) : ''} kind="number" label="Discount" {editable} empty="Add" allowEmpty align="right" onsave={saveHead('discount', 'Discount')} /></span></div>
+				<div class="sum"><span>Discount{#if s.discountIncluded}<small>in the prices</small>{/if}</span><span class="v good"><InlineEdit value={receipt.discount || null} text={receipt.discount ? '−' + money(receipt.discount) : ''} kind="number" label="Discount" {editable} empty="Add" allowEmpty align="right" onsave={saveHead('discount', 'Discount')} /></span></div>
 			{/if}
 			{#each (receipt.fees ?? []).filter((f: any) => f.waived || Number(f.amount)) as f, i (f.index ?? i)}
 				{@const at = f.index ?? i}
