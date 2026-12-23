@@ -14,6 +14,7 @@ check:
 # Run all tests
 test:
     cargo test --workspace
+    cd web && bun run test
     cd fetchers && uv run pytest -q || test $? -eq 5
     cd parsers && uv run pytest -q || test $? -eq 5
     cd readers && uv run pytest -q || test $? -eq 5
