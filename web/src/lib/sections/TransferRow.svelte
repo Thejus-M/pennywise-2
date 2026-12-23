@@ -11,7 +11,7 @@
 	const open = $derived(store.openId === x.id);
 	const amount = $derived(Math.abs(x.out?.amount ?? x.in?.amount ?? 0));
 	const fee = $derived(x.out?.transferFee ?? 0);
-	const pill = (t: any) => (t.ghost ? (t.bank ? `${t.bank} missing` : 'Other bank missing') : M.accountChipText(t, store.cardOverviews, store.accountNames));
+	const pill = (t: any) => (t.ghost ? (t.bank || 'Other bank') : M.accountChipText(t, store.cardOverviews, store.accountNames));
 	const legs = $derived([x.out, x.in].filter((l: any) => l && !l.ghost));
 	const tagText = (t: string) => t.charAt(0) + t.slice(1).toLowerCase();
 </script>
@@ -58,7 +58,7 @@
 					<span class="leg" class:ghost={x.in?.ghost}>{@render net(x.in)}<BankMark bank={x.in?.bank} size={10} />{pill(x.in)}</span>
 				</span>
 				{#if fee > 0}<span class="tag" title="Bank charge, counted as spending">+<span class="num">₹{M.formatGrouped(fee)}</span> fee</span>{/if}
-				{#if meta.tag}<span class="tag" class:amber={meta.tone === 'amber'} title={meta.certainty}>{tagText(meta.tag)}</span>{/if}
+				{#if meta.tag}<span class="tag" class:amber={meta.tone === 'amber'} title={meta.certainty}>{x.oneSided && (x.out?.ghost ? x.out : x.in)?.bank ? `${(x.out?.ghost ? x.out : x.in).bank} missing` : tagText(meta.tag)}</span>{/if}
 			</span>
 		</span>
 	</div>
@@ -151,6 +151,7 @@
 		color: var(--dim-1);
 	}
 	.meta {
+		flex-wrap: wrap;
 		font-size: 13px;
 		color: var(--dim-2);
 	}
