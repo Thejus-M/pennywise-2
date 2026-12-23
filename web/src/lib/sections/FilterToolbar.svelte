@@ -14,7 +14,7 @@
 	import CategoryList from './CategoryList.svelte';
 
 	const f = $derived(store.filter);
-	const SHOW_PARTS = ['dir', 'tracked', 'transfers', 'pending', 'bill', 'refund'];
+	const SHOW_PARTS = ['dir', 'tracked', 'transfers', 'pending', 'bill', 'refund', 'ai'];
 
 	const dateText = $derived(
 		f.month === '30d'

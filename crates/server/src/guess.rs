@@ -8,7 +8,7 @@ use crate::state::AppState;
 use crate::tenancy::UserDb;
 use axum::Json;
 use axum::extract::State;
-use pennywise_store::guess;
+use pennywise_store::{guess, settings};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::process::Stdio;
@@ -31,7 +31,17 @@ pub struct Run {
     total: usize,
     kept: usize,
     error: Option<String>,
+    /// Payments the user asked about by hand, for the next round.
+    asked: Vec<String>,
+    /// Something changed while a round ran: look again when it ends.
+    again: bool,
+    /// What came of the payments asked about by hand: "waiting", "same" (the
+    /// AI agrees with the category) or "none".
+    answers: serde_json::Map<String, Value>,
 }
+
+/// A vault setting: the newest guess the user has seen on the card at the top.
+const SEEN: &str = "ui.ai_seen";
 
 fn set(st: &AppState, vault: &str, f: impl FnOnce(&mut Run)) {
     let mut m = st
@@ -42,71 +52,121 @@ fn set(st: &AppState, vault: &str, f: impl FnOnce(&mut Run)) {
     f(m.entry(vault.to_string()).or_default());
 }
 
-/// `GET /api/v1/views/guesses`: the guesses waiting, how many payments could
-/// still be asked about, and the run.
+/// `GET /api/v1/views/guesses`: the guesses waiting, how many of them are new
+/// to the user, how many payments could still be asked about, and the run.
 pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
-    let (list, open) = db
-        .with(|v| Ok((guess::list(&v.main)?, guess::n_open(&v.main)?)))
+    let (list, open, seen_at, reasons) = db
+        .with(|v| {
+            Ok((
+                guess::list(&v.main)?,
+                guess::n_open(&v.main)?,
+                settings::get(&v.main, SEEN)?,
+                guess::reasons(&v.main)?,
+            ))
+        })
         .await?;
-    let seen = st
-        .inner
-        .guess_live
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(db.vault_id())
-        .cloned();
-    if seen.is_none() && open > 0 {
-        kick(st.clone(), db.clone());
+    let get = || {
+        st.inner
+            .guess_live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(db.vault_id())
+            .cloned()
+    };
+    if get().is_none() && open > 0 {
+        kick(st.clone(), db.clone(), Vec::new());
     }
-    let run = st
-        .inner
-        .guess_live
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(db.vault_id())
-        .cloned()
-        .unwrap_or_default();
+    let run = get().unwrap_or_default();
+    let seen_at = seen_at
+        .as_ref()
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let fresh = list.iter().filter(|g| g.created_at > seen_at).count();
+    let newest = list.iter().map(|g| g.created_at.as_str()).max();
     Ok(Json(json!({
+        "fresh": fresh,
+        "newest": newest,
         "guesses": list,
+        "reasons": reasons,
         "open": open,
-        "run": { "running": run.running, "done": run.done, "total": run.total, "kept": run.kept, "error": run.error },
-        "ready": !st.cfg().reader.is_empty(),
+        "run": { "running": run.running, "done": run.done, "total": run.total, "kept": run.kept,
+                 "error": run.error, "answers": run.answers },
+        "ready": !st.cfg().reader.is_empty() && !db.demo,
     })))
 }
 
+/// The most payments one call may name.
+const MAX_IDS: usize = 500;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TxnRef {
-    txn_id: String,
+pub struct Txns {
+    #[serde(default)]
+    ids: Vec<String>,
 }
 
-/// `POST /api/v1/guess/dismiss`: "No" to one guess.
-pub async fn dismiss(db: UserDb, Json(a): Json<TxnRef>) -> ApiResult<Json<Value>> {
-    if a.txn_id.len() > 64 {
-        return Err(ApiError::invalid("bad id"));
+impl Txns {
+    fn checked(self) -> ApiResult<Vec<String>> {
+        if self.ids.len() > MAX_IDS || self.ids.iter().any(|i| i.is_empty() || i.len() > 64) {
+            return Err(ApiError::invalid("bad payment ids"));
+        }
+        Ok(self.ids)
     }
-    db.with(move |v| Ok(guess::dismiss(&v.main, &a.txn_id)?))
-        .await?;
+}
+
+/// `POST /api/v1/guess/dismiss`: "No" to some guesses.
+pub async fn dismiss(db: UserDb, Json(a): Json<Txns>) -> ApiResult<Json<Value>> {
+    let ids = a.checked()?;
+    db.with(move |v| Ok(guess::dismiss(&v.main, &ids)?)).await?;
     db.changed().await;
     Ok(Json(json!({})))
 }
 
-/// `POST /api/v1/guess/run`: start a run (a second one while it runs is a no-op).
-pub async fn start(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
+/// `POST /api/v1/guess/restore`: undo of a "No".
+pub async fn restore(db: UserDb, Json(a): Json<Txns>) -> ApiResult<Json<Value>> {
+    let ids = a.checked()?;
+    db.with(move |v| Ok(guess::restore(&v.main, &ids)?)).await?;
+    db.changed().await;
+    Ok(Json(json!({})))
+}
+
+/// `POST /api/v1/guess/run`: ask about the payments named, or about every one
+/// that waits for a category when none is. While a run works, the payments
+/// named join the next round.
+pub async fn start(
+    State(st): State<AppState>,
+    db: UserDb,
+    Json(a): Json<Txns>,
+) -> ApiResult<Json<Value>> {
+    let ids = a.checked()?;
     if st.cfg().reader.is_empty() {
         return Err(ApiError::invalid(
             "the local model is not set up on this server",
         ));
     }
-    kick(st, db);
-    Ok(Json(json!({ "running": true })))
+    let named = !ids.is_empty();
+    let ids: Vec<String> = db
+        .with(move |v| Ok(guess::asked(&v.main, &ids)?))
+        .await?
+        .iter()
+        .filter_map(|r| r["id"].as_str().map(str::to_string))
+        .collect();
+    if named && ids.is_empty() {
+        return Err(ApiError::invalid(
+            "the AI does not look at transfers, refunds and split payments",
+        ));
+    }
+    let n = ids.len();
+    kick(st, db, ids);
+    Ok(Json(json!({ "running": true, "asked": n })))
 }
 
-/// Start a run in the background unless one runs for this vault. Called after
-/// a bank fetch saves payments, and when a vault is first looked at with
-/// payments waiting, so nobody has to press a button.
-pub fn kick(st: AppState, db: UserDb) {
-    if st.cfg().reader.is_empty() {
+/// Start a run in the background; one that works already looks again when it
+/// ends. Called after a bank fetch saves payments, after a note is written, and
+/// when a vault is first looked at with payments waiting.
+pub fn kick(st: AppState, db: UserDb, ids: Vec<String>) {
+    if st.cfg().reader.is_empty() || db.demo {
         return;
     }
     let vault = db.vault_id().to_string();
@@ -117,47 +177,99 @@ pub fn kick(st: AppState, db: UserDb) {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let r = m.entry(vault.clone()).or_default();
+        for id in ids {
+            r.answers.remove(&id);
+            if !r.asked.contains(&id) {
+                r.asked.push(id);
+            }
+        }
         if r.running {
+            r.again = true;
             return;
         }
         *r = Run {
             running: true,
+            asked: std::mem::take(&mut r.asked),
             ..Run::default()
         };
     }
     tokio::spawn(async move {
-        let err = run(&st, &db).await.err();
-        if err.is_some() {
-            tracing::warn!("a category guess run stopped early");
+        loop {
+            let err = run(&st, &db).await.err();
+            if err.is_some() {
+                tracing::warn!("a category guess run stopped early");
+            }
+            let mut more = false;
+            set(&st, &vault, |r| {
+                more = err.is_none() && (r.again || !r.asked.is_empty());
+                r.again = false;
+                r.running = more;
+                if err.is_some() {
+                    // Asked for by hand and not done: the error says so.
+                    r.asked.clear();
+                }
+                r.error = err;
+            });
+            db.changed().await;
+            if !more {
+                return;
+            }
         }
-        set(&st, &vault, |r| {
-            r.running = false;
-            r.error = err;
-        });
-        db.changed().await;
     });
 }
 
+/// After a note is written on a payment: ask about that payment, however old
+/// it is. A transfer or a split is left alone.
+pub async fn note_changed(st: AppState, db: UserDb, id: String) {
+    let ids = [id];
+    let rows = db.with(move |v| Ok(guess::asked(&v.main, &ids)?)).await;
+    let ids: Vec<String> = rows
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| r["id"].as_str().map(str::to_string))
+        .collect();
+    if !ids.is_empty() {
+        kick(st, db, ids);
+    }
+}
+
+/// How long to wait before a round, so notes written one after another are
+/// asked about together.
+const SETTLE: Duration = Duration::from_secs(3);
+
 async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
+    tokio::time::sleep(SETTLE).await;
     let _turn = st
         .inner
         .readers
         .acquire()
         .await
         .map_err(|_| "the server is stopping".to_string())?;
+    // By hand first: somebody waits for those.
+    let mut by_hand: Vec<String> = Vec::new();
+    set(st, db.vault_id(), |r| {
+        by_hand = r.asked.drain(..r.asked.len().min(MAX_ROWS)).collect();
+    });
+    let ids = by_hand.clone();
     let req = db
-        .with(|v| {
+        .with(move |v| {
+            let rows = if ids.is_empty() {
+                guess::candidates(&v.main, MAX_ROWS)?
+            } else {
+                guess::asked(&v.main, &ids)?
+            };
             Ok(json!({
                 "t": "guess",
-                "rows": guess::candidates(&v.main, MAX_ROWS)?,
+                "rows": rows,
                 "categories": guess::categories(&v.main)?,
                 "taught": guess::taught(&v.main)?,
             }))
         })
         .await
         .map_err(|e| format!("could not read the payments: {}", e.message))?;
-    let total = req["rows"].as_array().map_or(0, Vec::len);
-    set(st, db.vault_id(), |r| r.total = total);
+    let rows = std::sync::Arc::new(req["rows"].as_array().cloned().unwrap_or_default());
+    let total = rows.len();
+    set(st, db.vault_id(), |r| (r.done, r.total) = (0, total));
     if total == 0 {
         return Ok(());
     }
@@ -223,13 +335,28 @@ async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
                         .unwrap_or("local")
                         .to_string();
                     let done = m.get("done").and_then(Value::as_u64).unwrap_or(0) as usize;
-                    let kept = db
-                        .with(move |v| Ok(guess::save(&v.main, &model, &results)?))
+                    let rows = rows.clone();
+                    let hand = by_hand.clone();
+                    let (kept, answers) = db
+                        .with(move |v| {
+                            let kept = guess::save(&v.main, &model, &rows, &results)?;
+                            let mut answers = Vec::new();
+                            for r in &results {
+                                let id = r["id"].as_str().unwrap_or("");
+                                if hand.iter().any(|h| h == id) {
+                                    answers.push((id.to_string(), guess::answer(&v.main, id)?));
+                                }
+                            }
+                            Ok((kept, answers))
+                        })
                         .await
                         .map_err(|_| "the vault locked during the run".to_string())?;
                     set(st, db.vault_id(), |r| {
                         r.done = done.min(r.total);
                         r.kept += kept;
+                        for (id, a) in answers {
+                            r.answers.insert(id, json!(a));
+                        }
                     });
                     db.changed().await;
                 }

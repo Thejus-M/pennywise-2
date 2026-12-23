@@ -698,20 +698,59 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
 
     // Payments no rule knows, with what the local model guessed (the demo has
     // no model: these guesses are written as a run would leave them).
-    for (d, rupees, text, key) in [
-        (3, 340, "UPI/Rapido Bike/ride", "transport.cab"),
-        (4, 1_290, "UPI/Cult Fit/monthly", "fitness.gym"),
-        (6, 260, "POS/Third Wave Coffee", "food_out.restaurants"),
+    for (d, rupees, text, key, note, why) in [
+        (
+            3,
+            340,
+            "UPI/Rapido Bike/ride",
+            "transport.cab",
+            "",
+            "Rapido is a bike taxi app.",
+        ),
+        (
+            4,
+            1_290,
+            "UPI/Cult Fit/monthly",
+            "fitness.gym",
+            "",
+            "Cult Fit is a gym, paid every month.",
+        ),
+        (
+            6,
+            260,
+            "POS/Third Wave Coffee",
+            "food_out.restaurants",
+            "",
+            "A coffee shop, paid by card.",
+        ),
+        // A rule files this one; the note says otherwise, so the guess asks.
+        (
+            5,
+            640,
+            "UPI/Swiggy Instamart/order",
+            "transport.cab",
+            "Parcel to Kochi, sent by Swiggy Genie",
+            "Your note says a parcel was sent, not food.",
+        ),
     ] {
         let id = f.pay(&bank, day(d), true, rupees, text, None, "upi")?;
+        if !note.is_empty() {
+            f.run("txn.note", json!({"id": id, "note": note}))?;
+        }
+        // The note the model read: the owner's own, else the UPI remark.
+        let seen = match (note, text.strip_prefix("UPI/")) {
+            ("", Some(upi)) => upi.rsplit('/').next().unwrap_or(""),
+            _ => note,
+        };
         f.db.execute(
-            "INSERT INTO category_guess (txn_id, category_id, model, created_at) \
+            "INSERT INTO category_guess (txn_id, category_id, model, reason, note_seen, over, created_at) \
              SELECT ?1, coalesce((SELECT id FROM category WHERE key = ?2), \
-              (SELECT id FROM category WHERE key = substr(?2, 1, instr(?2, '.') - 1))), 'gemma4:e2b', \
+              (SELECT id FROM category WHERE key = substr(?2, 1, instr(?2, '.') - 1))), 'gemma4:e2b', ?3, ?4, \
+              (SELECT category_id || ':' || cat_source FROM d_txn WHERE txn_id = ?1 AND line_no = 0 AND category_id IS NOT NULL), \
               strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
              WHERE coalesce((SELECT id FROM category WHERE key = ?2), \
               (SELECT id FROM category WHERE key = substr(?2, 1, instr(?2, '.') - 1))) IS NOT NULL",
-            rusqlite::params![id, key],
+            rusqlite::params![id, key, why, seen],
         )?;
         crate::derive::refresh_txns(f.db, std::slice::from_ref(&id))?;
     }

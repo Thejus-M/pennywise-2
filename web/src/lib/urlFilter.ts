@@ -10,7 +10,8 @@ const CHOICES: Record<string, string[]> = {
 	transfers: ['only', 'hide'],
 	bill: ['has', 'none'],
 	pending: ['only', 'hide'],
-	refund: ['linked', 'needs']
+	refund: ['linked', 'needs'],
+	ai: ['only']
 };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH = /^(\d{4}-(0[1-9]|1[0-2])|30d)$/;

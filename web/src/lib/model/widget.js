@@ -1043,7 +1043,7 @@ function txnExplain(t, ctx) {
 // Pure functions only, so tests/test_filter_js.py can run them under node.
 
 function defaultFilter() {
-  return { q: "", accounts: [], dir: "any", tracked: "any", transfers: "any", bill: "any", pending: "any", refund: "any", min: null, max: null, month: "", from: "", to: "", category: "", subcategory: "" }
+  return { q: "", accounts: [], dir: "any", tracked: "any", transfers: "any", bill: "any", pending: "any", refund: "any", ai: "any", min: null, max: null, month: "", from: "", to: "", category: "", subcategory: "" }
 }
 
 // The category of a row as the filter sees it. A blank category is Uncategorized.
@@ -1280,6 +1280,7 @@ function filterTransactions(rows, f, ctx) {
     if (billWant !== null && billWant !== !!linked[t.id]) continue
     if (pendingWant !== null && pendingWant !== (t.status !== "settled")) continue
     if (refundWant !== null && !_refundFilterHit(t, refundWant)) continue
+    if (f.ai === "only" && !t.ai) continue
     if (catWant) {
       if (_isTransferRow(t)) continue                       // a transfer is in no category
       if (rowCategory(t) !== catWant) continue
@@ -1351,6 +1352,7 @@ function activeFilterChips(f, options) {
   if (f.pending && f.pending !== "any") chips.push({ id: "pending", label: f.pending === "only" ? "Pending" : "Settled only" })
   if (f.bill !== "any") chips.push({ id: "bill", label: f.bill === "has" ? "Has bill" : "No bill" })
   if (f.refund && f.refund !== "any") chips.push({ id: "refund", label: f.refund === "linked" ? "Refunds" : "Needs refund link" })
+  if (f.ai === "only") chips.push({ id: "ai", label: "AI suggested" })
   if (f.min !== null && f.min !== undefined && f.min > 0) chips.push({ id: "min", label: "≥ " + _amountText(f.min) })
   if (f.max !== null && f.max !== undefined && f.max > 0) chips.push({ id: "max", label: "≤ " + _amountText(f.max) })
   if (f.month === "30d") chips.push({ id: "month", label: "Last 30 days" })
@@ -1375,6 +1377,7 @@ function removeFilterPart(f, id) {
   else if (id === "bill") n.bill = "any"
   else if (id === "refund") n.refund = "any"
   else if (id === "pending") n.pending = "any"
+  else if (id === "ai") n.ai = "any"
   else if (id === "min") n.min = null
   else if (id === "max") n.max = null
   else if (id === "month") n.month = ""

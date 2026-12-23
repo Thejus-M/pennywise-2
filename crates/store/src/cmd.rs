@@ -53,6 +53,8 @@ pub enum Command {
     TxnNote(l::TxnNote),
     #[serde(rename = "txn.categorise_many")]
     TxnCategoriseMany(l::TxnMany),
+    #[serde(rename = "guess.accept")]
+    GuessAccept(crate::guess::Accept),
     #[serde(rename = "txn.review_many")]
     TxnReviewMany(l::TxnMany),
     #[serde(rename = "txn.review")]
@@ -252,6 +254,7 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "txn.review",
     "txn.categorise_many",
     "txn.review_many",
+    "guess.accept",
     "import.resolve",
     "import.resolve_new",
     "transfer.scan",
@@ -400,6 +403,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
             command::execute(db, meta, |tx| l::txn_categorise_many(tx, &a))
         }
         Command::TxnReviewMany(a) => command::execute(db, meta, |tx| l::txn_review_many(tx, &a)),
+        Command::GuessAccept(a) => command::execute(db, meta, |tx| crate::guess::accept(tx, &a)),
         Command::TxnReview(a) => command::execute(db, meta, |tx| l::txn_review(tx, &a)),
         Command::TxnVoid(a) => command::execute(db, meta, |tx| l::txn_void(tx, &a, true)),
         Command::TxnRestore(a) => command::execute(db, meta, |tx| l::txn_void(tx, &a, false)),

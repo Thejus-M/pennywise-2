@@ -112,6 +112,7 @@ fn title_of(name: &str) -> String {
     match name {
         "txn.categorise" => "Changed a category".into(),
         "txn.categorise_many" => "Changed categories".into(),
+        "guess.accept" => "Approved the AI's categories".into(),
         "txn.note" => "Edited a note".into(),
         "txn.review" | "txn.review_many" => "Marked as reviewed".into(),
         "txn.update" => "Edited a payment".into(),
