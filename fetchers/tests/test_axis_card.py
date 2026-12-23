@@ -98,3 +98,27 @@ def test_recent_payments_are_sent_only_when_the_statement_lacks_them():
     (t, f), = ch.sent
     assert (t, f["text"], f["amount_minor"], f["status_hint"], f["ordinal"]) == ("line", "B", 100000, "pending", 100000)
     assert fetch._send_recent(Ch(), "axis:savings:1234", None, stmt) == 0
+
+
+MENU = """<!doctype html><html><body>
+<button id="navList5" onclick="document.getElementById('f').style.display='block'">Cards</button>
+<app-cards-flyout id="f" style="display:none"><div class="dbcard-container">
+  <div id="0CC_CCLANDP" onclick="window.open('about:blank#card')">Test Card 4111-XXXX-XXXX-1234</div>
+</div></app-cards-flyout></body></html>"""
+
+
+def test_the_card_click_opens_the_card_tab(page):
+    """The real click, on a fake CARDS menu whose card opens a new tab (as Axis does)."""
+    class Ch:
+        def __init__(self):
+            self.msgs = []
+
+        def poll(self):
+            pass
+
+        def send(self, t, **f):
+            self.msgs.append(t)
+
+    page.set_content(MENU)
+    tab = card.open_card_tab(Ch(), page.context, page, "1234")
+    assert tab is not page and "card" in tab.url

@@ -190,7 +190,11 @@ def open_card_tab(ch, context, page: Page, last4: str) -> Page:
     if target is None:
         raise FetchError(f"The Axis card ••{last4} is not on the CARDS menu.")
     tabs: list[Page] = []
-    context.on("page", tabs.append)
+
+    def on_page(opened: Page) -> None:  # a plain function: Playwright cannot tag a built-in like list.append
+        tabs.append(opened)
+
+    context.on("page", on_page)
     try:
         with guard.keep_new_pages(context):
             human.click(target)
@@ -202,7 +206,7 @@ def open_card_tab(ch, context, page: Page, last4: str) -> Page:
                     told = time.monotonic()
                     ch.send("progress", stage="card", msg=f"Waiting for the Axis card page ••{last4}…")
     finally:
-        context.remove_listener("page", tabs.append)
+        context.remove_listener("page", on_page)
     if not tabs:
         raise FetchError(f"Axis did not open the card page for ••{last4}.")
     tab = tabs[-1]
