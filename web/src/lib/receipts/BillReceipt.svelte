@@ -6,6 +6,7 @@
 	// its totals live.
 	import { M } from '#lib/store.svelte.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import ItemThumb from '#lib/ui/ItemThumb.svelte';
 	import { slipLines, checkLine } from './bill-lines.ts';
 
 	let {
@@ -65,7 +66,7 @@
 		{@const c = catOf(it)}
 		<div class="item">
 			<div class="row">
-				<span class="d">{it.description || it.name || 'Item'}</span>
+				<span class="d">{#if it.photo && receipt.id}<ItemThumb id={receipt.id} line={it.line} />{/if}<span class="nm">{it.description || it.name || 'Item'}</span></span>
 				<span class="q">{qtyText(q)}</span>
 				<span class="r">{money(rate(it))}</span>
 				<span class="a">{money(Number(it.amount) || 0)}</span>
@@ -180,6 +181,12 @@
 	}
 	.row .d {
 		overflow-wrap: anywhere;
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+	}
+	.row .nm {
+		min-width: 0;
 	}
 	.row .a {
 		color: var(--credit, var(--accent));

@@ -233,6 +233,7 @@
 						{/if}
 						{#if wide || more}
 							{#if hasPhoto}<button class="tool" aria-pressed={showInfo} onclick={toggleInfo}>Photo info</button>{/if}
+							{#if hasPhoto && items.length}<button class="tool" disabled={store.cropping} onclick={() => store.recropPhotos(receipt.id)}>{store.cropping ? 'Cropping…' : 'Re-crop product photos'}</button>{/if}
 							{#if receipt.state !== 'cash'}<button class="tool" onclick={() => store.receiptCash(receipt.id)}>Paid in cash</button>{/if}
 							{#if receipt.state !== 'ignored'}<button class="tool" onclick={() => store.receiptIgnore(receipt.id)}>Not a bill</button>{/if}
 							{#if receipt.imageSaved !== false}<button class="tool" onclick={readAgain}>{rereadArmed ? 'Click again: edits are replaced' : 'Read again'}</button>{/if}

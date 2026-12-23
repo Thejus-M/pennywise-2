@@ -571,7 +571,8 @@ export function billRows(b: Any, d: Any, rupees: (m: number) => number): Any {
 			unit: x.unit ?? '',
 			original: d.items?.[x.line]?.original,
 			category: x.category ?? '',
-			subcategory: x.subcategory ?? ''
+			subcategory: x.subcategory ?? '',
+			photo: !!x.photo
 		})),
 		fees: ch.filter((x) => x.kind === 'fee').map((x, i) => ({ label: x.label, amount: rupees(x.amount_minor), waived: !!x.waived, line: i })),
 		taxes,

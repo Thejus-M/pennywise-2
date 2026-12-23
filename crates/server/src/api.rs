@@ -415,7 +415,7 @@ pub async fn bank_legacy_lines(
 ) -> ApiResult<Json<Value>> {
     let owner = std::env::var("PW_IMPORT_USER").unwrap_or_else(|_| "admin".into());
     if !auth.session.username.eq_ignore_ascii_case(&owner) {
-        return Err(crate::error::ApiError::invalid("only the owner can copy old payments"));
+        return Err(crate::error::ApiError::not_found());
     }
     let bytes = axum::body::to_bytes(body, 8 * 1024 * 1024)
         .await

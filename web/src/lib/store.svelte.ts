@@ -3,7 +3,7 @@
 
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
-import { BridgeEvents, uploadBill, billPhoto, rereadBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
+import { BridgeEvents, uploadBill, billPhoto, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import { cacheGet, cacheSet } from '#lib/cache.ts';
@@ -908,6 +908,24 @@ class Store {
 	/** Where a receipt's photo is shown from. */
 	photoUrl(id: string): string {
 		return billPhoto(id);
+	}
+	/** Where one item's photo is shown from (`line` counts from 1, as the items do). */
+	itemPhotoUrl(id: string, line: number): string {
+		return `${billPhoto(id)}`.replace(/\/photo$/, '') + `/items/${line - 1}/photo`;
+	}
+	/** Cut a photo of each item out of the bill's photo. */
+	cropping = $state(false);
+	async recropPhotos(id: string) {
+		if (this.cropping) return;
+		this.cropping = true;
+		try {
+			const r = await cropBill(id);
+			this.toast(r.found ? `Made ${r.found} product photo${r.found === 1 ? '' : 's'} (of ${r.lines} items).` : 'No product photos found on this bill.', r.found ? 'credit' : undefined);
+		} catch (e) {
+			this.toast((e as Error).message, 'debit');
+		} finally {
+			this.cropping = false;
+		}
 	}
 	/** Read a bill's photo again (the model's new reading replaces the old one). */
 	async rereadReceipt(id: string) {
