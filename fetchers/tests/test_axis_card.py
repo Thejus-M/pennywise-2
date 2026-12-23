@@ -203,3 +203,11 @@ def test_when_no_exact_figure_comes_the_page_labels_are_reported_without_digits(
     assert o["outstanding"] is None
     (t, f), = ch.msgs
     assert t == "progress" and "Total Outstanding" in f["msg"] and "4.93" not in f["msg"]
+
+
+def test_the_drawer_that_opens_empty_is_waited_for(page):
+    """Axis opens the drawer first and fills its figures when its answer arrives."""
+    page.set_content(DRAWER_PAGE.replace("₹ 4,930.00", "").replace(
+        "</body>", "<script>setInterval(() => { const v = document.querySelectorAll('.credit-limit-info__table-value');"
+        " if (v[1] && !window.f) { window.f = 1; setTimeout(() => v[1].textContent = '₹ 4,930.00', 2500); } }, 100)</script></body>"))
+    assert card.read_overview(QuietCh(), page)["outstanding"] == 493000

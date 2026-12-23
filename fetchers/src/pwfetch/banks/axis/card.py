@@ -266,7 +266,7 @@ def _open_transactions(tab: Page) -> None:
 DRAWER_JS = """() => [...document.querySelectorAll('.credit-limit-info__card section')].map(s => {
   const b = s.querySelector('button.credit-limit-info__table-label'), v = s.querySelector('.credit-limit-info__table-value');
   return {label: b ? (b.getAttribute('aria-label') || b.textContent || '').trim() : '',
-          value: v ? (v.textContent || '').replace(/\\s+/g, ' ').trim() : ''};
+          value: v ? (v.textContent || '').replace(/\\s+/g, '') : ''};
 })"""
 DRAWER_KEYS = (("unbilled", "unbilled"), ("total outstanding", "outstanding"),
                ("available credit limit", "available"), ("credit limit", "limit"))
@@ -297,9 +297,9 @@ def _tap_headline(tab: Page) -> bool:
                 do()
             except Exception:
                 continue
-            for _ in range(6):
+            for _ in range(10):  # it may open empty: a second tap would close it again
                 tab.wait_for_timeout(500)
-                if tab.locator(".credit-limit-info__table-value").count():
+                if tab.locator("#credit-limit-info__container, .credit-limit-info__table-value").count():
                     return True
     return False
 
@@ -316,7 +316,13 @@ def read_overview(ch, tab: Page) -> dict:
         ch.poll()
         tab.wait_for_timeout(2000)
         if _tap_headline(tab):
-            exact = parse_drawer(tab.evaluate(DRAWER_JS))
+            exact: dict = {}
+            for _ in range(24):  # the drawer opens empty and fills when Axis answers: wait for the figure
+                exact = parse_drawer(tab.evaluate(DRAWER_JS))
+                if exact.get("outstanding") is not None:
+                    break
+                ch.poll()
+                tab.wait_for_timeout(500)
             overview.update({k: v for k, v in exact.items() if v is not None})
             try:
                 tab.keyboard.press("Escape")  # close the drawer; the page stays as it was
@@ -329,6 +335,7 @@ def read_overview(ch, tab: Page) -> dict:
             return again
         skip_tour(tab)
     seen = [ln for ln in text_lines(tab) if re.search(r"outstanding|limit|₹|bill", ln, re.I)][:14]
+    seen += [f"drawer {r['label']}={r['value']}" for r in tab.evaluate(DRAWER_JS)]
     ch.send("progress", stage="card", msg="Axis card page: the amount owed was not found; the page shows: "
             + " | ".join(guard.mask_digits(ln) for ln in seen))
     return overview
