@@ -34,7 +34,7 @@ NETWORKS = (("visa", "visa"), ("master", "mastercard"), ("rupay", "rupay"), ("am
 TAB_WAIT_S = 90
 MAX_SCROLLS = 60
 
-_AMOUNT = re.compile(r"([+-]?)\s*₹\s*([\d,]+(?:\.\d+)?)")
+_AMOUNT = re.compile(r"([+-]?)\s*₹\s*([\d,]+(?:\.\d+)?)(\s*[KkLl]\b)?")
 _DAY = re.compile(r"^(\d{1,2}) ([A-Z][a-z]{2})(?: (\d{4}))?$")
 _MONTHS = {m: i for i, m in enumerate(
     ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
@@ -64,7 +64,7 @@ ROWS_JS = """() => [...document.querySelectorAll('.transaction-row')].map(r => {
 def to_minor(text: str) -> int | None:
     """'₹1,234.50' -> 123450 paise (the sign on the page is kept)."""
     m = _AMOUNT.search((text or "").replace("\xa0", " "))
-    if not m:
+    if not m or m.group(3):  # "₹4.93K" is rounded: not money to keep
         return None
     minor = int((Decimal(m.group(2).replace(",", "")) * 100).to_integral_value())
     return -minor if m.group(1) == "-" else minor
@@ -261,6 +261,28 @@ def _open_transactions(tab: Page) -> None:
     raise FetchError("Nothing opened the Transactions page of the Axis card.")
 
 
+def read_overview(ch, tab: Page) -> dict:
+    """The card's figures. The exact ones sit in the "Credit Limit Information" panel, which the page
+    fills a few seconds after it loads (the headline shows only rounded figures such as ₹4.93K). Wait
+    for it; if it does not come, tap the headline (what the page's own hint says to do) and wait more."""
+    tapped = False
+    for second in range(25):
+        ch.poll()
+        overview = parse_overview(text_lines(tab))
+        if overview["outstanding"] is not None:
+            return overview
+        if second >= 8 and not tapped:
+            tapped = True
+            head = tab.locator("#credit-limit-details")
+            if head.count():
+                try:
+                    head.first.click(timeout=3000)
+                except Exception:  # the tap is a help, never a need
+                    pass
+        tab.wait_for_timeout(1000)
+    return parse_overview(text_lines(tab))
+
+
 def read_card(ch, tab: Page, today: date | None = None) -> tuple[dict, list[dict], int | None]:
     """(overview, rows, the count the page announces). Loads the whole list: scrolls to its end and
     presses a Load more button until the page stops growing."""
@@ -273,7 +295,7 @@ def read_card(ch, tab: Page, today: date | None = None) -> tuple[dict, list[dict
         pass
     tab.wait_for_timeout(3000)
     skip_tour(tab)
-    overview = parse_overview(text_lines(tab))
+    overview = read_overview(ch, tab)
     _open_transactions(tab)
     tab.wait_for_timeout(2000)
     seen = same = 0

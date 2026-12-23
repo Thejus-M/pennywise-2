@@ -158,3 +158,21 @@ def test_the_live_view_follows_the_tab(page):
     screen.show(page)
     assert view["page"] is page
     other.close()
+
+
+def test_a_rounded_figure_is_not_money():
+    assert card.to_minor("₹4.93K") is None and card.to_minor("₹1.2 L") is None
+    assert card.to_minor("₹4,930.00") == 493000 and card.to_minor("-₹5") == -500
+    assert card.parse_overview(["Total Outstanding", "₹4.93K"])["outstanding"] is None
+
+
+def test_the_figures_are_waited_for(page):
+    """The panel with the exact figures is added a moment after the page loads."""
+    class Ch:
+        def poll(self):
+            pass
+
+    page.set_content("<div id=credit-limit-details><div>Total Outstanding</div><div>₹4.93K</div></div><div id=slot></div>"
+                     "<script>setTimeout(() => document.getElementById('slot').innerHTML = "
+                     "'<div>Credit Limit Information</div><div>Total Outstanding</div><div>₹4,930.00</div>', 1500)</script>")
+    assert card.read_overview(Ch(), page)["outstanding"] == 493000
