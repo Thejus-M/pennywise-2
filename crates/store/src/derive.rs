@@ -655,7 +655,7 @@ fn rebuild_txn(
             cat_id = Some(pc.clone());
             source = "refund";
         }
-        // Then the user's rule for the payee, then Pennywise's own list.
+        // Then the bill, then the user's rule for the payee, then Pennywise's own list.
         // A split's own lines (my parts) fall back too; only the lent lines (other people's
         // parts, not my spending) never get a category from a rule, a bill or a guess.
         if cat_id.is_none()
@@ -663,7 +663,11 @@ fn rebuild_txn(
             && link.is_none()
             && refund_of.is_none()
         {
-            if let Some(c) = &rule_cat {
+            // The receipt comes first: what the bill says was bought beats a rule on the payee.
+            if let Some(c) = bill_category(tx, id)?.filter(|c| ctx.cats.contains_key(c)) {
+                cat_id = Some(c);
+                source = "bill";
+            } else if let Some(c) = &rule_cat {
                 cat_id = Some(c.clone());
                 source = "custom";
             } else if let Some(c) = &payee_rule {
@@ -674,9 +678,6 @@ fn rebuild_txn(
             {
                 cat_id = Some(c.clone());
                 source = "rule";
-            } else if let Some(c) = bill_category(tx, id)?.filter(|c| ctx.cats.contains_key(c)) {
-                cat_id = Some(c);
-                source = "bill";
             } else if ctx.guess_auto {
                 // Last: the local model's guess (category_guess is its cache).
                 let g: Option<String> = tx
