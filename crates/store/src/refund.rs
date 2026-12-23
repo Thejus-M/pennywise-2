@@ -433,7 +433,7 @@ pub fn merge_proven(tx: &Transaction) -> R<i64> {
 
 /// The pairs `merge_proven` would hide now, written nowhere.
 pub fn twin_plan(tx: &Transaction) -> R<Value> {
-    merge(tx, &MergeCopies::default(), Opts { proven: false, twins_only: true, dry: true })
+    merge(tx, &MergeCopies::default(), Opts { proven: false, twins_only: true, dry: true, same_read: true })
 }
 
 #[derive(Clone, Copy)]
@@ -444,12 +444,14 @@ struct Opts {
     twins_only: bool,
     /// Plan only: hide nothing.
     dry: bool,
+    /// Two lines of one read may be one payment worded twice (the user decides).
+    same_read: bool,
 }
 
 impl Opts {
-    const PROVEN: Opts = Opts { proven: true, twins_only: false, dry: false };
-    const TWINS: Opts = Opts { proven: false, twins_only: true, dry: false };
-    const MANUAL: Opts = Opts { proven: false, twins_only: false, dry: false };
+    const PROVEN: Opts = Opts { proven: true, twins_only: false, dry: false, same_read: false };
+    const TWINS: Opts = Opts { proven: false, twins_only: true, dry: false, same_read: false };
+    const MANUAL: Opts = Opts { proven: false, twins_only: false, dry: false, same_read: false };
 }
 
 /// `txn.merge_copies`: one bank payment saved twice with two wordings (a
@@ -465,8 +467,11 @@ pub fn merge_copies(tx: &Transaction, a: &MergeCopies) -> R<Value> {
 /// references. A copy that is a sure transfer stays; then the copy with the
 /// user's work; else the older one. The other is hidden (void, undoable).
 /// Pairs where both have work are left.
-fn merge(tx: &Transaction, a: &MergeCopies, o: Opts) -> R<Value> {
+fn merge(tx: &Transaction, a: &MergeCopies, mut o: Opts) -> R<Value> {
     let proven = o.proven;
+    if a.keep.is_some() {
+        o.same_read = true; // the user's own pick
+    }
     type Row = (String, String, String, i64, String);
     let rows: Vec<Row> = tx
         .prepare(
@@ -503,7 +508,7 @@ fn merge(tx: &Transaction, a: &MergeCopies, o: Opts) -> R<Value> {
                 .flatten()
                 .flat_map(|x| ob.into_iter().flatten().map(move |y| (x, y)))
         };
-        if pairs().any(|(x, y)| x.0 == y.0)
+        if (!o.same_read && pairs().any(|(x, y)| x.0 == y.0))
             || pennywise_core::matcher::other_ref(&a.4, &b.4)
             || (both_real.contains(&a.0) && both_real.contains(&b.0))
         {
@@ -574,14 +579,41 @@ fn merge(tx: &Transaction, a: &MergeCopies, o: Opts) -> R<Value> {
         )
     };
     let mut hidden = 0;
+    let mut why_not: Vec<Value> = Vec::new();
+    if o.dry {
+        for i in 0..rows.len() {
+            for j in i + 1..rows.len() {
+                let (a, b) = (&rows[i], &rows[j]);
+                let near = match (day(&a.2), day(&b.2)) {
+                    (Some(x), Some(y)) => x.days_until(y).abs() <= 3,
+                    _ => false,
+                };
+                if a.1 == b.1
+                    && a.3 == b.3
+                    && near
+                    && pennywise_core::matcher::similar_text(&a.4, &b.4)
+                    && pennywise_core::matcher::text_key(&a.4) != pennywise_core::matcher::text_key(&b.4)
+                    && !one_line(&rows[i], &rows[j])
+                {
+                    let runs = |r: &Row| seen.get(&r.0).map(|v| v.iter().map(|x| (x.0.clone(), x.1)).collect::<Vec<_>>());
+                    why_not.push(json!({ "a": one(a)?, "b": one(b)?, "runs_a": runs(a), "runs_b": runs(b) }));
+                }
+            }
+        }
+    }
     let mut left: Vec<Value> = Vec::new();
     let mut plan: Vec<Value> = Vec::new();
+    let mut unsure: Vec<Value> = Vec::new();
     let mut done = std::collections::BTreeSet::new();
     for i in 0..rows.len() {
         if done.contains(&i) {
             continue;
         }
         let t = twins(i);
+        if o.dry && !t.is_empty() && (t.len() > 1 || twins(t[0]) != vec![i]) {
+            unsure.push(json!({ "why": "more than one twin", "row": one(&rows[i])?,
+                "twins": t.iter().map(|k| one(&rows[*k])).collect::<R<Vec<_>>>()? }));
+        }
         let [j] = t.as_slice() else { continue };
         if twins(*j) != vec![i] {
             continue;
@@ -590,7 +622,18 @@ fn merge(tx: &Transaction, a: &MergeCopies, o: Opts) -> R<Value> {
         done.insert(*j);
         let (a, b) = (&rows[i].0, &rows[*j].0);
         let (wa, wb) = (has_work(tx, a)?, has_work(tx, b)?);
+        // Automatic: only a note, split, bill or refund link counts as work. A
+        // category alone may come from a rule or a bulk fill.
+        let (wa, wb) = if o.twins_only {
+            (has_more_than_category(tx, a)?, has_more_than_category(tx, b)?)
+        } else {
+            (wa, wb)
+        };
         if o.twins_only && (wa == wb || rows[i].2 != rows[*j].2) {
+            if o.dry {
+                unsure.push(json!({ "why": if wa == wb { "both or neither have work" } else { "days differ" },
+                    "row": one(&rows[i])?, "twins": [one(&rows[*j])?] }));
+            }
             continue;
         }
         // A category alone does not outweigh a sure transfer ("Electricity" on
@@ -611,11 +654,14 @@ fn merge(tx: &Transaction, a: &MergeCopies, o: Opts) -> R<Value> {
             (false, false) => std::cmp::max(a, b), // ids are time-ordered: keep the older
         };
         let (ka, kb) = if drop == a { (*j, i) } else { (i, *j) };
-        plan.push(json!({ "keep": one(&rows[ka])?, "drop": one(&rows[kb])? }));
+        let same_read = seen.get(&rows[ka].0).is_some_and(|x| {
+            seen.get(&rows[kb].0).is_some_and(|y| x.iter().any(|p| y.iter().any(|q| p.0 == q.0)))
+        });
+        plan.push(json!({ "keep": one(&rows[ka])?, "drop": one(&rows[kb])?, "same_read": same_read }));
         void(drop)?;
         hidden += 1;
     }
-    Ok(json!({ "hidden": hidden, "left": left, "plan": plan }))
+    Ok(json!({ "hidden": hidden, "left": left, "plan": plan, "unsure": unsure, "why_not": why_not }))
 }
 
 // ------------------------------------------------------------------ views
