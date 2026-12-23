@@ -106,8 +106,6 @@ async function bankList(): Promise<Any> {
 			installed: !!c.has_login,
 			login: !!c.has_login,
 			p2: true,
-			// Axis on the owner's PC: the card is read after the savings account.
-			cardStep: c.card_fetch === true,
 			status: statusOf(c.id),
 			lastRun: c.last_run ?? null,
 			notes: c.last_run?.notes ?? [],
@@ -150,8 +148,6 @@ function toStatus(job: Any): Any {
 function stageOf(job: Any): Any {
 	const msg = job.error || (job.progress ?? []).at(-1) || '';
 	const updated = new Date().toISOString();
-	// The owner scrolls the card page in their own browser (LoginDialog).
-	if (job.kind === 'card' && job.status === 'running') return { stage: 'card-step', message: msg, updated };
 	switch (job.status) {
 		case 'need_otp':
 		case 'need_input':
@@ -390,10 +386,10 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 		if (x[1] === 'otp') return p2('/jobs/current/answer', { body: { value: String(body?.code ?? '') } });
 		return p2('/jobs/current/cancel', { body: {} });
 	}
-	if ((x = m(/^\/fetch\/([^/]+?)(\/full|\/card)?$/))) {
+	if ((x = m(/^\/fetch\/([^/]+?)(\/full)?$/))) {
 		const id = decodeURIComponent(x[1]);
 		if (id.startsWith('inst:')) throw new BridgeError(400, 'This bank has no login in Pennywise 2 yet, so it cannot fetch.');
-		await p2(`/banks/${encodeURIComponent(id)}/${x[2] === '/card' ? 'card-fetch' : `fetch${x[2] ? '?full=true' : ''}`}`, { body: {} });
+		await p2(`/banks/${encodeURIComponent(id)}/fetch${x[2] ? '?full=true' : ''}`, { body: {} });
 		status[id] = { stage: 'running', message: 'Starting', updated: new Date().toISOString() };
 		emit('fetch-start', { bank: id });
 		pollJob(id);

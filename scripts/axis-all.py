@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Axis: every payment Axis keeps: the savings account, then the credit card with
-its past statements (you scroll the card's page in your own browser).
+"""Axis: every payment Axis keeps: the credit cards, then the savings account
+(the fetch reads both).
 
     uv run --no-project scripts/axis-all.py --user <your Pennywise user>
 """

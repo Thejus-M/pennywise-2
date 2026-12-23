@@ -37,9 +37,6 @@ pub struct Config {
     /// The argv that prints this PC's clipboard (an admin's fetch may take a
     /// bank's OTP from it); empty: never read.
     pub clipboard: Vec<String>,
-    /// The argv of the Axis card step (tools/import/card_job.py), which sees
-    /// this PC's screen; empty: no such step.
-    pub card_helper: Vec<String>,
     /// R14: a shared demo login with made-up data, rebuilt at each start.
     pub demo: bool,
 }

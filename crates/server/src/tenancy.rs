@@ -535,7 +535,7 @@ impl UserDb {
             }
             secret["answers"] = Value::Object(answers);
             let old = bank::secret(&v.blobs, &id)?;
-            for k in [bank::OTP_CLIPBOARD, bank::CARD_FETCH] {
+            for k in [bank::OTP_CLIPBOARD] {
                 if let Some(kept) = old.as_ref().and_then(|o| o.get(k)) {
                     secret[k] = kept.clone();
                 }
@@ -545,7 +545,7 @@ impl UserDb {
         .await
     }
 
-    /// One of a bank's own choices (`bank::OTP_CLIPBOARD`, `bank::CARD_FETCH`):
+    /// One of a bank's own choices (`bank::OTP_CLIPBOARD`):
     /// on unless it was turned off.
     pub async fn bank_flag(
         &self,
