@@ -479,6 +479,25 @@ export async function findTransfers(): Promise<{ linked: number; suggested: numb
 	return r?.result ?? r;
 }
 
+/** Find the categories of a bill from its item names, with the local model. */
+export async function findBillCategories(id: string): Promise<void> {
+	try {
+		await p2(`/bills/${encodeURIComponent(id)}/categories`, { body: {} });
+	} catch (e) {
+		if (e instanceof TypeError) throw new BridgeError(0, `Could not reach pennywise at ${location.host}.`);
+		throw asBridge(e);
+	}
+}
+/** How the reader is doing with a bill. `null`: it is done with it. */
+export async function billLive(id: string): Promise<{ stage: string; text: string } | null> {
+	try {
+		return await p2(`/bills/${encodeURIComponent(id)}/live`);
+	} catch (e) {
+		if ((e as { status?: number }).status === 404) return null;
+		throw e;
+	}
+}
+
 /** Read a bill's photo again with the local model (replaces what was read). */
 export async function rereadBill(id: string): Promise<void> {
 	try {

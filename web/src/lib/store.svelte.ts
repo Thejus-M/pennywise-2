@@ -3,7 +3,7 @@
 
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
-import { BridgeEvents, uploadBill, billPhoto, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
+import { BridgeEvents, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
@@ -971,6 +971,32 @@ class Store {
 			this.toast((e as Error).message, 'debit');
 		} finally {
 			this.cropping = false;
+		}
+	}
+	/** Bills whose categories are being found. */
+	finding = $state<string[]>([]);
+	/** Find the categories of a bill and its items from their names. The bill itself stays as it is. */
+	async findCategories(id: string) {
+		if (this.finding.includes(id)) return;
+		this.finding = [...this.finding, id];
+		const name = this.receipts.find((x: Any) => x.id === id)?.merchant || 'the bill';
+		try {
+			await findBillCategories(id);
+			for (let missed = 0; missed < 5; ) {
+				await new Promise((ok) => setTimeout(ok, 3000));
+				// A short break in the connection does not end the wait.
+				const live = await billLive(id).then((l) => ((missed = 0), l), () => (missed++, undefined));
+				if (live === undefined) continue;
+				if (live?.stage === 'failed') throw new Error(live.text);
+				if (live) continue;
+				await this.refresh(true);
+				return void this.toast(`Categories found for ${name}.`, 'credit');
+			}
+			throw new Error('the server does not answer');
+		} catch (e) {
+			this.toast(`Could not find the categories: ${(e as Error).message}`, 'debit');
+		} finally {
+			this.finding = this.finding.filter((x) => x !== id);
 		}
 	}
 	/** Read a bill's photo again (the model's new reading replaces the old one). */

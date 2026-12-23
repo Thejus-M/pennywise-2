@@ -303,6 +303,23 @@ def available() -> bool:
         return False
 
 
+# How long to wait for ollama to come back. When memory runs out, the system
+# stops it in the middle of a call and starts it again a few seconds later.
+RESTART_WAIT = 30
+
+
+def came_back() -> bool:
+    """True when ollama is down now and answers again within RESTART_WAIT."""
+    if RESTART_WAIT <= 0 or available():
+        return False
+    deadline = time.monotonic() + RESTART_WAIT
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        if available():
+            return True
+    return False
+
+
 def has_model(name: str) -> bool:
     try:
         with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=CONNECT_TIMEOUT) as r:
@@ -622,6 +639,7 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
         payload["images"] = [base64.b64encode(b).decode("ascii") for b in images]
     attempts = 1 + max(retries, 0)
     resized = False
+    waited = False
     attempt = 0
     while attempt < attempts:
         attempt += 1
@@ -637,6 +655,12 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
                           reply.stats, image_sizes[0] if image_sizes else None,
                           payload["options"]["num_ctx"])
             return out
+        if reply.error and not waited:
+            waited = True
+            if came_back():
+                log(f"{model}: ollama was stopped and runs again; asking once more", on_chunk)
+                attempt -= 1                       # a call that was cut off is not the retry
+                continue
         if reply.error == "unreachable":
             break
         if reply.needed_ctx and not resized and reply.needed_ctx + num_predict > payload["options"]["num_ctx"]:
