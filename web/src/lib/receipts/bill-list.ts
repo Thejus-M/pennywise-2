@@ -39,7 +39,9 @@ export function taxTotal(r: Any): number {
 export function itemDiscount(it: Any): { original: number; saved: number; free: boolean } | null {
 	if (it?.original == null) return null;
 	const amount = Number(it.amount) || 0;
-	const original = Number(it.original);
+	const qty = Number(it.qty) || 1;
+	// A weighed item (0.66 kg) prints its price for one kilo, a counted one for the line.
+	const original = r2(Number(it.original) * (Number.isInteger(qty) ? 1 : qty));
 	if (!(original > amount)) return null;
 	return { original, saved: r2(original - amount), free: amount === 0 };
 }

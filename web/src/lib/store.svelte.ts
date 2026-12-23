@@ -906,8 +906,9 @@ class Store {
 			this.toast('This bill is split. Remove the split first, then the item.', 'debit', undefined, 'bill');
 			return false;
 		}
-		const patch = billPatch(r.details, { merchant: r.merchant, date: r.date, total: r.total }, ops, (k) => !!r.items?.[k]?.photo);
+		const patch = billPatch(r.details, { merchant: r.merchant, date: r.date, total: r.total }, ops, (k) => !!r.items?.[k]?.photo, !r.transactionId);
 		if (!patch) return false;
+		if (patch.total !== undefined && ops.every((o) => o.op.startsWith('item'))) text += ` The total is now ₹${M.formatGrouped(patch.total)}.`;
 		void this.billWrite(text, ['receipt-patch', id, JSON.stringify(patch)], this.patchReceipt(id, patchedReceipt(r, patch)));
 		return true;
 	}
