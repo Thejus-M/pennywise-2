@@ -18,11 +18,10 @@ from contextlib import suppress
 from datetime import date, timedelta
 from pathlib import Path
 
-from playwright.sync_api import Error as PlaywrightError
-
 from ...protocol import Channel, minor
 from .. import guard
-from ..guard import ActionNeeded, FetchError, fail, install_page_guards, launch_with_install
+from ..guard import (ActionNeeded, FetchError, PlaywrightError, fail, install_page_guards,
+                     launch_with_install)
 from . import account, card, config, login, popups, recent, statements, transactions
 
 _DESKTOP_USER_AGENT = (
@@ -194,7 +193,7 @@ def _cards(ch: Channel, context, page, warnings: list[str]) -> tuple[int, int]:
         found = card.list_cards(page)
     except ActionNeeded:
         raise
-    except (FetchError, PlaywrightError):
+    except (FetchError, *PlaywrightError):
         warnings.append("The Axis card list did not open, so cards were not read this time.")
         return 0, 0
     done = 0
@@ -211,7 +210,7 @@ def _cards(ch: Channel, context, page, warnings: list[str]) -> tuple[int, int]:
             done += 1
         except ActionNeeded:
             raise
-        except (FetchError, PlaywrightError) as e:
+        except (FetchError, *PlaywrightError) as e:
             why = e.message if isinstance(e, FetchError) else "the page did not answer"
             warnings.append(f"Axis card ••{last4} was not read: {why}")
             ch.send("account", ext_ref=f"axis:card:{last4}", kind="credit_card", last4=last4,
@@ -224,24 +223,26 @@ def _cards(ch: Channel, context, page, warnings: list[str]) -> tuple[int, int]:
 
 
 def _read_all(ch: Channel, context, page, window_from: str | None) -> tuple[dict, list[str]]:
-    """The savings account, then the cards; one failing never hides the other."""
-    warnings, count, savings_error = [], 0, None
+    """The cards first, then the savings account; one failing never hides the other."""
+    warnings: list[str] = []
+    read, listed = _cards(ch, context, page, warnings)
+    count, savings_error = 0, None
     try:
-        count, warnings = _savings(ch, page, window_from)
+        count, savings_warnings = _savings(ch, page, window_from)
+        warnings += savings_warnings
     except ActionNeeded:
         raise
-    except (FetchError, PlaywrightError) as e:
+    except (FetchError, *PlaywrightError) as e:
         savings_error = e
         why = str(e) if isinstance(e, FetchError) else "the page did not answer"
-        warnings = [f"The Axis savings account was not updated: {why}"]
-    read, listed = _cards(ch, context, page, warnings)
+        warnings.append(f"The Axis savings account was not updated: {why}")
     if savings_error is not None and not listed:
         raise savings_error
     return {"savings": count, "cards": read}, warnings
 
 
 def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
-    from playwright.sync_api import sync_playwright
+    from patchright.sync_api import sync_playwright  # real-browser patches; its errors are caught by guard.PlaywrightError
 
     from ... import profile
 

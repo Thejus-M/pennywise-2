@@ -6,10 +6,10 @@ output/debug_statements.html."""
 import re
 from datetime import date, datetime, timedelta
 
-from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import Page
 
 from . import config, popups
-from ..guard import FetchError, fail
+from ..guard import FetchError, PlaywrightTimeoutError, fail
 
 MAX_RANGE_DAYS = 364
 FILTER_LABEL = "#stmt-filter-label"
