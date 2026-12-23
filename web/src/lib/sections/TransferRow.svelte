@@ -160,7 +160,6 @@
 		align-items: center;
 		gap: 6px;
 		white-space: nowrap;
-		overflow: hidden;
 	}
 	.leg {
 		display: inline-flex;
@@ -169,10 +168,8 @@
 		flex: none;
 	}
 	.leg.ghost {
-		flex: 0 1 auto;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		flex: none;
+		padding-right: 3px; /* italic overhang */
 		font-style: italic;
 		color: var(--pending);
 	}
