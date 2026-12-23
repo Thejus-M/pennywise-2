@@ -335,7 +335,7 @@ fn migration_17_widens_the_banks_and_keeps_every_row() {
 
     let v = Vault::open(dir.path(), &id, &dek).unwrap();
     assert!(!v.versions().unwrap().pending());
-    assert_eq!(migrate::version(&v.main).unwrap(), 27);
+    assert_eq!(migrate::version(&v.main).unwrap(), 28);
     for (q, n) in before {
         assert_eq!(count(&v.main, q), n, "{q}");
     }
@@ -654,4 +654,62 @@ fn a_no_note_rule_on_hdfc_savings_files_friend_split_paid() {
         !src(&t, "412345678902").starts_with("custom:"),
         "a remark means the rule does not match"
     );
+}
+
+#[test]
+fn a_legacy_copy_and_a_fetched_line_worded_differently_become_one_payment() {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "sbi" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    // Two payments the matcher kept apart (it held them), same day and amount.
+    let first = read(
+        vec![
+            line("2026-12-19", -677_00, "KHYMA", 9_323_00, 0),
+            line("2026-12-19", -677_00, "KHYMA -THIRUVANANTHA", 8_646_00, 1),
+        ],
+        8_646_00,
+        "2026-12-19",
+    );
+    t.import(&conn, &first).unwrap();
+    assert_eq!(t.txns(), 2);
+    // The user's work is on "KHYMA": a note. The other line came from another read
+    // (a later fetch) and carries no balance.
+    let ids: Vec<(String, String)> = t
+        .v
+        .main
+        .prepare("SELECT id, text FROM txn ORDER BY text")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let (khyma, long) = (ids[0].0.clone(), ids[1].0.clone());
+    t.run("txn.note", json!({ "id": khyma, "note": "lunch" })).unwrap();
+    t.v.main
+        .execute_batch(&format!(
+            "INSERT INTO import_run (id, connector_id, started_at, lines, added, matched, held, created_at, updated_at) \
+             SELECT 'run2', connector_id, started_at, 1, 1, 0, 0, created_at, updated_at FROM import_run LIMIT 1; \
+             UPDATE observation SET run_id = 'run2', balance_minor = NULL WHERE txn_id = '{long}';"
+        ))
+        .unwrap();
+    let (before, plan) = {
+        let tx = t.v.main.unchecked_transaction().unwrap();
+        let p = pennywise_store::refund::twin_plan(&tx).unwrap();
+        (t.balance(), p)
+    };
+    assert_eq!(plan["plan"].as_array().unwrap().len(), 1, "{plan}");
+    assert_eq!(plan["plan"][0]["keep"]["id"], json!(khyma));
+    assert_eq!(plan["plan"][0]["drop"]["id"], json!(long));
+    assert_eq!(plan["hidden"], json!(1));
+    let void_before: i64 = t.v.main.query_row("SELECT count(*) FROM txn WHERE status = 'void'", [], |r| r.get(0)).unwrap();
+    assert_eq!(void_before, 0, "a plan hides nothing");
+
+    // The next import runs the twin pass: the copy without work is hidden, undoably.
+    let again = read(vec![line("2026-12-20", -10_00, "TEA", 8_636_00, 2)], 8_636_00, "2026-12-20");
+    let (id, r) = t.import(&conn, &again).unwrap();
+    assert_eq!(r["copies"], json!(1), "{r}");
+    let status: String = t.v.main.query_row("SELECT status FROM txn WHERE id = ?1", [&long], |x| x.get(0)).unwrap();
+    assert_eq!(status, "void");
+    assert_eq!(t.balance(), before - 10_00 + 677_00, "the hidden copy no longer counts");
+    t.run("undo", json!({ "cmd_id": id })).ok();
 }
