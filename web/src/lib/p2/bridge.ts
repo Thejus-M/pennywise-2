@@ -348,10 +348,10 @@ export async function demoAvailable(): Promise<boolean> {
 
 async function write(body: Any): Promise<Any> {
 	await fresh();
-	await runWrite(body.args, { views: views!, snap });
+	const cmd = await runWrite(body.args, { views: views!, snap });
 	invalidate();
 	emit('snapshot', {});
-	return { ok: true };
+	return { ok: true, cmd: cmd || undefined };
 }
 
 /** Pennywise 1's api.get/post/del, answered by Pennywise 2. */

@@ -1,0 +1,126 @@
+// What the Receipts list and the link picker say about a bill: its state, its
+// words, the filters and the search. Ported from the widget's Model.js.
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+
+import { slipLines } from './bill-lines.ts';
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export type Mark = { key: 'reading' | 'failed' | 'confirm' | 'check' | 'link' | 'linked' | 'cash' | 'ignored'; label: string; icon: string; tone: 'accent' | 'credit' | 'debit' | 'pending' | 'muted' };
+
+/** The state of one bill, in one word. "Check": its own sums do not hold. */
+export function stateMark(r: Any): Mark {
+	if (r.scanning) return { key: 'reading', label: 'Reading', icon: 'clock', tone: 'muted' };
+	if (r.state === 'linked') return { key: 'linked', label: 'Linked', icon: 'link', tone: 'credit' };
+	if (r.state === 'cash') return { key: 'cash', label: 'Cash', icon: 'cash', tone: 'muted' };
+	if (r.state === 'ignored') return { key: 'ignored', label: 'Not a bill', icon: 'ban', tone: 'muted' };
+	if (r.readState === 'failed') return { key: 'failed', label: 'Not read', icon: 'warning', tone: 'debit' };
+	if (r.suggestedTxn) return { key: 'confirm', label: 'Confirm', icon: 'question', tone: 'pending' };
+	if (!sumsHold(r)) return { key: 'check', label: 'Check', icon: 'warning', tone: 'pending' };
+	return { key: 'link', label: 'To link', icon: 'link', tone: 'accent' };
+}
+
+/** The bill has a total, and its lines (if it has any) add up to it. */
+export function sumsHold(r: Any): boolean {
+	const s = slipLines(r);
+	if (s.printed == null) return false;
+	return s.empty || (s.gap != null && Math.abs(s.gap) <= s.tol && !s.taxDoubtful);
+}
+
+/** The GST on a bill: its slabs, else its one tax line, else the tax the reader found. */
+export function taxTotal(r: Any): number {
+	const slabs = (r.taxes ?? []).reduce((a: number, t: Any) => a + (Number(t.cgst) || 0) + (Number(t.sgst) || 0) + (Number(t.igst) || 0) + (Number(t.cess) || 0), 0);
+	return r2(slabs || Number(r.tax) || Number(r.taxTotal) || 0);
+}
+
+/** An item shown cheaper than its printed price: the struck price, what it saves, and whether it is free. */
+export function itemDiscount(it: Any): { original: number; saved: number; free: boolean } | null {
+	if (it?.original == null) return null;
+	const amount = Number(it.amount) || 0;
+	const original = Number(it.original);
+	if (!(original > amount)) return null;
+	return { original, saved: r2(original - amount), free: amount === 0 };
+}
+
+/** What the bill saved: what it says itself, else the struck prices less what was charged, plus the discount. */
+export function savedOn(r: Any): number {
+	if (Number(r.saved) > 0) return r2(Number(r.saved));
+	const items = (r.items ?? []).reduce((a: number, it: Any) => a + (itemDiscount(it)?.saved ?? 0), 0);
+	const fees = (r.fees ?? []).reduce((a: number, f: Any) => a + (f.waived ? Number(f.original) || 0 : 0), 0);
+	return r2(items + fees + Math.abs(Number(r.discount) || 0));
+}
+
+/** The category of a bill and who chose it. The payment's own category wins once there is one. */
+export function billCategory(r: Any, txn: Any = null): { category: string; subcategory: string; by: 'payment' | 'you' | 'suggested' | '' } {
+	if (txn?.category) return { category: txn.category, subcategory: txn.subcategory ?? '', by: 'payment' };
+	if (r.plan?.category) return { category: r.plan.category, subcategory: r.plan.subcategory ?? '', by: 'you' };
+	if (r.category?.category) return { category: r.category.category, subcategory: r.category.subcategory ?? '', by: 'suggested' };
+	return { category: '', subcategory: '', by: '' };
+}
+
+/** People on a bill (not you), from the payment's split, else from the picks waiting on the bill. */
+export function billPeople(r: Any, txn: Any = null): string[] {
+	if (txn) return (txn.split?.people ?? []).map((p: Any) => p.person);
+	return [...new Set(Object.values(r.assign ?? {}).flatMap((a: Any) => a.people ?? []))] as string[];
+}
+
+export type Filter = 'link' | 'owed' | 'nocat' | 'all' | 'linked' | 'cash' | 'ignored';
+export type Row = { r: Any; txn: Any };
+
+export function inFilter({ r, txn }: Row, f: Filter): boolean {
+	if (f === 'all') return true;
+	if (f === 'link') return r.state === 'unmatched';
+	if (f === 'owed') return (Number(txn?.split?.owed) || 0) > 0;
+	if (f === 'nocat') return r.state !== 'ignored' && !r.scanning && !billCategory(r, txn).category;
+	return r.state === f;
+}
+
+/** Every word typed must be found in the shop, payee, platform, category, an item, a person or the total. */
+export function matches({ r, txn }: Row, q: string, payee = ''): boolean {
+	const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+	if (!words.length) return true;
+	const c = billCategory(r, txn);
+	const hay = [r.merchant, payee, r.platform, r.orderId, r.invoiceNo, c.category, c.subcategory, ...(r.items ?? []).map((i: Any) => i.description), ...billPeople(r, txn), r.total != null ? String(r.total) : '']
+		.join(' \n ')
+		.toLowerCase();
+	return words.every((w) => hay.includes(w.replace(/^₹/, '').replace(/(\d),(?=\d)/g, '$1')));
+}
+
+const day = (iso: string) => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) / 86_400_000;
+/** Days from the bill to the payment (negative: paid before), or null without both dates. */
+export function daysFrom(bill: string, txn: string): number | null {
+	const n = day(String(txn ?? '')) - day(String(bill ?? ''));
+	return Number.isFinite(n) ? n : null;
+}
+/** "" on the same day, else "2 days before the bill". */
+export function dateNote(bill: string, txn: string): string {
+	if (!bill) return 'the bill has no date';
+	const d = daysFrom(bill, txn);
+	if (!d) return '';
+	const n = Math.abs(d);
+	return `${n} day${n === 1 ? '' : 's'} ${d < 0 ? 'before' : 'after'} the bill`;
+}
+
+export type Candidate = { t: Any; diff: number; days: number | null; taken: boolean };
+/** Payments this bill could be for: the same day first (nearest amount on top), then up to 3 days away. */
+export function linkCandidates(r: Any, txns: Any[], taken: Set<string>): { same: Candidate[]; near: Candidate[] } {
+	const total = Math.abs(Number(r.total) || 0);
+	const all: Candidate[] = txns
+		.filter((t) => t.amount < 0 && !t.transferId && !t.transferSelf)
+		.map((t) => ({ t, diff: r2(Math.abs(Math.abs(t.amount) - total)), days: r.date ? daysFrom(r.date, t.date) : null, taken: taken.has(t.id) }));
+	const byFit = (a: Candidate, b: Candidate) => Number(a.taken) - Number(b.taken) || a.diff - b.diff || Math.abs(a.days ?? 99) - Math.abs(b.days ?? 99);
+	return {
+		same: all.filter((c) => c.days === 0).sort(byFit),
+		near: all.filter((c) => c.days !== 0 && c.days !== null && Math.abs(c.days) <= 3).sort(byFit)
+	};
+}
+
+/** Banks not fetched since the bill's date: its payment may not be in yet. */
+export function notFetchedSince(date: string, lastFetched: Record<string, string>): string[] {
+	if (!date) return [];
+	return Object.entries(lastFetched ?? {})
+		.filter(([, at]) => String(at).slice(0, 10) < date)
+		.map(([bank]) => bank);
+}

@@ -340,9 +340,19 @@ export function buildSnapshot(v: Views): Any {
 			date: b.bill_on ?? (b.created_at ?? '').slice(0, 10),
 			merchant: b.merchant ?? (b.state === 'failed' ? 'Could not be read' : ''),
 			title: d.title ?? '',
+			// What the reader found beside the items; `details` is the stored bill, for edits (bill-patch.ts).
+			time: d.time ?? '',
+			platform: d.platform ?? '',
+			orderId: d.order_id ?? '',
+			invoiceNo: d.invoice_no ?? '',
+			paymentMethod: d.payment_method ?? '',
+			saved: d.saved ?? null,
+			warnings: Array.isArray(d.warnings) ? d.warnings : [],
+			details: d,
 			needsReview: b.state === 'failed' || b.link_state === 'suggested',
 			total: b.total_minor != null ? rupees(b.total_minor) : null,
 			tax: b.tax_minor != null ? rupees(b.tax_minor) : null,
+			taxTotal: b.tax_minor != null ? rupees(b.tax_minor) : null,
 			state,
 			linkState: b.link_state,
 			readState: b.state,
@@ -550,6 +560,26 @@ function bareName(name: string | null | undefined, last4: string | null | undefi
 	return n.replace(new RegExp(`\\s*(?:••|\\*+|x+|X+)?\\s*${last4}\\s*$`), '').trim();
 }
 
+/** The fees a bill shows, each with its place in the stored list (`index`): the
+ *  server leaves out a charge of nothing that is not marked free. */
+const feesShown = (d: Any): Any[] =>
+	(Array.isArray(d.fees) ? d.fees : [])
+		.map((f: Any, index: number) => ({ ...f, index }))
+		.filter((f: Any) => f.waived || Math.round(Number(f.amount) * 100));
+const feeMore = (f: Any) => (f ? { index: f.index, ...(f.original != null ? { original: Number(f.original) } : {}) } : {});
+
+/** The parts of a stored item that have no column of their own: GST rate and
+ *  which product photo it has, once items were removed (`photo_line`, 0-based; -1: none). */
+function itemMore(x: Any): Any {
+	const out: Any = {};
+	if (x?.gst_rate != null) out.gstRate = Number(x.gst_rate);
+	if (x?.photo_line != null) {
+		out.photoLine = Number(x.photo_line) + 1;
+		out.photo = out.photoLine > 0;
+	}
+	return out;
+}
+
 /** One shape for a bill's items and charges, from the rows the server sends (d_bill_item, d_bill_charge).
  *  A server that sends no rows yet (an older one) falls back to the bill's JSON. */
 export function billRows(b: Any, d: Any, rupees: (m: number) => number): Any {
@@ -559,9 +589,10 @@ export function billRows(b: Any, d: Any, rupees: (m: number) => number): Any {
 			items: (d.items ?? []).map((x: Any, i: number) => ({
 				line: i + 1, name: x.description ?? x.name ?? '', description: x.description ?? x.name ?? '', amount: x.amount ?? 0,
 				qty: x.qty ?? null, rate: x.rate ?? null, unit: x.unit ?? '', original: x.original,
-				category: x.category?.category ?? '', subcategory: x.category?.subcategory ?? ''
+				category: x.category?.category ?? '', subcategory: x.category?.subcategory ?? '',
+				...itemMore(x)
 			})),
-			fees: d.fees ?? [], taxes: d.taxes ?? [], discount: d.discount ?? 0, roundOff: d.round_off ?? d.roundOff ?? 0,
+			fees: feesShown(d), taxes: d.taxes ?? [], discount: d.discount ?? 0, roundOff: d.round_off ?? d.roundOff ?? 0,
 			subtotal: d.subtotal ?? null, printedTotal: d.printed_total ?? null
 		};
 	}
@@ -590,9 +621,10 @@ export function billRows(b: Any, d: Any, rupees: (m: number) => number): Any {
 			original: d.items?.[x.line]?.original,
 			category: x.category ?? '',
 			subcategory: x.subcategory ?? '',
-			photo: !!x.photo
+			photo: !!x.photo,
+			...itemMore(d.items?.[x.line])
 		})),
-		fees: ch.filter((x) => x.kind === 'fee').map((x, i) => ({ label: x.label, amount: rupees(x.amount_minor), waived: !!x.waived, line: i })),
+		fees: ch.filter((x) => x.kind === 'fee').map((x, i) => ({ label: x.label, amount: rupees(x.amount_minor), waived: !!x.waived, line: i, ...feeMore(feesShown(d)[i]) })),
 		taxes,
 		tax: plainTax || undefined,
 		discount: Math.abs(rupees(ch.filter((x) => x.kind === 'discount').reduce((a, x) => a + x.amount_minor, 0))),

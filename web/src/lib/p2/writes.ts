@@ -7,6 +7,7 @@
 import { command, commandWithId, p2, P2Error } from './client.ts';
 import type { Views } from './snapshot.ts';
 import { lookups } from './snapshot.ts';
+import { billPatch } from '../receipts/bill-patch.ts';
 
 type Any = any;
 
@@ -16,6 +17,7 @@ export class NotYet extends P2Error {
 	}
 }
 
+const splitFirst = () => new P2Error(400, 'invalid', 'This bill is split. Remove the split first, then the item.');
 const minor = (rupees: string | number) => Math.round(Number(rupees) * 100);
 const flag = (s: string | undefined) => s === '1' || s === 'true';
 /** Value after `--name` in an argument list ('' when absent or "-"). */
@@ -73,7 +75,8 @@ async function refundLinkOf(txnId: string, wantState?: string): Promise<string |
 	return hit?.id ?? null;
 }
 
-export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
+/** Runs one write. Returns the command's id where the screen offers Undo (see 'undo'). */
+export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | void> {
 	const [name, ...rest] = args;
 	const pos = positional(rest);
 	switch (name) {
@@ -123,9 +126,22 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 		}
 		case 'transfers-mark-seen':
 			return;
-		case 'receipt-link':
-			await command('bill.link', { id: pos[0], txn_id: pos[1] });
+		case 'undo':
+			await command('undo', { target: pos[0] });
 			return;
+		case 'receipt-patch': {
+			// One hand edit of a bill (receipts/bill-patch.ts): only what changed.
+			const patch: Any = JSON.parse(pos[1] ?? '{}');
+			const bill = (ctx.views.bills.bills ?? []).find((b: Any) => b.id === pos[0]);
+			const fewer = (patch.details?.items?.length ?? Infinity) < (bill?.details?.items?.length ?? 0);
+			const txnId = typeof bill?.txn === 'string' ? bill.txn : bill?.txn?.id;
+			// The split is stored by item number: removing an item under it would move people to other items.
+			if (fewer && bill?.link_state === 'linked' && txnOf(ctx, txnId)?.split) throw splitFirst();
+			if (bill && bill.state !== 'read') patch.details = { ...(patch.details ?? {}), manual: true };
+			return commandWithId('bill.edit', { id: pos[0], ...patch });
+		}
+		case 'receipt-link':
+			return commandWithId('bill.link', { id: pos[0], txn_id: pos[1] });
 		case 'receipt-assign': {
 			// One pick per bill line (1-based here, 0-based in Pennywise 2).
 			const picks: Any[] = JSON.parse(pos[1] ?? '[]');
@@ -134,8 +150,7 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 				if (p.category && !cid) throw new P2Error(400, 'invalid', `No category called ${p.category}.`);
 				return { line: Number(p.line) - 1, category_id: cid, people: (p.people ?? []).map(String), me: p.me !== false };
 			});
-			await command('bill.assign', { id: pos[0], items });
-			return;
+			return commandWithId('bill.assign', { id: pos[0], items });
 		}
 		case 'receipt-plan': {
 			// The payment's category, trip and note, set on the bill (before the
@@ -143,8 +158,7 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 			const p: Any = JSON.parse(pos[1] ?? '{}');
 			const cid = p.category ? categoryId(ctx, p.category, p.subcategory ?? '') : null;
 			if (p.category && !cid) throw new P2Error(400, 'invalid', `No category called ${p.category}.`);
-			await command('bill.plan', { id: pos[0], category_id: cid, trip_id: p.tripId ?? null, note: (p.note ?? '').trim() || null });
-			return;
+			return commandWithId('bill.plan', { id: pos[0], category_id: cid, trip_id: p.tripId ?? null, note: (p.note ?? '').trim() || null });
 		}
 		case 'receipt-confirm':
 			await command('bill.confirm', { id: pos[0] });
@@ -157,13 +171,11 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 		case 'receipt-unlink': {
 			// A bill filed as cash or "not a bill" goes back to the ones to link.
 			const b = (ctx.views.bills.bills ?? []).find((x: Any) => x.id === pos[0]);
-			if (b?.filed_as) await command('bill.file', { id: pos[0], as: null });
-			else await command('bill.unlink', { id: pos[0] });
-			return;
+			if (b?.filed_as) return commandWithId('bill.file', { id: pos[0], as: null });
+			return commandWithId('bill.unlink', { id: pos[0] });
 		}
 		case 'receipt-remove':
-			await command('bill.remove', { id: pos[0] });
-			return;
+			return commandWithId('bill.remove', { id: pos[0] });
 		case 'txn-split': {
 			const id = pos[0];
 			const shares = pos
@@ -296,8 +308,7 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
 		}
 		case 'receipt-cash':
 		case 'receipt-ignore':
-			await command('bill.file', { id: pos[0], as: name === 'receipt-cash' ? 'cash' : 'ignored' });
-			return;
+			return commandWithId('bill.file', { id: pos[0], as: name === 'receipt-cash' ? 'cash' : 'ignored' });
 		case 'receipt-unfile':
 			await command('bill.file', { id: pos[0], as: null });
 			return;
@@ -348,8 +359,29 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<void> {
  *  for it (its category, MRP) unless the edit changed it. */
 export async function saveBill(ctx: WriteCtx, id: string, items: Any[], header: Any): Promise<void> {
 	const bill = (ctx.views.bills.bills ?? []).find((b: Any) => b.id === id);
-	const old: Any[] = bill?.details?.items ?? [];
+	const details: Any = bill?.details ?? {};
+	const old: Any[] = details.items ?? [];
 	const total = Number(header?.total);
+	const stored = (x: Any) => x.line != null && x.line >= 1 && x.line <= old.length;
+	const kept = new Set(items.filter(stored).map((x: Any) => Number(x.line)));
+	const gone = old.map((_, i) => i + 1).filter((l) => !kept.has(l)).reverse();
+	const txnId = typeof bill?.txn === 'string' ? bill.txn : bill?.txn?.id;
+	if (gone.length && bill?.link_state === 'linked' && txnOf(ctx, txnId)?.split) throw splitFirst();
+	// Removing a line moves what is stored by line number (who had it, its photo) with the rest.
+	const cut = gone.length ? billPatch(details, { merchant: '', date: '', total: null }, gone.map((line) => ({ op: 'item-remove' as const, line })), (k) => !!bill?.items?.[k]?.photo) : null;
+	const left: Any[] = cut?.details?.items ?? old;
+	const at = new Map([...kept].sort((a, b) => a - b).map((l, i) => [l, i]));
+	const saved = (x: Any) => {
+		const was: Any = stored(x) ? left[at.get(Number(x.line))!] : {};
+		const out: Any = { ...was, description: x.description ?? x.name ?? '' };
+		if (x.amount != null && Number.isFinite(Number(x.amount))) out.amount = Number(x.amount);
+		else delete out.amount;
+		if (x.qty != null && Number.isFinite(Number(x.qty))) out.qty = Number(x.qty);
+		else delete out.qty;
+		// The stored rate follows an amount or quantity typed here, so the line agrees with itself.
+		if (was.rate != null && out.amount != null && (out.amount !== was.amount || out.qty !== was.qty)) out.rate = Math.round((out.amount / (out.qty || 1)) * 100) / 100;
+		return out;
+	};
 	await command('bill.edit', {
 		id,
 		merchant: header?.merchant ?? undefined,
@@ -357,15 +389,8 @@ export async function saveBill(ctx: WriteCtx, id: string, items: Any[], header: 
 		total: Number.isFinite(total) && total > 0 ? total : undefined,
 		details: {
 			...(bill?.state === 'read' ? {} : { manual: true }),
-			items: items.map((x: Any) => {
-				const was = x.line != null && x.line >= 1 && x.line <= old.length ? old[x.line - 1] : {};
-				const out: Any = { ...was, description: x.description ?? x.name ?? '' };
-				if (x.amount != null && Number.isFinite(Number(x.amount))) out.amount = Number(x.amount);
-				else delete out.amount;
-				if (x.qty != null && Number.isFinite(Number(x.qty))) out.qty = Number(x.qty);
-				else delete out.qty;
-				return out;
-			})
+			...(cut?.details?.assign ? { assign: cut.details.assign } : {}),
+			items: [...items.filter(stored).sort((a: Any, b: Any) => a.line - b.line), ...items.filter((x: Any) => !stored(x))].map(saved)
 		}
 	});
 }
