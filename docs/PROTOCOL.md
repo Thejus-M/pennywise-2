@@ -35,13 +35,25 @@ lines it already has.
 | `need_input` | `kind` (`captcha`, `text`, `oauth`), `png_b64`, `prompt?`, `url?` | Ask the user to type something. |
 | `account` | `ext_ref`, `kind`, `last4`, `name`, `currency`, `network?` (`visa`, `mastercard`, `rupay`, `amex`, `diners`; cards only, `""` when the page does not show it), `quiet?` (the bank itself said there is no payment in the period read; without it an account that has payments and sends no line is not updated) | An account the bank shows. The user maps `ext_ref` to their own account once. |
 | `line` | `ext_ref`, `posted_on`, `value_on?`, `text`, `amount_minor`, `balance_minor?`, `ref?`, `status_hint` (`pending`/`settled`), `ordinal`, `raw` | One bank line, exactly as shown. |
-| `card_cycle` | `ext_ref`, `period_from`, `period_to`, `statement_minor`, `min_due_minor`, `due_on` | One card statement. |
-| `card_state` | `ext_ref`, `as_of`, `outstanding`, `unbilled`, `unsettled`, `credits`, `available`, `limit`, `status_text` | Card page figures (minor units). |
+| `card_cycle` | `ext_ref`, `period_from`, `period_to`, `statement_minor`, `min_due_minor`, `due_on` | The last card statement. The daemon keeps it in the list of bills; a bill already there for the same day keeps the user's paid mark. |
+| `card_state` | `ext_ref`, `as_of`, `outstanding`, `unbilled`, `purchases?`, `unsettled`, `credits`, `available`, `limit`, `status_text`, `last_payment?`, `last_payment_on?`, `statement_day?`, `estimated?` | Card page figures (minor units). `outstanding` is the bank's own total and is what the app shows. `unsettled` is the part of it that is in no `line` yet (below zero: a payment in process); leave it out when the page does not print it. `estimated`: the connector worked the total out, so it is shown but never compared with the payments. |
 | `balance` | `ext_ref`, `as_of`, `amount_minor` | An account balance. |
 | `window` | `ext_ref`, `from`, `to`, `complete` | The period this read covers; `complete` means every line in it was read. |
 | `session_state` | `b64` | Browser state to keep for the next run (stored in the user's `blobs.db`). |
 | `end` | `ok`, `counts` | Last line on success. |
 | `error` | `code`, `msg` | Last line on failure. |
+
+## Card figures and late lines
+
+A bank can settle a spend some days after it happened and list it under the day
+of the spend. So a card connector reads again some days before the last saved
+day (HDFC: the whole unbilled list, and 10 days of a past statement). A line
+read again is matched, not added twice.
+
+The daemon keeps the last `card_state` of a card and compares `outstanding`
+less `unsettled` with the payments. Both sides hold settled lines only, so a
+difference means a missing, extra or doubled payment. The card then says how
+much and since which day. The rules are in `pennywise_core::card`.
 
 ## Login QR codes (`qr`)
 
