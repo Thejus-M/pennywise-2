@@ -31,9 +31,10 @@
 		readonly = false,
 		onmark,
 		startUnlocked = false,
+		onexpand,
 		active = $bindable(null),
 		aside
-	}: { receipt: any; txn?: any; open?: string; readonly?: boolean; onmark?: (who: string, settled: boolean) => void; startUnlocked?: boolean; active?: string | null; aside?: import('svelte').Snippet } = $props();
+	}: { onexpand?: () => void; receipt: any; txn?: any; open?: string; readonly?: boolean; onmark?: (who: string, settled: boolean) => void; startUnlocked?: boolean; active?: string | null; aside?: import('svelte').Snippet } = $props();
 
 	const items = $derived<any[]>(receipt.items ?? []);
 	const s = $derived(slipLines(receipt));
@@ -482,7 +483,7 @@
 			{#if unlocked}
 				<button class="edit-btn on" aria-label="Cancel editing" title="Cancel" onclick={cancelEdit}><Icon name="close" size={16} /><span class="lbl">Cancel</span></button>
 			{:else}
-				<button class="edit-btn" aria-label="Edit this bill" title="Edit" onclick={() => { unlocked = true; buzz('tap'); }}><Icon name="pencil" size={16} /><span class="lbl">Edit</span></button>
+				<button class="edit-btn" aria-label="Edit this bill" title="Edit" onclick={() => { if (onexpand) onexpand(); else { unlocked = true; buzz('tap'); } }}><Icon name="pencil" size={16} /><span class="lbl">Edit</span></button>
 			{/if}
 		{/if}
 		{#if me && active}

@@ -125,6 +125,7 @@
 			{:else}
 				<button class="btn primary" onclick={() => (linking = true)}>Link to a payment</button>
 			{/if}
+			<button class="btn" onclick={() => store.openViewer(receipt.id)}>Open viewer</button>
 			<button class="btn" onclick={startEdit}>Edit bill</button>
 			{#if receipt.imageSaved !== false}<button class="btn" onclick={readAgain}>{rereadArmed ? 'Click again: your edits are replaced' : 'Read again'}</button>{/if}
 			{#if receipt.state !== 'cash'}<button class="btn" onclick={() => store.receiptCash(receipt.id)}>Paid in cash</button>{/if}
@@ -199,7 +200,7 @@
 
 	<div class="body" class:nophoto={!hasPhoto}>
 		{#if hasPhoto}
-			<button class="photo" class:zoom use:velocityTilt onclick={() => (zoom = !zoom)} aria-label={zoom ? 'Zoom out' : 'Zoom in'}>
+			<button class="photo" class:zoom use:velocityTilt onclick={() => store.openViewer(receipt.id)} aria-label="Open the bill viewer">
 				<img src={store.photoUrl(receipt.id)} alt="The receipt" loading="lazy" />
 			</button>
 		{/if}
