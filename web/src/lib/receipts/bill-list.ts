@@ -5,6 +5,7 @@
 type Any = any;
 
 import { slipLines } from './bill-lines.ts';
+import { kindLine, kindOf, kindTitle, needsLink, slotOf } from './kinds.ts';
 import type { Delivery } from './delivery.ts';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -19,6 +20,8 @@ export function stateMark(r: Any): Mark {
 	if (r.state === 'ignored') return { key: 'ignored', label: 'Not a bill', icon: 'ban', tone: 'muted' };
 	if (r.readState === 'failed') return { key: 'failed', label: 'Not read', icon: 'warning', tone: 'debit' };
 	if (r.suggestedTxn) return { key: 'confirm', label: 'Confirm', icon: 'question', tone: 'pending' };
+	// Its payment comes by itself; until then there is nothing to do.
+	if (kindOf(r).waits) return { key: 'link', label: 'Waiting', icon: 'clock', tone: 'muted' };
 	if (!sumsHold(r)) return { key: 'check', label: 'Check', icon: 'warning', tone: 'pending' };
 	return { key: 'link', label: 'To link', icon: 'link', tone: 'accent' };
 }
@@ -41,10 +44,9 @@ export function itemDiscount(it: Any): { original: number; saved: number; free: 
 	if (it?.original == null) return null;
 	const amount = Number(it.amount) || 0;
 	const qty = Number(it.qty) || 1;
-	// A weighed item (0.66 kg) prints its price for one kilo. A counted one prints it for
-	// one piece beside a rate (or when it is below the line's amount), else for the line.
-	const each = !Number.isInteger(qty) || (qty > 1 && (Number(it.original) <= amount || Math.abs(Number(it.rate) * qty - amount) < 0.01));
-	const original = r2(Number(it.original) * (each ? qty : 1));
+	// A weighed item (0.66 kg) prints its price for one kilo, a counted one for the line
+	// (the reader multiplies an MRP printed for one piece).
+	const original = r2(Number(it.original) * (Number.isInteger(qty) ? 1 : qty));
 	if (!(original > amount)) return null;
 	return { original, saved: r2(original - amount), free: amount === 0 };
 }
@@ -79,9 +81,9 @@ export type Row = { r: Any; txn: Any; d?: Delivery | null };
 export function inFilter({ r, txn, d }: Row, f: Filter): boolean {
 	if (f === 'all') return true;
 	if (f === 'arriving') return d?.state === 'waiting';
-	if (f === 'link') return r.state === 'unmatched';
+	if (f === 'link') return needsLink(r);
 	if (f === 'owed') return (Number(txn?.split?.owed) || 0) > 0;
-	if (f === 'nocat') return r.state !== 'ignored' && !r.scanning && !billCategory(r, txn).category;
+	if (f === 'nocat') return !!kindOf(r).category && r.state !== 'ignored' && !r.scanning && !billCategory(r, txn).category;
 	return r.state === f;
 }
 
@@ -90,7 +92,7 @@ export function matches({ r, txn }: Row, q: string, payee = ''): boolean {
 	const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
 	if (!words.length) return true;
 	const c = billCategory(r, txn);
-	const hay = [r.merchant, payee, r.platform, r.orderId, r.invoiceNo, c.category, c.subcategory, ...(r.items ?? []).map((i: Any) => i.description), ...billPeople(r, txn), r.total != null ? String(r.total) : '']
+	const hay = [r.merchant, kindTitle(r), kindLine(r), kindOf(r).label, payee, r.platform, r.orderId, r.invoiceNo, c.category, c.subcategory, ...(r.items ?? []).map((i: Any) => i.description), ...billPeople(r, txn), r.total != null ? String(r.total) : '']
 		.join(' \n ')
 		.toLowerCase();
 	return words.every((w) => hay.includes(w.replace(/^₹/, '').replace(/(\d),(?=\d)/g, '$1')));
@@ -115,8 +117,9 @@ export type Candidate = { t: Any; diff: number; days: number | null; taken: bool
 /** Payments this bill could be for: the same day first (nearest amount on top), then up to 3 days away. */
 export function linkCandidates(r: Any, txns: Any[], taken: Set<string>): { same: Candidate[]; near: Candidate[] } {
 	const total = Math.abs(Number(r.total) || 0);
+	const sign = kindOf(r).income ? 1 : -1;
 	const all: Candidate[] = txns
-		.filter((t) => t.amount < 0 && !t.transferId && !t.transferSelf)
+		.filter((t) => t.amount * sign > 0 && !t.transferId && !t.transferSelf)
 		.map((t) => ({ t, diff: r2(Math.abs(Math.abs(t.amount) - total)), days: r.date ? daysFrom(r.date, t.date) : null, taken: taken.has(t.id) }));
 	const byFit = (a: Candidate, b: Candidate) => Number(a.taken) - Number(b.taken) || a.diff - b.diff || Math.abs(a.days ?? 99) - Math.abs(b.days ?? 99);
 	return {
@@ -130,8 +133,13 @@ export function linkCandidates(r: Any, txns: Any[], taken: Set<string>): { same:
 export function joinCandidates(r: Any, all: Any[]): Any[] {
 	const away = (x: Any) => Math.abs(daysFrom(r.date, x.date) ?? 9999);
 	return all
-		.filter((x) => x.id !== r.id && !x.scanning && x.state !== 'ignored' && !(r.transactionId && x.transactionId && r.transactionId !== x.transactionId))
+		.filter((x) => x.id !== r.id && kindOf(x).joins && !x.scanning && x.state !== 'ignored' && !(r.transactionId && x.transactionId && r.transactionId !== x.transactionId))
 		.sort((a, b) => away(a) - away(b));
+}
+
+/** Payments that have a bill in the same place already (`slotOf`). */
+export function takenFor(r: Any, byTxn: Record<string, Any[]>): Set<string> {
+	return new Set(Object.entries(byTxn).filter(([, list]) => list.some((x) => x.id !== r.id && slotOf(x) === slotOf(r))).map(([id]) => id));
 }
 
 /** Banks not fetched since the bill's date: its payment may not be in yet. */

@@ -6,7 +6,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
 
-import { billRows } from '../p2/snapshot.ts';
+import { billRows, kindBlocks, netPay } from '../p2/snapshot.ts';
 import { slipLines } from './bill-lines.ts';
 
 export type TaxKey = 'cgst' | 'sgst' | 'igst' | 'cess';
@@ -23,6 +23,8 @@ export type BillOp =
 	| { op: 'fee-remove'; index: number }
 	| { op: 'tax'; rate: number; key: TaxKey; value: number | null }
 	| { op: 'tax-add'; rate: number; cgst?: number; sgst?: number; igst?: number }
+	/** Fields of a kind's own block, as they are stored (receipts/kinds.ts). */
+	| { op: 'block'; block: 'upi' | 'salary' | 'ticket' | 'trip'; set: Record<string, unknown> }
 	| { op: 'recalc' }
 	| { op: 'use-computed' };
 
@@ -203,6 +205,18 @@ export function billPatch(details: Any, head: BillHead, ops: BillOp[], hasPhoto:
 				h.tax_total = taxSum(d);
 				break;
 			}
+			case 'block': {
+				const b = { ...(d[o.block] ?? {}), ...o.set };
+				put(o.block, b);
+				// What the list and the link go by follows the block.
+				if (o.block === 'ticket' && 'fare' in o.set && num(b.fare) !== null) setTotal(b.fare / 100);
+				if (o.block === 'upi') {
+					if ('amount' in o.set && num(b.amount) !== null) setTotal(b.amount / 100);
+					const total = now().total;
+					put('items', b.remark && b.remark_is === 'item' ? [{ description: b.remark, ...(total !== null ? { amount: total } : {}) }] : []);
+				}
+				break;
+			}
 			case 'recalc': {
 				const items = d.items.map((it: Any) => {
 					const q = num(it.qty) ?? 1;
@@ -243,6 +257,8 @@ export function patchedReceipt(receipt: Any, patch: BillPatch): Any {
 		...(patch.total !== undefined ? { total: patch.total } : {}),
 		...(patch.tax_total !== undefined ? { taxTotal: patch.tax_total } : {}),
 		...rows,
+		...kindBlocks(details),
+		...(details.kind === 'salary' ? { total: netPay(details) } : {}),
 		items: rows.items.map((x: Any) => ({ ...x, photo: x.photoLine != null ? x.photoLine > 0 : !!old[x.line - 1]?.photo })),
 		tax: num(details.tax) ?? undefined,
 		time: details.time ?? '',

@@ -96,3 +96,24 @@ describe('billPatch', () => {
 		expect(next.platform).toBe('Demo App');
 	});
 });
+
+describe('a block of another kind', () => {
+	const upi = { kind: 'upi', items: [], upi: { ref: '000011112222', remark: '1kg chicken', remark_is: 'note', amount: 24000 } };
+	const h = { merchant: 'Demo Poultry', date: '2026-12-09', total: 240 };
+	it('keeps the rest of the block, and a remark that names a thing is the item', () => {
+		const p = billPatch(upi, h, [{ op: 'block', block: 'upi', set: { remark_is: 'item' } }])!;
+		expect(p.details.upi).toEqual({ ...upi.upi, remark_is: 'item' });
+		expect(p.details.items).toEqual([{ description: '1kg chicken', amount: 240 }]);
+		const back = billPatch({ ...upi, ...p.details }, h, [{ op: 'block', block: 'upi', set: { remark_is: 'note' } }])!;
+		expect(back.details.items).toEqual([]);
+	});
+	it('a typed fare or amount is the total too', () => {
+		expect(billPatch(upi, h, [{ op: 'block', block: 'upi', set: { amount: 25050 } }])!.total).toBe(250.5);
+		expect(billPatch({ kind: 'train', ticket: { from: 'A' } }, { ...h, total: null }, [{ op: 'block', block: 'ticket', set: { fare: 4500 } }])!.total).toBe(45);
+	});
+	it('the screen shows it before the server answers', () => {
+		const s = { id: 'x', kind: 'salary', total: 10, details: { kind: 'salary', salary: { net: 1000 } } };
+		const p = billPatch(s.details, { merchant: '', date: '', total: 10 }, [{ op: 'block', block: 'salary', set: { net: 2000 } }])!;
+		expect(patchedReceipt(s, p)).toMatchObject({ total: 20, salary: { net: 2000 } });
+	});
+});

@@ -205,6 +205,15 @@ const MORE_JPG: [&[u8]; 6] = [
     include_bytes!("../demo/demo-books.jpg"),
 ];
 
+/// One photo for each kind that is not a shop bill.
+const KIND_JPG: [&[u8]; 5] = [
+    include_bytes!("../demo/demo-upi.jpg"),
+    include_bytes!("../demo/demo-salary.jpg"),
+    include_bytes!("../demo/demo-train.jpg"),
+    include_bytes!("../demo/demo-movie.jpg"),
+    include_bytes!("../demo/demo-petrol.jpg"),
+];
+
 /// Fill a new, seeded vault with demo data ending on `today`.
 pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
     let photos = [
@@ -213,6 +222,10 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         crate::bill::put_photo(&v.blobs, DINNER_JPG, "image/jpeg")?,
     ];
     let more_photos = MORE_JPG
+        .iter()
+        .map(|b| crate::bill::put_photo(&v.blobs, b, "image/jpeg"))
+        .collect::<crate::Result<Vec<_>>>()?;
+    let kind_photos = KIND_JPG
         .iter()
         .map(|b| crate::bill::put_photo(&v.blobs, b, "image/jpeg"))
         .collect::<crate::Result<Vec<_>>>()?;
@@ -616,6 +629,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
     })?;
 
     more(&mut f, &more_photos, today, &bank, &card)?;
+    kinds(&mut f, &kind_photos, today, &bank, &card)?;
 
     // Each series follows its payee, so its payments are seen whatever the
     // series is called.
@@ -787,6 +801,117 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         "account.reconcile",
         json!({"account_id": bank, "up_to": up_to.to_string(), "balance_minor": bal}),
     )?;
+    Ok(())
+}
+
+/// Photos that are not a shop bill: a UPI screen, a salary slip, a train and a
+/// movie ticket, and three petrol dashboards. Each finds its own payment.
+fn kinds(
+    f: &mut Filler,
+    photos: &[String],
+    today: Date,
+    bank: &str,
+    card: &str,
+) -> crate::Result<()> {
+    let day = |n: i64| today.add_days(-n).unwrap_or(today);
+    f.pay(
+        bank,
+        day(2),
+        true,
+        240,
+        "UPI/Demo Poultry/1kg chicken",
+        Some("groceries.provisions"),
+        "upi",
+    )?;
+    f.pay(
+        card,
+        day(11),
+        true,
+        748,
+        "UPI/Galaxy Cinemas/tickets",
+        Some("entertainment.movies"),
+        "card_online",
+    )?;
+    let add = |f: &mut Filler, photo: &str, mut read: Value| -> crate::Result<()> {
+        let id = Filler::id(&f.run("bill.add", json!({"blob_id": photo, "mime": "image/jpeg"}))?);
+        read["id"] = json!(id);
+        f.run("bill.read", read)?;
+        Ok(())
+    };
+    add(
+        f,
+        &photos[0],
+        json!({"merchant": "Demo Poultry", "date": day(2).to_string(), "total": 240.0, "details": {
+            "kind": "upi", "time": "19:05", "items": [{"description": "1kg chicken", "amount": 240.0}],
+            "upi": {"payee": "Demo Poultry", "vpa": "demo@ybl", "ref": "412345678901", "amount": 24_000,
+                    "date": day(2).to_string(), "time": "19:05", "app": "DemoPay", "status": "Completed",
+                    "remark": "1kg chicken", "remark_is": "item"}}}),
+    )?;
+    add(
+        f,
+        &photos[3],
+        json!({"merchant": "Galaxy Cinemas", "date": day(11).to_string(), "total": 748.0, "tax_total": 16.48, "details": {
+            "kind": "movie", "items": [{"description": "Ticket", "qty": 2, "rate": 320.0, "amount": 640.0}],
+            "fees": [{"label": "Booking fee", "amount": 91.52}], "taxes": [{"rate": 18, "cgst": 8.24, "sgst": 8.24}],
+            "ticket": {"type": "movie", "film": "The Paper Lighthouse", "rating": "UA", "date": day(11).to_string(),
+                       "time": "19:15", "screen": "Audi 3", "seats": "G7, G8", "tickets": 2, "format": "2D",
+                       "language": "English", "booking_id": "DEMO4821"}}}),
+    )?;
+    add(
+        f,
+        &photos[2],
+        json!({"merchant": "Indian Railways", "date": day(52).to_string(), "total": 1840.0, "details": {
+            "kind": "train",
+            "ticket": {"type": "train", "from": "Bengaluru", "to": "Mysuru", "date": day(44).to_string(), "time": "06:00",
+                       "booked_on": day(52).to_string(), "class": "AC Chair Car", "train_no": "12007",
+                       "train_name": "Shatabdi", "pnr": "4001112223", "coach": "C4", "seats": "21, 22, 23",
+                       "adults": 3, "km": 138, "fare": 184_000}}}),
+    )?;
+    // The last salary that came in.
+    let pay: Option<String> =
+        f.db.query_row(
+            "SELECT booked_on FROM txn WHERE text LIKE '%/SALARY' ORDER BY booked_on DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    if let Some(on) = pay.as_deref().and_then(Date::parse) {
+        let month = on.add_days(-1).unwrap_or(on).to_string();
+        add(
+            f,
+            &photos[1],
+            json!({"merchant": "Acme Software", "date": on.to_string(), "details": {"kind": "salary", "salary": {
+                "employee": "Demo Person", "employer": "Acme Software", "month": &month[..7], "pay_date": on.to_string(),
+                "earnings": [{"label": "Basic", "amount": 4_000_000}, {"label": "House rent allowance", "amount": 2_000_000},
+                             {"label": "Special allowance", "amount": 1_950_000}],
+                "deductions": [{"label": "Provident fund", "amount": 480_000}, {"label": "Professional tax", "amount": 20_000},
+                               {"label": "Income tax", "amount": 250_000}],
+                "gross": 7_950_000, "total_deductions": 750_000, "net": 7_200_000, "days_paid": 30}}}),
+        )?;
+    }
+    // Three fills; the point of the newest photo is not clear.
+    for (n, trip, sure, bars) in [
+        (33, 4_480, true, 1),
+        (19, 9_120, true, 5),
+        (4, 1_577, false, 2),
+    ] {
+        let on = day(n).to_string();
+        f.pay(
+            card,
+            day(n),
+            true,
+            300,
+            "UPI/HP petrol pump",
+            Some("transport.fuel"),
+            "card_online",
+        )?;
+        add(
+            f,
+            &photos[4],
+            json!({"date": on, "details": {"kind": "petrol", "time": "09:42", "trip": {
+                "time": "09:42", "trip_tenths": trip, "trip_sure": sure, "fuel_bars": bars, "fuel_max": 5}}}),
+        )?;
+    }
     Ok(())
 }
 

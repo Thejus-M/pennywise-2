@@ -2109,3 +2109,273 @@ fn what_the_user_typed_stays_when_the_photo_is_read_again() {
     v.run("bill.read", read("x", 1.0, two, "11:00")).unwrap();
     assert_eq!(get(&v).2["items"], tea);
 }
+
+// ------------------------------------------------------------- other kinds
+
+/// A bank that holds these payments: (day, amount, text).
+fn bank_with(lines: &[(&str, i64, &str)]) -> (V, String) {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    more(&mut v, &conn, lines);
+    (v, conn)
+}
+
+fn more(v: &mut V, conn: &str, lines: &[(&str, i64, &str)]) {
+    let mut bal = 9_000_000_00;
+    let rows = lines
+        .iter()
+        .enumerate()
+        .map(|(i, (d, a, t))| {
+            bal += a;
+            line(d, *a, t, bal, i as i64)
+        })
+        .collect();
+    v.import(conn, &read(rows, bal, lines.last().unwrap().0))
+        .unwrap();
+}
+
+fn kind(v: &mut V, total: Option<f64>, date: Option<&str>, details: Value) -> String {
+    let id = add_bill(v, None);
+    v.run(
+        "bill.read",
+        json!({ "id": id, "date": date, "total": total, "details": details }),
+    )
+    .unwrap();
+    id
+}
+
+const NOTED: &str = "UPI/DR/000011112222/DEMO NAME/YESB/demo@ybl/x";
+const TWIN: &str = "UPI/DR/000011113333/DEMO NAME/YESB/demo@ybl/x";
+
+fn upi(reference: &str, remark: &str, is: &str) -> Value {
+    json!({ "kind": "upi", "upi": { "ref": reference, "remark": remark, "remark_is": is, "time": "19:05" } })
+}
+
+#[test]
+fn a_upi_screen_finds_its_payment_by_the_id_and_leaves_room_for_the_bill() {
+    let (mut v, _) = bank_with(&[
+        ("2026-12-09", -240_00, NOTED),
+        ("2026-12-09", -240_00, TWIN),
+    ]);
+    let a = kind(
+        &mut v,
+        Some(240.0),
+        Some("2026-12-09"),
+        upi("000011113333", "for lunch", "note"),
+    );
+    let twin = v.txn_id(TWIN);
+    assert_eq!(bill_state(&v, &a), ("linked".into(), Some(twin.clone())));
+    let note = |v: &V, id: &str| views::txn(&v.v.main, id).unwrap().unwrap().note;
+    assert_eq!(note(&v, &twin).as_deref(), Some("for lunch"));
+    // Another amount: the id alone is no proof.
+    let wrong = kind(
+        &mut v,
+        Some(241.0),
+        Some("2026-12-09"),
+        upi("000011112222", "x", "note"),
+    );
+    assert_eq!(bill_state(&v, &wrong).0, "none");
+    // The user's own note stays.
+    let noted = v.txn_id(NOTED);
+    v.run("txn.note", json!({ "id": noted, "note": "mine" }))
+        .unwrap();
+    kind(
+        &mut v,
+        Some(240.0),
+        Some("2026-12-09"),
+        upi("000011112222", "theirs", "note"),
+    );
+    assert_eq!(note(&v, &noted).as_deref(), Some("mine"));
+    // The shop's own bill still links to a payment that has a UPI screen.
+    let (mut v, _) = bank_with(&[("2026-12-09", -240_00, NOTED)]);
+    let s = kind(
+        &mut v,
+        Some(240.0),
+        Some("2026-12-09"),
+        upi("000011112222", "1kg chicken", "item"),
+    );
+    let b = kind(&mut v, Some(240.0), Some("2026-12-09"), json!({}));
+    assert_eq!(bill_state(&v, &s), bill_state(&v, &b));
+    assert_eq!(bill_state(&v, &b).0, "linked");
+    assert_eq!(note(&v, &v.txn_id(NOTED)), None);
+    v.healthy();
+}
+
+#[test]
+fn a_salary_slip_waits_for_money_in() {
+    let slip = json!({ "kind": "salary", "salary": { "month": "2026-11", "net": 38_200_00,
+        "gross": 42_000_00, "total_deductions": 3_800_00,
+        "earnings": [{ "label": "Basic", "amount": 42_000_00 }], "deductions": [] } });
+    let (mut v, conn) = bank_with(&[("2026-11-28", -38_200_00, "NEFT RENT")]);
+    let id = kind(&mut v, None, None, slip.clone());
+    assert_eq!(bill_state(&v, &id).0, "none");
+    more(
+        &mut v,
+        &conn,
+        &[("2026-11-30", 38_200_00, "NEFT DEMO WORKS SALARY")],
+    );
+    let pay = v.txn_id("NEFT DEMO WORKS SALARY");
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(pay)));
+    let view = &pennywise_store::bill::list(&v.v.main).unwrap()[0];
+    assert_eq!(
+        view.facts["checks"][1],
+        json!({ "what": "net", "got_minor": 38_200_00, "says_minor": 38_200_00, "ok": true })
+    );
+    assert!(
+        v.run("bill.assign", json!({ "id": id, "items": [] }))
+            .is_err()
+    );
+    // Two equal credits: only a suggestion.
+    let (mut v, _) = bank_with(&[
+        ("2026-11-30", 38_200_00, "NEFT DEMO WORKS A"),
+        ("2026-12-02", 38_200_00, "NEFT DEMO WORKS B"),
+    ]);
+    let id = kind(&mut v, None, None, slip);
+    assert_eq!(bill_state(&v, &id).0, "suggested");
+}
+
+#[test]
+fn a_dashboard_takes_the_petrol_of_its_day() {
+    let dash = |trip: i64, time: Option<&str>| json!({ "kind": "petrol", "trip": { "trip_tenths": trip, "trip_sure": true, "time": time } });
+    let (mut v, _) = bank_with(&[
+        ("2026-12-01", -300_00, "UPI/DEMO PETROL PUMP/a"),
+        ("2026-12-09", -300_00, "UPI/DEMO FUELS/b"),
+        ("2026-12-09", -99_00, "UPI/DEMO SHOP/c"),
+        ("2026-12-10", -200_00, "POS DEMO FUELS 09:10"),
+        ("2026-12-10", -210_00, "POS DEMO FUELS 18:30"),
+    ]);
+    let none = kind(&mut v, None, Some("2026-12-05"), dash(100, None));
+    assert_eq!(bill_state(&v, &none).0, "none");
+    kind(&mut v, None, Some("2026-12-01"), dash(50_000, None));
+    let b = kind(&mut v, None, Some("2026-12-09"), dash(51_500, None));
+    assert_eq!(
+        bill_state(&v, &b),
+        ("linked".into(), Some(v.txn_id("UPI/DEMO FUELS/b")))
+    );
+    let view = |v: &V, id: &str| {
+        pennywise_store::bill::list(&v.v.main)
+            .unwrap()
+            .into_iter()
+            .find(|x| x.id == id)
+            .unwrap()
+    };
+    assert_eq!(
+        view(&v, &b).facts["since"],
+        json!({ "on": "2026-12-01", "km_tenths": 1_500, "per_km_minor": 200 })
+    );
+    // Two on one day: the nearest in time; with no time the user is asked.
+    let c = kind(&mut v, None, Some("2026-12-10"), dash(10, Some("18:20")));
+    assert_eq!(
+        bill_state(&v, &c),
+        ("linked".into(), Some(v.txn_id("POS DEMO FUELS 18:30")))
+    );
+    let d = kind(&mut v, None, Some("2026-12-10"), dash(10, None));
+    assert_eq!(bill_state(&v, &d).0, "suggested");
+    v.healthy();
+}
+
+#[test]
+fn a_ticket_is_paid_weeks_before_and_a_kind_can_be_changed() {
+    let (mut v, _) = bank_with(&[
+        ("2026-10-01", -450_00, "UPI/DR/1/IRCTC/x"),
+        ("2026-12-09", -450_00, "UPI/DR/2/DEMO SHOP/x"),
+    ]);
+    let t = json!({ "kind": "train", "ticket": { "type": "train", "date": "2026-12-09", "pnr": "0001112223" } });
+    let id = kind(&mut v, Some(450.0), None, t);
+    let irctc = v.txn_id("UPI/DR/1/IRCTC/x");
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(irctc.clone())));
+    // Joined screenshots are for shop bills.
+    let shop = kind(&mut v, Some(9.0), Some("2026-12-09"), json!({}));
+    assert!(
+        v.run("bill.join", json!({ "id": shop, "page_id": id }))
+            .is_err()
+    );
+    assert!(
+        v.run("bill.kind", json!({ "id": id, "kind": "boat" }))
+            .is_err()
+    );
+    let (c, _) = v
+        .run("bill.kind", json!({ "id": id, "kind": "bill" }))
+        .unwrap();
+    assert_eq!(bill_state(&v, &id), ("none".into(), None));
+    assert_eq!(
+        pennywise_store::bill_kind::chosen(&v.v.main, &id)
+            .unwrap()
+            .as_deref(),
+        Some("bill")
+    );
+    // The pick stays when the photo is read again; Undo brings the link back.
+    v.run(
+        "bill.read",
+        json!({ "id": id, "date": "2026-12-09", "total": 450.0, "details": { "kind": "bill" } }),
+    )
+    .unwrap();
+    assert_eq!(
+        pennywise_store::bill_kind::chosen(&v.v.main, &id)
+            .unwrap()
+            .as_deref(),
+        Some("bill")
+    );
+    let _ = c;
+    // A payment the user picked stays with a change of kind.
+    v.run("bill.link", json!({ "id": id, "txn_id": irctc }))
+        .unwrap();
+    v.run("bill.kind", json!({ "id": id, "kind": "train" }))
+        .unwrap();
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(irctc)));
+    v.healthy();
+}
+
+#[test]
+fn an_import_that_changes_no_bill_does_not_name_its_payment() {
+    let (mut v, conn) = bank_with(&[
+        ("2026-12-09", -150_00, "UPI/DR/1/DEMO ONE/x"),
+        ("2026-12-09", -150_00, "UPI/DR/2/DEMO TWO/x"),
+    ]);
+    let id = kind(&mut v, Some(150.0), Some("2026-12-09"), json!({}));
+    assert_eq!(bill_state(&v, &id).0, "suggested");
+    let imports = |v: &V| {
+        pennywise_store::activity::list(&v.v.main, None, 50, None, "all")
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.name == "import.commit")
+            .collect::<Vec<_>>()
+    };
+    let at = |v: &V| -> String {
+        v.v.main
+            .query_row("SELECT updated_at FROM bill WHERE id = ?1", [&id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(imports(&v).len(), 1);
+    let before = at(&v);
+    more(
+        &mut v,
+        &conn,
+        &[("2026-12-10", -20_00, "UPI/DR/3/DEMO THREE/x")],
+    );
+    assert_eq!(at(&v), before);
+    let seen = imports(&v);
+    assert_eq!((seen.len(), seen[0].items.len(), seen[0].more), (2, 1, 0));
+    // What older versions wrote: the same row again, inside an import.
+    let args = json!({});
+    let meta = CmdMeta {
+        cmd_id: "old-import",
+        name: "import.commit",
+        args: &args,
+        client: "fetcher",
+    };
+    pennywise_store::command::execute(&mut v.v.main, &meta, |tx| {
+        tx.execute(
+            "UPDATE bill SET updated_at = '2026-12-11T00:00:00.000Z'",
+            [],
+        )?;
+        Ok(json!({}))
+    })
+    .unwrap();
+    assert_eq!(imports(&v).len(), 2);
+}

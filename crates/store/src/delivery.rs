@@ -346,6 +346,7 @@ fn bills(conn: &Connection, from: Date) -> crate::Result<Vec<BillRow>> {
          coalesce(json_extract(b.details, '$.order_id'), '') <> '', json_extract(b.details, '$.delivery_date'), \
          (SELECT json_group_array(c.label) FROM d_bill_charge c WHERE c.bill_id = b.id AND c.kind = 'fee') \
          FROM bill b WHERE b.deleted_at IS NULL AND b.state = 'read' \
+         AND coalesce(json_extract(b.details, '$.kind'), 'bill') = 'bill' \
          AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = b.id AND p.deleted_at IS NULL) \
          AND (b.bill_on >= ?1 OR b.txn_id IS NOT NULL \
           OR EXISTS (SELECT 1 FROM delivery v WHERE v.bill_id = b.id AND v.deleted_at IS NULL)) \

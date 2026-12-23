@@ -311,6 +311,8 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			return commandWithId('bill.file', { id: pos[0], as: name === 'receipt-cash' ? 'cash' : 'ignored' });
 		case 'bill-join':
 			return commandWithId('bill.join', { id: pos[0], page_id: pos[1] });
+		case 'bill-kind':
+			return commandWithId('bill.kind', { id: pos[0], kind: pos[1] });
 		case 'bill-separate':
 			return commandWithId('bill.separate', { id: pos[0] });
 		case 'bill-not-same':

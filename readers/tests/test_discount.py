@@ -55,3 +55,11 @@ def test_no_total_is_said_once():
 def test_lines_that_are_not_about_the_payment():
     assert parse._anchor_in_text(TEXT) == 350
     assert parse._anchor_in_text("Paid 80.00\nWallet balance 9000.00\nOrder no: 1234.56") == 80
+
+
+def test_an_mrp_for_one_piece_counts_for_the_line():
+    of = parse._original_of_line
+    assert of({"original": 60, "amount": 150, "qty": 3, "rate": 50}, None) == 180
+    assert of({"original": 180, "amount": 150, "qty": 3, "rate": None}, "Demo App") == 180
+    assert of({"original": 60, "amount": 150, "qty": 3, "rate": None}, "Demo App") == 180
+    assert of({"original": 99, "amount": 66, "qty": 0.66, "rate": 100}, None) == 99

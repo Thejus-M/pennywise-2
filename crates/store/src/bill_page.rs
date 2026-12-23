@@ -309,6 +309,15 @@ pub fn join(tx: &Transaction, a: &Join) -> R<Value> {
         Some("view") => true,
         Some(_) => return Err(rejected("a joined photo is a page or a view")),
     };
+    let other: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM bill WHERE id IN (?1, ?2) \
+         AND coalesce(json_extract(details, '$.kind'), 'bill') <> 'bill')",
+        [&a.id, &a.page_id],
+        |r| r.get(0),
+    )?;
+    if other {
+        return Err(rejected("only photos of a shop bill can be joined"));
+    }
     let (mut main, mut page) = (a.id.clone(), a.page_id.clone());
     let (mut lm, mut lp) = (link_of(tx, &main)?, link_of(tx, &page)?);
     for id in [&main, &page] {
@@ -577,6 +586,7 @@ pub fn suggest(conn: &Connection) -> crate::Result<Vec<Value>> {
              coalesce(json_extract(b.details, '$.time'), ''), \
              CASE WHEN json_extract(b.details, '$.import_key') IS NULL THEN CAST(strftime('%s', b.created_at) AS INTEGER) END \
              FROM bill b WHERE b.deleted_at IS NULL AND b.state = 'read' AND b.filed_as IS NOT 'ignored' \
+             AND coalesce(json_extract(b.details, '$.kind'), 'bill') = 'bill' \
              AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = b.id AND p.deleted_at IS NULL) \
              ORDER BY b.created_at DESC, b.id LIMIT 500",
         )?

@@ -9,7 +9,8 @@
 	import { dateNote } from './bill-list.ts';
 
 	let { receipt, txn, guess = false, onopen }: { receipt: any; txn: any; guess?: boolean; onopen: () => void } = $props();
-	const note = $derived(dateNote(receipt.date, txn.date));
+	// A ticket is paid weeks before its day, and a salary slip often has no day: the bill's day says nothing there.
+	const note = $derived(receipt.kind === 'bill' || receipt.kind === 'upi' ? dateNote(receipt.date, txn.date) : '');
 	const off = $derived(receipt.total != null ? Math.round((Math.abs(txn.amount) - Math.abs(receipt.total)) * 100) / 100 : 0);
 </script>
 

@@ -1,0 +1,334 @@
+//! Bills that are not a shop's: a UPI screen, a salary slip, a train or movie
+//! ticket, a petrol dashboard. The rules are in [`pennywise_core::bill_kind`];
+//! this fetches what they need. A kind has no table of its own: its fields are
+//! one block of `bill.details` (`upi`, `salary`, `ticket`, `trip`).
+
+use crate::NOW_SQL;
+use crate::command::CmdError;
+use pennywise_core::bill::Txn;
+use pennywise_core::bill_kind::{self as core, Kind, Pick};
+use pennywise_core::calendar::Date;
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+type R<T> = Result<T, CmdError>;
+
+fn rejected(m: &str) -> CmdError {
+    CmdError::Rejected(m.into())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetKind {
+    pub id: String,
+    pub kind: String,
+}
+
+/// `bill.kind`: the user says what the photo is. The server reads it again as
+/// that. A payment the app found by itself goes: it was found by another rule.
+pub fn set(tx: &Transaction, a: &SetKind) -> R<Value> {
+    if !Kind::ALL.contains(&a.kind.as_str()) {
+        return Err(rejected("no such kind of bill"));
+    }
+    crate::bill::whole_bill(tx, &a.id)?;
+    let split: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM bill b JOIN split s ON s.txn_id = b.txn_id AND s.deleted_at IS NULL \
+         WHERE b.id = ?1 AND b.link_state = 'linked' AND json_array_length(coalesce(json_extract(b.details, '$.assign'), '[]')) > 0)",
+        [&a.id],
+        |r| r.get(0),
+    )?;
+    if split {
+        return Err(rejected("this bill is split; remove the split first"));
+    }
+    tx.execute(
+        &format!(
+            "UPDATE bill SET details = json_set(coalesce(details, '{{}}'), '$.kind', ?2, '$.kind_set', ?2, '$.kind_sure', json('true')), \
+             link_state = CASE WHEN source = 'auto' THEN 'none' ELSE link_state END, \
+             txn_id = CASE WHEN source = 'auto' THEN NULL ELSE txn_id END, \
+             certainty = CASE WHEN source = 'auto' THEN NULL ELSE certainty END, \
+             source = CASE WHEN source = 'auto' THEN NULL ELSE source END, updated_at = {NOW_SQL} WHERE id = ?1"
+        ),
+        params![a.id, a.kind],
+    )?;
+    Ok(json!({ "id": a.id, "kind": a.kind }))
+}
+
+/// The kind the user picked, for the reader.
+pub fn chosen(conn: &Connection, id: &str) -> crate::Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT json_extract(details, '$.kind_set') FROM bill WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Payments (or money in) between two days, with everything the bank wrote
+/// about them: the UPI id can be in an older line than the one kept.
+fn txns(tx: &Transaction, from: Date, to: Date, money_in: bool, not: Option<&str>) -> R<Vec<Txn>> {
+    let rows: Vec<(String, String, i64, String)> = tx
+        .prepare(
+            "SELECT t.id, t.booked_on, t.amount_minor, t.text || ' ' || coalesce((SELECT group_concat(o.text, ' ') \
+              FROM observation o WHERE o.txn_id = t.id AND o.deleted_at IS NULL), '') || ' ' || coalesce(p.name, '') \
+             FROM txn t LEFT JOIN d_txn d ON d.txn_id = t.id \
+              AND d.line_no = (SELECT min(x.line_no) FROM d_txn x WHERE x.txn_id = t.id) \
+             LEFT JOIN payee p ON p.id = d.payee_id \
+             WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
+             AND (t.amount_minor > 0) = ?3 AND t.booked_on BETWEEN ?1 AND ?2 AND t.id IS NOT ?4 \
+             AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
+              AND l.state = 'linked' AND l.deleted_at IS NULL) ORDER BY t.booked_on, t.id",
+        )?
+        .query_map(params![from.to_string(), to.to_string(), money_in, not], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, day, amount_minor, words)| {
+            Some(Txn {
+                id,
+                day: Date::parse(&day)?,
+                amount_minor,
+                words,
+                card: false,
+            })
+        })
+        .collect())
+}
+
+fn details(conn: &Connection, id: &str) -> crate::Result<Value> {
+    let d: Option<String> =
+        conn.query_row("SELECT details FROM bill WHERE id = ?1", [id], |r| r.get(0))?;
+    Ok(d.and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null))
+}
+
+fn around(d: Date, before: i64, after: i64) -> Option<(Date, Date)> {
+    Some((d.add_days(-before)?, d.add_days(after)?))
+}
+
+/// The payment of a bill of this kind, by its own rule.
+pub(crate) fn find(
+    tx: &Transaction,
+    id: &str,
+    kind: Kind,
+    total: Option<i64>,
+    day: Option<Date>,
+    merchant: Option<&str>,
+    not: Option<&str>,
+) -> R<Option<Pick>> {
+    let d = details(tx, id)?;
+    let date = |v: &Value| v.as_str().and_then(Date::parse);
+    match kind {
+        Kind::Bill => Ok(None),
+        Kind::Upi => {
+            let (Some(total), Some((from, to))) =
+                (total, day.and_then(|d| around(d, core::NEAR, core::NEAR)))
+            else {
+                return Ok(None);
+            };
+            let txns = txns(tx, from, to, false, not)?;
+            Ok(core::upi(total, day, d["upi"]["ref"].as_str(), &txns))
+        }
+        Kind::Train | Kind::Movie => {
+            let Some(total) = total else { return Ok(None) };
+            let t = &d["ticket"];
+            let Some(travel) = date(&t["date"]).or(day) else {
+                return Ok(None);
+            };
+            // The day it was booked, when the ticket says so, is as good as a bill's.
+            let span = match date(&t["booked_on"]) {
+                Some(b) => around(b, 1, core::NEAR),
+                None => around(travel, core::BOOK_AHEAD, 1),
+            };
+            let Some((from, to)) = span else {
+                return Ok(None);
+            };
+            let txns = txns(tx, from, to, false, not)?;
+            Ok(core::ticket(kind, total, travel, merchant, &txns)
+                // A movie ticket that is not sure goes through the shop bill's rules.
+                .filter(|p| p.sure || kind == Kind::Train))
+        }
+        Kind::Salary => {
+            let s = &d["salary"];
+            let days = s["month"]
+                .as_str()
+                .and_then(core::salary_days)
+                .or_else(|| date(&s["pay_date"]).or(day).and_then(|d| around(d, 10, 15)));
+            let (Some(net), Some((from, to))) = (s["net"].as_i64(), days) else {
+                return Ok(None);
+            };
+            Ok(core::salary(
+                net,
+                (from, to),
+                &txns(tx, from, to, true, not)?,
+            ))
+        }
+        Kind::Petrol => {
+            let on: String = match day {
+                Some(d) => d.to_string(),
+                // No date in the photo: it was added on the day it was taken.
+                None => tx.query_row(
+                    "SELECT date(created_at, 'localtime') FROM bill WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )?,
+            };
+            let fuel = fuel_on(tx, &on, not)?;
+            let at = d["trip"]["time"].as_str().or(d["time"].as_str());
+            Ok(core::petrol(at.and_then(core::minutes), &fuel))
+        }
+    }
+}
+
+/// The fuel payments of one day and the minute each was made, if anything says:
+/// the bank's text, or a UPI screen linked to it.
+fn fuel_on(tx: &Transaction, day: &str, not: Option<&str>) -> R<Vec<(String, Option<i64>)>> {
+    let rows: Vec<(String, String, Option<String>, bool)> = tx
+        .prepare(
+            "SELECT t.id, t.text || ' ' || coalesce((SELECT p.name FROM payee p WHERE p.id = d.payee_id), ''), \
+              (SELECT json_extract(b.details, '$.upi.time') FROM bill b WHERE b.txn_id = t.id AND b.link_state = 'linked' \
+               AND b.deleted_at IS NULL AND json_extract(b.details, '$.kind') = 'upi' LIMIT 1), \
+              coalesce(c.key = 'transport.fuel' OR lower(c.name) LIKE '%petrol%' OR lower(c.name) LIKE '%fuel%', 0) \
+             FROM txn t LEFT JOIN d_txn d ON d.txn_id = t.id \
+              AND d.line_no = (SELECT min(x.line_no) FROM d_txn x WHERE x.txn_id = t.id) \
+             LEFT JOIN category c ON c.id = d.category_id \
+             WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' AND t.amount_minor < 0 \
+             AND t.booked_on = ?1 AND t.id IS NOT ?2 ORDER BY t.rowid",
+        )?
+        .query_map(params![day, not], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, words, _, fuel)| *fuel || sells_fuel(words))
+        .map(|(id, words, screen, _)| {
+            let at = screen
+                .as_deref()
+                .and_then(core::minutes)
+                .or_else(|| clock_in(&words));
+            (id, at)
+        })
+        .collect())
+}
+
+fn sells_fuel(words: &str) -> bool {
+    let up = words.to_uppercase();
+    up.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| {
+        matches!(
+            w,
+            "PETROL"
+                | "PETROLEUM"
+                | "PETROLEUMS"
+                | "FUEL"
+                | "FUELS"
+                | "HPCL"
+                | "BPCL"
+                | "IOCL"
+                | "FILLING"
+        )
+    })
+}
+
+/// "14:05" or "14:05:33" in a bank's text.
+fn clock_in(words: &str) -> Option<i64> {
+    words
+        .split(|c: char| !(c.is_ascii_digit() || c == ':'))
+        .filter(|w| matches!(w.len(), 5 | 8) && w.as_bytes()[2] == b':')
+        .find_map(core::minutes)
+}
+
+/// A UPI screen was linked: the remark typed there is the payment's note, when
+/// it has none. A remark that names a thing is the bill's item instead.
+pub(crate) fn on_link(tx: &Transaction, txn_id: &str, d: &Value) -> R<()> {
+    if d["kind"] != "upi" || d["upi"]["remark_is"] == "item" {
+        return Ok(());
+    }
+    let Some(remark) = d["upi"]["remark"].as_str().filter(|r| !r.trim().is_empty()) else {
+        return Ok(());
+    };
+    let has: Option<String> = tx
+        .query_row(
+            "SELECT note FROM txn_user WHERE txn_id = ?1",
+            [txn_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    if has.is_none_or(|n| n.trim().is_empty()) {
+        crate::ledger::txn_note(
+            tx,
+            &crate::ledger::TxnNote {
+                id: txn_id.into(),
+                note: remark.into(),
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn fill(d: &Value) -> core::Fill {
+    core::Fill {
+        trip_tenths: d["trip"]["trip_tenths"].as_i64(),
+        trip_sure: d["trip"]["trip_sure"] == true,
+        odometer_km: d["trip"]["odometer_km"].as_i64(),
+    }
+}
+
+/// What this kind works out to, for the screen: the sums of a salary slip, and
+/// the kilometres and their cost since the fill before this one.
+pub(crate) fn facts(conn: &Connection, b: &crate::bill::BillView) -> crate::Result<Value> {
+    let Some(d) = &b.details else {
+        return Ok(Value::Null);
+    };
+    let amounts = |v: &Value| -> Vec<i64> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l["amount"].as_i64())
+            .collect()
+    };
+    Ok(match Kind::of(d["kind"].as_str()) {
+        Kind::Salary => {
+            let s = &d["salary"];
+            let checks: Vec<Value> = core::salary_checks(
+                &amounts(&s["earnings"]),
+                &amounts(&s["deductions"]),
+                s["gross"].as_i64(),
+                s["total_deductions"].as_i64(),
+                s["net"].as_i64(),
+            )
+            .into_iter()
+            .map(|c| json!({ "what": c.what, "got_minor": c.got_minor, "says_minor": c.says_minor, "ok": c.ok }))
+            .collect();
+            json!({ "checks": checks })
+        }
+        Kind::Petrol if b.link_state == "linked" => {
+            let Some(t) = &b.txn else {
+                return Ok(Value::Null);
+            };
+            let paid = -t["amount_minor"].as_i64().unwrap_or(0);
+            let last: Option<(String, String)> = conn
+                .prepare_cached(
+                    "SELECT o.details, t.booked_on FROM bill o JOIN txn t ON t.id = o.txn_id \
+                     WHERE o.deleted_at IS NULL AND o.link_state = 'linked' AND json_extract(o.details, '$.kind') = 'petrol' \
+                     AND o.txn_id <> ?1 AND t.booked_on < ?2 ORDER BY t.booked_on DESC, o.created_at DESC LIMIT 1",
+                )?
+                .query_row(params![t["id"].as_str(), t["booked_on"].as_str()], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?;
+            let since = last.and_then(|(o, on)| {
+                let o: Value = serde_json::from_str(&o).ok()?;
+                let (tenths, per_km) = core::since_last(fill(d), fill(&o), paid)?;
+                Some(json!({ "on": on, "km_tenths": tenths, "per_km_minor": per_km }))
+            });
+            json!({ "since": since })
+        }
+        _ => Value::Null,
+    })
+}

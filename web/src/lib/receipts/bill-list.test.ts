@@ -55,8 +55,6 @@ describe('what a bill saved and taxed', () => {
 		expect(itemDiscount({ amount: 80, original: 100 })).toEqual({ original: 100, saved: 20, free: false });
 		expect(itemDiscount({ amount: 0, original: 30 })?.free).toBe(true);
 		expect(itemDiscount({ amount: 80, original: 80 })).toBeNull();
-		// The MRP of one piece, on a line for three.
-		expect(itemDiscount({ amount: 150, qty: 3, rate: 50, original: 60 })).toEqual({ original: 180, saved: 30, free: false });
 		// Savings the prices already hold are counted once.
 		expect(savedOn({ items: [{ amount: 80, original: 100 }], discount: 20, total: 80 })).toBe(20);
 		expect(savedOn({ items: [{ amount: 80, original: 100 }], discount: 5, fees: [{ waived: true, original: 25 }] })).toBe(50);
