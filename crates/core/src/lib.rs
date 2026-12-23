@@ -59,8 +59,10 @@ macro_rules! str_enum {
 pub mod account;
 pub mod balance;
 pub mod bill;
+pub mod bill_join;
 pub mod calendar;
 pub mod category;
+pub mod delivery;
 pub mod display;
 pub mod flow;
 pub mod goods;
