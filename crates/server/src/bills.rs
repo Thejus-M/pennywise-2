@@ -13,7 +13,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use pennywise_store::bill;
+use pennywise_store::{bill, bill_page, delivery};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::process::Stdio;
@@ -134,6 +134,8 @@ pub struct UploadQuery {
     /// `read=0`: do not run the local reader (an import sends the content
     /// it already has with `bill.read`).
     read: Option<u8>,
+    /// The bill this is another photo of (a second screenshot of one order).
+    page_of: Option<String>,
 }
 
 /// `POST /api/v1/bills`: the body is the photo itself.
@@ -156,7 +158,16 @@ pub async fn upload(
                 "bill.add",
                 &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn }),
             )?;
-            Ok(r["id"].as_str().unwrap_or_default().to_string())
+            let id = r["id"].as_str().unwrap_or_default().to_string();
+            if let Some(main) = q.page_of {
+                let args = json!({ "id": main, "page_id": id });
+                if let Err(e) = UserDb::server_cmd(v, "bill.join", &args) {
+                    // No bill to join: no stray photo stays behind.
+                    UserDb::server_cmd(v, "bill.remove", &json!({ "id": id }))?;
+                    return Err(e);
+                }
+            }
+            Ok(id)
         })
         .await?;
     db.changed().await;
@@ -462,7 +473,17 @@ pub async fn item_photos(
 
 /// `GET /api/v1/views/bills`.
 pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
-    let bills = db.with(|v| Ok(bill::list(&v.main)?)).await?;
+    let (bills, unread, same_order, deliveries) = db
+        .with(|v| {
+            let today = delivery::today(&v.main)?;
+            Ok((
+                bill::list(&v.main)?,
+                bill::unread(&v.main)?,
+                bill_page::suggest(&v.main)?,
+                delivery::list(&v.main, today)?,
+            ))
+        })
+        .await?;
     // A read the server never finished (it stopped, or the vault locked)
     // starts again.
     let stuck: Vec<String> = {
@@ -471,16 +492,14 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
             .bill_live
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        bills
-            .iter()
-            .filter(|b| b.state == "reading" && !busy(&m, &b.id))
-            .map(|b| b.id.clone())
-            .collect()
+        unread.into_iter().filter(|id| !busy(&m, id)).collect()
     };
     for id in stuck {
         spawn_read(st.clone(), db.clone(), id);
     }
-    Ok(Json(json!({ "bills": bills })))
+    Ok(Json(
+        json!({ "bills": bills, "same_order": same_order, "deliveries": deliveries }),
+    ))
 }
 
 /// A bill that waits for the reader or is with it (not one whose last try failed).
@@ -555,6 +574,7 @@ fn bill_args(id: &str, b: Value) -> Value {
         "round_off",
         "platform",
         "order_id",
+        "delivery_date",
         "payment_method",
         "saved",
         "warnings",
