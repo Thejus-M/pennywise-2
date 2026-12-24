@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// Receipts (shop bills): add a photo, find a bill, peek at it in the list,
 	// or open it over the whole screen (receipts/BillViewer) to read, edit, link
 	// and split it.
@@ -136,9 +137,9 @@
 
 <svelte:window onkeydown={keys} onscroll={() => (photo = null)} ondragover={over} ondragleave={(e) => { if (!e.relatedTarget) dropping = false; }} ondrop={drop} />
 
-<main class="page" class:wide={store.wide}>
+<main class="pw-page page" class:wide={store.wide}>
 	<PageHeader title="Receipts">
-		{#snippet actions()}<button class="btn primary" use:press onclick={pick}><Icon name="camera" size={18} /> Add a bill</button>{/snippet}
+		{#snippet actions()}<Button kind="main" onclick={pick}><Icon name="camera" size={18} /> Add a bill</Button>{/snippet}
 	</PageHeader>
 		<input bind:this={fileEl} type="file" accept="image/*" multiple hidden onchange={(e) => add([...(e.currentTarget.files ?? [])])} />
 
@@ -152,7 +153,7 @@
 		<section class="first">
 			<Icon name="receipt" size={40} />
 			<p>Take a photo of a shop bill. Pennywise reads it and finds the payment it was for.</p>
-			<button class="btn primary" use:press onclick={pick}><Icon name="camera" size={18} /> Add a bill photo</button>
+			<Button kind="main" onclick={pick}><Icon name="camera" size={18} /> Add a bill photo</Button>
 		</section>
 	{:else}
 		<SameOrder onopen={(id) => store.openViewer(id)} />
@@ -182,11 +183,11 @@
 						{/if}
 					</li>
 				{:else}
-					{#if store.snap}<li class="empty">{q.trim() ? `No bill matches “${q.trim()}”.` : nothing[filter]}{#if q.trim()}<button class="btn" onclick={() => (q = '')}>Clear the search</button>{:else if filter !== 'all'}<button class="btn" onclick={() => (filter = 'all')}>Show all bills</button>{/if}</li>{/if}
+					{#if store.snap}<li class="empty">{q.trim() ? `No bill matches “${q.trim()}”.` : nothing[filter]}{#if q.trim()}<Button onclick={() => (q = '')}>Clear the search</Button>{:else if filter !== 'all'}<Button onclick={() => (filter = 'all')}>Show all bills</Button>{/if}</li>{/if}
 				{/each}
 			</ul>
 			{#if list.length > shown.length}
-				<button class="btn more" onclick={() => (most += PAGE)}><Icon name="down" size={16} /> Show {Math.min(PAGE, list.length - shown.length)} more of {list.length - shown.length}</button>
+				<Button onclick={() => (most += PAGE)}><Icon name="down" size={16} /> Show {Math.min(PAGE, list.length - shown.length)} more of {list.length - shown.length}</Button>
 			{/if}
 		</section>
 	{/if}
@@ -203,14 +204,10 @@
 {#if dropping}<div class="drop" aria-hidden="true"><span><Icon name="camera" size={22} /> Drop bill photos here</span></div>{/if}
 
 <style>
-	.page { width: min(100%, 560px); margin: 0 auto; padding: 12px 12px 48px; display: grid; gap: 12px; }
-	@media (min-width: 600px) { .page:not(.wide) { max-width: 860px; width: 100%; padding-inline: 20px; } }
+	.page { gap: 12px; }
+	.page:not(.wide) { max-width: 560px; }
+	@media (min-width: 600px) { .page:not(.wide) { max-width: 860px; } }
 	.page > :global(*) { min-width: 0; }
-	.page.wide { width: 100%; max-width: var(--page-max); padding: var(--s-4) 28px var(--s-8); }
-	.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: var(--r-md); font-size: 14px; font-weight: 700; background: var(--chip); }
-	.btn:hover { background: var(--chip-hover); }
-	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
-	.btn.primary:hover { background: var(--chip-active-hover); }
 	.note { margin: 0; font-size: 13px; color: var(--dim-2); }
 	.first { display: grid; justify-items: center; gap: 16px; padding: 56px 24px; text-align: center; color: var(--dim-2); }
 	.first p { margin: 0; max-width: 34ch; font-size: 15px; color: var(--fg); }
@@ -238,7 +235,6 @@
 		.h-pay, .list :global(li > .row > .pay) { display: none; }
 	}
 	.empty { display: grid; justify-items: center; gap: 14px; padding: 36px 16px; color: var(--dim-2); font-size: 14px; text-align: center; }
-	.more { margin: 8px auto 4px; display: flex; }
 	.ghost { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 6px 8px; }
 	.ghost i { width: 44px; height: 44px; border-radius: var(--r-sm); background: var(--raised); }
 	.ghost span { width: 45%; height: 14px; border-radius: 6px; background: var(--raised); }

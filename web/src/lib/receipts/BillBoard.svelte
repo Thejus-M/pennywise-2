@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// The bill as the payment's main view: every item with the category of my
 	// part, and (eye button) who shares it. People sit as badges on top; tap a
 	// name, then tap the items they had. Saving sends it all at once
@@ -388,10 +389,13 @@
 	const pcts = $derived(sd ? S.billPercents(sd, lines, paid) : {});
 	const pctSum = $derived(Math.round(Object.values(pcts).reduce((a, v) => a + v, 0) * 10) / 10);
 	const custom = $derived(!!sd && sd.items.some((t) => t.mode !== 'even'));
-	function chooseAll(m: 'equal' | 'percent') {
+	/** Waits for an answer: this choice replaces the splits of single items. */
+	let askAll = $state<'' | 'equal' | 'percent'>('');
+	function chooseAll(m: 'equal' | 'percent', sure = false) {
 		const d = ensure();
 		if (m === allMode && !(m === 'equal' && !S.isEqualAll(d))) return;
-		if (custom && !confirm('Some items have their own split. Replace them?')) return;
+		if (custom && !sure) return void (askAll = m);
+		askAll = '';
 		allMode = m;
 		if (m === 'equal') sd = S.setEqualAll(d);
 		else {
@@ -571,6 +575,13 @@
 				<button role="radio" aria-checked={allMode === 'equal'} class:on={allMode === 'equal'} title="Equal all" onclick={() => chooseAll('equal')}><Icon name="equals" size={16} /> Equal all</button>
 				<button role="radio" aria-checked={allMode === 'percent'} class:on={allMode === 'percent'} title="Percentage" onclick={() => chooseAll('percent')}><Icon name="percent" size={16} /> Percentage</button>
 			</div>
+			{#if askAll}
+				<div class="askall" role="group" aria-label="Replace the splits of single items?">
+					<span>Some items have their own split. Replace them?</span>
+					<Button small first kind="quiet" onclick={() => (askAll = '')}>Keep them</Button>
+					<Button small kind="tonal" onclick={() => askAll && chooseAll(askAll, true)}>Replace</Button>
+				</div>
+			{/if}
 			<div class="xmode" role="group" aria-label="Split the tax and charges">
 				<span class="dim2">Tax and charges</span>
 				<button class:on={(sd ?? dd)?.extras?.mode !== 'percent'} aria-pressed={(sd ?? dd)?.extras?.mode !== 'percent'} onclick={() => { sd = S.setExtras(ensure(), 'equal'); buzz('tap'); }}><Icon name="equals" size={14} /> Equal</button>
@@ -678,22 +689,22 @@
 	{#if selecting.length}
 		<div class="savebar" transition:slide={{ duration: 160 }}>
 			<span class="dim2">{selecting.length} picked. Pick two or more items to split as one.</span>
-			<button class="btn" onclick={() => (selecting = [])}>Cancel</button>
-			<button class="btn primary" disabled={selecting.length < 2} onclick={makeClub}>Club</button>
+			<Button onclick={() => (selecting = [])}>Cancel</Button>
+			<Button kind="main" disabled={selecting.length < 2} onclick={makeClub}>Club</Button>
 		</div>
 	{:else if splitDirty}
 		<div class="savebar" transition:slide={{ duration: 160 }}>
 			<span class="dim2" class:warn={check && !check.ok}>{check && !check.ok ? 'Some item does not add up yet' : 'Split not saved yet'}</span>
-			<button class="btn iconbtn" aria-label="Undo changes" title="Undo" onclick={() => { sd = null; openKey = null; }}><Icon name="undo" size={16} /><span class="lbl">Undo</span></button>
-			<button class="btn primary" disabled={splitSaving || !check?.ok} onclick={saveSplit}>{#if splitSaving}Saving…{:else}<Icon name="check" size={16} /><span class="lbl">Save split</span>{/if}</button>
+			<Button label="Undo changes" title="Undo" onclick={() => { sd = null; openKey = null; }}><Icon name="undo" size={16} /><span class="lbl">Undo</span></Button>
+			<Button kind="main" disabled={splitSaving || !check?.ok} onclick={saveSplit}>{#if splitSaving}Saving…{:else}<Icon name="check" size={16} /><span class="lbl">Save split</span>{/if}</Button>
 		</div>
 	{/if}
 
 	{#if dirty && editable}
 		<div class="savebar" transition:slide={{ duration: 160 }}>
 			<span class="dim2">{orphan ? `Nobody is on ${orphan.description || 'an item'} yet` : 'Not saved yet'}</span>
-			<button class="btn" onclick={() => { draft = fromSaved(); extra = []; active = null; }}>Undo</button>
-			<button class="btn primary" disabled={saving || !!orphan} onclick={save}>{saving ? 'Saving…' : 'Save'}</button>
+			<Button onclick={() => { draft = fromSaved(); extra = []; active = null; }}>Undo</Button>
+			<Button kind="main" disabled={saving || !!orphan} onclick={save}>{saving ? 'Saving…' : 'Save'}</Button>
 		</div>
 	{/if}
 </div>
@@ -1385,7 +1396,7 @@
 	/* Narrow panel: Qty goes first, then Price; the panel's own width decides. */
 	@media (max-width: 520px) {
 		.edit-btn .lbl,
-		.iconbtn .lbl {
+		.savebar .lbl {
 			display: none;
 		}
 		.edit-btn {
@@ -1537,4 +1548,6 @@
 			grid-template-columns: minmax(0, 1fr) 2.2em 5em;
 		}
 	}
+	.askall { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; padding: 8px 12px; border-radius: var(--r-md); background: var(--raised); font-size: 13px; }
+	.askall span { flex: 1 1 200px; }
 </style>

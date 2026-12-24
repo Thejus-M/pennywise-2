@@ -372,7 +372,7 @@
 	</div>
 {/snippet}
 
-<main class="page" class:wide={store.wide}>
+<main class="pw-page page" class:wide={store.wide}>
 
 	{#if !store.snap}
 		<p class="muted">Loading items…</p>
@@ -477,7 +477,7 @@
 {/if}
 
 <style>
-	.page { max-width: var(--page-max); padding: 16px var(--page-pad) 96px; margin: 0 auto; box-sizing: border-box; }
+	.page { display: block; padding-bottom: 96px; }
 	.muted, .sub { color: var(--dim-2); }
 	.note { margin: 10px; font-size: 13px; }
 	.good { color: var(--credit); }

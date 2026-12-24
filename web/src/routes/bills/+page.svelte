@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	import { slide } from 'svelte/transition';
 	// Due date, limits and statement details are rarely needed: one tap shows them.
 	let openDetails = $state<Record<string, boolean>>({});
@@ -42,7 +43,7 @@
 	});
 </script>
 
-<main class="page" class:wide={store.wide}>
+<main class="pw-page page" class:wide={store.wide}>
 	<div class="top">
 		<PageHeader title="Bills" back="" />
 		<div class="figs">
@@ -109,9 +110,9 @@
 							{#each cols as col (col.c.last4)}
 								<td class="r">
 									{#if canMarkPaid(col.c, store.bills[col.c.last4])}
-										<button class="btn small" use:press onclick={() => store.setBillPaid(col.c.last4, !store.bills[col.c.last4]?.markedPaid)}>
+										<Button kind="tonal" small onclick={() => store.setBillPaid(col.c.last4, !store.bills[col.c.last4]?.markedPaid)}>
 											{store.bills[col.c.last4]?.markedPaid ? 'Mark unpaid' : 'Mark paid'}
-										</button>
+										</Button>
 									{/if}
 								</td>
 							{/each}
@@ -181,9 +182,9 @@
 					</dl>
 				{/if}
 				{#if canMarkPaid(c, store.bills[c.last4])}
-					<button class="btn" onclick={() => store.setBillPaid(c.last4, !store.bills[c.last4]?.markedPaid)}>
+					<Button kind="tonal" onclick={() => store.setBillPaid(c.last4, !store.bills[c.last4]?.markedPaid)}>
 						{store.bills[c.last4]?.markedPaid ? 'Mark as unpaid' : 'Mark as paid'}
-					</button>
+					</Button>
 				{/if}
 			</article>
 		{/each}
@@ -235,23 +236,13 @@
 		text-decoration: underline dotted;
 		text-underline-offset: 3px;
 	}
-	.page {
-		width: min(100%, 560px);
-		margin: 0 auto;
-		padding: 12px 12px 48px;
-		display: grid;
-		gap: 18px;
-	}
-	.page.wide {
-		width: 100%;
-		margin: 0 auto;
-		max-width: var(--page-max);
-		padding: 24px 28px 48px;
+	.page:not(.wide) {
+		max-width: 560px;
 	}
 	.top {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: flex-end;
+		align-items: flex-start;
 		justify-content: space-between;
 		gap: 12px 32px;
 	}
@@ -346,16 +337,6 @@
 		text-align: right;
 		font-variant-numeric: tabular-nums;
 	}
-	.btn {
-		padding: 10px 16px;
-		border-radius: var(--r-lg);
-		font-weight: 700;
-		color: var(--accent-text);
-		background: var(--accent-container);
-	}
-	.btn:hover {
-		background: var(--chip-active-hover);
-	}
 	.pool {
 		display: grid;
 		gap: 6px;
@@ -442,11 +423,6 @@
 	.cmp .wrap {
 		white-space: normal;
 		font-size: 12px;
-	}
-	.btn.small {
-		padding: 6px 12px;
-		font-size: 12px;
-		min-height: 30px;
 	}
 	.rec-wrap { margin-top: 16px; }
 </style>

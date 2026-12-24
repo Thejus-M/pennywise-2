@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	// What opens for one transaction: the details, the "Explain" card, or the
 	// edit panel (name, category, note). Under the row on narrow screens, in
@@ -187,7 +188,7 @@
 	// TR9: a row that looks like a copy of another.
 	const twin = $derived(t.dupeOf ? store.transactions.find((x: any) => x.id === t.dupeOf) : null);
 	function removeCopy() {
-		if (confirm('Remove this row? It looks like a copy of another row saved by a re-fetch. The other row stays.')) store.removeCopy(t.id);
+		store.removeCopy(t.id);
 	}
 
 	// RC2: drop a photo of the bill on the row.
@@ -274,7 +275,7 @@
 			{#if sameName}
 				<div class="offer cap">
 					<span>“{nameText.trim()}” is already the name of another payee{otherCategory ? ` (${otherCategory.category})` : ''}. Treat them as one payee?</span>
-					<button class="btn small" onclick={merge}>Merge payees</button>
+					<Button small onclick={merge}>Merge payees</Button>
 				</div>
 			{/if}
 			{#if !isLeg}
@@ -313,8 +314,8 @@
 				</div>
 			{/if}
 			<div class="buttons">
-				<button class="btn primary" onclick={saveEdit}>Save</button>
-				<button class="btn" onclick={cancelEdit}>Cancel</button>
+				<Button kind="main" onclick={saveEdit}>Save</Button>
+				<Button onclick={cancelEdit}>Cancel</Button>
 			</div>
 		</div>
 	{:else if info}
@@ -333,8 +334,8 @@
 				<div class="offer warn">
 					<span>This looks like a copy of the row from {M.formatDate(twin.date)} with the same amount and bank text. A re-fetch may have saved one payment twice.</span>
 					<span class="acts">
-						<button class="btn small" onclick={removeCopy}>Remove this copy</button>
-						<button class="btn small ghost" onclick={() => store.notDuplicate(t.id, twin.id)}>Not a duplicate</button>
+						<Button small onclick={removeCopy}>Remove this copy</Button>
+						<Button kind="quiet" small onclick={() => store.notDuplicate(t.id, twin.id)}>Not a duplicate</Button>
 					</span>
 				</div>
 			{/if}
@@ -792,23 +793,6 @@
 		display: flex;
 		gap: calc(6 * var(--dp));
 	}
-	.btn {
-		height: calc(26 * var(--dp));
-		padding: 0 calc(10 * var(--dp));
-		border-radius: var(--radius);
-		font-size: var(--fs-caption);
-		font-weight: 700;
-		background: var(--fill-normal);
-		border: 1px solid var(--border-normal);
-	}
-	.btn:hover {
-		background: var(--fill-hover);
-	}
-	.btn.primary {
-		color: var(--accent);
-		background: rgb(var(--accent-rgb) / 0.06);
-		border-color: rgb(var(--accent-rgb) / 0.4);
-	}
 	@media (max-width: 639px) {
 		.panel:not(.side) {
 			padding-left: var(--row-px);
@@ -855,9 +839,6 @@
 		flex-wrap: wrap;
 		gap: 6px;
 	}
-	.offer .btn {
-		justify-self: start;
-	}
 	.split-line { margin: 2px 0 6px; }
 	.owed { color: var(--debit); }
 	.split-ic { display: inline-grid; place-items: center; align-self: center; width: 28px; height: 28px; margin: -4px 0; border-radius: var(--r-md); color: var(--dim-1); transition: background 120ms, color 120ms; touch-action: manipulation; }
@@ -870,4 +851,5 @@
 	.other { width: 100%; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13.5px; text-align: left; }
 	.other > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.other:hover { background: var(--chip-hover); }
+	.offer :global(.b) { justify-self: start; }
 </style>

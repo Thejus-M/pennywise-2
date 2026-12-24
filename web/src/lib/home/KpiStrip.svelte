@@ -285,7 +285,8 @@
 		background: currentColor;
 		color: var(--accent);
 	}
-	@media (max-width: 1360px) {
+	/* Under this, nine cells in one line cut the larger amounts. */
+	@media (max-width: 1560px) {
 		.strip {
 			grid-template-columns: repeat(5, minmax(0, 1fr));
 		}

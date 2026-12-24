@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	// The running fetch, on every page: "HDFC: message" with Cancel, or the
 	// last error. The QR and OTP steps open LoginDialog.
@@ -47,8 +48,8 @@
 		<BankMark bank={runBank.txdb} size={14} />
 		<span class="msg" class:debit={status?.stage === 'error'}><b>{runBank.label}</b> {status?.message || 'starting…'}</span>
 		<span class="progress" aria-hidden="true"></span>
-		{#if status?.screen}<button class="btn" onclick={() => (watching = !watching)}>{watching ? 'Hide' : 'Watch'}</button>{/if}
-		<button class="btn" onclick={() => store.cancelFetch()}>Cancel</button>
+		{#if status?.screen}<Button onclick={() => (watching = !watching)}>{watching ? 'Hide' : 'Watch'}</Button>{/if}
+		<Button onclick={() => store.cancelFetch()}>Cancel</Button>
 	</div>
 	{#if watching && status?.screen}
 		<!-- What the fetcher's browser shows now (only while a fetch runs). -->
@@ -58,7 +59,7 @@
 	<div class="bar error" role="alert">
 		<BankMark bank={errorBank.txdb} size={14} />
 		<span class="msg"><b>{errorBank.label} fetch failed:</b> {store.fetchStatus[errorBank.id]?.message}</span>
-		<button class="btn" onclick={() => store.startFetch(errorBank.id)}>Try again</button>
+		<Button onclick={() => store.startFetch(errorBank.id)}>Try again</Button>
 		<button class="x" aria-label="Dismiss" onclick={() => (dismissed = errorKey)}><Icon name="close" /></button>
 	</div>
 {:else if store.aiRun}
@@ -193,16 +194,6 @@
 		to {
 			transform: translateX(340%);
 		}
-	}
-	.btn {
-		font-weight: 700;
-		padding: 6px 12px;
-		border-radius: var(--r-md);
-		background: rgb(var(--fg-rgb) / 0.08);
-		min-height: 36px;
-	}
-	.btn:hover {
-		background: rgb(var(--fg-rgb) / 0.14);
 	}
 	.x {
 		display: inline-grid;

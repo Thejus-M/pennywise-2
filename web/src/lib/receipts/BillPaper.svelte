@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// The text bill, one look everywhere: the shop, when and where, every item,
 	// the charges and taxes under them, the total, and whether it all adds up.
 	// With `editable`, a click on any value changes it in place (InlineEdit) and
@@ -340,8 +341,8 @@
 			{#if adding === 'fee'}<label class="tick"><input type="checkbox" bind:checked={addFree} /> Free (shown, not charged)</label>{/if}
 		{/if}
 		<span class="go">
-			<button type="submit" class="btn primary"><Icon name="check" size={15} /> Add</button>
-			<button type="button" class="btn" onclick={() => (adding = '')}>Cancel</button>
+			<Button kind="main" type="submit"><Icon name="check" size={15} /> Add</Button>
+			<Button onclick={() => (adding = '')}>Cancel</Button>
 		</span>
 		{#if addError}<p class="err" role="alert">{addError}</p>{/if}
 	</form>
@@ -439,8 +440,6 @@
 	.add input:focus { border-color: var(--accent); }
 	.add input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px; }
 	.go { display: flex; gap: 6px; }
-	.btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 700; }
-	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
 	.err { flex-basis: 100%; margin: 0; font-size: 12.5px; font-weight: 600; color: var(--debit); }
 
 	.split { display: grid; gap: 2px; }
@@ -459,7 +458,7 @@
 		.under { display: block; }
 	}
 	@media (pointer: coarse) {
-		.link, .btn { min-height: 40px; }
+		.link { min-height: 40px; }
 		.cut { width: 36px; height: 36px; margin: -3px -8px 0 0; }
 	}
 	@media (prefers-reduced-motion: reduce) { .item { transition: none; } }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	import CheckDraw from '#lib/ui/CheckDraw.svelte';
 	import CopiesCard from '#lib/shell/CopiesCard.svelte';
 	let copiesOpen = $state(false);
@@ -132,9 +133,9 @@
 			<div class="top">
 				<h1>Transactions</h1>
 				<span class="count">{store.filtered.length} of {store.transactions.length} · net <span class="num" class:debit={total < 0} class:credit={total > 0}>{total < 0 ? '-' : '+'}₹{M.formatGrouped(Math.abs(total))}</span>
-					<button class="btn small ghost" title="Find moves between your own accounts (undo works)" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</button>
-					<button class="btn small ghost" title="Payments saved twice in two wordings: keep one of each (undo works)" onclick={() => { copiesOpen = !copiesOpen; if (copiesOpen) store.fixCopies(); }}>Fix copies</button>
-					<button class="btn small ghost" title="Download the rows shown as CSV" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{#if exported}Exported <CheckDraw />{:else}Export CSV{/if}</span>{/key}</button></span>
+					<Button kind="quiet" small title="Find moves between your own accounts (undo works)" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</Button>
+					<Button kind="quiet" small title="Payments saved twice in two wordings: keep one of each (undo works)" onclick={() => { copiesOpen = !copiesOpen; if (copiesOpen) store.fixCopies(); }}>Fix copies</Button>
+					<Button kind="quiet" small title="Download the rows shown as CSV" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{#if exported}Exported <CheckDraw />{:else}Export CSV{/if}</span>{/key}</Button></span>
 			</div>
 			{#if copiesOpen}<div class="copies card"><CopiesCard /></div>{/if}
 			<ReviewBar />
@@ -365,9 +366,6 @@
 	.hint dd {
 		margin: 0;
 	}
-	.count .btn {
-		margin-left: 8px;
-	}
 	.phone-count {
 		display: flex;
 		justify-content: space-between;
@@ -403,4 +401,5 @@
 		.search:focus-within input::placeholder { opacity: 1; transition: opacity var(--t-slow) 120ms; }
 	}
 	@media (max-width: 899px) and (prefers-reduced-motion: reduce) { .search { transition: none; } }
+	.count :global(.b) { margin-left: 8px; }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	import { springOut } from '#lib/motion.ts';
 	import { flip } from 'svelte/animate';
 	// Accounts: every bank, its accounts and cards, when it was last
@@ -62,12 +63,12 @@
 	</span>
 {/snippet}
 
-<main class="page" class:wide={store.wide}>
+<main class="pw-page page" class:wide={store.wide}>
 	<PageHeader title="Accounts">
 		{#snippet actions()}
-			<button class="btn ghost" aria-pressed={arranging} onclick={() => (arranging = !arranging)}>{arranging ? 'Done' : 'Arrange'}</button>
-			<a class="btn ghost" href="/settings">Set up banks</a>
-			<button class="btn" disabled={!!store.running} onclick={() => store.fetchAll()}>{store.running ? 'Fetching…' : 'Fetch all'}</button>
+			<Button pressed={arranging} onclick={() => (arranging = !arranging)}>{arranging ? 'Done' : 'Arrange'}</Button>
+			<Button href="/settings">Set up banks</Button>
+			<Button kind="tonal" disabled={!!store.running} onclick={() => store.fetchAll()}>{store.running ? 'Fetching…' : 'Fetch all'}</Button>
 		{/snippet}
 	</PageHeader>
 
@@ -100,11 +101,11 @@
 									{#if i === 0}
 										{#if st?.message}<details class="log inline"><summary>Log <Icon name="down" size={12} /></summary><pre>{st.message}</pre></details>{/if}
 										{#if !b.configured || !b.installed}
-											<a class="btn small ghost" href="/settings">Set up</a>
+											<Button small href="/settings">Set up</Button>
 										{:else if store.running === b.id}
-											<button class="btn small" use:press onclick={() => store.cancelFetch()}>Cancel</button>
+											<Button kind="tonal" small onclick={() => store.cancelFetch()}>Cancel</Button>
 										{:else}
-											<button class="btn small" use:press disabled={!!store.running || store.offline} onclick={() => store.startFetch(b.id)}>Fetch</button>
+											<Button kind="tonal" small disabled={!!store.running || store.offline} onclick={() => store.startFetch(b.id)}>Fetch</Button>
 										{/if}
 									{/if}
 								</td>
@@ -133,9 +134,9 @@
 					<span class="name"><b>{b.label}</b><span class="sub">{b.login === 'qr' ? 'QR login' : 'OTP login'}</span></span>
 					{#if b.configured && b.installed}
 						{#if store.running === b.id}
-							<button class="btn" onclick={() => store.cancelFetch()}>Cancel</button>
+							<Button kind="tonal" onclick={() => store.cancelFetch()}>Cancel</Button>
 						{:else}
-							<button class="btn" disabled={!!store.running || store.offline} onclick={() => store.startFetch(b.id)}>Fetch</button>
+							<Button kind="tonal" disabled={!!store.running || store.offline} onclick={() => store.startFetch(b.id)}>Fetch</Button>
 						{/if}
 					{/if}
 				</header>
@@ -197,18 +198,8 @@
 		vertical-align: middle;
 		margin-right: 6px;
 	}
-	.page {
-		width: min(100%, 560px);
-		margin: 0 auto;
-		padding: 12px 12px 48px;
-		display: grid;
-		gap: 18px;
-	}
-	.page.wide {
-		width: 100%;
-		margin: 0 auto;
-		max-width: var(--page-max);
-		padding: 24px 28px 48px;
+	.page:not(.wide) {
+		max-width: 560px;
 	}
 	.grid {
 		display: grid;
@@ -239,28 +230,6 @@
 	.sub {
 		font-size: 13px;
 		color: var(--dim-2);
-	}
-	.btn {
-		padding: 9px 16px;
-		border-radius: var(--r-lg);
-		font-weight: 700;
-		color: var(--accent-text);
-		background: var(--accent-container);
-		text-decoration: none;
-		font-size: 14px;
-		min-height: 40px;
-		display: inline-flex;
-		align-items: center;
-	}
-	.btn:hover:not(:disabled) {
-		background: var(--chip-active-hover);
-	}
-	.btn:disabled {
-		opacity: 0.45;
-	}
-	.btn.ghost {
-		background: var(--chip);
-		color: var(--fg);
 	}
 	.state {
 		display: flex;
@@ -412,11 +381,6 @@
 	.st.failed .dot,
 	.st.mismatch .dot {
 		background: var(--debit);
-	}
-	.btn.small {
-		padding: 5px 12px;
-		min-height: 30px;
-		font-size: 12px;
 	}
 	.arrows {
 		display: inline-flex;

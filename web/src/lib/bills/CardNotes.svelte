@@ -4,6 +4,8 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { differenceText, unreadText } from '#lib/bills.ts';
 	import { filterToQuery } from '#lib/urlFilter.ts';
+	import Button from '#lib/ui/Button.svelte';
+	import Ask from '#lib/ui/Ask.svelte';
 	import CardDays from './CardDays.svelte';
 	import Money from '#lib/ui/Money.svelte';
 
@@ -13,7 +15,6 @@
 	const rows = $derived('/transactions?' + filterToQuery({ ...M.defaultFilter(), accounts: [`${card.bank}|credit|${card.last4}`] }));
 
 	function accept() {
-		if (!confirm(`Use ${card.bank}'s figure for ••${card.last4}? The starting balance of this card changes so that the payments add up to it. No payment changes.`)) return;
 		store.acceptBankFigure(card.accountId);
 	}
 </script>
@@ -23,7 +24,7 @@
 		<p><b>Does not add up.</b> <Money text={differs} /> The amounts shown for this card are {card.bank}'s own.</p>
 		<div class="acts">
 			<a href={rows}>Check the payments</a>
-			<button onclick={accept}>Use {card.bank}'s figure</button>
+			<Ask text="Use {card.bank}'s figure for ••{card.last4}? The starting balance of this card changes, so that the payments add up to it. No payment changes." yes="Use the figure" onyes={accept}>{#snippet children(ask)}<Button small kind="quiet" onclick={ask}>Use {card.bank}'s figure</Button>{/snippet}</Ask>
 		</div>
 	</div>
 {/if}
@@ -61,8 +62,7 @@
 		margin-top: 4px;
 	}
 	.acts a,
-	.acts :global(button.open),
-	.acts button {
+	.acts :global(button.open) {
 		display: inline-flex;
 		align-items: center;
 		min-height: 32px;
@@ -74,14 +74,12 @@
 		color: var(--accent-text);
 		text-decoration: none;
 	}
-	.acts a:hover,
-	.acts button:hover {
+	.acts a:hover {
 		text-decoration: underline;
 		text-underline-offset: 3px;
 	}
 	@media (max-width: 899px) {
-		.acts a,
-		.acts button {
+		.acts a {
 			min-height: 44px;
 		}
 	}

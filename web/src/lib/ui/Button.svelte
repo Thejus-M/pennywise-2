@@ -15,6 +15,8 @@
 		busy = false,
 		label = undefined,
 		title = undefined,
+		pressed = undefined,
+		first = false,
 		onclick = undefined,
 		children
 	}: {
@@ -29,9 +31,18 @@
 		/** For screen readers, when the words alone do not say what it is about. */
 		label?: string;
 		title?: string;
+		/** An on/off button: true shows the amber tint. */
+		pressed?: boolean;
+		/** Takes the focus when it appears (the safe answer of a question). */
+		first?: boolean;
 		onclick?: (e: MouseEvent) => void;
 		children: Snippet;
 	} = $props();
+
+	let el = $state<HTMLElement>();
+	$effect(() => {
+		if (first) el?.focus();
+	});
 </script>
 
 {#snippet inner()}
@@ -42,7 +53,7 @@
 {#if href}
 	<a class="b {kind}" class:small {href} aria-label={label} {title} use:press {onclick}>{@render inner()}</a>
 {:else}
-	<button class="b {kind}" class:small {type} {disabled} aria-disabled={busy || undefined} aria-busy={busy || undefined} aria-label={label} {title} use:press onclick={(e) => (busy ? e.preventDefault() : onclick?.(e))}>{@render inner()}</button>
+	<button bind:this={el} class="b {kind}" class:small class:on={pressed} aria-pressed={pressed} {type} {disabled} aria-disabled={busy || undefined} aria-busy={busy || undefined} aria-label={label} {title} use:press onclick={(e) => (busy ? e.preventDefault() : onclick?.(e))}>{@render inner()}</button>
 {/if}
 
 <style>
@@ -69,12 +80,14 @@
 	.b.tonal { background: var(--accent-container); color: var(--accent-text); }
 	.b.quiet { background: none; color: var(--dim-1); }
 	.b.danger { background: none; color: var(--debit); }
+	.b.on { background: var(--accent-container); color: var(--accent-text); }
 	@media (hover: hover) {
 		.b:hover { background: var(--chip-hover); }
 		.b.main:hover { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
 		.b.tonal:hover { background: var(--chip-active-hover); }
 		.b.quiet:hover { background: var(--fill-hover); color: var(--fg); }
 		.b.danger:hover { background: var(--debit-container); }
+		.b.on:hover { background: var(--chip-active-hover); }
 	}
 	.b:disabled { opacity: 0.45; pointer-events: none; }
 	.turn {

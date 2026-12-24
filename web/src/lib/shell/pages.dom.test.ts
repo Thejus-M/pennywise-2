@@ -17,7 +17,7 @@ test('D2 split page opened by its link on a phone has a way out', () => {
 	store.wide = false; store.navigated = false;
 	store.snap = snap({ transactions: [{ id: 'x', date: '2026-12-01', amount: -10, name: 'A', merchant: 'A SHOP', account: '1234', category: '', subcategory: '' }] });
 	mount(Split, { target: document.body, props: { params: { id: 'x' }, data: {} } as any }); flushSync();
-	const back = document.querySelector('[aria-label="Back"]');
+	const back = document.querySelector('[aria-label^="Back"]');
 	expect(back).toBeTruthy();
 	expect(back!.tagName).toBe('A');
 });

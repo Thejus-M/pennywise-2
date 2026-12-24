@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// Settings → App: install the site as an app, and what is saved on this device.
 	import { install, wayFor } from '#lib/install.svelte.ts';
 	import * as device from '#lib/device.ts';
@@ -22,7 +23,7 @@
 		<p class="cap">Installed. Open pennywise from your apps.</p>
 	{:else if install.ready}
 		<p class="cap">Pennywise gets its own window and icon.</p>
-		<button class="btn go" onclick={() => install.ask()}>Install pennywise</button>
+		<Button kind="main" onclick={() => install.ask()}>Install pennywise</Button>
 	{:else if way === 'safe'}
 		<p class="cap">This address ({location.host}) is not encrypted, so the browser cannot install the app or save data for offline use.
 			{#if safeOrigin}Open <a href={safeOrigin}>{safeOrigin.replace('https://', '')}</a> on this device and install it there.{/if}</p>
@@ -51,5 +52,4 @@
 	h3 { margin: 6px 0 0; font-size: 13px; font-weight: 650; color: var(--dim-1); }
 	p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--dim-1); overflow-wrap: anywhere; }
 	a { color: var(--accent-text); }
-	.go { min-height: 44px; padding: 0 18px; border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 700; }
 </style>

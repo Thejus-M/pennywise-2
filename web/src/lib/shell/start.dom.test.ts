@@ -28,7 +28,7 @@ test('the install button shows when the browser offers it, and asks once', async
 	const prompt = vi.fn(async () => {});
 	window.dispatchEvent(Object.assign(new Event('beforeinstallprompt'), { prompt, userChoice: Promise.resolve({ outcome: 'accepted' }) }));
 	flushSync();
-	const b = [...document.querySelectorAll('button')].find((x) => x.textContent === 'Install pennywise');
+	const b = [...document.querySelectorAll('button')].find((x) => x.textContent?.trim() === 'Install pennywise');
 	b!.click();
 	await vi.waitFor(() => expect(install.ready).toBe(false));
 	expect(prompt).toHaveBeenCalledTimes(1);

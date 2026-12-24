@@ -22,9 +22,9 @@
 	const open = (id: string) => goto(`/trips/${id}`);
 </script>
 
-<main class="page" class:wide={store.wide}>
+<main class="pw-page page" class:wide={store.wide}>
 	<PageHeader title="Trips" lead="Payments in a trip's dates join it by themselves. Trips stay out of everyday spending.">
-		{#snippet actions()}{#if all.length}<button class="btn primary" use:press onclick={() => (planning = true)}>Plan a trip</button>{/if}{/snippet}
+		{#snippet actions()}{#if all.length}<Button kind="main" onclick={() => (planning = true)}>Plan a trip</Button>{/if}{/snippet}
 	</PageHeader>
 
 	{#if all.length === 0 && store.failed.includes('trips')}
@@ -40,7 +40,7 @@
 				<li><b>Payments in those dates join by themselves,</b> from every account.</li>
 				<li><b>Take out what was not for the trip,</b> and add tickets or hotels paid before.</li>
 			</ol>
-			<button class="btn primary big" use:press onclick={() => (planning = true)}>Plan a trip</button>
+			<Button kind="main" onclick={() => (planning = true)}>Plan a trip</Button>
 		</section>
 	{/if}
 
@@ -97,8 +97,7 @@
 {#if planning}<PlanSheet onclose={() => (planning = false)} onsaved={open} />{/if}
 
 <style>
-	.page.wide { padding-right: 28px; box-sizing: border-box; max-width: 900px; }
-	.page:not(.wide) { padding: 0 12px 24px; box-sizing: border-box; }
+	.page > :global(:not(header)) { max-width: 900px; }
 	.card { padding: 16px; margin-top: 16px; }
 	.empty { display: grid; justify-items: start; gap: 12px; padding: 24px; }
 	.plane { font-size: 28px; width: 52px; height: 52px; display: grid; place-items: center; border-radius: var(--r-lg); background: var(--accent-container); color: var(--accent-text); }
@@ -131,9 +130,6 @@
 	.fig { display: grid; justify-items: end; font-family: var(--mono); font-weight: 700; font-size: 14px; }
 	.fig .sub { font-family: var(--font, inherit); }
 	.over { color: var(--debit); }
-	.btn { height: 40px; padding: 0 18px; border: 0; border-radius: var(--r-lg); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
-	.btn.big { height: 46px; padding: 0 24px; font-size: 14px; }
 	@media (max-width: 899px) {
 		.hname { font-size: 18px; }
 		.spent b { font-size: 28px; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// Two photos that look like one order: join them, or say they are not. One
 	// question at a time; an answer brings the next.
 	import { store, M } from '#lib/store.svelte.ts';
@@ -29,8 +30,8 @@
 			<span>{shop} · {rs(main.total)} and {rs(page.total)}, {p.same_id ? 'same order number' : 'same day'}{pairs.length > 1 ? ` · ${pairs.length - 1} more to check` : ''}</span>
 		</div>
 		<div class="acts">
-			<button type="button" class="btn yes" onclick={() => void store.joinBills(p.id, p.page_id)}><Icon name="join" size={16} /> Join</button>
-			<button type="button" class="btn" onclick={() => void store.notSameOrder(p.id, p.page_id)}>Not the same</button>
+			<Button kind="tonal" onclick={() => void store.joinBills(p.id, p.page_id)}><Icon name="join" size={16} /> Join</Button>
+			<Button onclick={() => void store.notSameOrder(p.id, p.page_id)}>Not the same</Button>
 		</div>
 	</section>
 {/if}
@@ -44,9 +45,6 @@
 	.say b { font-size: 14.5px; font-weight: 650; }
 	.say span { font-size: 13px; color: var(--dim-2); }
 	.acts { display: flex; gap: 8px; }
-	.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 16px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; font-weight: 700; white-space: nowrap; }
-	.btn:hover { background: var(--chip-hover); }
-	.btn.yes { background: var(--accent-container); color: var(--accent-text); }
-	.btn.yes:hover { background: var(--chip-active-hover); }
-	@media (max-width: 599px) { .say { flex-basis: calc(100% - 110px); } .acts { width: 100%; } .acts .btn { flex: 1; min-height: 44px; } }
+	@media (max-width: 599px) { .say { flex-basis: calc(100% - 110px); } .acts { width: 100%; } }
+	@media (max-width: 599px) { .acts :global(.b) { flex: 1; } }
 </style>

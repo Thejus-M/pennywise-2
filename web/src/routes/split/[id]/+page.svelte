@@ -1,4 +1,7 @@
 <script lang="ts">
+	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import Menu, { type MenuItem } from '#lib/ui/Menu.svelte';
+	import Button from '#lib/ui/Button.svelte';
 	// The bill splitter for one payment, laid out like Cashew's Bill Splitter: a row of the people in the
 	// split, the bill's lines with only the people who had each, and a summary. Choosing who had a line,
 	// who is in the split, and importing from Cashew happen in pop-ups (lib/split/Sheet).
@@ -97,7 +100,6 @@
 	// Each pop-up is one history step: the phone's Back (button or gesture) closes it, not the page.
 	let pushed = false;
 	function open(name: typeof sheet) {
-		menu = false;
 		if (!pushed) { pushState('', { sheet: name }); pushed = true; }
 		sheet = name;
 	}
@@ -210,36 +212,27 @@
 		if (history.length > 1 && document.referrer.startsWith(location.origin)) history.back();
 		else goto('/transactions');
 	}
-	let armRemove = $state(false);
 	function remove() {
-		if (!armRemove) { armRemove = true; setTimeout(() => (armRemove = false), 3000); return; }
 		store.unsplitTxn(t.id);
 		goBack();
 	}
-	let menu = $state(false);
-	// the ⋯ menu closes on a tap anywhere else, and on Esc
-	$effect(() => {
-		if (!menu) return;
-		const off = (e: Event) => { if (!(e.target as HTMLElement).closest('.menu-wrap')) menu = false; };
-		const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') menu = false; };
-		setTimeout(() => window.addEventListener('pointerdown', off));
-		window.addEventListener('keydown', esc);
-		return () => { window.removeEventListener('pointerdown', off); window.removeEventListener('keydown', esc); };
-	});
 	const MODES: [S.Mode, string][] = [['even', 'Even'], ['percent', '%'], ['amount', '₹'], ['shares', 'Shares']];
 	const curLine = $derived(rws[lineIx]);
 	// Sharing uses the saved split (what friends will be asked for), not unsaved edits.
 	const sm = $derived(t?.split ? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), t.split, receipt) : null);
 	let shareWho = $state('');
+	/** The ⋯ menu: what fits this split now. */
+	const more = $derived<MenuItem[]>([
+		...(sm ? [{ icon: 'join' as const, label: 'Share the split', run: () => { shareWho = ''; open('share'); } }] : []),
+		{ icon: 'down', label: 'Import from Cashew', run: () => open('import') },
+		{ icon: 'users', label: 'Share every line with everyone', run: () => (draft = S.setAll(draft, 'everyone')) },
+		{ icon: 'check', label: 'Make every line mine', run: () => (draft = S.setAll(draft, 'mine')) },
+		...(draft.people.length ? [{ icon: 'percent' as const, label: S.includesMe(draft) ? 'Leave me out' : 'Include me again', run: () => (draft = S.setIncludeMe(draft, !S.includesMe(draft))) }] : []),
+		...(Object.keys(draft.overrides).length ? [{ icon: 'undo' as const, label: 'Reset typed totals', run: () => (draft = S.resetOverrides(draft)) }] : []),
+		...(t?.split && !paidBack.length ? [{ icon: 'trash' as const, label: 'Remove split', ask: 'Remove it? Press again', danger: true, run: remove }] : [])
+	]);
 	const curTick = $derived(draft.items[lineIx]);
-	function backLink(e: MouseEvent) {
-		if (e.metaKey || e.ctrlKey || e.button) return;
-		e.preventDefault();
-		goBack();
-	}
 </script>
-
-<svelte:head><title>Split · pennywise</title></svelte:head>
 
 {#snippet avatars(list: string[], max: number)}
 	<span class="stack">
@@ -248,32 +241,16 @@
 	</span>
 {/snippet}
 
-<main class="page" class:wide={store.wide}>
+<main class="pw-page page" class:wide={store.wide}>
 	{#if !t}
 		<p class="empty">{store.snap ? 'This payment is not in the list.' : 'Loading…'} <a href="/transactions">All payments</a></p>
 	{:else}
-		<header class="top">
-			<a class="icon-btn" href="/transactions" onclick={backLink} aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></a>
-			<div class="ttl">
-				<h1>{M.transactionDisplayName(t, store.merchantNames)}</h1>
-				<p class="meta">{t.split ? 'Edit split' : 'Split with friends'} · {M.formatFullDate(t.date)}</p>
-			</div>
-			<span class="fig">{r(paid)}</span>
-			<div class="menu-wrap">
-				<button class="icon-btn" aria-label="More" aria-expanded={menu} onclick={() => (menu = !menu)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6h.01M12 12h.01M12 18h.01" /></svg></button>
-				{#if menu}
-					<div class="menu" role="menu">
-						{#if sm}<button role="menuitem" onclick={() => { shareWho = ''; open('share'); }}>Share the split</button>{/if}
-						<button role="menuitem" onclick={() => open('import')}>Import from Cashew</button>
-						<button role="menuitem" onclick={() => { menu = false; draft = S.setAll(draft, 'everyone'); }}>Share every line with everyone</button>
-						<button role="menuitem" onclick={() => { menu = false; draft = S.setAll(draft, 'mine'); }}>Make every line mine</button>
-						{#if draft.people.length}<button role="menuitem" onclick={() => { menu = false; draft = S.setIncludeMe(draft, !S.includesMe(draft)); }}>{S.includesMe(draft) ? 'Leave me out (split without me)' : 'Include me again'}</button>{/if}
-						{#if Object.keys(draft.overrides).length}<button role="menuitem" onclick={() => { menu = false; draft = S.resetOverrides(draft); }}>Reset typed totals</button>{/if}
-						{#if t.split && !paidBack.length}<button role="menuitem" class="danger" onclick={remove}>{armRemove ? 'Click again to remove' : 'Remove split'}</button>{/if}
-					</div>
-				{/if}
-			</div>
-		</header>
+		<PageHeader title={M.transactionDisplayName(t, store.merchantNames)} back="/transactions" backLabel="Back to the payments" sub="{t.split ? 'Edit split' : 'Split with friends'} · {M.formatFullDate(t.date)}">
+			{#snippet actions()}
+				<span class="fig num">{r(paid)}</span>
+				<Menu items={more} />
+			{/snippet}
+		</PageHeader>
 
 		<!-- the people in the split, one row; + opens the people pop-up -->
 		<div class="people" role="group" aria-label="People in the split">
@@ -297,12 +274,12 @@
 				{#if lines.length > 1}
 					<div class="clubbar">
 						<span class="hint">{clubbing ? `Tap the lines to club (${clubPick.length} picked)` : (draft.clubs?.length ? `${draft.clubs.length} club${draft.clubs.length > 1 ? 's' : ''} · split as one line` : 'Split some lines as one?')}</span>
-						{#if clubbing}<button class="btn" onclick={() => { clubbing = false; clubPick = []; }}>Cancel</button>{/if}
-						<button class="btn" disabled={clubbing && clubPick.length < 2} onclick={() => (clubbing ? doClub() : (clubbing = true))}>{clubbing ? `Club ${clubPick.length}` : 'Club items'}</button>
+						{#if clubbing}<Button onclick={() => { clubbing = false; clubPick = []; }}>Cancel</Button>{/if}
+						<Button disabled={clubbing && clubPick.length < 2} onclick={() => (clubbing ? doClub() : (clubbing = true))}>{clubbing ? `Club ${clubPick.length}` : 'Club items'}</Button>
 					</div>
 				{/if}
 				{#if focusP}
-					<div class="onlybar"><button class="btn" class:on={onlyFocus} aria-pressed={onlyFocus} onclick={() => (onlyFocus = !onlyFocus)}>Only {focusP === 'You' ? 'mine' : focusP.split(' ')[0]}</button></div>
+					<div class="onlybar"><Button pressed={onlyFocus} onclick={() => (onlyFocus = !onlyFocus)}>Only {focusP === 'You' ? 'mine' : focusP.split(' ')[0]}</Button></div>
 				{/if}
 				<ul class="lines">
 					{#each rws as l, i (l.line)}
@@ -358,8 +335,8 @@
 					<p class="check" class:bad={!res.ok} role="status">{res.ok ? `Adds up to ${r(res.total)}` : `More than the ${r(paid)} paid`}</p>
 					{#if store.wide}
 						<div class="acts">
-							<button class="btn" use:press onclick={() => history.back()}>Cancel</button>
-							<button class="btn primary" use:press disabled={!payload || waitingBill || paidBack.length > 0} onclick={save}>Save split</button>
+							<Button onclick={() => history.back()}>Cancel</Button>
+							<Button kind="main" disabled={!payload || waitingBill || paidBack.length > 0} onclick={save}>Save split</Button>
 						</div>
 					{/if}
 				{/if}
@@ -369,7 +346,7 @@
 		{#if res && !store.wide}
 			<div class="dock">
 				<span class="dock-fig"><span class="hint">Mine</span>{r(res.mine)}</span>
-				<button class="btn primary" disabled={!payload || waitingBill || paidBack.length > 0} onclick={save}>Save split</button>
+				<Button kind="main" disabled={!payload || waitingBill || paidBack.length > 0} onclick={save}>Save split</Button>
 			</div>
 		{/if}
 
@@ -397,12 +374,12 @@
 				</ul>
 				{#if res?.lineErrors?.[curLine.line]}<p class="warn">{r(res.lineErrors[curLine.line])} of this line is not given to anyone.</p>{/if}
 				{#snippet foot()}
-					<button class="btn" onclick={() => setLine(lineIx, order)}>Everyone</button>
-					<button class="btn" onclick={() => setLine(lineIx, ['You'])}>Only me</button>
+					<Button onclick={() => setLine(lineIx, order)}>Everyone</Button>
+					<Button onclick={() => setLine(lineIx, ['You'])}>Only me</Button>
 					<span class="grow"></span>
-					{#if curLine?.members}<button class="btn" onclick={() => { draft = S.unclub(draft, lines, curLine.line as string); close(); }}>Unclub</button>{/if}
-					{#if lineIx < rws.length - 1}<button class="btn" onclick={() => (lineIx += 1)}>Next</button>{/if}
-					<button class="btn primary" onclick={close}>Done</button>
+					{#if curLine?.members}<Button onclick={() => { draft = S.unclub(draft, lines, curLine.line as string); close(); }}>Unclub</Button>{/if}
+					{#if lineIx < rws.length - 1}<Button onclick={() => (lineIx += 1)}>Next</Button>{/if}
+					<Button kind="main" onclick={close}>Done</Button>
 				{/snippet}
 			</Sheet>
 		{/if}
@@ -435,9 +412,9 @@
 				{#snippet foot()}
 					{#if draft.people.length > 1}
 						<input class="gname" placeholder="Save these {draft.people.length} as…" bind:value={groupName} aria-label="Group name" />
-						<button class="btn" disabled={!groupName.trim()} onclick={() => { store.saveGroup(groupName, draft.people); groupName = ''; }}>Save group</button>
+						<Button disabled={!groupName.trim()} onclick={() => { store.saveGroup(groupName, draft.people); groupName = ''; }}>Save group</Button>
 					{:else}<span class="grow"></span>{/if}
-					<button class="btn primary" onclick={close}>Done</button>
+					<Button kind="main" onclick={close}>Done</Button>
 				{/snippet}
 			</Sheet>
 		{/if}
@@ -448,7 +425,7 @@
 				<label class="field-l">Total
 					<span class="tot">
 						<input inputmode="decimal" value={totalOf(personSel)} onchange={(e) => typed(personSel, e.currentTarget.value)} aria-label="Total" />
-						{#if draft.overrides[personSel] !== undefined}<button class="btn" onclick={() => (draft = S.setOverride(draft, personSel, null))}>Use the lines</button>{/if}
+						{#if draft.overrides[personSel] !== undefined}<Button onclick={() => (draft = S.setOverride(draft, personSel, null))}>Use the lines</Button>{/if}
 					</span>
 				</label>
 				<p class="hint">Typing a total fixes it; the rest is spread over the others.</p>
@@ -462,13 +439,13 @@
 					<li class="total"><span>Total</span><span class="la">{r(bd.total)}</span></li>
 				</ul>
 				{#snippet foot()}
-					<button class="btn danger" onclick={() => { draft = S.removePerson(draft, personSel); close(); }}>Remove</button>
-					{#if sm && sv}<button class="btn" onclick={() => { shareWho = personSel; sheet = 'share'; }}>Share</button>{/if}
+					<Button kind="danger" onclick={() => { draft = S.removePerson(draft, personSel); close(); }}>Remove</Button>
+					{#if sm && sv}<Button onclick={() => { shareWho = personSel; sheet = 'share'; }}>Share</Button>{/if}
 					<span class="grow"></span>
 					{#if sv}
-						{#if sv.settled}<button class="btn" onclick={() => store.unsettleSplit(t.id, personSel)}>Undo paid back</button>
-						{:else}{@const c = creditFor(sv.share)}<button class="btn primary" onclick={() => { store.settleSplit(t.id, personSel, c?.id ?? ''); close(); }}>Paid back{c ? ' · ' + M.formatShortDate(c.date) : ' in cash'}</button>{/if}
-					{:else}<button class="btn primary" onclick={close}>Done</button>{/if}
+						{#if sv.settled}<Button onclick={() => store.unsettleSplit(t.id, personSel)}>Undo paid back</Button>
+						{:else}{@const c = creditFor(sv.share)}<Button kind="main" onclick={() => { store.settleSplit(t.id, personSel, c?.id ?? ''); close(); }}>Paid back{c ? ' · ' + M.formatShortDate(c.date) : ' in cash'}</Button>{/if}
+					{:else}<Button kind="main" onclick={close}>Done</Button>{/if}
 				{/snippet}
 			</Sheet>
 		{/if}
@@ -493,8 +470,8 @@
 				{/if}
 				{#snippet foot()}
 					<span class="grow"></span>
-					<button class="btn" onclick={close}>Cancel</button>
-					<button class="btn primary" disabled={!parsed} onclick={doImport}>Import{parsed ? ' ' + parsed.people.length + ' people' : ''}</button>
+					<Button onclick={close}>Cancel</Button>
+					<Button kind="main" disabled={!parsed} onclick={doImport}>Import{parsed ? ' ' + parsed.people.length + ' people' : ''}</Button>
 				{/snippet}
 			</Sheet>
 		{/if}
@@ -502,27 +479,18 @@
 </main>
 
 <style>
-	.page.wide { padding-right: 28px; box-sizing: border-box; }
-	.page:not(.wide) { padding: 0 12px 110px; box-sizing: border-box; max-width: 560px; margin: 0 auto; }
+	.page { display: block; }
+	.page:not(.wide) { max-width: 560px; padding-bottom: 110px; }
 	.empty { color: var(--dim-2); padding: 24px 0; }
 	button, label, input { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 	svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-	.top { display: flex; align-items: center; gap: 12px; padding-top: 16px; }
-	.ttl { flex: 1; min-width: 0; }
-	h1 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.meta { margin: 2px 0 0; color: var(--dim-2); font-size: 12px; }
 	.fig { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 	.icon-btn { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); cursor: pointer; transition: background 120ms; }
 	.icon-btn:hover { background: var(--chip-hover); }
 	.icon-btn.xs { width: 22px; height: 22px; background: none; color: var(--dim-3); }
 	.icon-btn.xs svg { width: 13px; height: 13px; }
 	.icon-btn.armed { color: var(--debit); background: var(--debit-container); }
-	.menu-wrap { position: relative; }
-	.menu { position: absolute; right: 0; top: 42px; z-index: 30; display: grid; min-width: 230px; padding: 6px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45), 0 2px 8px rgb(0 0 0 / .3); }
-	.menu button { height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-	.menu button:hover { background: var(--fill-hover); }
-	.danger { color: var(--debit) !important; }
 
 	/* the people row */
 	.people { display: flex; gap: 4px; overflow-x: auto; margin: 16px -4px 0; padding: 2px 4px 6px; scrollbar-width: none; }
@@ -591,14 +559,6 @@
 	.check::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 	.check.bad { color: var(--debit); }
 	.acts { display: flex; gap: 8px; margin-top: 12px; }
-	.acts .btn { flex: 1; }
-
-	.btn { height: 40px; padding: 0 16px; border: 0; border-radius: var(--r-lg); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: background 120ms, transform 120ms; }
-	.btn:hover:not(:disabled) { background: var(--chip-hover); }
-	.btn:active:not(:disabled) { transform: scale(.98); }
-	.btn:disabled { opacity: .4; cursor: not-allowed; }
-	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
-	.btn.primary:hover:not(:disabled) { background: var(--chip-active-hover, var(--accent-container)); }
 	.grow { flex: 1; }
 
 	.dock { position: fixed; z-index: 20; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); max-width: 536px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45), 0 2px 8px rgb(0 0 0 / .3); }
@@ -650,11 +610,10 @@
 	.mn { display: grid; }
 	.warn { color: var(--debit); font-size: 12px; margin: 8px 0 0; }
 	button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-	@media (max-width: 899px) { .btn { height: 44px; } .icon-btn { width: 44px; height: 44px; } .icon-btn.xs { width: 32px; height: 32px; } .srow { min-height: 48px; } .line { padding: 12px 8px; } .menu button { height: 44px; } }
+	@media (max-width: 899px) { .icon-btn { width: 44px; height: 44px; } .icon-btn.xs { width: 32px; height: 32px; } .srow { min-height: 48px; } .line { padding: 12px 8px; } }
 	@media (hover: none) { .line:hover, .srow:hover, .person:hover { background: none; } .line:active, .srow:active, .person:active { background: var(--fill-pressed); } }
 	@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 	.onlybar { display: flex; justify-content: flex-end; padding: 0 0 6px; }
-	.onlybar .btn.on { background: var(--accent-container); color: var(--accent-text); }
 	.fpart {
 		display: grid; gap: 2px; margin-top: 8px; padding: 8px 12px; border-radius: var(--r-md); font-size: 13px;
 		background: linear-gradient(90deg, color-mix(in srgb, var(--c) 30%, transparent) var(--pct), transparent var(--pct)), color-mix(in srgb, var(--c) 8%, transparent);
@@ -662,4 +621,5 @@
 	.fpart > div { display: flex; justify-content: space-between; gap: 12px; }
 	.fpart .quiet { color: var(--dim-1); font-size: 12px; }
 	.fpart .big { font-weight: 700; font-size: 14px; margin-top: 4px; }
+	.acts :global(.b) { flex: 1; }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// Plan a trip (or edit one): name, where, dates (with quick picks), an optional budget and budgets per
 	// category. Says how many payments the dates take in, and warns about an overlap in words.
 	/* eslint-disable @typescript-eslint/no-explicit-any */
@@ -103,8 +104,8 @@
 	</div>
 	{#snippet foot()}
 		<span class="why">{problem}</span>
-		<button class="btn" onclick={onclose}>Cancel</button>
-		<button class="btn primary" disabled={!!problem || saving} onclick={save}>{saving ? 'Saving…' : init ? 'Save trip' : 'Create trip'}</button>
+		<Button onclick={onclose}>Cancel</Button>
+		<Button kind="main" disabled={!!problem || saving} onclick={save}>{saving ? 'Saving…' : init ? 'Save trip' : 'Create trip'}</Button>
 	{/snippet}
 </Sheet>
 
@@ -129,8 +130,5 @@
 	.x:hover { background: var(--fill-hover); color: var(--debit); }
 	.link { justify-self: start; border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 	.why { flex: 1; align-self: center; color: var(--dim-2); font-size: 12px; }
-	.btn { height: 40px; padding: 0 16px; border: 0; border-radius: var(--r-lg); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
-	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
-	.btn:disabled { opacity: 0.45; cursor: not-allowed; }
-	@media (max-width: 899px) { .btn { height: 44px; } }
+	@media (max-width: 899px) { }
 </style>
