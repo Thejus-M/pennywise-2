@@ -182,6 +182,7 @@ fn words(name: &str) -> Option<&'static str> {
         "bank.remove" => "Removed a bank",
         "card.statement_set" => "Saved a card bill",
         "card.mark_paid" => "Marked a card bill as paid",
+        "card.set_days" => "Set the bill days of a card",
         "card.accept_bank" => "Took the bank's figure",
         "envelope.seed" => "Set up budgets",
         "import.commit" => "Checked the bank",

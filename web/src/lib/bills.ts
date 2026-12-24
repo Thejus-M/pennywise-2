@@ -49,7 +49,8 @@ export function billDays(c: any): { k: string; v: string }[] {
 		// A paid bill has no "due today" (QA R1-6), but its day is still known.
 		{ k: 'Pay by', v: c.dueDate ? M.formatDate(c.dueDate) + (owing ? '  ·  ' + M.dueCountdown(c.dueDate) : '') : '' },
 		{ k: 'This cycle', v: span(p.cycleFrom, p.cycleTo) },
-		{ k: 'Next bill closes', v: next ? M.formatDate(next) + '  ·  ' + inDays(next) : '' }
+		{ k: 'Next bill closes', v: next ? M.formatDate(next) + '  ·  ' + inDays(next) : '' },
+		{ k: 'Next bill due', v: p.cycleDue ? M.formatDate(p.cycleDue) : '' }
 	].filter((r) => r.v);
 }
 
