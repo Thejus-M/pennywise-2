@@ -283,8 +283,7 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			if (pos[1]) await command('txn.not_duplicate', { id: pos[1] }).catch(() => null);
 			return;
 		case 'dupe-remove':
-			await command('txn.hide_duplicate', { id: pos[0] });
-			return;
+			return commandWithId('txn.hide_duplicate', { id: pos[0] });
 		case 'account-lock': {
 			const id = pos[0];
 			if (rest.includes('--unlock')) {

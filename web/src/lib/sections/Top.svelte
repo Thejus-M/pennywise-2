@@ -66,7 +66,7 @@
 			{/each}
 		</div>
 	{:else if !store.loading}
-		<p class="none">No bank is set up. <a href="/settings">Open Settings → Banks</a>.</p>
+		<p class="none">No bank is set up. <a href="/settings/banks">Add a bank</a>.</p>
 	{/if}
 </section>
 

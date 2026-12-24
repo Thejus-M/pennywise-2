@@ -145,6 +145,12 @@
 	</ul>
 {/snippet}
 
+<svelte:window onkeydown={(e) => {
+	if (e.key !== 'Escape' || e.defaultPrevented || !selecting) return;
+	selecting = false;
+	chosen = {};
+}} />
+
 <main class="pw-page page" class:wide={store.wide}>
 	{#if !t}
 		<PageHeader title="Trip" back="/trips" backLabel="Back to Trips" />

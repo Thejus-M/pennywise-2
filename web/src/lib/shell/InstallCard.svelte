@@ -2,11 +2,13 @@
 	import Button from '#lib/ui/Button.svelte';
 	// Settings → App: install the site as an app, and what is saved on this device.
 	import { install, wayFor } from '#lib/install.svelte.ts';
+	import { api } from '#lib/api.ts';
 	import * as device from '#lib/device.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import { ago } from '#lib/insights.ts';
 
-	let { safeOrigin = null }: { safeOrigin?: string | null } = $props();
+	let safeOrigin = $state<string | null>(null);
+	$effect(() => void api.get<any>('/about').then((a) => (safeOrigin = a.safeOrigin)).catch(() => null));
 	const way = wayFor(navigator.userAgent, window.isSecureContext, navigator.maxTouchPoints > 1);
 	let photos = $state(0);
 	$effect(() => {
@@ -15,7 +17,7 @@
 	});
 </script>
 
-<section class="card stagger-in" id="app" style="--i: 0">
+<section class="card">
 	<h2>App on this device</h2>
 	{#if install.inApp}
 		<p class="cap">You use the installed app.</p>

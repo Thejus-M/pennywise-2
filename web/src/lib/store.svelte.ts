@@ -332,12 +332,19 @@ class Store {
 	private inFlight: Promise<void> | null = null;
 	private again = false;
 	private againForce = false;
+	private staleTimer: ReturnType<typeof setTimeout> | undefined;
 	async refresh(force = false) {
 		// A write that hangs must not keep old data on the page for minutes.
 		if (this.pendingWrites > 0 && Date.now() - this.lastWriteAt < 20_000) {
 			this.stale = true;
+			// Nobody may ask again: look once more when the wait is over.
+			this.staleTimer ??= setTimeout(() => {
+				this.staleTimer = undefined;
+				if (this.stale) this.refresh();
+			}, this.lastWriteAt + 20_000 - Date.now());
 			return;
 		}
+		if (this.stopped) return;
 		if (this.inFlight) {
 			this.again = true;
 			this.againForce ||= force;
@@ -1317,13 +1324,16 @@ class Store {
 			transactions: s.transactions.map((t: Any) => (t.id === a || t.id === b ? { ...t, dupeOf: undefined } : t))
 		}));
 	}
-	removeCopy(id: string) {
+	async removeCopy(id: string) {
 		this.closeRow();
-		this.write(['dupe-remove', id], (s) => ({
+		const done = await this.write(['dupe-remove', id], (s) => ({
 			...s,
 			dupes: (s.dupes ?? []).filter((p: string[]) => !p.includes(id)),
 			transactions: s.transactions.filter((t: Any) => t.id !== id).map((t: Any) => (t.dupeOf === id ? { ...t, dupeOf: undefined } : t))
 		}));
+		if (!done) return;
+		const cmd = done.cmd;
+		this.toast('Removed the copy.', '', undefined, 'copy', cmd ? () => void this.write(['undo', cmd]) : undefined);
 	}
 	/** Treat payee `from` as payee `to`: one name, one taught category, one Top payees line. */
 	mergePayee(from: string, to: string) {

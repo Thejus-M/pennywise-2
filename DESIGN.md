@@ -283,6 +283,8 @@ These parts win over an older line above that says something else. A page uses t
 - **`Ask`**: a question in the place of its button, the safe answer first. Never `confirm()`. When Undo can bring it back, do not ask.
 - **`Menu`**: the one ⋯ menu. A risky line asks a second time in its place.
 - **`EmptyState`**: what is missing, one line, one action. With `error` it says that a load failed. "Empty" never shows for a failed load.
+- **`Switch`**: on or off, for something that acts at once. The whole row is the control; `bare` when the name stands beside it.
+- **Settings** is an index with one page for each section (`/settings/banks`). A PC shows both. `lib/settings/index.ts` lists every setting with the words people use for it; the search and Ctrl+K read it, so a new setting goes in there too. `SettingRow` is one line: name, help, control.
 - **`format.ts`**: every date, time and amount. "18-Dec", or "18-Dec-25" when it is not this year; amounts always with two decimals. Never `toLocaleString`.
 - **Signs** come from `Icon`, not from letters such as ✈, ▲ or ›.
 

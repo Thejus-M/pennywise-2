@@ -1011,6 +1011,17 @@ impl System {
         Ok(())
     }
 
+    /// End every live session of a user but this one. How many ended.
+    pub fn revoke_other_sessions(&mut self, user_id: &str, token: &str) -> Result<usize> {
+        Ok(self.db.execute(
+            &format!(
+                "UPDATE session SET revoked_at = {NOW_SQL} WHERE user_id = ?1 AND token_hash <> ?2 \
+                 AND revoked_at IS NULL AND expires_at > {NOW_SQL}"
+            ),
+            params![user_id, token_hash(token)],
+        )?)
+    }
+
     pub fn revoke_user_sessions(&self, user_id: &str) -> Result<()> {
         self.db.execute(
             &format!("UPDATE session SET revoked_at = {NOW_SQL} WHERE user_id = ?1 AND revoked_at IS NULL"),

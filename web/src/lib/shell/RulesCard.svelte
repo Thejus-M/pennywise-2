@@ -4,10 +4,19 @@
 	// decides; a category you pick by hand on one payment always stays. The editor shows, before you save,
 	// how many payments the rule would match (a read-only preview from the server).
 	/* eslint-disable @typescript-eslint/no-explicit-any */
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { beforeNavigate } from '$app/navigation';
+	import Ask from '#lib/ui/Ask.svelte';
+	import Button from '#lib/ui/Button.svelte';
+	import Chip from '#lib/ui/Chip.svelte';
+	import EmptyState from '#lib/ui/EmptyState.svelte';
+	import Menu from '#lib/ui/Menu.svelte';
+	import Segment from '#lib/ui/Segment.svelte';
+	import Skeleton from '#lib/ui/Skeleton.svelte';
+	import Switch from '#lib/ui/Switch.svelte';
+	import { settings } from '#lib/settings/state.svelte.ts';
 	import { store } from '#lib/store.svelte.ts';
-	import { p2, command } from '#lib/p2/client.ts';
-	import { press } from '#lib/motion.ts';
+	import { p2, command, commandWithId } from '#lib/p2/client.ts';
 	import { emptyRule, whenText, doText, problem, toBody, toPaise, words, type Rule, type Names } from '#lib/rules/rules.ts';
 
 	type View = { id: string; name: string; position: number; enabled: boolean; rule: Rule; matches: number };
@@ -16,6 +25,10 @@
 	let cats = $state<any[]>([]);
 	let trips = $state<any[]>([]);
 	let loading = $state(true);
+	let failed = $state(false);
+	let find = $state('');
+	let scope = $state<'all' | 'new'>('all');
+	let opened = ''; // the draft as it was when the editor opened
 
 	let editing = $state<string | 'new' | null>(null);
 	let name = $state('');
@@ -36,12 +49,15 @@
 	async function load() {
 		try {
 			const [r, a, c, t] = await Promise.all([p2<any>('/views/rules'), p2<any>('/views/accounts'), p2<any>('/views/categories'), p2<any>('/views/trips')]);
-			rules = r.rules;
+			// The server leaves empty fields out.
+			rules = r.rules.map((x: View) => ({ ...x, rule: { cond: { ...emptyRule().cond, ...x.rule.cond }, act: { ...emptyRule().act, ...x.rule.act } } }));
+			settings.setRules(rules);
+			failed = false;
 			accounts = (a.accounts ?? []).filter((x: any) => !x.archived);
 			cats = (c.categories ?? []).filter((x: any) => !x.archived);
 			trips = t.trips ?? [];
-		} catch (e) {
-			if (!store.offline) store.toast(`Could not load rules: ${(e as Error).message}`, 'debit');
+		} catch {
+			failed = !rules.length;
 		} finally {
 			loading = false;
 		}
@@ -52,18 +68,32 @@
 		editing = v ? v.id : 'new';
 		name = v?.name ?? '';
 		draft = v ? (JSON.parse(JSON.stringify(v.rule)) as Rule) : emptyRule();
-		// the server leaves empty fields out: fill the draft's lists
-		draft = { cond: { ...emptyRule().cond, ...draft.cond }, act: { ...emptyRule().act, ...draft.act } };
 		payeeText = draft.cond.payee_contains.join(', ');
 		narrText = draft.cond.text_contains.join(', ');
 		minText = draft.cond.amount_min != null ? String(draft.cond.amount_min / 100) : '';
 		maxText = draft.cond.amount_max != null ? String(draft.cond.amount_max / 100) : '';
 		preview = null;
+		scope = v?.rule.cond.added_after ? 'new' : 'all';
+		opened = JSON.stringify([name, current]);
+		tick().then(() => {
+			form?.scrollIntoView({ block: 'nearest' });
+			form?.querySelector('input')?.focus();
+		});
 	}
 	// The draft with what was typed in the text boxes (no state is changed here).
 	const current = $derived<Rule>({
 		cond: { ...draft.cond, payee_contains: words(payeeText), text_contains: words(narrText), amount_min: toPaise(minText), amount_max: toPaise(maxText) },
 		act: draft.act
+	});
+	let form = $state<HTMLFormElement>();
+	const dirty = $derived(editing !== null && JSON.stringify([name, current]) !== opened);
+	// Leaving throws the draft away: the first try only says so.
+	let warned = 0;
+	beforeNavigate((nav) => {
+		if (!dirty || Date.now() - warned < 6000) return;
+		nav.cancel();
+		warned = Date.now();
+		if (!nav.willUnload) store.toast('This rule is not saved. Go again to leave without it.', 'debit', undefined, 'rule');
 	});
 	const why = $derived(problem(current, name));
 
@@ -105,16 +135,27 @@
 			busy = false;
 		}
 	}
-	async function act(c: string, args: any, msg = '') {
+	async function act(c: string, args: any) {
 		try {
 			await command(c, args);
 			await load();
 			await store.refresh(true);
-			if (msg) store.toast(msg);
 		} catch (e) {
 			store.toast((e as Error).message, 'debit');
 		}
 	}
+	async function remove(id: string) {
+		try {
+			const cmd = await commandWithId('rule.remove', { id });
+			await load();
+			await store.refresh(true);
+			store.toast('Rule removed.', '', undefined, 'rule', () => void act('undo', { target: cmd }));
+		} catch (e) {
+			store.toast((e as Error).message, 'debit');
+		}
+	}
+	const shownRules = $derived(rules.map((r, i) => ({ r, i })).filter(({ r }) => !find.trim() || `${r.name} ${whenText(r.rule.cond, names)} ${doText(r.rule.act, names)}`.toLowerCase().includes(find.trim().toLowerCase())));
+	const more = $derived(draft.cond.account_ids.length > 0 || draft.cond.no_note);
 	const toggleAcc = (id: string) => {
 		const s = new Set(draft.cond.account_ids);
 		if (s.has(id)) s.delete(id);
@@ -124,237 +165,122 @@
 	const catOptions = $derived(cats.filter((c) => (draft.cond.direction === 'in' ? c.flow !== 'expense' : draft.cond.direction === 'out' ? c.flow !== 'income' : true)));
 </script>
 
-<h2 class="title">Rules</h2>
-<p class="cap dim1">Say when a payment looks a certain way, and what to do with it. Rules run from the top; the first match decides. A category you set by hand on one payment always stays.</p>
-
-{#if loading}
-	<p class="cap dim1">Loading…</p>
-{:else}
-	{#each rules as r, i (r.id)}
-		<div class="rule" class:off={!r.enabled}>
-			<div class="txt">
-				<b>{r.name}</b>
-				<span class="cap dim1">When {whenText(r.rule.cond, names) || '…'}</span>
-				<span class="cap">Then {doText(r.rule.act, names)}</span>
-				<span class="cap dim1">{r.rule.cond.added_after ? 'New payments only' : 'All payments'} · {r.enabled ? `decides ${r.matches} now` : 'switched off'}</span>
-			</div>
-			<div class="ctl">
-				<button class="cbtn" use:press aria-label="Move up" disabled={i === 0} onclick={() => act('rule.move', { id: r.id, by: -1 })}>↑</button>
-				<button class="cbtn" use:press aria-label="Move down" disabled={i === rules.length - 1} onclick={() => act('rule.move', { id: r.id, by: 1 })}>↓</button>
-				<button class="cbtn" use:press onclick={() => act('rule.enable', { id: r.id, enabled: !r.enabled })}>{r.enabled ? 'Off' : 'On'}</button>
-				<button class="cbtn" use:press onclick={() => open(r)}>Edit</button>
-				<button class="cbtn" use:press onclick={() => act('rule.remove', { id: r.id }, 'Rule removed. Undo is in Activity.')}>Remove</button>
-			</div>
-		</div>
+<section class="card">
+	<p class="help">Say what a payment looks like, and what to do with it. The first rule that fits decides. A category that you set by hand on one payment always stays.</p>
+	{#if loading}
+		<Skeleton kind="rows" rows={3} />
+	{:else if failed}
+		<EmptyState error title="Your rules did not load" text="They still work on the server."><Button onclick={load}>Try again</Button></EmptyState>
 	{:else}
-		<p class="cap dim1">No rules yet.</p>
-	{/each}
-{/if}
+		{#if rules.length > 8}<input type="search" bind:value={find} placeholder="Find a rule" aria-label="Find a rule" />{/if}
+		{#if rules.length}
+			<ol>
+				{#each shownRules as { r, i } (r.id)}
+					<li>
+						{#if editing === r.id}
+							{@render editor()}
+						{:else}
+							<div class="rule" class:off={!r.enabled}>
+								<span class="no">{i + 1}</span>
+								<button class="txt" onclick={() => open(r)} aria-label="Edit {r.name}">
+									<b>{r.name}</b>
+									<span>{whenText(r.rule.cond, names) || 'Any payment'}: {doText(r.rule.act, names)}</span>
+									<span>{r.enabled ? `${r.matches} ${r.matches === 1 ? 'payment' : 'payments'}` : 'Off'}{r.rule.cond.added_after ? ' · new payments only' : ''}</span>
+								</button>
+								<Switch bare label="{r.name}, on or off" checked={r.enabled} onchange={(on) => act('rule.enable', { id: r.id, enabled: on })} />
+								<Menu label="More for {r.name}" items={[
+									{ icon: 'pencil', label: 'Edit', run: () => open(r) },
+									{ icon: 'up', label: 'Move up', disabled: i === 0, run: () => act('rule.move', { id: r.id, by: -1 }) },
+									{ icon: 'down', label: 'Move down', disabled: i === rules.length - 1, run: () => act('rule.move', { id: r.id, by: 1 }) },
+									{ icon: 'trash', label: 'Remove', danger: true, run: () => remove(r.id) }
+								]} />
+							</div>
+						{/if}
+					</li>
+				{:else}
+					<li class="help">No rule has these words.</li>
+				{/each}
+			</ol>
+		{:else if editing === null}
+			<EmptyState title="No rules yet" text="A rule can give every salary, rent or gift its category by itself." />
+		{/if}
+		<div id="add-rule">
+			{#if editing === 'new'}{@render editor()}
+			{:else if editing === null}<Button kind={rules.length ? 'normal' : 'main'} icon="plus" onclick={() => open()}>Add a rule</Button>{/if}
+		</div>
+	{/if}
+</section>
 
-{#if editing === null}
-	<span class="buttons"><button class="cbtn" use:press onclick={() => open()}>Add a rule</button></span>
-{:else}
-	<form class="edit" onsubmit={(e) => e.preventDefault()}>
-		<label>Name<input bind:value={name} placeholder="Gifts from Ravi" maxlength="80" /></label>
+{#snippet editor()}
+	<form class="edit" bind:this={form} onsubmit={(e) => (e.preventDefault(), save(scope === 'new'))}>
+		<label class="field">Name of the rule<input bind:value={name} placeholder="Gifts from Ravi" maxlength="80" /></label>
 
-		<h3>When a payment…</h3>
-		<div class="chips" role="group" aria-label="Accounts">
-			{#each accounts as a (a.id)}
-				<button type="button" class="chip" class:on={draft.cond.account_ids.includes(a.id)} onclick={() => toggleAcc(a.id)}>{names.accounts[a.id]}</button>
-			{/each}
-		</div>
-		<span class="cap dim1">No account chosen: any account.</span>
-		<div class="chips" role="group" aria-label="Direction">
-			{#each [[null, 'Any'], ['in', 'Money in'], ['out', 'Money out']] as [v, l] (l)}
-				<button type="button" class="chip" class:on={draft.cond.direction === v} onclick={() => (draft.cond.direction = v as any)}>{l}</button>
-			{/each}
-		</div>
-		<div class="chips" role="group" aria-label="Note">
-			<button type="button" class="chip" class:on={draft.cond.no_note} onclick={() => (draft.cond.no_note = !draft.cond.no_note)}>Has no note</button>
-		</div>
-		<span class="cap dim1">No note: you wrote none and the bank text has no remark.</span>
-		<label>From / to (name has any of these words)<input bind:value={payeeText} placeholder="Ravi, Asha" /></label>
-		<label>Narration has any of these words<input bind:value={narrText} placeholder="salary, rent" /></label>
+		<h3>When a payment</h3>
+		<label class="field">is from or to (any of these words)<input bind:value={payeeText} placeholder="Ravi, Asha" /></label>
+		<label class="field">has in the bank text (any of these words)<input bind:value={narrText} placeholder="salary, rent" /></label>
+		<Segment label="Direction" value={draft.cond.direction ?? 'any'} onpick={(v) => (draft.cond.direction = v === 'any' ? null : v)} options={[{ id: 'any', label: 'Any' }, { id: 'in', label: 'Money in' }, { id: 'out', label: 'Money out' }]} />
 		<div class="two">
-			<label>At least ₹<input inputmode="decimal" bind:value={minText} placeholder="0" /></label>
-			<label>At most ₹<input inputmode="decimal" bind:value={maxText} placeholder="any" /></label>
+			<label class="field">At least ₹<input inputmode="decimal" bind:value={minText} placeholder="0" /></label>
+			<label class="field">At most ₹<input inputmode="decimal" bind:value={maxText} placeholder="any" /></label>
 		</div>
+		<details open={more}>
+			<summary>More conditions</summary>
+			<div class="buttons" role="group" aria-label="Accounts">
+				{#each accounts as a (a.id)}<Chip active={draft.cond.account_ids.includes(a.id)} onclick={() => toggleAcc(a.id)}>{names.accounts[a.id]}</Chip>{/each}
+			</div>
+			<p class="help">No account chosen: any account.</p>
+			<Switch label="Has no note" hint="You wrote none, and the bank text has no remark." checked={draft.cond.no_note} onchange={(on) => (draft.cond.no_note = on)} />
+		</details>
 
-		<h3>Then…</h3>
-		<label>Set category
+		<h3>Then</h3>
+		<label class="field">Set the category
 			<select bind:value={draft.act.category_id}>
 				<option value={null}>Leave as it is</option>
 				{#each catOptions as c (c.id)}<option value={c.id}>{names.categories[c.id]}</option>{/each}
 			</select>
 		</label>
-		<label>Add to a trip
+		<label class="field">Add to a trip
 			<select bind:value={draft.act.trip_id}>
 				<option value={null}>No trip</option>
 				{#each trips as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
 			</select>
 		</label>
-		<label class="check"><input type="checkbox" bind:checked={draft.act.reviewed} /> Mark as reviewed (skip the review queue)</label>
+		<Switch label="Mark as reviewed" hint="It does not wait for your review." checked={draft.act.reviewed} onchange={(on) => (draft.act.reviewed = on)} />
 
-		<p class="prev" aria-live="polite">
-			{#if why}<span class="dim1">{why}</span>
-			{:else if preview}
-				<b>{preview.matches}</b> payment{preview.matches === 1 ? '' : 's'} match{preview.matches === 1 ? 'es' : ''}{preview.protected ? `; ${preview.protected} keep your own pick` : ''}.
-				{#each preview.examples as x (x.txn_id)}<span class="ex">{day(x.booked_on)} · {x.text.slice(0, 40)} · {rupees(x.amount_minor / 100)}</span>{/each}
-			{:else}<span class="dim1">Checking…</span>{/if}
-		</p>
-		<div class="buttons">
-			<button class="cbtn" type="button" use:press onclick={() => (editing = null)}>Cancel</button>
-		</div>
-		<p class="ask">Where should this rule work?</p>
-		<div class="scope">
-			<button class="cbtn primary" type="button" use:press disabled={busy || !!why} onclick={() => save(false)}>
-				All payments<small>Old ones too, now</small>
-			</button>
-			<button class="cbtn primary" type="button" use:press disabled={busy || !!why} onclick={() => save(true)}>
-				New payments only<small>From now on</small>
-			</button>
+		<h3>Works on</h3>
+		<Segment label="Works on" value={scope} onpick={(v) => (scope = v)} options={[{ id: 'all', label: 'All payments' }, { id: 'new', label: 'New payments only' }]} />
+
+		<div class="foot">
+			<p class="prev" aria-live="polite">
+				{#if why}{why}
+				{:else if preview}<span><b>{preview.matches}</b> {preview.matches === 1 ? 'payment fits' : 'payments fit'}{preview.protected ? ` · ${preview.protected} keep your own pick` : ''}</span>
+					{#each preview.examples as x (x.txn_id)}<span class="ex">{day(x.booked_on)} · {x.text.slice(0, 40)} · {rupees(x.amount_minor / 100)}</span>{/each}
+				{:else}Checking…{/if}
+			</p>
+			<span class="buttons">
+				<Button type="submit" kind="main" {busy} disabled={!!why}>Save the rule</Button>
+				<Ask text="Leave without saving?" yes="Leave" no="Keep editing" onyes={() => (editing = null)}>{#snippet children(ask)}<Button kind="quiet" onclick={() => (dirty ? ask() : (editing = null))}>Cancel</Button>{/snippet}</Ask>
+			</span>
 		</div>
 	</form>
-{/if}
+{/snippet}
 
 <style>
-	.title {
-		margin: 0 0 4px;
-		font-size: 15px;
-		font-weight: 700;
-	}
-	h3 {
-		margin: 14px 0 6px;
-		font-size: 13px;
-		color: var(--dim-2);
-	}
-	.rule {
-		display: grid;
-		gap: 8px;
-		padding: 10px 0;
-		border-top: 1px solid var(--sep);
-	}
-	.rule.off .txt {
-		opacity: 0.55;
-	}
-	.txt {
-		display: grid;
-		gap: 2px;
-		overflow-wrap: anywhere;
-	}
-	.ctl {
-		display: flex;
-		gap: 6px;
-		flex-wrap: wrap;
-	}
-	.cbtn {
-		min-height: 40px;
-		padding: 0 14px;
-		border: 0;
-		border-radius: var(--r-lg, 12px);
-		font: inherit;
-		font-size: 13px;
-		font-weight: 700;
-		color: inherit;
-		background: var(--chip);
-		cursor: pointer;
-	}
-	.cbtn:disabled {
-		opacity: 0.4;
-	}
-	.cbtn.primary {
-		background: var(--accent);
-		color: var(--on-accent, #fff);
-	}
-	.buttons {
-		display: flex;
-		gap: 8px;
-		margin-top: 10px;
-	}
-	.edit {
-		display: grid;
-		gap: 10px;
-		margin-top: 12px;
-		padding-top: 10px;
-		border-top: 1px solid var(--sep);
-	}
-	label {
-		display: grid;
-		gap: 4px;
-		font-size: 13px;
-	}
-	label.check {
-		display: flex;
-		gap: 8px;
-		align-items: center;
-	}
-	input:not([type='checkbox']),
-	select {
-		min-height: 44px;
-		padding: 0 12px;
-		border: 1px solid var(--sep);
-		border-radius: var(--r-md, 10px);
-		background: var(--surface);
-		color: inherit;
-		font: inherit;
-		font-size: 15px;
-	}
-	.two {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 10px;
-	}
-	.chips {
-		display: flex;
-		gap: 6px;
-		flex-wrap: wrap;
-	}
-	.chip {
-		min-height: 40px;
-		padding: 0 14px;
-		border: 1px solid var(--sep);
-		border-radius: 999px;
-		background: transparent;
-		color: inherit;
-		font: inherit;
-		font-size: 13px;
-		cursor: pointer;
-	}
-	.chip.on {
-		background: var(--accent);
-		border-color: var(--accent);
-		color: var(--on-accent, #fff);
-	}
-	.ask {
-		margin: 6px 0 0;
-		font-size: 13px;
-		font-weight: 700;
-	}
-	.scope {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 8px;
-	}
-	.scope .cbtn {
-		display: grid;
-		gap: 2px;
-		min-height: 52px;
-		padding: 6px 10px;
-		text-align: center;
-	}
-	.scope small {
-		font-weight: 500;
-		font-size: 11px;
-		opacity: 0.85;
-	}
-	.prev {
-		margin: 4px 0 0;
-		display: grid;
-		gap: 2px;
-		font-size: 14px;
-	}
-	.ex {
-		font-size: 12px;
-		color: var(--dim-2);
-	}
+	ol { list-style: none; margin: 0; padding: 0; display: grid; }
+	li + li { border-top: 1px solid var(--sep); }
+	.rule { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 8px 0; }
+	.no { flex: none; width: 18px; font-size: 13px; color: var(--dim-2); text-align: right; }
+	.txt { flex: 1; min-width: 0; display: grid; gap: 2px; min-height: 44px; align-content: center; text-align: left; overflow-wrap: anywhere; }
+	.txt b { font-size: 14px; font-weight: 600; }
+	.txt span { font-size: 13px; line-height: 1.4; color: var(--dim-2); }
+	.off b { color: var(--dim-2); }
+	.edit { display: grid; gap: 12px; padding: 12px 0; scroll-margin-top: 64px; }
+	.edit h3 { margin-top: 8px; }
+	.edit > :global(.seg) { justify-self: start; }
+	.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	summary { min-height: 32px; font-size: 13px; line-height: 1.6; font-weight: 600; cursor: pointer; }
+	details > :global(* + *) { margin-top: 8px; }
+	.foot { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--sep); }
+	.prev { margin: 0; display: grid; gap: 2px; font-size: 14px; }
+	.ex { font-size: 13px; color: var(--dim-2); overflow-wrap: anywhere; }
 </style>

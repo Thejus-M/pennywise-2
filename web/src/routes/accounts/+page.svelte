@@ -68,7 +68,7 @@
 	<PageHeader title="Accounts">
 		{#snippet actions()}
 			<Button pressed={arranging} onclick={() => (arranging = !arranging)}>{arranging ? 'Done' : 'Arrange'}</Button>
-			<Button href="/settings">Set up banks</Button>
+			<Button href="/settings/banks">Set up banks</Button>
 			<Button kind="tonal" disabled={!!store.running} onclick={() => store.fetchAll()}>{store.running ? 'Fetching…' : 'Fetch all'}</Button>
 		{/snippet}
 	</PageHeader>
@@ -102,7 +102,7 @@
 									{#if i === 0}
 										{#if st?.message}<details class="log inline"><summary>Log <Icon name="down" size={12} /></summary><pre>{st.message}</pre></details>{/if}
 										{#if !b.configured || !b.installed}
-											<Button small href="/settings">Set up</Button>
+											<Button small href="/settings/banks">Set up</Button>
 										{:else if store.running === b.id}
 											<Button kind="tonal" small onclick={() => store.cancelFetch()}>Cancel</Button>
 										{:else}
@@ -142,11 +142,11 @@
 					{/if}
 				</header>
 				{#if !b.configured}
-					<p class="muted">Not set up. <a href="/settings">Add it in Settings</a>.</p>
+					<p class="muted">Not set up. <a href="/settings/banks">Add it in Settings</a>.</p>
 				{:else if b.manual}
 					<p class="muted">No bank sign-in: payments come from statement imports or are added by hand.</p>
 				{:else if !b.installed}
-					<p class="muted">Not installed yet. <a href="/settings">Install it in Settings</a>.</p>
+					<p class="muted">Not installed yet. <a href="/settings/banks">Install it in Settings</a>.</p>
 				{:else}
 					<p class="state {f}"><span class="dot"></span>{stateText[f]} · {ago(store.lastFetched[b.txdb], store.now)}</p>
 					<!-- The link follows the mismatch state, not the last fetch message (QA R2-11). -->
