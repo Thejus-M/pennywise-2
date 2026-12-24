@@ -307,28 +307,76 @@ pub(crate) fn facts(conn: &Connection, b: &crate::bill::BillView) -> crate::Resu
             .collect();
             json!({ "checks": checks })
         }
-        Kind::Petrol if b.link_state == "linked" => {
+        kind if b.link_state == "linked"
+            && (kind == Kind::Petrol || (kind == Kind::Bill && d["fuel"].is_object())) =>
+        {
             let Some(t) = &b.txn else {
                 return Ok(Value::Null);
             };
-            let paid = -t["amount_minor"].as_i64().unwrap_or(0);
-            let last: Option<(String, String)> = conn
-                .prepare_cached(
-                    "SELECT o.details, t.booked_on FROM bill o JOIN txn t ON t.id = o.txn_id \
-                     WHERE o.deleted_at IS NULL AND o.link_state = 'linked' AND json_extract(o.details, '$.kind') = 'petrol' \
-                     AND o.txn_id <> ?1 AND t.booked_on < ?2 ORDER BY t.booked_on DESC, o.created_at DESC LIMIT 1",
-                )?
-                .query_row(params![t["id"].as_str(), t["booked_on"].as_str()], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
-                .optional()?;
-            let since = last.and_then(|(o, on)| {
-                let o: Value = serde_json::from_str(&o).ok()?;
-                let (tenths, per_km) = core::since_last(fill(d), fill(&o), paid)?;
-                Some(json!({ "on": on, "km_tenths": tenths, "per_km_minor": per_km }))
-            });
-            json!({ "since": since })
+            fill_facts(conn, t, kind, d)?
         }
         _ => Value::Null,
     })
+}
+
+/// The litres on a pump's slip: its first line.
+fn litres_ml(d: &Value) -> Option<i64> {
+    let q = d["fuel"]
+        .is_object()
+        .then(|| d["items"][0]["qty"].as_f64())??;
+    (q > 0.0 && q < 500.0).then(|| (q * 1_000.0).round() as i64)
+}
+
+/// One fill from its two photos, the dashboard and the pump's slip, on the same
+/// payment: what the other photo knows, and the km since the fill before.
+fn fill_facts(conn: &Connection, t: &Value, kind: Kind, d: &Value) -> crate::Result<Value> {
+    let parse = |s: Option<String>| -> Value {
+        s.and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(Value::Null)
+    };
+    let id = t["id"].as_str();
+    let other = |txn: Option<&str>, dash: bool| -> crate::Result<Value> {
+        let row: Option<String> = conn
+            .prepare_cached(
+                "SELECT details FROM bill WHERE txn_id = ?1 AND deleted_at IS NULL AND link_state = 'linked' \
+                 AND CASE WHEN ?2 THEN json_extract(details, '$.kind') = 'petrol' \
+                  ELSE json_type(details, '$.fuel') = 'object' END ORDER BY created_at, id LIMIT 1",
+            )?
+            .query_row(params![txn, dash], |r| r.get(0))
+            .optional()?;
+        Ok(parse(row))
+    };
+    let (dash, slip) = if kind == Kind::Petrol {
+        (d.clone(), other(id, false)?)
+    } else {
+        (other(id, true)?, d.clone())
+    };
+    let paid = -t["amount_minor"].as_i64().unwrap_or(0);
+    let last: Option<(String, String, String)> = conn
+        .prepare_cached(
+            "SELECT o.details, t.booked_on, t.id FROM bill o JOIN txn t ON t.id = o.txn_id \
+             WHERE o.deleted_at IS NULL AND o.link_state = 'linked' AND json_extract(o.details, '$.kind') = 'petrol' \
+             AND o.txn_id <> ?1 AND t.booked_on < ?2 ORDER BY t.booked_on DESC, o.created_at DESC LIMIT 1",
+        )?
+        .query_row(params![id, t["booked_on"].as_str()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let mut since = Value::Null;
+    if let Some((o, on, last_txn)) = last {
+        let o = parse(Some(o));
+        if let Some((tenths, per_km)) = core::since_last(fill(&dash), fill(&o), paid) {
+            let bars = |d: &Value| d["trip"]["fuel_bars"].as_i64();
+            let each = litres_ml(&other(Some(&last_txn), false)?)
+                .and_then(|ml| core::per_litre(tenths, ml, bars(&dash), bars(&o)));
+            since = json!({ "on": on, "km_tenths": tenths, "per_km_minor": per_km, "km_per_litre_tenths": each });
+        }
+    }
+    Ok(json!({
+        "since": since,
+        "litres_ml": litres_ml(&slip),
+        "rate": slip["items"][0]["rate"].as_f64().filter(|_| slip["fuel"].is_object()),
+        "trip_tenths": dash["trip"]["trip_tenths"],
+        "fuel_bars": dash["trip"]["fuel_bars"],
+    }))
 }

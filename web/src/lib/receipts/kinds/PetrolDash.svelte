@@ -6,7 +6,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
-	import { km } from '../kinds.ts';
+	import { km, litres } from '../kinds.ts';
 
 	let { receipt, txn = null, editable = false }: { receipt: any; txn?: any; editable?: boolean } = $props();
 	const p = $derived(receipt.trip ?? {});
@@ -30,6 +30,8 @@
 				<Icon name="fuel" size={18} />
 				<span class="bars">{#each { length: most } as _, i (i)}<i class:on={i < p.fuel_bars}></i>{/each}</span>
 			</div>
+		{:else if p.fuel_bars != null || editable}
+			<div class="fuel"><Icon name="fuel" size={18} /><InlineEdit value={p.fuel_bars} text={p.fuel_bars != null ? `${p.fuel_bars} ${p.fuel_bars === 1 ? 'block' : 'blocks'} left` : ''} kind="number" label="Fuel blocks left" {editable} empty="Add fuel blocks" allowEmpty onsave={(v) => save({ fuel_bars: v == null ? null : Math.max(0, Math.min(20, Math.round(Number(v)))) }, 'Fuel')} /></div>
 		{/if}
 		{#if p.odometer_km != null}<p class="odo num">{grouped(p.odometer_km, 0)} km in all</p>{/if}
 	</div>
@@ -49,8 +51,11 @@
 	<dl>
 		<div><dt>Paid for petrol</dt><dd>{txn ? rs(Math.abs(txn.amount)) : 'Not linked yet'}</dd></div>
 		<div><dt>Date</dt><dd><InlineEdit value={receipt.date} text={receipt.date ? M.formatDate(receipt.date) : ''} kind="date" label="Date" {editable} empty="Add the date" onsave={(value) => store.editBill(receipt.id, [{ op: 'head', field: 'date', value }], 'Date saved.')} /></dd></div>
+		{#if receipt.facts?.litres_ml}<div><dt>Petrol</dt><dd>{litres(receipt.facts.litres_ml)}</dd></div>{/if}
+		{#if receipt.facts?.rate}<div><dt>Price of a litre</dt><dd>{rs(receipt.facts.rate)}</dd></div>{/if}
 		{#if since}
 			<div><dt>Since {M.formatDate(since.on)}</dt><dd>{km(since.km_tenths)} km</dd></div>
+			{#if since.km_per_litre_tenths}<div><dt>About</dt><dd>{km(since.km_per_litre_tenths)} km a litre</dd></div>{/if}
 			<div><dt>Cost for each km</dt><dd>{rs(since.per_km_minor / 100)}</dd></div>
 		{/if}
 	</dl>

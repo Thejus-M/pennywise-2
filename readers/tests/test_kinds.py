@@ -91,3 +91,58 @@ def test_a_wrong_total_of_the_deductions_follows_its_lines(monkeypatch):
                                            ("Demo Mart", False), (None, False)])
 def test_a_faint_train_ticket_is_known_by_its_seller(merchant, want):
     assert kinds.is_train_bill(merchant) is want
+
+
+PUMP = """IndianOil
+DEMO HILL FUELS
+Some Road Demo Town
+Attendant Name: NA Mode: Online
+DATE: 02-04-2026 TIME: 12:20:02
+MID: Demo00000000000000 TID: 00000000
+BATCH No: INVOICE No: 000123
+Sale
+CARD: ************0000 CHIP
+Txn Type: CARD
+Product: Petrol
+Txn Id: 000001
+Unit Price (Rs): 100.50 Quantity: 2.500 Ltr
+Pump No: 6 Nozzle No: 11
+Total Sale (Rs): 251.25
+Net Amount (Rs): 251.25"""
+
+
+def test_a_pump_slip_needs_no_model(monkeypatch):
+    monkeypatch.setattr(kinds.llm, "CATEGORIES", {"Food": [], "Transport": ["Parking", "Petrol"]})
+    assert kinds.detect(PUMP) == ("bill", True)
+    s = kinds.pump_line(PUMP)
+    assert (s["merchant"], s["date"], s["time"], s["invoice_no"]) == ("DEMO HILL FUELS", "2026-04-02", "12:20", "000123")
+    assert (s["total"], s["payment_method"], s["fuel"]) == (251.25, "Card", {"pump": "6", "nozzle": "11"})
+    item = s["items"][0]
+    assert (item["description"], item["qty"], item["unit"], item["rate"]) == ("Petrol", 2.5, "L", 100.5)
+    assert s["category"] == {"category": "Transport", "subcategory": "Petrol"}
+    assert "0000000000" not in json.dumps(s)
+
+
+@pytest.mark.parametrize("old,new", [("251.25", "281.25"), ("2.500 Ltr", ""), ("100.50", "")])
+def test_a_pump_slip_that_does_not_add_up_goes_to_the_model(old, new):
+    assert kinds.pump_line(PUMP.replace(old, new)) is None
+
+
+def test_a_shop_bill_is_no_pump_slip():
+    assert kinds.pump_line(SHOP) is None and kinds.pump_line("") is None
+
+
+def test_the_display_is_cut_out(monkeypatch):
+    import numpy as np
+    photo = np.zeros((1000, 1000, 3), np.uint8)
+    for box, count in (([400, 300, 600, 700], 2), ([0, 0, 1000, 1000], 0), ("x", 0), ([1, 2], 0)):
+        monkeypatch.setattr(kinds.llm, "generate_json", lambda *a, b=box, **k: {"box_2d": b})
+        got = kinds.display(photo, "m")
+        assert len(got) == count and all(x.shape[1] == 900 for x in got)
+
+
+def test_only_what_two_looks_agree_on():
+    a = {"time": "12:21", "trip": "1323", "trip_point": True, "fuel_bars": 1}
+    assert kinds.agreed([a, dict(a)]) == a
+    assert kinds.agreed([a, {**a, "time": "12:13", "fuel_bars": 3}]) == {**a, "time": None, "fuel_bars": None}
+    assert kinds.agreed([a, {**a, "trip": "1321"}]) == {**a, "trip_point": False}
