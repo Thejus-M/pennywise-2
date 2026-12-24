@@ -116,6 +116,32 @@ pub(crate) fn main_picks(
     Ok(out)
 }
 
+/// The same for a whole bill split at once.
+pub(crate) fn main_whole(tx: &Transaction, w: &crate::split::Whole) -> R<crate::split::Whole> {
+    let mut people: Vec<String> = Vec::with_capacity(w.people.len());
+    let mut values: std::collections::BTreeMap<String, f64> = w
+        .values
+        .iter()
+        .filter(|(n, _)| *n == "You")
+        .map(|(n, v)| (n.clone(), *v))
+        .collect();
+    for old in &w.people {
+        let n = main_name(tx, old)?;
+        if people.contains(&n) {
+            return Err(rejected(format!("{n} is in the split twice")));
+        }
+        if let Some(v) = w.values.get(old) {
+            values.insert(n.clone(), *v);
+        }
+        people.push(n);
+    }
+    Ok(crate::split::Whole {
+        mode: w.mode,
+        people,
+        values,
+    })
+}
+
 /// No name may belong to two people. An undo can bring an old name back after
 /// somebody else took it.
 pub(crate) fn one_owner(tx: &Transaction) -> R<()> {
@@ -343,6 +369,9 @@ fn in_detail(d: &mut Value, old: &str, new: &str) -> bool {
     if let Some(x) = d.get_mut("extras") {
         hit |= keys(x, "pct");
     }
+    if let Some(x) = d.get_mut("whole") {
+        hit |= keys(x, "values");
+    }
     for i in d
         .get_mut("items")
         .and_then(Value::as_array_mut)
@@ -365,6 +394,10 @@ fn in_picks(d: &mut Value, old: &str, new: &str) -> bool {
     {
         hit |= p.get_mut("people").is_some_and(|l| in_list(l, old, new));
     }
+    if let Some(w) = d.get_mut("assign_whole") {
+        hit |= w.get_mut("people").is_some_and(|l| in_list(l, old, new));
+        hit |= w.get_mut("values").is_some_and(|m| in_keys(m, old, new));
+    }
     hit
 }
 
@@ -383,13 +416,14 @@ const PICKED: &str = "SELECT id, details FROM bill WHERE deleted_at IS NULL AND 
 
 fn waiting_bill_has_both(tx: &Transaction, a: &str, b: &str) -> R<bool> {
     let on = |d: &Value, n: &str| {
-        d["assign"].as_array().into_iter().flatten().any(|p| {
+        let has = |p: &Value| {
             p["people"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .any(|x| is(x, n))
-        })
+        };
+        d["assign"].as_array().into_iter().flatten().any(has) || has(&d["assign_whole"])
     };
     Ok(json_rows(tx, PICKED)?
         .iter()

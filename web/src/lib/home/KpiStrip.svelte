@@ -201,9 +201,9 @@
 		place-items: center;
 		color: var(--dim-1);
 	}
-	.nav:hover:not(:disabled) {
+	@media (hover: hover) { .nav:hover:not(:disabled) {
 		background: var(--fill-hover);
-	}
+	} }
 	.nav:disabled {
 		opacity: 0.3;
 	}
@@ -215,9 +215,9 @@
 		color: inherit;
 		transition: background-color var(--t-fast) var(--ease-out);
 	}
-	.kpi.link:hover {
+	@media (hover: hover) { .kpi.link:hover {
 		background: var(--raised);
-	}
+	} }
 	.label {
 		font-size: 11px;
 		font-weight: 600;

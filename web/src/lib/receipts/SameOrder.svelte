@@ -39,7 +39,7 @@
 <style>
 	.same { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 10px 8px 12px; border-radius: var(--r-lg); background: var(--surface); }
 	.pics { display: flex; gap: 4px; }
-	.pics button { width: 40px; height: 48px; display: grid; place-items: center; overflow: hidden; border-radius: var(--r-sm); background: var(--sunken); color: var(--dim-2); }
+	.pics button { width: 44px; height: 48px; display: grid; place-items: center; overflow: hidden; border-radius: var(--r-sm); background: var(--sunken); color: var(--dim-2); }
 	.pics img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
 	.say { flex: 1 1 200px; min-width: 0; display: grid; gap: 1px; }
 	.say b { font-size: 14px; font-weight: 650; }

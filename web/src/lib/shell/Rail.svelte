@@ -137,9 +137,9 @@
 		place-items: center;
 		transition: background-color 150ms var(--ease);
 	}
-	ul a:hover .pill {
+	@media (hover: hover) { ul a:hover .pill {
 		background: var(--fill-hover);
-	}
+	} }
 	ul a.on {
 		color: var(--fg);
 	}
@@ -194,9 +194,9 @@
 		place-items: center;
 		transition: transform 150ms var(--ease), background-color 150ms;
 	}
-	.fetch:hover:not(:disabled) {
+	@media (hover: hover) { .fetch:hover:not(:disabled) {
 		background: var(--chip-active-hover);
-	}
+	} }
 	.fetch:active:not(:disabled) {
 		transform: scale(0.94);
 	}
@@ -235,9 +235,9 @@
 		border: 0;
 		margin-top: auto;
 	}
-	.eye:hover {
+	@media (hover: hover) { .eye:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.eye[aria-pressed='true'] {
 		color: var(--accent-text);
 	}

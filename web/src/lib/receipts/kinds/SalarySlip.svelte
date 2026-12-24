@@ -116,7 +116,7 @@
 	.check { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; font-size: 13px; font-weight: 600; color: var(--credit); }
 	.check.bad { color: var(--pending); }
 	.cut { flex: none; align-self: center; width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--r-sm); color: var(--dim-3); }
-	.cut:hover { background: var(--debit-container); color: var(--debit); }
+	@media (hover: hover) { .cut:hover { background: var(--debit-container); color: var(--debit); } }
 	.more { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; font-size: 13.5px; font-weight: 650; color: var(--accent-text); }
 	form { display: flex; flex-wrap: wrap; gap: 6px; }
 	form input { flex: 2 1 7em; min-width: 0; min-height: 36px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--raised); color: inherit; font-size: 14px; }

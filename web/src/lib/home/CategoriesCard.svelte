@@ -113,9 +113,9 @@
 		color: inherit;
 		text-decoration: none;
 	}
-	.trip:hover {
+	@media (hover: hover) { .trip:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.trip .sub {
 		color: var(--dim-2);
 		font-size: 12px;
@@ -127,6 +127,7 @@
 		min-width: 0;
 	}
 	/* A long name ends in "…", not cut mid-letter (QA R1-10). */
+	@media (pointer: coarse) { button.nm { min-height: 44px; } .trip { min-height: 44px; } }
 	button.nm { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
 	.only { display: none; }
 	@media (max-width: 899px) { .only { display: inline; } }

@@ -662,6 +662,122 @@ pub struct BillAssign {
     /// The bill, linked to the payment.
     pub id: String,
     pub items: Vec<ItemPick>,
+    /// The whole bill split at once (by percent, amount, shares or equally);
+    /// the picks then only say the categories and who had what.
+    #[serde(default)]
+    pub whole: Option<Whole>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WholeMode {
+    Equal,
+    Percent,
+    Amount,
+    Shares,
+}
+
+/// One split of the whole payment. `values` holds only what was typed, by name
+/// ("You" is the payer): percent, rupees or shares. Who has nothing typed
+/// shares the rest equally (one share each by shares).
+/// `wholeParts` in `web/src/lib/split/state.ts` has the same rules.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Whole {
+    pub mode: WholeMode,
+    pub people: Vec<String>,
+    #[serde(default)]
+    pub values: std::collections::BTreeMap<String, f64>,
+}
+
+const ME: &str = "You";
+
+/// Split `total` by weights to the paisa (largest remainder).
+fn apportion(total: i64, weights: &[f64]) -> Vec<i64> {
+    let sum: f64 = weights.iter().sum();
+    let raw: Vec<f64> = weights.iter().map(|w| total as f64 * w / sum).collect();
+    let mut out: Vec<i64> = raw.iter().map(|v| v.floor() as i64).collect();
+    let mut left = total - out.iter().sum::<i64>();
+    let mut by: Vec<usize> = (0..raw.len()).filter(|i| weights[*i] > 0.0).collect();
+    by.sort_by(|a, b| (raw[*b] - raw[*b].floor()).total_cmp(&(raw[*a] - raw[*a].floor())));
+    for i in by {
+        if left > 0 {
+            out[i] += 1;
+            left -= 1;
+        }
+    }
+    out
+}
+
+impl Whole {
+    /// What each one pays of `paid`: my part, then the people in order.
+    fn parts(&self, paid: i64) -> R<(i64, Vec<i64>)> {
+        if self.people.is_empty() || self.people.len() > 40 {
+            return Err(rejected("split with 1 to 40 people"));
+        }
+        let typed: Vec<Option<f64>> = std::iter::once(ME)
+            .chain(self.people.iter().map(String::as_str))
+            .map(|n| self.values.get(n).copied())
+            .collect();
+        if typed
+            .iter()
+            .flatten()
+            .any(|v| !v.is_finite() || *v < 0.0 || *v > 1e9)
+        {
+            return Err(rejected("a part must be a number from 0 up"));
+        }
+        let n = typed.len() as f64;
+        let free = typed.iter().filter(|v| v.is_none()).count() as f64;
+        let sum: f64 = typed.iter().flatten().sum();
+        let mut all = match self.mode {
+            WholeMode::Equal => apportion(paid, &vec![1.0; typed.len()]),
+            WholeMode::Shares => {
+                let w: Vec<f64> = typed.iter().map(|v| v.unwrap_or(1.0)).collect();
+                if w.iter().sum::<f64>() <= 0.0 {
+                    return Err(rejected("nobody has a share"));
+                }
+                apportion(paid, &w)
+            }
+            WholeMode::Percent => {
+                let gap = 100.0 - sum;
+                // 33 for each of three means the same for everyone.
+                let even = typed.iter().all(|v| *v == Some((100.0 / n).round()));
+                if gap < -(0.05 * n + 1e-6) && !even
+                    || free == 0.0 && gap > 0.05 * n + 1e-6 && !even
+                {
+                    return Err(rejected("the percentages do not add up to 100"));
+                }
+                let each = if free > 0.0 { gap.max(0.0) / free } else { 0.0 };
+                let w: Vec<f64> = typed.iter().map(|v| v.unwrap_or(each)).collect();
+                apportion(paid, &w)
+            }
+            WholeMode::Amount => {
+                let mut out: Vec<i64> = typed
+                    .iter()
+                    .map(|v| (v.unwrap_or(0.0) * 100.0).round() as i64)
+                    .collect();
+                let rest = paid - out.iter().sum::<i64>();
+                if free > 0.0 && rest >= 0 {
+                    let w: Vec<f64> = typed
+                        .iter()
+                        .map(|v| if v.is_none() { 1.0 } else { 0.0 })
+                        .collect();
+                    for (o, v) in out.iter_mut().zip(apportion(rest, &w)) {
+                        *o += v;
+                    }
+                } else {
+                    // The payment is not the bill's total: I take the difference.
+                    out[0] += rest;
+                }
+                if rest < 0 && free > 0.0 || out[0] < 0 {
+                    return Err(rejected("the parts are more than the payment"));
+                }
+                out
+            }
+        };
+        let mine = all.remove(0);
+        Ok((mine, all))
+    }
 }
 
 /// `bill.assign`: category and split by bill item. The payment is the total;
@@ -671,14 +787,20 @@ pub struct BillAssign {
 pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
     crate::bill::whole_bill(tx, &a.id)?;
     let items = crate::person::main_picks(tx, &a.items)?;
-    let row: Option<(Option<String>, String, Option<String>)> = tx
+    let whole = a
+        .whole
+        .as_ref()
+        .map(|w| crate::person::main_whole(tx, w))
+        .transpose()?;
+    #[allow(clippy::type_complexity)]
+    let row: Option<(Option<String>, String, Option<String>, Option<i64>)> = tx
         .query_row(
-            "SELECT txn_id, link_state, details FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+            "SELECT txn_id, link_state, details, total_minor FROM bill WHERE id = ?1 AND deleted_at IS NULL",
             [&a.id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let Some((txn_id, link_state, details)) = row else {
+    let Some((txn_id, link_state, details, total)) = row else {
         return Err(rejected("that bill no longer exists"));
     };
     let details: Value = details
@@ -691,10 +813,13 @@ pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
         // No payment yet (the bank has not sent it): check the picks and keep
         // them on the bill; linking the payment later applies them.
         picked(tx, &details, &items)?;
-        keep_picks(tx, &a.id, details, &items, true)?;
+        if let Some(w) = &whole {
+            w.parts(total.unwrap_or(100_000_000_000))?;
+        }
+        keep_picks(tx, &a.id, details, &items, whole.as_ref(), true)?;
         return Ok(json!({ "id": a.id, "pending": true }));
     };
-    apply(tx, &a.id, txn_id, details, &items)
+    apply(tx, &a.id, txn_id, details, &items, whole.as_ref())
 }
 
 /// Save the picks on the bill; `pending` until a payment takes them.
@@ -703,6 +828,7 @@ fn keep_picks(
     bill_id: &str,
     details: Value,
     picks: &[ItemPick],
+    whole: Option<&Whole>,
     pending: bool,
 ) -> R<()> {
     let mut details = if details.is_object() {
@@ -711,6 +837,11 @@ fn keep_picks(
         json!({})
     };
     details["assign"] = serde_json::to_value(picks).unwrap_or(Value::Null);
+    if let Some(w) = whole {
+        details["assign_whole"] = serde_json::to_value(w).unwrap_or(Value::Null);
+    } else if let Some(m) = details.as_object_mut() {
+        m.remove("assign_whole");
+    }
     if pending {
         details["assign_pending"] = json!(true);
     } else if let Some(m) = details.as_object_mut() {
@@ -721,6 +852,36 @@ fn keep_picks(
         params![bill_id, details.to_string()],
     )?;
     Ok(())
+}
+
+/// The splitter's state of a bill split at once: who had what by the picks, how
+/// it was split, and the amounts as fixed totals.
+fn whole_detail(bill_id: &str, w: &Whole, picks: &[ItemPick], lines: usize, owed: &[i64]) -> Value {
+    let items: Vec<Value> = (0..lines)
+        .map(|i| {
+            let mut who = Vec::new();
+            match picks.iter().find(|p| p.line == i) {
+                Some(p) => {
+                    if p.me {
+                        who.push(ME.to_string());
+                    }
+                    who.extend(w.people.iter().filter(|n| p.people.contains(n)).cloned());
+                }
+                None => who.push(ME.to_string()),
+            }
+            json!({ "line": i + 1, "people": who, "mode": "even", "values": {} })
+        })
+        .collect();
+    let totals: serde_json::Map<String, Value> = w
+        .people
+        .iter()
+        .zip(owed)
+        .map(|(n, v)| (n.clone(), json!(*v as f64 / 100.0)))
+        .collect();
+    json!({
+        "by_bill": bill_id, "people": w.people, "items": items, "overrides": totals,
+        "whole": { "mode": w.mode, "values": w.values },
+    })
 }
 
 /// The picks as itemize wants them: everyone on the bill (index 0 is me) and
@@ -817,11 +978,15 @@ pub(crate) fn apply(
     txn_id: String,
     details: Value,
     picks_in: &[ItemPick],
+    whole: Option<&Whole>,
 ) -> R<Value> {
     use pennywise_core::itemize::{ItemizeError, itemize};
     crate::lock::check(tx, &txn_id)?;
     // Picks that waited can have a name that was joined or changed since.
     let picks_in = &crate::person::main_picks(tx, picks_in)?[..];
+    let whole = whole
+        .map(|w| crate::person::main_whole(tx, w))
+        .transpose()?;
     let amount: i64 = tx.query_row(
         "SELECT amount_minor FROM txn WHERE id = ?1",
         [&txn_id],
@@ -830,11 +995,28 @@ pub(crate) fn apply(
     if amount >= 0 {
         return Err(rejected("only money you paid can be split by item"));
     }
-    let (names, items) = picked(tx, &details, picks_in)?;
-    let out = itemize(-amount, &items, names.len()).map_err(|e| match e {
+    let (mut names, items) = picked(tx, &details, picks_in)?;
+    let mut out = itemize(-amount, &items, names.len()).map_err(|e| match e {
         ItemizeError::NoItems => rejected("no item on this bill has a price"),
         _ => rejected("these picks do not add up"),
     })?;
+    let mut detail = json!({ "by_bill": bill_id });
+    if let Some(w) = &whole {
+        let (mine, others) = w.parts(-amount)?;
+        // The items still say the categories of my part.
+        if out.mine.is_empty() {
+            out.mine.push((None, 1));
+        }
+        out.mine = spread(mine, &out.mine);
+        names = std::iter::once(String::new())
+            .chain(w.people.iter().cloned())
+            .collect();
+        out.owed = std::iter::once(0).chain(others).collect();
+        out.cost_minor = std::iter::once(mine)
+            .chain(out.owed[1..].iter().copied())
+            .collect();
+        detail = whole_detail(bill_id, w, picks_in, items.len(), &out.owed[1..]);
+    }
 
     // What the payment is now: my part without a pick keeps it.
     let current: Option<String> = tx
@@ -911,7 +1093,7 @@ pub(crate) fn apply(
         let split_id = new_id();
         tx.execute(
             &format!("INSERT INTO split (id, txn_id, detail, created_at, updated_at) VALUES (?1, ?2, ?3, {NOW_SQL}, {NOW_SQL})"),
-            params![split_id, txn_id, json!({ "by_bill": bill_id }).to_string()],
+            params![split_id, txn_id, detail_text(&detail)?],
         )?;
         let mut line = 1i64;
         for (c, v) in &mine {
@@ -951,7 +1133,7 @@ pub(crate) fn apply(
         }
     }
     // The picks stay on the bill, so the screen shows them as set.
-    keep_picks(tx, bill_id, details, picks_in, false)?;
+    keep_picks(tx, bill_id, details, picks_in, whole.as_ref(), false)?;
     Ok(json!({
         "txn_id": txn_id,
         "mine": mine.iter().map(|(c, v)| json!({ "category_id": c, "amount_minor": v })).collect::<Vec<_>>(),

@@ -55,6 +55,7 @@
 	.seg.full { display: flex; }
 	.seg.full button { flex: 1; }
 	button {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -67,6 +68,8 @@
 		font-weight: 600;
 		white-space: nowrap;
 	}
+	/* The rim of the box takes the tap too: 44px on touch. */
+	button::before { content: ''; position: absolute; inset: -3px 0; min-width: 44px; }
 	button.on { color: var(--accent-text); }
 	@media (hover: hover) { button:not(.on):hover { color: var(--fg); } }
 	.n { font-size: 12px; font-weight: 600; color: var(--dim-2); }

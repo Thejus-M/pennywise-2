@@ -151,10 +151,10 @@
 		color: var(--dim-1);
 		vertical-align: middle;
 	}
-	.go:hover:not(:disabled) {
+	@media (hover: hover) { .go:hover:not(:disabled) {
 		background: var(--accent-container);
 		color: var(--accent-text);
-	}
+	} }
 	.go:disabled:not(.spin) {
 		opacity: 0.35;
 	}
@@ -206,9 +206,9 @@
 		font: inherit;
 		cursor: pointer;
 	}
-	.acc:hover {
+	@media (hover: hover) { .acc:hover {
 		color: var(--fg);
-	}
+	} }
 	.chev {
 		display: inline-block;
 		transition: transform var(--t-fast) var(--ease-out);
@@ -235,9 +235,9 @@
 		font-size: 12px;
 		color: var(--dim-1);
 	}
-	.mini:hover {
+	@media (hover: hover) { .mini:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.mini .d {
 		color: var(--dim-3);
 	}
@@ -249,7 +249,7 @@
 	@media (max-width: 899px) {
 		.acc,
 		.mini {
-			min-height: 40px;
+			min-height: 44px;
 		}
 	}
 	/* A 360 px phone (QA R2-4): a shorter head, tighter cells, and the

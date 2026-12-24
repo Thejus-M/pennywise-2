@@ -89,9 +89,9 @@
 		font-weight: 600;
 		color: var(--dim-1);
 	}
-	.seg button:hover {
+	@media (hover: hover) { .seg button:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.seg button.on {
 		background: var(--accent-container);
 		color: var(--accent-text);

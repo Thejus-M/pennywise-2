@@ -91,7 +91,7 @@
 	.sum { display: grid; gap: 2px; }
 	.q { width: 100%; min-height: 44px; margin-top: 12px; padding: 0 16px; border: 0; border-radius: var(--r-pill); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-normal); color: var(--fg); font: inherit; font-size: 16px; }
 	.row { cursor: pointer; transition: background 120ms; }
-	.row:hover { background: var(--raised); }
+	@media (hover: hover) { .row:hover { background: var(--raised); } }
 	.due { color: var(--pending); }
 	.quiet { font-weight: 500; font-size: 13px; color: var(--dim-1); }
 	.in { color: var(--credit); }

@@ -91,5 +91,5 @@
 	.amt { font-size: 14px; font-weight: 700; white-space: nowrap; }
 	.none { padding: 10px 8px; font-size: 13px; color: var(--dim-2); }
 	.near { justify-self: start; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 650; }
-	.near:hover { background: var(--chip-hover); }
+	@media (hover: hover) { .near:hover { background: var(--chip-hover); } }
 </style>

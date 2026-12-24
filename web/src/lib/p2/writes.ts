@@ -159,7 +159,8 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 				if (p.category && !cid) throw new P2Error(400, 'invalid', `No category called ${p.category}.`);
 				return { line: Number(p.line) - 1, category_id: cid, people: (p.people ?? []).map(String), me: p.me !== false };
 			});
-			return commandWithId('bill.assign', { id: pos[0], items });
+			const whole = JSON.parse(pos[2] ?? 'null');
+			return commandWithId('bill.assign', { id: pos[0], items, ...(whole ? { whole } : {}) });
 		}
 		case 'receipt-plan': {
 			// The payment's category, trip and note, set on the bill (before the
