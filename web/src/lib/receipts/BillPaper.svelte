@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { grouped } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	// The text bill, one look everywhere: the shop, when and where, every item,
 	// the charges and taxes under them, the total, and whether it all adds up.
@@ -67,7 +68,7 @@
 		)
 	);
 
-	const money = (n: number) => Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+	const money = (n: number) => grouped(n);
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
 	const qtyText = (q: number) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 1000) / 1000));
 	const rateOf = (it: any) => (it.rate != null ? Number(it.rate) : (Number(it.amount) || 0) / (Number(it.qty) || 1));

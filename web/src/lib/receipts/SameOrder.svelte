@@ -42,7 +42,7 @@
 	.pics button { width: 40px; height: 48px; display: grid; place-items: center; overflow: hidden; border-radius: var(--r-sm); background: var(--sunken); color: var(--dim-2); }
 	.pics img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
 	.say { flex: 1 1 200px; min-width: 0; display: grid; gap: 1px; }
-	.say b { font-size: 14.5px; font-weight: 650; }
+	.say b { font-size: 14px; font-weight: 650; }
 	.say span { font-size: 13px; color: var(--dim-2); }
 	.acts { display: flex; gap: 8px; }
 	@media (max-width: 599px) { .say { flex-basis: calc(100% - 110px); } .acts { width: 100%; } }

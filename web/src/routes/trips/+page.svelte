@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/Icon.svelte';
 	// Trips: plan a journey with a budget; every payment in its dates joins it by itself. The page lists the
 	// trip on now (with money left per day), the ones coming up, and the past ones. A trip opens on its own
 	// page (/trips/<id>). Trip spending is kept out of everyday spending and shown as one figure.
@@ -33,7 +34,7 @@
 		</EmptyState>
 	{:else if store.snap && all.length === 0}
 		<section class="card empty">
-			<div class="plane" aria-hidden="true">✈</div>
+			<div class="plane" aria-hidden="true"><Icon name="plane" size={18} /></div>
 			<h2>Keep a trip's spending together</h2>
 			<ol>
 				<li><b>Name it and pick the dates.</b> Add a budget if you like.</li>
@@ -48,7 +49,7 @@
 		{@const b = budgetBar(t.total, t.budget)}
 		<button class="card hero" use:press onclick={() => open(t.id)}>
 			<span class="tag on">On a trip now</span>
-			<span class="hname">✈ {t.name}{#if t.place}<span class="place">&nbsp;· {t.place}</span>{/if}</span>
+			<span class="hname">{t.name}{#if t.place}<span class="place">&nbsp;· {t.place}</span>{/if}</span>
 			<span class="sub">{whenLabel(t)} · {rangeLabel(t.start, t.end, year)}</span>
 			<span class="spent"><b>{r(t.total)}</b>{#if t.budget}<span class="of"> of {r(t.budget)}</span>{/if}</span>
 			{#if t.budget}
@@ -69,8 +70,8 @@
 			{#each coming as t (t.id)}
 				<li>
 					<button class="row" use:press onclick={() => open(t.id)}>
-						<span class="ic" aria-hidden="true">✈</span>
-						<span class="nm">{t.name}<span class="sub">{#if t.place}{t.place} · {/if}{rangeLabel(t.start, t.end, year)} · {whenLabel(t)}</span></span>
+						<span class="ic" aria-hidden="true"><Icon name="plane" size={18} /></span>
+						<span class="nm">{t.name}<span class="sub">{t.place ? `${t.place} · ` : ''}{rangeLabel(t.start, t.end, year)} · {whenLabel(t)}</span></span>
 						<span class="fig">{t.budget ? r(t.budget) : ''}<span class="sub">{t.budget ? 'budget' : 'no budget yet'}</span></span>
 					</button>
 				</li>
@@ -84,8 +85,8 @@
 			{#each past as t (t.id)}
 				<li>
 					<button class="row" use:press onclick={() => open(t.id)}>
-						<span class="ic done" aria-hidden="true">✈</span>
-						<span class="nm">{t.name}<span class="sub">{#if t.place}{t.place} · {/if}{rangeLabel(t.start, t.end, year)} · {t.count} {t.count === 1 ? 'payment' : 'payments'}</span></span>
+						<span class="ic done" aria-hidden="true"><Icon name="plane" size={18} /></span>
+						<span class="nm">{t.name}<span class="sub">{t.place ? `${t.place} · ` : ''}{rangeLabel(t.start, t.end, year)} · {t.count} {t.count === 1 ? 'payment' : 'payments'}</span></span>
 						<span class="fig">{r(t.total)}{#if t.budget}<span class="sub" class:over={t.overBudget}>{t.overBudget ? r(-t.left) + ' over' : r(t.left) + ' under'}</span>{/if}</span>
 					</button>
 				</li>

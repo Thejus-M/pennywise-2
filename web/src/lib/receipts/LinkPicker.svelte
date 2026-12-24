@@ -76,7 +76,7 @@
 	.search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: var(--r-md); background: var(--raised); color: var(--dim-2); }
 	.search:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
 	.search input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; font-size: 14px; color: var(--fg); }
-	.warn { margin: 0; display: flex; gap: 8px; padding: 8px 10px; border-radius: var(--r-md); background: color-mix(in srgb, var(--pending) 12%, transparent); color: var(--pending); font-size: 12.5px; }
+	.warn { margin: 0; display: flex; gap: 8px; padding: 8px 10px; border-radius: var(--r-md); background: color-mix(in srgb, var(--pending) 12%, transparent); color: var(--pending); font-size: 13px; }
 	ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 400px; overflow: auto; overscroll-behavior: contain; }
 	li button { width: 100%; display: flex; align-items: center; gap: 11px; padding: 8px; border-radius: var(--r-md); text-align: left; }
 	@media (hover: hover) { li button:hover:not(:disabled) { background: var(--fill-hover); } }
@@ -88,7 +88,7 @@
 	.tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--dim-1); }
 	.tag.good { color: var(--credit); }
 	.tag.day { color: var(--pending); }
-	.amt { font-size: 13.5px; font-weight: 700; white-space: nowrap; }
+	.amt { font-size: 14px; font-weight: 700; white-space: nowrap; }
 	.none { padding: 10px 8px; font-size: 13px; color: var(--dim-2); }
 	.near { justify-self: start; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 650; }
 	.near:hover { background: var(--chip-hover); }

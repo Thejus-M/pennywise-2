@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { grouped } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	// A salary slip: what was earned, what was taken off, and what reached the
 	// bank. The three sums are checked by the server (bill_kind.rs).
@@ -12,7 +13,7 @@
 	const s = $derived(receipt.salary ?? {});
 	const save = (set: Record<string, unknown>, what: string) => store.editBill(receipt.id, [{ op: 'block', block: 'salary', set }], what);
 	const paise = (v: string | number | null) => (v == null || v === '' ? null : Math.round(Number(v) * 100));
-	const amt = (p: number) => (p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+	const amt = (p: number) => grouped(p / 100);
 	const sum = (rows: any[] | undefined) => (rows ?? []).reduce((a: number, l: any) => a + (l.amount ?? 0), 0);
 	const checks = $derived<any[]>(receipt.facts?.checks ?? []);
 	const wrong = (what: string) => checks.find((c) => c.what === what && !c.ok);

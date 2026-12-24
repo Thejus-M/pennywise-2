@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { rupees as money } from '#lib/format.ts';
 	// A train ticket: from and to first, joined by the line they travel on.
 	// Under the tear line, what it cost.
 	import { store, M } from '#lib/store.svelte.ts';
@@ -13,7 +14,6 @@
 	const count = (n: number | null | undefined, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : '');
 	const people = $derived([count(t.adults, 'adult', 'adults'), count(t.children, 'child', 'children')].filter(Boolean).join(', '));
 	const same = $derived(txn && receipt.total != null && Math.abs(Math.abs(txn.amount) - receipt.total) < 0.005);
-	const money = (n: number) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 </script>
 
 <article class="ticket" aria-label="Train ticket{t.from && t.to ? `, ${t.from} to ${t.to}` : ''}">

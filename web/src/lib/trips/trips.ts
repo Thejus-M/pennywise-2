@@ -1,6 +1,8 @@
 // Small helpers for the Trips screens: dates, quick picks, how many payments a trip takes, wording.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { monthOf } from '../format.ts';
+
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const parse = (s: string) => {
 	const [y, m, d] = s.split('-').map(Number);
@@ -43,7 +45,7 @@ export const overlapOf = (trips: any[], start: string, end: string, skip: number
 /** "12–18 Dec", "28 Nov – 3 Dec", with the year when it is not this year. */
 export function rangeLabel(start: string, end: string, thisYear: number): string {
 	const a = parse(start), b = parse(end);
-	const mon = (d: Date) => d.toLocaleString('en-GB', { month: 'short' });
+	const mon = (d: Date) => monthOf(iso(d), true);
 	const yr = (d: Date) => (d.getFullYear() !== thisYear ? ' ' + d.getFullYear() : '');
 	if (start === end) return `${a.getDate()} ${mon(a)}${yr(a)}`;
 	if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()) return `${a.getDate()}–${b.getDate()} ${mon(b)}${yr(b)}`;

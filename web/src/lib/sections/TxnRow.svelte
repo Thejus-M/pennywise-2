@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/Icon.svelte';
 	import { quintOut, popIn, swipeRow } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
 	// One transaction: category circle, name, account line, amount and
@@ -204,7 +205,7 @@
 					{:else if t.refundState === 'full' || t.refundState === 'partial'}<span class="rfd" title="Refunded ₹{t.refundedAmount}">{t.refundState === 'full' ? 'refunded' : 'part refunded'}</span>
 					{:else if t.refundState === 'pending'}<span class="rfd wait" title="A refund is expected">refund due</span>{/if}
 					{#if mark}<span class="mark">{mark}</span>{/if}
-					{#if t.tripId != null && !onTrip}{@const trip = store.trips.find((x: any) => x.id === t.tripId)}{#if trip}<a class="trip" href="/trips/{trip.id}" title="Trip {trip.name}" onclick={(e) => e.stopPropagation()}>✈ {trip.name}</a>{/if}{/if}
+					{#if t.tripId != null && !onTrip}{@const trip = store.trips.find((x: any) => x.id === t.tripId)}{#if trip}<a class="trip" href="/trips/{trip.id}" title="Trip {trip.name}" onclick={(e) => e.stopPropagation()}><Icon name="plane" size={11} /> {trip.name}</a>{/if}{/if}
 					{#if splitNames}<span class="spl" class:open={splitOpen} title={splitTitle}>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.3 3-5 6-5s5.4 1.7 6 5 M16 5.5a3 3 0 0 1 0 5.6 M18 14.3c1.7.6 2.7 2.2 3 4.7" /></svg>{splitNames}</span>{/if}
 					{#if t.recurring}<span class="rec" title="Recurring · {t.recurring.title} · paid">↻ paid</span>{/if}

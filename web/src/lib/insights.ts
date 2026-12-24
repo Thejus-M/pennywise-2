@@ -45,6 +45,7 @@ function costOf(t: Txn, refunded: Map<string, number>): number {
 /** The bank charge on the out side of a transfer (TR15): the only part of a
  *  transfer that counts as spending, under the bank-fees category. */
 const feeOf = (t: Txn): number => (isTransfer(t) && t.amount < 0 && t.transferFee > 0 ? t.transferFee : 0);
+import { dayWords, monthOf } from './format.ts';
 export const FEE_CATEGORY = 'Bank & Card Fees';
 
 export function daysInMonth(ym: string): number {
@@ -129,7 +130,7 @@ export function periodMonths(p: string): string[] {
 export function periodName(p: string): string {
 	if (isRange(p)) {
 		const [a, b] = periodRange(p);
-		const f = (d: string, y: boolean) => new Date(d + 'T00:00:00').toLocaleString('en-IN', { day: 'numeric', month: 'short', ...(y ? { year: 'numeric' } : {}) });
+		const f = (d: string, y: boolean) => dayWords(d, y);
 		const year = a.slice(0, 4) !== b.slice(0, 4);
 		return a === b ? f(a, true) : `${f(a, year)} – ${f(b, true)}`;
 	}
@@ -137,8 +138,7 @@ export function periodName(p: string): string {
 }
 
 export function monthName(ym: string, long = true): string {
-	const [y, m] = ym.split('-').map(Number);
-	return new Date(y, m - 1, 1).toLocaleString('en-IN', { month: long ? 'long' : 'short', year: 'numeric' });
+	return `${monthOf(ym, !long)} ${ym.slice(0, 4)}`;
 }
 
 /** Spend for each day of the month (index 0 = day 1), refunds taken off

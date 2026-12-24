@@ -28,7 +28,7 @@
 	.cat { display: inline-flex; align-items: center; gap: 7px; min-width: 0; color: var(--accent-text); font-size: 14px; }
 	.cat :global(svg) { flex: none; }
 	.cat b { min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
-	.why { font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+	.why { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 	.acts { flex: none; display: flex; gap: 6px; margin-left: auto; }
 	@media (pointer: coarse) { }
 	/* Under its row in the list: lined up with the name. */

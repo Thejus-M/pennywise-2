@@ -85,7 +85,7 @@
 		85% { --fade-r: 28px; }
 		100% { --fade-l: 28px; --fade-r: 0px; }
 	}
-	.chip { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px; border-radius: var(--r-md); background: var(--chip); color: var(--dim-1); font-size: 13.5px; font-weight: 650; transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
+	.chip { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px; border-radius: var(--r-md); background: var(--chip); color: var(--dim-1); font-size: 14px; font-weight: 650; transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
 	.bar:not(.wide) .chip { min-height: 44px; }
 	@media (hover: hover) { .chip:hover { background: var(--chip-hover); } }
 	.chip[aria-pressed='true'] { background: var(--accent-container); color: var(--accent-text); }

@@ -433,7 +433,7 @@
 							else if (t.tripId != null) store.removeFromTrip(t.tripId, t.id);
 						}} aria-label="Trip for this payment">
 							<option value="">None</option>
-							{#each store.trips as tr (tr.id)}<option value={tr.id}>✈ {tr.name}</option>{/each}
+							{#each store.trips as tr (tr.id)}<option value={tr.id}>{tr.name}</option>{/each}
 						</select>
 						{#if t.tripId != null}<a class="link" href="/trips/{t.tripId}">Open trip</a>{/if}
 					</label>
@@ -829,7 +829,7 @@
 	.rec-ok { color: var(--credit); }
 	.trip-pick { display: flex; align-items: center; gap: 10px; }
 	.trip-pick select { height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; }
-	.other { width: 100%; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13.5px; text-align: left; }
+	.other { width: 100%; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; text-align: left; }
 	.other > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.other:hover { background: var(--chip-hover); }
 	.offer :global(.b) { justify-self: start; }

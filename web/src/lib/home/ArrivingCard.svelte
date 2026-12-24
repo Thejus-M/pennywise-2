@@ -35,5 +35,5 @@
 	.arriving { padding: 12px 12px 8px; }
 	h2 { margin: 0 4px 2px; font-size: 15px; font-weight: 700; }
 	ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
-	.link { min-height: 40px; padding: 0 4px; color: var(--accent-text); font-size: 13.5px; font-weight: 650; }
+	.link { min-height: 40px; padding: 0 4px; color: var(--accent-text); font-size: 14px; font-weight: 650; }
 </style>

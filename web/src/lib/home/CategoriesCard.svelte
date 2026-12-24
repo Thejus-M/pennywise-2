@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/Icon.svelte';
 	import Segment from '#lib/ui/Segment.svelte';
 	// Where the month's money went, by category, against the usual month
 	// (median of the 3 months before). Click a row to see its transactions.
@@ -42,7 +43,7 @@
 							<td class="grow"><span class="cat"><CatAvatar category={c.name === 'Uncategorized' ? '' : c.name} amount={-1} size={20} /><span class="nm">{c.name}</span></span></td>
 							<td class="r num">{r(c.amount)}</td>
 							<td class="r num sub">{r(c.usual)}</td>
-							<td class="r num chg" class:debit={c.change > 0} class:credit={c.change < 0}>{c.change > 0 ? '▲' : '▼'} {r(Math.abs(c.change))}</td>
+							<td class="r num chg" class:debit={c.change > 0} class:credit={c.change < 0}><Icon name={c.change > 0 ? 'up' : 'down'} size={13} /> {c.change > 0 ? '+' : '-'}{r(Math.abs(c.change))}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -78,7 +79,7 @@
 		<div class="trips">
 			{#each trips as t (t.id)}
 				<a class="trip" href="/trips/{t.id}" use:press>
-					<span class="nm">✈ Trip to {t.name}</span>
+					<span class="nm"><Icon name="plane" size={14} /> Trip to {t.name}</span>
 					<span class="sub">{t.count} {t.count === 1 ? 'payment' : 'payments'}{t.amount !== t.total ? ' · ' + r(t.total) + ' in all' : ''}</span>
 					<span class="num">{r(t.amount)}</span>
 				</a>

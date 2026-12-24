@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import { slide } from 'svelte/transition';
 	// Due date, limits and statement details are rarely needed: one tap shows them.
@@ -57,8 +58,10 @@
 
 	{#if !store.snap}
 		<Skeleton rows={6} height={220} />
-	{:else if store.cardList.length === 0 && !store.failed.includes('cards')}
-		<p class="empty">No credit cards yet. They appear after a bank fetch that reads a card.</p>
+	{:else if store.cardList.length === 0 && store.failed.includes('cards')}
+		<EmptyState error title="Your cards did not load" text="They are safe on the server."><Button onclick={() => store.refresh()}>Try again</Button></EmptyState>
+	{:else if store.cardList.length === 0}
+		<EmptyState title="No credit cards yet" text="A card shows here after a bank fetch that reads it."><Button href="/accounts">Go to Accounts</Button></EmptyState>
 	{/if}
 
 	{#if store.wide && cols.length > 0}
@@ -367,9 +370,6 @@
 		margin: 0;
 		font-size: 12px;
 		color: var(--dim-3);
-	}
-	.empty {
-		color: var(--dim-2);
 	}
 	.wide-grid {
 		display: grid;

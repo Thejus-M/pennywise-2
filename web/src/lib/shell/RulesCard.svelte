@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { day, rupees } from '#lib/format.ts';
 	// Settings → Rules: "when a payment looks like this, do that". Rules run top to bottom, the first match
 	// decides; a category you pick by hand on one payment always stays. The editor shows, before you save,
 	// how many payments the rule would match (a read-only preview from the server).
@@ -198,7 +199,7 @@
 			{#if why}<span class="dim1">{why}</span>
 			{:else if preview}
 				<b>{preview.matches}</b> payment{preview.matches === 1 ? '' : 's'} match{preview.matches === 1 ? 'es' : ''}{preview.protected ? `; ${preview.protected} keep your own pick` : ''}.
-				{#each preview.examples as x (x.txn_id)}<span class="ex">{x.booked_on} · {x.text.slice(0, 40)} · ₹{(Math.abs(x.amount_minor) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>{/each}
+				{#each preview.examples as x (x.txn_id)}<span class="ex">{day(x.booked_on)} · {x.text.slice(0, 40)} · {rupees(x.amount_minor / 100)}</span>{/each}
 			{:else}<span class="dim1">Checking…</span>{/if}
 		</p>
 		<div class="buttons">

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { moment } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	// Settings → Banks for Pennywise 2: add a bank, save or change its login
 	// (kept encrypted in your vault), test a fetch, remove it. Talks to
@@ -59,10 +60,9 @@
 			fail(e);
 		}
 	}
-	const when = (t: string) => new Date(t).toLocaleString();
 	const logText = (l: any) =>
 		[
-			`${l.full ? 'Fetch all' : 'New only'} · ${l.outcome} · ${when(l.started_at)}`,
+			`${l.full ? 'Fetch all' : 'New only'} · ${l.outcome} · ${moment(l.started_at)}`,
 			l.error ? `Error: ${l.error}` : '',
 			...(l.result?.accounts ?? []).map(
 				(a: any) => `${a.name}: ${a.read} read · ${a.new} new · ${a.already_saved} already saved · ${a.held} held${a.from ? ` · ${a.from} to ${a.to}` : ''}${a.skipped ? ' · skipped (page blank)' : ''}`
@@ -230,7 +230,7 @@
 								{#each logs as l (l.seq)}
 									<details open={l.seq === logSeq}>
 										<summary>
-											<b>{l.full ? 'Fetch all' : 'New only'}</b> · {l.outcome} · {when(l.started_at)}
+											<b>{l.full ? 'Fetch all' : 'New only'}</b> · {l.outcome} · {moment(l.started_at)}
 											{#if l.result}· {l.result.lines} read · {l.result.added} new · {l.result.matched} already saved{#if l.result.held} · <span class="debit">{l.result.held} need review</span>{/if}{/if}
 										</summary>
 										{#if l.error}<p class="cap debit">{l.error}</p>{/if}

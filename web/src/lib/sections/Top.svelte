@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { monthOf } from '#lib/format.ts';
 	import FetchGlyph from '#lib/ui/FetchGlyph.svelte';
 	// Phone: the month in one glance, then one chip per bank (the logo
 	// fetches that bank). The fetch progress, QR and OTP live in the shell.
@@ -32,7 +33,7 @@
 <section class="top">
 	<div class="hero">
 		<div class="figures">
-			<span class="month">{new Date(store.today + 'T00:00:00').toLocaleString('en-IN', { month: 'long' })}</span>
+			<span class="month">{monthOf(store.today)}</span>
 			<span class="spent num"><Odometer value={ms.spent} /></span>
 			<span class="sub"><span class="label">spent</span> · <span class="credit num">+<Odometer value={ms.income} /></span> in</span>
 		</div>

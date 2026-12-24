@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Skeleton from '#lib/ui/Skeleton.svelte';
+	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Segment from '#lib/ui/Segment.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Menu from '#lib/ui/Menu.svelte';
@@ -145,7 +147,10 @@
 
 <main class="pw-page page" class:wide={store.wide}>
 	{#if !t}
-		<p class="empty">{!store.snap ? 'Loading…' : store.failed.includes('trips') ? 'Your trips did not load.' : 'This trip is not there any more.'} <a href="/trips">All trips</a></p>
+		<PageHeader title="Trip" back="/trips" backLabel="Back to Trips" />
+		{#if !store.snap}<Skeleton rows={4} />
+		{:else if store.failed.includes('trips')}<EmptyState error title="Your trips did not load" text="They are safe on the server."><Button onclick={() => store.refresh()}>Try again</Button></EmptyState>
+		{:else}<EmptyState title="This trip is not there any more" text="Its payments are still in your list."><Button href="/trips">All trips</Button></EmptyState>{/if}
 	{:else}
 		<div class="sticky">
 			<PageHeader title={t.name} back="/trips" backLabel="Back to Trips" sub="{t.place ? `${t.place} · ` : ''}{rangeLabel(t.start, t.end, year)} · {whenLabel(t)}">
@@ -304,7 +309,6 @@
 	.outnote { margin: 0 0 8px; color: var(--dim-2); font-size: 13px; }
 	.page { display: block; padding-bottom: 96px; }
 	svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-	.empty { color: var(--dim-2); padding: 24px 0; }
 
 	/* header + tabs stay at the top while scrolling */
 	.sticky { position: sticky; top: 0; z-index: 20; margin: 0 calc(-1 * var(--page-pad)); padding: 0 var(--page-pad); background: var(--bg); }
@@ -364,7 +368,7 @@
 	.chk input { width: 20px; height: 20px; margin: 0; accent-color: var(--debit); }
 	.tr-main { min-width: 0; position: relative; }
 	.fchip { height: 30px; padding: 0 12px; margin: 4px 0; border: 0; border-radius: var(--r-pill); background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-	.sidepanel { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
+	.sidepanel { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow: auto; }
 
 	/* rules */
 	.nchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; align-items: center; }
