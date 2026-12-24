@@ -221,13 +221,7 @@ pub async fn reread(
             Some(false) => {}
         }
         // Show "Reading..." at once; the read sets read or failed when done.
-        v.main
-            .execute(
-                "UPDATE bill SET state = 'reading', error = NULL, \
-             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
-                [&id2],
-            )
-            .map_err(|_| ApiError::invalid("could not start the read"))?;
+        UserDb::server_cmd(v, "bill.reading", &json!({ "id": id2 }))?;
         Ok(())
     })
     .await?;
@@ -382,10 +376,16 @@ fn crop_old(st: &AppState, db: &UserDb) {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
     let vault = db.vault_id().to_string();
-    if db.demo || st.cfg().cropper.is_empty() || list().contains(&vault) {
+    if db.demo || st.cfg().cropper.is_empty() {
         return;
     }
-    list().push(vault.clone());
+    {
+        let mut l = list();
+        if l.contains(&vault) {
+            return;
+        }
+        l.push(vault.clone());
+    }
     let (st, db) = (st.clone(), db.clone());
     tokio::spawn(async move {
         let mut ids = db.with(|v| Ok(bill::uncropped(&v.main)?)).await;
@@ -589,7 +589,13 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
         if r.is_err() {
             tracing::warn!("a bill read could not be saved");
         }
-        let cut = r.is_ok() && name == "bill.read" && !st.cfg().cropper.is_empty();
+        // Only a shop bill has pictures of its items.
+        let id2 = id.clone();
+        let shop = db
+            .with(move |v| Ok(bill::is_shop_bill(&v.main, &id2)?))
+            .await
+            .unwrap_or(false);
+        let cut = shop && r.is_ok() && name == "bill.read" && !st.cfg().cropper.is_empty();
         // Only now: while the result is unsaved the bill still says
         // "reading", and a poll without this entry would start a second read.
         st.inner
@@ -686,84 +692,123 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
             let Some(main) = bill_page::main_of(&v.main, &id2)? else {
                 return Ok(None);
             };
-            let ask = bill_page::adds_new(&v.main, &main, &details)?["ask"].clone();
+            let ask = bill_page::adds_new(&v.main, &main, &id2, &details)?["ask"].clone();
             Ok((!ask.is_null()).then_some((main, ask)))
         })
         .await;
     if let Ok(Some((main, ask))) = ask {
-        let names = same_names(st, db, id, ask).await;
+        let names = same_names(st, db, id, &ask).await.unwrap_or_default();
         read["same_lines"] = json!({ "main": main, "names": names });
     }
     Ok(read)
 }
 
-/// Ask the local model which lines of a photo are on the bill already. No
-/// answer: none, so a line is shown twice rather than lost.
-async fn same_names(st: &AppState, db: &UserDb, id: &str, ask: Value) -> Vec<String> {
-    let mut req = ask;
+/// Ask the local model which lines of a photo are on the bill already. None: it
+/// gave no answer, so each line counts as one more (shown twice, never lost).
+async fn same_names(st: &AppState, db: &UserDb, id: &str, ask: &Value) -> Option<Vec<String>> {
+    let mut req = ask.clone();
     req["t"] = json!("same");
     let found = run_reader(st, db, id, format!("{req}\n"), "same").await;
-    let on: Vec<u64> = found
-        .ok()
-        .and_then(|f| serde_json::from_value(f["same"].clone()).ok())
-        .unwrap_or_default();
-    let photo = req["photo"].as_array().cloned().unwrap_or_default();
+    let on: Vec<usize> = serde_json::from_value(found.ok()?["same"].clone()).ok()?;
+    Some(photo_names(ask, &on))
+}
+
+fn photo_names(ask: &Value, on: &[usize]) -> Vec<String> {
     on.iter()
-        .filter_map(|n| photo.get(*n as usize)?["name"].as_str().map(String::from))
+        .filter_map(|n| ask["photo"].get(*n)?["name"].as_str().map(String::from))
         .collect()
 }
 
-/// The answers for two bills that may be one, by vault and pair, in memory
-/// only. None: the model is at it.
-static PAIRS: std::sync::Mutex<std::collections::BTreeMap<String, Option<Vec<String>>>> =
+/// What the model said about a pair: which lines (by number) are on the bill.
+#[derive(Clone)]
+enum Answer {
+    /// The model is at it.
+    Asked,
+    Lines(Vec<usize>),
+    /// It gave no answer then.
+    Failed(std::time::Instant),
+}
+
+/// The answers for two bills that may be one, by vault and question, in memory
+/// only. Only numbers are kept: no name of an item outlives the vault's lock.
+static PAIRS: std::sync::Mutex<std::collections::BTreeMap<String, Answer>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn pairs_known() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, Answer>> {
+    PAIRS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The answer to one question, and whether the caller must ask it now. The look
+/// and the mark are one step, so two visits at once ask the model once.
+fn answer_for(key: &str, can: bool) -> (Answer, bool) {
+    const AGAIN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+    let mut known = pairs_known();
+    match known.get(key) {
+        Some(Answer::Failed(at)) if at.elapsed() >= AGAIN && can => {}
+        Some(a) => return (a.clone(), false),
+        None if !can => return (Answer::Failed(std::time::Instant::now()), false),
+        None => {}
+    }
+    known.insert(key.to_string(), Answer::Asked);
+    (Answer::Asked, true)
+}
 
 /// Say on each "Same order?" pair what the second photo adds. Lines only the
 /// model can tell apart are asked about once; meanwhile the pair says `checking`.
+/// Bills that changed since are another question.
 async fn with_adds(st: &AppState, db: &UserDb, pairs: Vec<Value>) -> ApiResult<Vec<Value>> {
-    let known = |k: &str| {
-        PAIRS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(k)
-            .cloned()
-    };
+    use sha2::{Digest, Sha256};
+    let can = !db.demo && !st.cfg().reader.is_empty();
     let mut out = Vec::new();
     for mut p in pairs {
         let (main, page) = (
             p["id"].as_str().unwrap_or("").to_string(),
             p["page_id"].as_str().unwrap_or("").to_string(),
         );
-        let key = format!("{}/{main}/{page}", db.vault_id());
-        let answer = known(&key);
-        let same = answer.clone().flatten().unwrap_or_default();
-        let (m, g, s) = (main.clone(), page.clone(), same.clone());
-        let adds = db
-            .with(move |v| Ok(bill_page::adds(&v.main, &m, &g, &s)?))
-            .await?;
-        let ask = &adds["ask"];
-        let can = !db.demo && !st.cfg().reader.is_empty();
-        if !ask.is_null() && can && answer.is_none() {
-            PAIRS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(key.clone(), None);
-            let (st, db, ask) = (st.clone(), db.clone(), ask.clone());
-            tokio::spawn(async move {
-                let Ok(_turn) = st.inner.readers.acquire().await else {
-                    return;
-                };
-                let names = same_names(&st, &db, &page, ask).await;
-                PAIRS
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(key, Some(names));
-                db.changed().await;
-            });
+        let adds = |same: Vec<String>| {
+            let (m, g) = (main.clone(), page.clone());
+            db.with(move |v| Ok(bill_page::adds(&v.main, &m, &g, &same)?))
+        };
+        let mut gives = adds(Vec::new()).await?;
+        let ask = gives["ask"].clone();
+        let (mut same, mut checking) = (Vec::new(), false);
+        if !ask.is_null() {
+            let q = Sha256::digest(format!("{main}/{page}/{ask}"));
+            let key = format!("{}/{}", db.vault_id(), data_encoding::HEXLOWER.encode(&q));
+            let (answer, start) = answer_for(&key, can);
+            if start {
+                let (st, db, page, ask) = (st.clone(), db.clone(), page.clone(), ask.clone());
+                tokio::spawn(async move {
+                    let names = match st.inner.readers.acquire().await {
+                        Ok(_turn) => same_names(&st, &db, &page, &ask).await,
+                        Err(_) => None,
+                    };
+                    let answer = names.map_or(Answer::Failed(std::time::Instant::now()), |n| {
+                        let of = |x: &Value| n.iter().any(|n| x["name"].as_str() == Some(n));
+                        let photo = ask["photo"].as_array().into_iter().flatten();
+                        Answer::Lines(
+                            photo
+                                .enumerate()
+                                .filter(|(_, x)| of(x))
+                                .map(|(i, _)| i)
+                                .collect(),
+                        )
+                    });
+                    pairs_known().insert(key, answer);
+                    db.changed().await;
+                });
+            }
+            checking = matches!(answer, Answer::Asked);
+            if let Answer::Lines(on) = answer {
+                same = photo_names(&ask, &on);
+                gives = adds(same.clone()).await?;
+            }
         }
-        p["checking"] = json!(!ask.is_null() && can && answer.flatten().is_none());
-        p["what"] = adds["what"].clone();
-        p["items"] = adds["items"].clone();
+        p["checking"] = json!(checking);
+        p["what"] = gives["what"].clone();
+        p["items"] = gives["items"].clone();
         p["same"] = json!(same);
         out.push(p);
     }

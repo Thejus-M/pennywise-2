@@ -438,6 +438,16 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                     ),
                     params![old, c.row_key],
                 )?;
+                // Back to before a reading, not into the queue to be read once more.
+                if c.tbl == "bill" {
+                    tx.execute(
+                        &format!(
+                            "UPDATE bill SET state = 'read' WHERE state = 'reading' AND details IS NOT NULL AND {}",
+                            row_key_match(&cols, 1)
+                        ),
+                        [&c.row_key],
+                    )?;
+                }
             }
             undone += 1;
         }
