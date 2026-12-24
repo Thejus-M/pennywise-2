@@ -212,6 +212,7 @@ fn words(name: &str) -> Option<&'static str> {
         "person.name_add" => "Gave a person another name",
         "person.name_remove" => "Took a name from a person",
         "split.settle_many" => "Marked shares as paid back",
+        "bill.reading" => "Reading a bill photo again",
         "bill.failed" => "Could not read a bill photo",
         "bill.item_photos" => "Cut out the photos of items",
         "bill.file" => "Put a bill away",
@@ -933,7 +934,7 @@ pub fn list(
                 .collect();
             let can_undo = !undone.contains_key(cmd_id)
                 && !crate::command::is_source(name)
-                && !matches!(name.as_str(), "bill.add" | "bill.read");
+                && !matches!(name.as_str(), "bill.add" | "bill.reading" | "bill.read");
             out.push(Entry {
                 cmd_id: cmd_id.clone(),
                 seq: *to,

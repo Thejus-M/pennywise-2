@@ -9,6 +9,9 @@ const KEY: &str = "x'2b7e151628aed2a6abf7158809cf4f3c2b7e151628aed2a6abf7158809c
 const CANARY: &str = "CANARY-7f3a9c-PENNYWISE";
 
 fn open_keyed(path: &Path, key: &str) -> Connection {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // The first open alone: SQLite says it is ready before the cipher is.
+    ONCE.call_once(|| drop(Connection::open_in_memory()));
     let c = Connection::open(path).unwrap();
     c.pragma_update(None, "key", key).unwrap();
     c

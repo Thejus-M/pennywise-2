@@ -35,7 +35,8 @@ pub fn set(tx: &Transaction, a: &SetKind) -> R<Value> {
     crate::bill::whole_bill(tx, &a.id)?;
     let split: bool = tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM bill b JOIN split s ON s.txn_id = b.txn_id AND s.deleted_at IS NULL \
-         WHERE b.id = ?1 AND b.link_state = 'linked' AND json_array_length(coalesce(json_extract(b.details, '$.assign'), '[]')) > 0)",
+         WHERE b.id = ?1 AND b.link_state = 'linked' AND (json_type(b.details, '$.assign_whole') = 'object' \
+          OR json_array_length(coalesce(json_extract(b.details, '$.assign'), '[]')) > 0))",
         [&a.id],
         |r| r.get(0),
     )?;

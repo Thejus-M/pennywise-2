@@ -996,10 +996,17 @@ pub(crate) fn apply(
         return Err(rejected("only money you paid can be split by item"));
     }
     let (mut names, items) = picked(tx, &details, picks_in)?;
-    let mut out = itemize(-amount, &items, names.len()).map_err(|e| match e {
-        ItemizeError::NoItems => rejected("no item on this bill has a price"),
-        _ => rejected("these picks do not add up"),
-    })?;
+    let mut out = match itemize(-amount, &items, names.len()) {
+        Ok(o) => o,
+        // The whole payment is split: no price of an item is needed.
+        Err(ItemizeError::NoItems) if whole.is_some() => pennywise_core::itemize::Itemized {
+            cost_minor: vec![],
+            mine: vec![],
+            owed: vec![0],
+        },
+        Err(ItemizeError::NoItems) => return Err(rejected("no item on this bill has a price")),
+        Err(_) => return Err(rejected("these picks do not add up")),
+    };
     let mut detail = json!({ "by_bill": bill_id });
     if let Some(w) = &whole {
         let (mine, others) = w.parts(-amount)?;

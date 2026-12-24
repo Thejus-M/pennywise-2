@@ -14,6 +14,7 @@ path = "src/main.rs"
 axum = { version = "0.8", features = ["macros"] }
 axum-server = { version = "0.7", features = ["tls-rustls"] }
 data-encoding = "2.11.1"
+sha2 = "0.11"
 mime_guess = "2"
 pennywise-core = { path = "../core" }
 pennywise-crypto = { path = "../crypto" }

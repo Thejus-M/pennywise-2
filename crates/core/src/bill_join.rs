@@ -67,24 +67,28 @@ fn alike(a: &str, b: &str) -> f64 {
     2.0 * both as f64 / n as f64
 }
 
-/// Two readings of one name: each word of the shorter one is in the longer one,
-/// give or take a misread letter. A number must be the same ("500 g", "1 kg").
+/// Two readings of one name: the same letters in the same order, but for the
+/// letters a photo mixes up (`l` and `i`, `rn` and `m`, a letter doubled) and
+/// the spaces. Any other difference, however small, can be another thing of one
+/// price (Salted and Unsalted, Cola and Cola Zero).
 fn one_name(a: &str, b: &str) -> bool {
-    let words = |s: &str| -> Vec<String> {
-        s.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_string)
-            .collect()
+    let fold = |s: &str| -> String {
+        let mut out = String::new();
+        for w in s.split(|c: char| !c.is_alphanumeric()) {
+            if w.chars().any(|c| c.is_ascii_digit()) {
+                out.push_str(w);
+                continue;
+            }
+            for c in w.replace("rn", "m").replace('l', "i").chars() {
+                if !out.ends_with(c) {
+                    out.push(c);
+                }
+            }
+        }
+        out
     };
-    let (mut short, mut long) = (words(a), words(b));
-    if short.len() > long.len() {
-        std::mem::swap(&mut short, &mut long);
-    }
-    let digits = |w: &str| w.chars().any(|c| c.is_ascii_digit());
-    let fits = |x: &str, y: &str| x == y || (!digits(x) && !digits(y) && alike(x, y) >= 0.6);
-    // One short word ("Milk") is in many names.
-    let enough = short.len() >= 2 || short.len() == long.len();
-    enough && !short.is_empty() && short.iter().all(|x| long.iter().any(|y| fits(x, y)))
+    let a = fold(a);
+    !a.is_empty() && a == fold(b)
 }
 
 /// What each line of the page is to the main bill. A line printed twice counts twice.
@@ -281,16 +285,25 @@ mod tests {
         let fit = |a: &str, b: &str| compare(&[l(a, 100)], &[l(b, 100)])[0];
         for (a, b) in [
             ("Demo Toned Milk 1L", "Demo Tonned Milk 1L"),
+            ("Demo Lemon", "Demo Iemon"),
+            ("Demo Corn Flour", "DemoCom Flour"),
+        ] {
+            assert_eq!(fit(a, b), Fit::Same, "{a} / {b}");
+        }
+        for (a, b) in [
             ("Demo Wheat Bread", "DEMO WHEAT BREAD 400 g"),
             ("Demo Red Tomat0", "Demo Red Tomato"),
+            ("Demo Butter Salted 100 g", "Demo Butter Unsalted 100 g"),
+            ("Veg Roll", "Non Veg Roll"),
+            ("Demo Cola", "Demo Cola Zero"),
+            ("Paneer Roll", "Paneer Egg Roll"),
+            ("Demo Coffee Gold", "Demo Coffee Cold"),
+            ("Demo Shirt Male", "Demo Shirt Female"),
+            ("Demo Butter", "Demo Batter"),
+            ("Mango Juice", "Mangosteen Juice"),
+            ("Demo Milk 500 ml", "Demo Milk"),
         ] {
-            // A digit in a word stands for a size, so a misread one is asked about.
-            let want = if a.ends_with('0') {
-                Fit::Unsure
-            } else {
-                Fit::Same
-            };
-            assert_eq!(fit(a, b), want, "{a} / {b}");
+            assert_eq!(fit(a, b), Fit::Unsure, "{a} / {b}");
         }
         // One price, maybe two things: never dropped without a look.
         assert_eq!(fit("Demo Chips Red", "Demo Chips Green"), Fit::Unsure);

@@ -18,9 +18,17 @@ pub struct Db {
     purge: Arc<AtomicBool>,
 }
 
+/// SQLite marks itself ready before SQLCipher has added itself: a file opened
+/// by another thread in between has no cipher. So one thread opens first.
+fn first_use() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| drop(Connection::open_in_memory()));
+}
+
 impl Db {
     /// Open a SQLCipher file with a raw key (`x'<hex>'`).
     pub fn open_keyed(path: &Path, key: &str) -> crate::Result<Db> {
+        first_use();
         create_private_file(path)?;
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "key", key)?;
@@ -32,6 +40,7 @@ impl Db {
 
     /// Open an unencrypted file (`system.db` and tests).
     pub fn open_plain(path: &Path) -> crate::Result<Db> {
+        first_use();
         create_private_file(path)?;
         Self::setup(Connection::open(path)?)
     }

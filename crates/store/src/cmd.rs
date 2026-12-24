@@ -164,6 +164,8 @@ pub enum Command {
     SplitCategory(split::MyCategory),
     #[serde(rename = "bill.edit")]
     BillEdit(bill::Read),
+    #[serde(rename = "bill.reading")]
+    BillReading(bill::BillId),
     #[serde(rename = "bill.failed")]
     BillFailed(bill::Failed),
     #[serde(rename = "bill.categories")]
@@ -504,6 +506,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::BillRead(a) => command::execute(db, meta, |tx| bill::read(tx, &a)),
         Command::SplitCategory(a) => command::execute(db, meta, |tx| split::my_category(tx, &a)),
         Command::BillEdit(a) => command::execute(db, meta, |tx| bill::edit(tx, &a)),
+        Command::BillReading(a) => command::execute(db, meta, |tx| bill::reading(tx, &a)),
         Command::BillFailed(a) => command::execute(db, meta, |tx| bill::failed(tx, &a)),
         Command::BillCategories(a) => command::execute(db, meta, |tx| bill::categories(tx, &a)),
         Command::BillItemPhotos(a) => command::execute(db, meta, |tx| bill::item_photos(tx, &a)),
