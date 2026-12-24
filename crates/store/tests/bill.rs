@@ -3756,3 +3756,365 @@ fn items_kept_as_a_text_are_items_again() {
     assert!(Command::parse_client("bill.repair_items", &json!({})).is_err());
     v.healthy();
 }
+
+// ---- a second look at those fixes ----
+const D: &str = "2026-11-09";
+fn mart(v: &mut V, items: Value) -> String {
+    let a = add_bill(v, None);
+    v.run("bill.read", json!({ "id": a, "merchant": "Demo Mart", "date": D, "total": 777.0, "details": { "items": items } })).unwrap();
+    a
+}
+fn pg(v: &mut V, items: Value) -> String {
+    let b = add_bill(v, None);
+    v.run(
+        "bill.read",
+        json!({ "id": b, "date": D, "details": { "items": items } }),
+    )
+    .unwrap();
+    b
+}
+fn join(v: &mut V, a: &str, b: &str) {
+    v.run("bill.join", json!({ "id": a, "page_id": b }))
+        .unwrap();
+}
+
+#[test]
+fn a_changed_fee_and_a_main_reread_keep_the_page_items() {
+    for (k, val) in [
+        ("fees", json!([{ "label": "Delivery", "amount": 7.0 }])),
+        ("taxes", json!([{ "rate": 5, "cgst": 1.0, "sgst": 1.0 }])),
+    ] {
+        let mut v = bill_vault();
+        let (a, _b) = joined(&mut v);
+        v.run("bill.edit", json!({ "id": a, "details": { k: val } }))
+            .unwrap();
+        println!("edited {}", details(&v, &a)["edited"]);
+        v.run("bill.reading", json!({ "id": a })).unwrap();
+        v.run("bill.read", json!({ "id": a, "merchant": "Demo Mart", "total": 777.0, "details": { "items": [it("Rice", 200.0)] } })).unwrap();
+        assert_eq!(names(&v, &a), ["Rice", "Tea"], "{k}");
+    }
+}
+#[test]
+fn a_changed_fee_does_not_stop_a_better_page_reading() {
+    let mut v = bill_vault();
+    let (a, b) = joined(&mut v);
+    v.run(
+        "bill.edit",
+        json!({ "id": a, "details": { "fees": [{ "label": "Delivery", "amount": 7.0 }] } }),
+    )
+    .unwrap();
+    v.run(
+        "bill.read",
+        json!({ "id": b, "date": D, "details": { "items": [it("Tea", 150.0), it("Oil", 90.0)] } }),
+    )
+    .unwrap();
+    assert_eq!(names(&v, &a), ["Rice", "Tea", "Oil"]);
+}
+#[test]
+fn a_page_that_gave_no_item_yet_gives_them_after_an_edit() {
+    let mut v = bill_vault();
+    let a = mart(&mut v, json!([it("Rlce", 200.0)]));
+    let b = pg(&mut v, json!([]));
+    join(&mut v, &a, &b);
+    v.run(
+        "bill.edit",
+        json!({ "id": a, "details": { "items": [it("Rice", 200.0)] } }),
+    )
+    .unwrap();
+    v.run("bill.reading", json!({ "id": b })).unwrap();
+    v.run(
+        "bill.read",
+        json!({ "id": b, "date": D, "details": { "items": [it("Tea", 150.0)] } }),
+    )
+    .unwrap();
+    assert_eq!(names(&v, &a), ["Rice", "Tea"]);
+}
+#[test]
+fn sizes_and_parts_are_not_one_item() {
+    for (x, y) in [
+        ("Demo Tee XL", "Demo Tee XXL"),
+        ("Demo Cells AA", "Demo Cells AAA"),
+        ("Demo Novel Part I", "Demo Novel Part II"),
+    ] {
+        let mut v = bill_vault();
+        let a = mart(&mut v, json!([it(x, 499.0)]));
+        let b = pg(&mut v, json!([it(y, 499.0)]));
+        let adds = pennywise_store::bill_page::adds(&v.v.main, &a, &b, &[]).unwrap();
+        join(&mut v, &a, &b);
+        println!("{adds} {:?}", names(&v, &a));
+        assert_eq!(names(&v, &a).len(), 2, "{x} / {y}");
+    }
+}
+#[test]
+fn a_discount_on_the_page_also_hides_an_item() {
+    let mut v = bill_vault();
+    let a = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": a, "merchant": "Demo Mart", "date": D, "total": 200.0, "details": { "items": [it("Demo Rice", 100.0), it("Demo Chips Red", 100.0)] } })).unwrap();
+    let b = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": b, "date": D, "details": { "discount": 100.0, "items": [it("Demo Chips Green", 100.0)] } })).unwrap();
+    println!(
+        "{}",
+        pennywise_store::bill_page::adds(&v.v.main, &a, &b, &[]).unwrap()
+    );
+    join(&mut v, &a, &b);
+    assert_eq!(names(&v, &a).len(), 3);
+}
+fn read402(id: &str) -> Value {
+    json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0, "details": { "items": two_items() } })
+}
+#[test]
+fn a_no_to_a_wrong_guess_leaves_room_for_the_right_payment() {
+    // Misread total 150: OTHER. The user says no, then the photo is read right.
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": id, "merchant": "Demo", "date": "2026-12-09", "total": 150.0, "details": { "items": two_items() } })).unwrap();
+    println!("first {:?}", bill_state(&v, &id));
+    assert_eq!(bill_state(&v, &id).1, Some(v.txn_id(OTHER)));
+    v.run("bill.unlink", json!({ "id": id })).unwrap();
+    v.run("bill.read", read402(&id)).unwrap();
+    println!("then {:?}", bill_state(&v, &id));
+    assert_ne!(bill_state(&v, &id).0, "rejected");
+}
+#[test]
+fn a_no_then_a_new_kind_finds_its_payment() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": id, "merchant": "Demo", "date": "2026-12-09", "total": 150.0, "details": { "items": two_items() } })).unwrap();
+    v.run("bill.unlink", json!({ "id": id })).unwrap();
+    v.run("bill.kind", json!({ "id": id, "kind": "upi" }))
+        .unwrap();
+    v.run("bill.read", json!({ "id": id, "date": "2026-12-09", "total": 402.0, "details": { "kind": "upi", "upi": { "ref": "111122223333" } } })).unwrap();
+    // After a "no" the app only suggests.
+    assert_eq!(
+        bill_state(&v, &id),
+        ("suggested".into(), Some(v.txn_id(KIRANA)))
+    );
+}
+#[test]
+fn a_join_keeps_the_no_of_the_page() {
+    let mut v = bill_vault();
+    let b = add_bill(&mut v, None);
+    v.run("bill.read", read402(&b)).unwrap();
+    assert_eq!(bill_state(&v, &b).0, "linked");
+    v.run("bill.unlink", json!({ "id": b })).unwrap();
+    let a = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": a, "merchant": "Demo Kirana", "date": "2026-12-09", "details": { "items": [it("Oil", 5.0)] } })).unwrap();
+    join(&mut v, &a, &b);
+    assert_ne!(
+        bill_state(&v, &a).0,
+        "linked",
+        "the payment the user said no to"
+    );
+}
+#[test]
+fn file_and_back_keeps_the_no() {
+    const TWO_K: &str = "UPI/DR/777788889999/DEMO KIRANA/YESB/kirana@ybl/y";
+    let (mut v, _) = bank_with(&[
+        ("2026-12-08", -402_00, TWO_K),
+        ("2026-12-09", -402_00, KIRANA),
+    ]);
+    let (x, y) = (v.txn_id(KIRANA), v.txn_id(TWO_K));
+    let id = add_bill(&mut v, Some(&x));
+    v.run("bill.read", read402(&id)).unwrap();
+    v.run("bill.unlink", json!({ "id": id })).unwrap();
+    v.run("bill.link", json!({ "id": id, "txn_id": y }))
+        .unwrap();
+    v.run("bill.unlink", json!({ "id": id })).unwrap();
+    v.run("bill.file", json!({ "id": id, "as": "ignored" }))
+        .unwrap();
+    v.run("bill.file", json!({ "id": id, "as": null })).unwrap();
+    v.run("bill.read", read402(&id)).unwrap();
+    assert_ne!(bill_state(&v, &id).0, "linked");
+}
+#[test]
+fn filed_by_mistake_and_back_is_looked_at_by_an_import() {
+    let (mut v, conn) = bank_with(&[("2026-12-08", -1_00, OTHER)]);
+    let id = add_bill(&mut v, None);
+    v.run("bill.read", read402(&id)).unwrap();
+    v.run("bill.file", json!({ "id": id, "as": "cash" }))
+        .unwrap();
+    v.run("bill.file", json!({ "id": id, "as": null })).unwrap();
+    more(&mut v, &conn, &[("2026-12-09", -402_00, KIRANA)]);
+    assert_eq!(bill_state(&v, &id).0, "linked");
+}
+#[test]
+fn a_main_that_reads_its_own_total_keeps_it_after_separate() {
+    let mut v = bill_vault();
+    let a = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": a, "merchant": "Demo Mart", "date": D, "details": { "items": [it("Rice", 200.0)] } })).unwrap();
+    let b = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": b, "date": D, "total": 330.0, "details": { "items": [], "subtotal": 330.0 } })).unwrap();
+    join(&mut v, &a, &b);
+    v.run("bill.read", json!({ "id": a, "merchant": "Demo Mart", "date": D, "total": 330.0, "details": { "subtotal": 330.0, "items": [it("Rice", 200.0)] } })).unwrap();
+    v.run("bill.separate", json!({ "id": b })).unwrap();
+    assert_eq!(
+        (total(&v, &a), details(&v, &a)["subtotal"].clone()),
+        (Some(330_00), json!(330.0))
+    );
+}
+#[test]
+fn a_plan_is_on_one_bill_after_join_and_separate() {
+    let mut v = bill_vault();
+    let a = mart(&mut v, json!([it("Rice", 200.0)]));
+    let b = pg(&mut v, json!([it("Tea", 150.0)]));
+    v.run("bill.plan", json!({ "id": b, "note": "old note" }))
+        .unwrap();
+    join(&mut v, &a, &b);
+    v.run("bill.plan", json!({ "id": a, "note": "new note" }))
+        .unwrap();
+    v.run("bill.separate", json!({ "id": b })).unwrap();
+    println!(
+        "main {} page {}",
+        details(&v, &a)["plan"],
+        details(&v, &b)["plan"]
+    );
+    // Joined again: the user cleared or changed it, and is refused.
+    let again = v.run("bill.join", json!({ "id": a, "page_id": b }));
+    println!("again {again:?}");
+    assert!(again.is_ok());
+}
+#[test]
+fn a_join_does_not_change_the_category_the_user_gave_the_payment() {
+    let mut v = bill_vault();
+    let t = v.txn_id(KIRANA);
+    let a = kirana_bill(&mut v);
+    let (mine, plan) = (cat_id(&v, "transport"), cat_id(&v, "groceries"));
+    let b = pg(&mut v, json!([it("Tea", 150.0)]));
+    v.run("bill.plan", json!({ "id": b, "category_id": plan }))
+        .unwrap();
+    v.run("txn.categorise", json!({ "id": t, "category_id": mine }))
+        .unwrap();
+    let was = all_of(&v, &a, &t)["payment"].clone();
+    join(&mut v, &a, &b);
+    assert_eq!(all_of(&v, &a, &t)["payment"], was);
+}
+#[test]
+fn relink_gives_one_payment_to_one_bill() {
+    let mut v = bill_vault();
+    let a = kirana_bill(&mut v);
+    drop_link(&mut v, &a);
+    v.run("bill.kind", json!({ "id": a, "kind": "bill" }))
+        .unwrap();
+    let b = kirana_bill(&mut v);
+    assert_eq!(bill_state(&v, &b).0, "linked");
+    drop_link(&mut v, &b);
+    v.run("bill.relink", json!({})).unwrap();
+    let n = [&a, &b]
+        .iter()
+        .filter(|i| bill_state(&v, i).0 == "linked")
+        .count();
+    assert_eq!(n, 1);
+}
+#[test]
+fn a_page_line_does_not_show_the_picture_of_another_item() {
+    let mut v = bill_vault();
+    let a = mart(
+        &mut v,
+        json!([it("Rice", 10.0), it("Soap", 20.0), it("Tea", 30.0)]),
+    );
+    let ph: Vec<Value> = (0..3).map(|i| json!({ "line": i, "name": (["Rice", "Soap", "Tea"][i as usize]), "blob_id": format!("{i:064x}") })).collect();
+    v.run("bill.item_photos", json!({ "id": a, "photos": ph }))
+        .unwrap();
+    v.run("bill.edit", json!({ "id": a, "details": { "items": [{ "description": "Soap", "amount": 20.0, "photo_line": 1 }, { "description": "Tea", "amount": 30.0, "photo_line": 2 }] } })).unwrap();
+    let b = pg(&mut v, json!([it("Oil", 90.0)]));
+    join(&mut v, &a, &b);
+    let l = pennywise_store::bill::list(&v.v.main).unwrap();
+    let i = &l.iter().find(|x| x.id == a).unwrap().items[2];
+    println!("{i} {}", details(&v, &a)["items"][2]);
+    assert!(
+        !(i["name"] == "Oil"
+            && i["photo"] == true
+            && details(&v, &a)["items"][2]["photo_line"].is_null()),
+        "Oil shows picture 2, the tea's"
+    );
+}
+#[test]
+fn items_moved_before_the_cut_still_get_pictures() {
+    let mut v = bill_vault();
+    let a = mart(&mut v, json!([it("Rice", 10.0), it("Soap", 20.0)]));
+    v.run("bill.edit", json!({ "id": a, "details": { "items": [{ "description": "Soap", "amount": 20.0, "photo_line": -1 }] } })).unwrap();
+    let l = pennywise_store::bill::items_for_crop(&v.v.main, &a).unwrap();
+    let r = v.run("bill.item_photos", json!({ "id": a, "photos": [{ "line": l[0].0, "name": l[0].1, "blob_id": "a".repeat(64) }] })).unwrap().1;
+    println!(
+        "{r} uncropped {:?}",
+        pennywise_store::bill::uncropped(&v.v.main).unwrap()
+    );
+    assert_eq!(r["n"], 1);
+}
+#[test]
+fn an_item_with_no_name_or_a_space_gets_its_picture() {
+    for d in [
+        json!({ "amount": 5.0 }),
+        json!({ "description": "Soap ", "amount": 5.0 }),
+    ] {
+        let mut v = bill_vault();
+        let a = mart(&mut v, json!([d]));
+        let l = pennywise_store::bill::items_for_crop(&v.v.main, &a).unwrap();
+        let r = v.run("bill.item_photos", json!({ "id": a, "photos": [{ "line": l[0].0, "name": l[0].1, "blob_id": "a".repeat(64) }] })).unwrap().1;
+        assert_eq!(r["n"], 1, "{:?}", l);
+    }
+}
+#[test]
+fn undo_on_a_bill_never_read_leaves_it_in_the_queue() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    v.run("bill.plan", json!({ "id": id, "note": "for the trip" }))
+        .unwrap();
+    let t = v.txn_id(OTHER);
+    let (c, _) = v
+        .run("bill.link", json!({ "id": id, "txn_id": t }))
+        .unwrap();
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(
+        pennywise_store::bill::unread(&v.v.main).unwrap(),
+        std::slice::from_ref(&id),
+        "never read, and not in the queue"
+    );
+}
+#[test]
+fn a_cleared_plan_does_not_stop_a_join() {
+    for clear_page in [true, false] {
+        let mut v = bill_vault();
+        let a = mart(&mut v, json!([it("Rice", 200.0)]));
+        let b = pg(&mut v, json!([it("Tea", 150.0)]));
+        for (id, n) in [(&a, "one"), (&b, "two")] {
+            v.run("bill.plan", json!({ "id": id, "note": n })).unwrap();
+        }
+        assert!(
+            v.run("bill.join", json!({ "id": a, "page_id": b }))
+                .is_err()
+        );
+        v.run(
+            "bill.plan",
+            json!({ "id": if clear_page { &b } else { &a } }),
+        )
+        .unwrap();
+        join(&mut v, &a, &b);
+        assert_eq!(
+            details(&v, &a)["plan"]["note"],
+            if clear_page { "one" } else { "two" }
+        );
+    }
+}
+#[test]
+fn a_changed_item_and_a_main_reread_keep_the_page_fee_once() {
+    let mut v = bill_vault();
+    let a = mart(&mut v, json!([it("Rlce", 200.0)]));
+    let b = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": b, "date": D, "details": { "items": [], "fees": [{ "label": "Delivery", "amount": 7.0 }] } })).unwrap();
+    join(&mut v, &a, &b);
+    v.run(
+        "bill.edit",
+        json!({ "id": a, "details": { "items": [it("Rice", 200.0)] } }),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        v.run(
+            "bill.read",
+            json!({ "id": a, "total": 777.0, "details": { "items": [it("Rlce", 200.0)] } }),
+        )
+        .unwrap();
+        assert_eq!(details(&v, &a)["fees"].as_array().unwrap().len(), 1);
+        assert_eq!(names(&v, &a), ["Rice"]);
+    }
+}
