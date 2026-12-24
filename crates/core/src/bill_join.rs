@@ -75,12 +75,15 @@ fn one_name(a: &str, b: &str) -> bool {
     let fold = |s: &str| -> String {
         let mut out = String::new();
         for w in s.split(|c: char| !c.is_alphanumeric()) {
-            if w.chars().any(|c| c.is_ascii_digit()) {
+            // A size or a part ("XL", "AAA", "XVIII") has no letter to spare.
+            let short = w.chars().count() < 4 || w.chars().all(|c| "ivxlcdm".contains(c));
+            if short || w.chars().any(|c| c.is_ascii_digit()) {
                 out.push_str(w);
                 continue;
             }
+            let from = out.len();
             for c in w.replace("rn", "m").replace('l', "i").chars() {
-                if !out.ends_with(c) {
+                if out.len() == from || !out.ends_with(c) {
                     out.push(c);
                 }
             }
@@ -302,6 +305,9 @@ mod tests {
             ("Demo Butter", "Demo Batter"),
             ("Mango Juice", "Mangosteen Juice"),
             ("Demo Milk 500 ml", "Demo Milk"),
+            ("Demo Tee XL", "Demo Tee XXL"),
+            ("Demo Cells AA", "Demo Cells AAA"),
+            ("Demo Novel Part I", "Demo Novel Part II"),
         ] {
             assert_eq!(fit(a, b), Fit::Unsure, "{a} / {b}");
         }

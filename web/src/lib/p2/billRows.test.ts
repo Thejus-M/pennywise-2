@@ -36,4 +36,10 @@ describe('billRows', () => {
 		expect(o.items[0]).toMatchObject({ name: 'Tea', qty: 2, rate: 10, amount: 20 });
 		expect(o.fees).toHaveLength(1);
 	});
+	it('an item that moved shows its own picture, never the one of its new line', () => {
+		const row = (line: number, name: string, more = {}) => ({ line, name, amount_minor: 100, photo: true, ...more });
+		const d = { items: [{ photo_line: 1 }, { photo_line: -1 }, { photo_line: -1 }, { photo_line: -1 }] };
+		const o = billRows({ items: [row(0, 'Soap'), row(1, 'Tea', { photo_no: 1_000_007 }), row(2, 'Oil', { photo: false }), row(3, 'Rice', { page_photo: { id: 'p', line: 0 } })] }, d, rupees).items;
+		expect(o.map((x: any) => [x.photo, x.photoId, x.photoLine])).toEqual([[true, undefined, 2], [true, undefined, 1_000_008], [false, undefined, 0], [true, 'p', 1]]);
+	});
 });

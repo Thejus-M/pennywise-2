@@ -145,6 +145,7 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         .as_deref()
         .and_then(|d| Date::parse(d.get(..10).unwrap_or(d)));
     let total = minor(a.total).filter(|t| *t >= 0);
+    let was_found_by = found_by(tx, &a.id)?;
     // What the user set on the bill before it was read again stays.
     let old: Option<String> =
         tx.query_row("SELECT details FROM bill WHERE id = ?1", [&a.id], |r| {
@@ -240,13 +241,24 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         ],
     )?;
     drop_moved_photos(tx, &a.id, &old)?;
-    if crate::bill_page::on_read(tx, &a.id)? {
+    let gave = |k: &str| match k {
+        "merchant" => merchant.is_some(),
+        "bill_on" => day.is_some(),
+        "total_minor" => total.is_some(),
+        "tax_minor" => a.tax_total.is_some(),
+        k => new(k),
+    };
+    if crate::bill_page::on_read(tx, &a.id, &gave)? {
         return Ok(json!({ "id": a.id, "link": "page" }));
     }
     if link_state == "linked" {
         return Ok(json!({ "id": a.id, "link": "kept" }));
     }
-    let state = find_payment(tx, &a.id)?;
+    let state = if link_state == "rejected" && found_by(tx, &a.id)? != was_found_by {
+        look_again(tx, &a.id)?
+    } else {
+        find_payment(tx, &a.id)?
+    };
     Ok(json!({ "id": a.id, "link": state }))
 }
 
@@ -265,6 +277,15 @@ pub(crate) fn in_locked_period(tx: &Transaction, id: &str) -> R<bool> {
 
 /// The reader said something about this photo already (it may be read again now).
 pub(crate) fn was_read(conn: &Connection, id: &str) -> R<bool> {
+    read_before(conn, id, false)
+}
+
+/// The same by what it says only, not by its state.
+pub(crate) fn has_reading(conn: &Connection, id: &str) -> R<bool> {
+    read_before(conn, id, true)
+}
+
+fn read_before(conn: &Connection, id: &str, only_content: bool) -> R<bool> {
     let b: Option<(String, Option<String>, bool)> = conn
         .query_row(
             "SELECT state, details, coalesce(merchant, bill_on, total_minor) IS NOT NULL FROM bill \
@@ -274,7 +295,7 @@ pub(crate) fn was_read(conn: &Connection, id: &str) -> R<bool> {
         )
         .optional()?;
     Ok(b.is_some_and(|(state, d, columns)| {
-        state == "read"
+        (state == "read" && !only_content)
             || columns
             || d.and_then(|d| serde_json::from_str(&d).ok())
                 .is_some_and(|d| had_content(&d))
@@ -305,6 +326,36 @@ pub fn reading(tx: &Transaction, a: &BillId) -> R<Value> {
         [&a.id],
     )?;
     Ok(json!({ "id": a.id }))
+}
+
+/// What a payment is found by: another kind, day or total is another question.
+fn found_by(tx: &Transaction, id: &str) -> R<(String, Option<String>, Option<i64>)> {
+    // The kind in the details can be new already: the last reading's block tells.
+    Ok(tx.query_row(
+        "SELECT coalesce(json_extract(details, '$.kind'), 'bill') || (json_type(details, '$.upi') IS NOT NULL), \
+         bill_on, total_minor FROM bill WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?)
+}
+
+/// The user said no to a payment, and the bill says something else now: look
+/// for another one, but only suggest it. Nothing found: the no stays.
+fn look_again(tx: &Transaction, id: &str) -> R<&'static str> {
+    tx.execute_batch("SAVEPOINT look_again")?;
+    tx.execute(
+        "UPDATE bill SET link_state = 'none', source = NULL WHERE id = ?1",
+        [id],
+    )?;
+    find_payment(tx, id)?;
+    let found: Option<String> =
+        tx.query_row("SELECT txn_id FROM bill WHERE id = ?1", [id], |r| r.get(0))?;
+    // Back to before, with what a link brings along; the find is only a hint.
+    tx.execute_batch("ROLLBACK TO look_again; RELEASE look_again")?;
+    match found {
+        Some(t) => put_link(tx, id, "suggested", Some((&t, 2))),
+        None => Ok("rejected"),
+    }
 }
 
 /// Look for the payment of one read bill, unless the user settled that already
@@ -651,6 +702,8 @@ pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
     live_bill(tx, &a.id)?;
     let d = bill_details(tx, &a.id)?;
     let items = d["items"].as_array().cloned().unwrap_or_default();
+    // The names as the item rows have them: the cropper got those.
+    let shown: Vec<String> = crate::items::parse(&d).0.into_iter().map(|i| i.1).collect();
     let mut n = 0;
     for p in &a.photos {
         if p.blob_id.len() != 64 || !p.blob_id.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -659,7 +712,7 @@ pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
         // The bill may have changed while the pictures were cut.
         let at = usize::try_from(p.line).unwrap_or(usize::MAX);
         let is = |i: usize| match &p.name {
-            Some(n) => items.get(i).is_some_and(|x| item_name(x) == n),
+            Some(n) => shown.get(i).is_some_and(|x| x == n),
             None => i < items.len(),
         };
         let mut found = (0..items.len()).filter(|i| is(*i));
@@ -669,10 +722,11 @@ pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
             _ => continue,
         };
         // After an edit moved the lines, an item's picture has its own number.
-        let key = items[line]["photo_line"].as_i64().unwrap_or(line as i64);
-        if key < 0 {
-            continue;
-        }
+        let key = match items[line]["photo_line"].as_i64() {
+            Some(k) if k >= 0 => k,
+            Some(_) => photo_no(&shown[line]),
+            None => line as i64,
+        };
         tx.execute(
             &format!(
                 "INSERT OR REPLACE INTO d_bill_item_photo (id, bill_id, line, blob_id, x, y, w, h, confidence, made_at) \
@@ -683,6 +737,13 @@ pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
         n += 1;
     }
     Ok(json!({ "id": a.id, "n": n }))
+}
+
+/// The number of a picture cut after its item moved: its line number can be
+/// another item's picture, so it goes by the item's name.
+fn photo_no(name: &str) -> i64 {
+    let h = Sha256::digest(name.as_bytes());
+    1_000_000 + i64::from(u32::from_be_bytes([h[0], h[1], h[2], h[3]]))
 }
 
 /// `bill.repair_items` (once, at unlock): for some hours on 2026-12-24 cutting
@@ -871,8 +932,14 @@ pub fn file(tx: &Transaction, a: &File) -> R<Value> {
             ),
             params![a.id, a.filed_as],
         )?,
+        // Back to what it was: a "not this payment" stays, else the app looks again.
         None => tx.execute(
-            &format!("UPDATE bill SET filed_as = NULL, updated_at = {NOW_SQL} WHERE id = ?1"),
+            &format!(
+                "UPDATE bill SET filed_as = NULL, \
+                 link_state = CASE WHEN filed_as IS NOT NULL AND rejected_txn_id IS NOT NULL THEN 'rejected' ELSE link_state END, \
+                 source = CASE WHEN filed_as IS NOT NULL AND rejected_txn_id IS NULL THEN NULL ELSE source END, \
+                 updated_at = {NOW_SQL} WHERE id = ?1"
+            ),
             [&a.id],
         )?,
     };
@@ -1349,6 +1416,28 @@ fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
                 }))
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        // An item that moved before its picture was cut: the picture's own number.
+        let moved: Vec<(usize, i64)> = b
+            .details
+            .as_ref()
+            .and_then(|d| d["items"].as_array())
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(|(_, i)| i["photo_line"].as_i64().is_some_and(|l| l < 0))
+            .filter_map(|(n, _)| Some((n, photo_no(b.items.get(n)?["name"].as_str()?))))
+            .collect();
+        for (n, no) in moved {
+            let cut: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM d_bill_item_photo WHERE bill_id = ?1 AND line = ?2)",
+                params![b.id, no],
+                |r| r.get(0),
+            )?;
+            b.items[n]["photo"] = json!(cut);
+            if cut {
+                b.items[n]["photo_no"] = json!(no);
+            }
+        }
         b.charges = charges
             .query_map([&b.id], |r| {
                 Ok(json!({
