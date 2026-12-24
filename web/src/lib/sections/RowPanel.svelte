@@ -464,7 +464,7 @@
 	}
 	.more-btn {
 		display: flex; align-items: baseline; gap: 10px; width: 100%;
-		background: var(--surface-2, rgba(127, 127, 127, 0.08)); border: 0; border-radius: var(--r-md);
+		background: var(--raised); border: 0; border-radius: var(--r-md);
 		padding: 10px 12px; color: inherit; font: inherit; text-align: left; cursor: pointer;
 	}
 	.more-btn { background: none; padding: 8px 0; color: var(--muted); font-size: 0.9em; justify-content: flex-start; }

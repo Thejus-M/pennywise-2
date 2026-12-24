@@ -274,6 +274,36 @@ fn hits_of(conn: &Connection, s: &SeriesView) -> crate::Result<Vec<Hit>> {
         .collect())
 }
 
+/// Every payment, of any date, that belongs to a tracked series.
+pub fn paid(conn: &Connection) -> crate::Result<std::collections::HashSet<String>> {
+    let mut out = std::collections::HashSet::new();
+    let mut series = conn.prepare(
+        "SELECT name, payee_id, account_id, amount_minor, tolerance_pct FROM recurring WHERE deleted_at IS NULL",
+    )?;
+    let series: Vec<(String, Option<String>, Option<String>, i64, i64)> = series
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    let mut st = conn.prepare(
+        "SELECT d.txn_id, sum(d.amount_minor) FROM d_txn d JOIN txn t ON t.id = d.txn_id \
+         WHERE (?1 IS NOT NULL AND d.payee_id = ?1 OR ?1 IS NULL AND t.text LIKE '%' || ?2 || '%') \
+         AND (?3 IS NULL OR d.account_id = ?3) GROUP BY d.txn_id",
+    )?;
+    for (name, payee, account, amount, tol) in series {
+        let hits = st.query_map(params![payee, name, account], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        for h in hits {
+            let (id, paid) = h?;
+            if matches(paid, amount, tol.max(40)) {
+                out.insert(id);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Every tracked series with its state on `today`.
 pub fn series(conn: &Connection, today: Date) -> crate::Result<Vec<SeriesView>> {
     let mut st = conn.prepare(

@@ -61,7 +61,7 @@
 	.pair {
 		margin-top: 12px;
 		padding-top: 10px;
-		border-top: 1px solid var(--line, #333);
+		border-top: 1px solid var(--sep);
 	}
 	.copy {
 		display: flex;

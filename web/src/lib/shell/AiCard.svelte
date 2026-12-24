@@ -1,9 +1,9 @@
 <script lang="ts">
-	// A run of the local model ended with answers the user has not seen: a card on
-	// top of any page. Review opens the payments with only those; Later puts the
+	// A run of the local model ended with answers the user has not seen: one line
+	// above the page, which moves down for it (nothing is covered). Review opens the payments with only those; Later puts the
 	// card away until there are newer ones.
 	import { goto } from '$app/navigation';
-	import { rise } from '#lib/motion.ts';
+	import { collapse } from '#lib/motion.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 
@@ -26,7 +26,7 @@
 </script>
 
 {#if show}
-	<div class="aicard" role="status" transition:rise={{ y: -14, duration: 320 }}>
+	<div class="aicard" role="status" transition:collapse>
 		<span class="text"><Icon name="sparkle" size={18} /><span>{text}</span></span>
 		<span class="acts">
 			<button type="button" class="btn go" onclick={review}>Review</button>
@@ -37,14 +37,9 @@
 
 <style>
 	.aicard {
-		position: fixed;
-		z-index: 60;
-		top: calc(10px + env(safe-area-inset-top));
-		left: 0;
-		right: 0;
-		margin-inline: auto;
-		width: fit-content;
-		max-width: calc(100vw - 24px);
+		margin: 12px auto 0;
+		width: calc(100% - 2 * var(--page-pad));
+		max-width: calc(var(--page-max) - 2 * var(--page-pad));
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -52,17 +47,15 @@
 		gap: 8px 16px;
 		padding: 8px 8px 8px 16px;
 		border-radius: var(--r-lg);
-		background: var(--raised);
-		border: 1px solid var(--border-normal);
-		box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
-		font-size: 14.5px;
+		background: var(--surface);
+		border: 1px solid var(--hairline);
+		font-size: 14px;
 		font-weight: 650;
 	}
 	.text { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
 	.text :global(svg) { flex: none; color: var(--accent-text); }
 	.acts { display: flex; gap: 6px; margin-left: auto; }
-	.btn { min-height: 40px; padding: 0 14px; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font-size: 14px; font-weight: 700; }
+	.btn { min-height: var(--ctl); padding: 0 14px; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font-size: 14px; font-weight: 700; }
 	.btn:hover { background: var(--chip-hover); }
 	.btn.go { background: var(--accent); color: var(--on-accent); }
-	@media (pointer: coarse) { .btn { min-height: 44px; } }
 </style>

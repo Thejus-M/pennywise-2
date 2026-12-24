@@ -1,0 +1,35 @@
+// Days and times, one way on every page, always in local time.
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const two = (n: number) => String(n).padStart(2, '0');
+
+/** A plain date is a local day; a moment is moved to local time. */
+function local(v: string | Date): Date {
+	if (v instanceof Date) return v;
+	return /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(Number(v.slice(0, 4)), Number(v.slice(5, 7)) - 1, Number(v.slice(8, 10))) : new Date(v);
+}
+/** The local day of a moment, as 2026-12-23. */
+export function isoDay(v: string | Date): string {
+	const d = local(v);
+	return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+/** "18-Dec", or "18-Dec-25" when it is not this year. Text that is no date comes back as it is. */
+export function day(v: string, now = new Date()): string {
+	const d = local(v);
+	if (Number.isNaN(d.getTime())) return v;
+	const s = `${two(d.getDate())}-${MON[d.getMonth()]}`;
+	return d.getFullYear() === now.getFullYear() ? s : `${s}-${two(d.getFullYear() % 100)}`;
+}
+/** "Today · Wednesday, 23-Dec". */
+export function dayLong(v: string, now = new Date()): string {
+	const d = local(v);
+	if (Number.isNaN(d.getTime())) return v;
+	const ago = Math.round((local(isoDay(now)).getTime() - local(isoDay(d)).getTime()) / 86_400_000);
+	const name = ago === 0 ? 'Today · ' : ago === 1 ? 'Yesterday · ' : '';
+	return `${name}${WEEK[d.getDay()]}, ${day(isoDay(d), now)}`;
+}
+/** "22:41". */
+export function time(v: string | Date): string {
+	const d = local(v);
+	return Number.isNaN(d.getTime()) ? '' : `${two(d.getHours())}:${two(d.getMinutes())}`;
+}

@@ -2381,3 +2381,88 @@ fn an_import_that_changes_no_bill_does_not_name_its_payment() {
     .unwrap();
     assert_eq!(imports(&v).len(), 2);
 }
+
+/// A trip costs what it cost me: my part of a split, less a refund. What I pay every
+/// month is no trip cost, and a category stands for its subcategories.
+#[test]
+fn a_trip_counts_my_part_and_follows_its_rules() {
+    let mut v = bill_vault();
+    v.run(
+        "trip.add",
+        json!({ "name": "Goa", "start_on": "2026-12-09", "end_on": "2026-12-10" }),
+    )
+    .unwrap();
+    let trip = |v: &V| pennywise_store::trip::list(&v.v.main).unwrap().0.remove(0);
+    let agree = |v: &V, want: i64, others: i64| {
+        let t = trip(v);
+        assert_eq!((t.spent_minor, t.friends_minor), (want, others));
+        assert_eq!(t.by_category.iter().map(|c| c.1).sum::<i64>(), want);
+        let month = pennywise_store::trip::month_spent(&v.v.main, "2026-12").unwrap();
+        assert_eq!(month.iter().map(|m| m.1).sum::<i64>(), want, "Home agrees");
+    };
+    agree(&v, 702_00, 0);
+    let kirana = v.txn_id(KIRANA);
+    v.run(
+        "split.set",
+        json!({ "txn_id": kirana, "shares": [{ "name": "Asha", "amount_minor": 201_00 }] }),
+    )
+    .unwrap();
+    agree(&v, 501_00, 201_00);
+
+    // A category that never counts takes its subcategories along.
+    let sub: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM category WHERE deleted_at IS NULL AND parent_id IN \
+                 (SELECT id FROM category WHERE key = 'transport') LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    let top: String =
+        v.v.main
+            .query_row(
+                "SELECT parent_id FROM category WHERE id = ?1",
+                [&sub],
+                |r| r.get(0),
+            )
+            .unwrap();
+    let other = v.txn_id(OTHER);
+    v.run("txn.categorise", json!({ "id": other, "category_id": sub }))
+        .unwrap();
+    agree(&v, 501_00, 201_00);
+    // On, off and on again: the last answer counts.
+    for (never, want) in [
+        (true, 351_00),
+        (false, 501_00),
+        (true, 351_00),
+        (false, 501_00),
+    ] {
+        v.run("trip.never", json!({ "category_id": top, "never": never }))
+            .unwrap();
+        agree(&v, want, 201_00);
+    }
+
+    // A payment of a tracked series stays out, unless the user counts those too.
+    let (text, account): (String, String) =
+        v.v.main
+            .query_row(
+                "SELECT text, account_id FROM txn WHERE id = ?1",
+                [&other],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+    v.run(
+        "recurring.add",
+        json!({ "name": text, "account_id": account, "amount_minor": -150_00, "cadence": "monthly", "start_on": "2026-12-01" }),
+    )
+    .unwrap();
+    agree(&v, 351_00, 201_00);
+    v.run(
+        "setting.set",
+        json!({ "key": "trip.count_recurring", "value": true }),
+    )
+    .unwrap();
+    agree(&v, 501_00, 201_00);
+    v.healthy();
+}

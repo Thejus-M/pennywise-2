@@ -753,7 +753,7 @@
 		min-height: 44px;
 		padding: 0 14px;
 		border-radius: 999px;
-		border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
+		border: 1px solid var(--sep);
 		background: none;
 		color: var(--fg);
 		font-size: 13px;
@@ -868,7 +868,7 @@
 		width: 9em;
 		padding: 6px 10px;
 		border-radius: var(--r-lg);
-		border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
+		border: 1px solid var(--sep);
 		background: var(--raised);
 		color: inherit;
 		font: inherit;
@@ -975,7 +975,7 @@
 		padding: 6px 0 10px;
 	}
 	.rule {
-		border-top: 1px dashed var(--line, rgba(127, 127, 127, 0.35));
+		border-top: 1px dashed var(--sep);
 		margin: 6px 0;
 	}
 	.rule.thin {
@@ -993,7 +993,7 @@
 		gap: 8px;
 		padding: 8px 10px;
 		border-radius: var(--r-lg);
-		background: var(--surface-2, var(--raised));
+		background: var(--raised);
 		box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
 	}
 	.savebar span {
@@ -1012,7 +1012,7 @@
 	}
 	.club .brace {
 		align-self: start;
-		color: var(--accent-ink, var(--accent));
+		color: var(--accent-text);
 		opacity: 0.9;
 		pointer-events: none;
 	}
@@ -1079,10 +1079,10 @@
 		overflow-wrap: anywhere;
 	}
 	.shared.off {
-		color: var(--warn);
+		color: var(--pending);
 	}
 	.savebar .warn {
-		color: var(--warn);
+		color: var(--pending);
 	}
 	/* The person's total sits on a bar that fills to their part of the payment. */
 	.person {
@@ -1158,7 +1158,7 @@
 	}
 	.whole .modes button.on {
 		background: transparent;
-		color: var(--accent-ink, var(--accent));
+		color: var(--accent-text);
 	}
 	.pcts {
 		list-style: none;
@@ -1216,7 +1216,7 @@
 		color: var(--credit, var(--dim-2));
 	}
 	.whole .live.off {
-		color: var(--warn);
+		color: var(--pending);
 	}
 	/* The bill's rows: name + small category badge | Qty | Price | Amount, then who has it. */
 	.slip {
@@ -1238,7 +1238,7 @@
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
 		padding-bottom: 6px;
-		border-bottom: 1px solid var(--line, color-mix(in srgb, var(--fg) 10%, transparent));
+		border-bottom: 1px solid var(--sep);
 		margin-bottom: 4px;
 	}
 	.row5.head .c,

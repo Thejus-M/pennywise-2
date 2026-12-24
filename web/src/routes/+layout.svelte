@@ -34,6 +34,7 @@
 	const samePage = (nav: { from: { route: { id: string | null }; params: Record<string, string> | null } | null; to: { route: { id: string | null }; params: Record<string, string> | null } | null }) =>
 		!!nav.from && !!nav.to && nav.from.route.id === nav.to.route.id && JSON.stringify(nav.from.params) === JSON.stringify(nav.to.params);
 	afterNavigate((nav) => {
+		if (nav.from) store.navigated = true;
 		if (nav.type === 'enter' || !contentEl || reduced() || samePage(nav)) return;
 		// opacity only: a transform here would move every fixed bar and sheet inside the page while it runs
 		contentEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
@@ -128,11 +129,11 @@
 		{#if store.wide}<Rail />{/if}
 		<div class="content" bind:this={contentEl}>
 			<div class="activity"><Activity /></div>
+			<AiCard />
 			{@render children()}
 		</div>
 	</div>
 	{#if !store.wide}<TabBar />{/if}
-	<AiCard />
 	<LoginDialog />
 	{#if store.viewerId}<BillViewer />{/if}
 	<CommandPalette />
@@ -150,6 +151,10 @@
 	.content {
 		flex: 1;
 		min-width: 0;
+	}
+	/* What the line of the AI takes from a page that fills the window. */
+	.content:has(:global(.aicard)) {
+		--notice-h: 72px;
 	}
 	.activity {
 		position: sticky;

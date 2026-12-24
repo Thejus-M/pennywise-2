@@ -106,7 +106,7 @@
 		color: var(--fg);
 	}
 	.bar :global(.fbtn.set) {
-		background: var(--accent-soft, var(--chip));
+		background: var(--accent-container);
 		color: var(--accent-text);
 	}
 	.clear {

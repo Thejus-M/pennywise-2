@@ -1,0 +1,65 @@
+<script lang="ts" generics="T extends string">
+	// Choose one of a few. Arrow keys, Home and End move the choice; one pill glides to it.
+	import { glide } from '#lib/motion.ts';
+
+	let {
+		options,
+		value,
+		onpick,
+		label,
+		tabs = false,
+		full = false
+	}: {
+		options: { id: T; label: string }[];
+		value: T;
+		onpick: (v: T) => void;
+		label: string;
+		/** The options are views of the page, not a value. */
+		tabs?: boolean;
+		/** As wide as its place. */
+		full?: boolean;
+	} = $props();
+
+	let host = $state<HTMLElement>();
+	function key(e: KeyboardEvent) {
+		const at = options.findIndex((o) => o.id === value);
+		const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: options.length - 1 }[e.key];
+		if (to === undefined) return;
+		e.preventDefault();
+		const i = (to + options.length) % options.length;
+		onpick(options[i].id);
+		host?.querySelectorAll<HTMLElement>('button')[i]?.focus();
+	}
+</script>
+
+<div class="seg" class:full role={tabs ? 'tablist' : 'radiogroup'} aria-label={label} tabindex="-1" bind:this={host} use:glide={{ active: '.on', radius: 'var(--r-sm)' }} onkeydown={key}>
+	{#each options as o (o.id)}
+		{@const on = o.id === value}
+		<button type="button" role={tabs ? 'tab' : 'radio'} aria-selected={tabs ? on : undefined} aria-checked={tabs ? undefined : on} tabindex={on ? 0 : -1} class:on onclick={() => onpick(o.id)}>{o.label}</button>
+	{/each}
+</div>
+
+<style>
+	.seg {
+		display: inline-flex;
+		max-width: 100%;
+		padding: 3px;
+		border-radius: var(--r-md);
+		background: var(--chip);
+		isolation: isolate;
+	}
+	.seg.full { display: flex; }
+	.seg.full button { flex: 1; }
+	button {
+		min-height: calc(var(--ctl) - 6px);
+		padding: 0 14px;
+		border-radius: var(--r-sm);
+		color: var(--dim-1);
+		font-size: 13px;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	button.on { color: var(--accent-text); }
+	@media (hover: hover) { button:not(.on):hover { color: var(--fg); } }
+	@media (max-width: 359px) { button { padding: 0 9px; } }
+</style>

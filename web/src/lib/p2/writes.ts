@@ -242,6 +242,9 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 		case 'trip-remove':
 			await command('trip.member', { trip_id: pos[0], txn_id: pos[1], mode: name === 'trip-add' ? 'add' : 'remove' });
 			return;
+		case 'trip-recurring':
+			await command('setting.set', { key: 'trip.count_recurring', value: flag(pos[0]) });
+			return;
 		case 'trip-never': {
 			const cid = categoryId(ctx, pos[0], '');
 			if (!cid) throw new P2Error(400, 'invalid', `No category called ${pos[0]}.`);

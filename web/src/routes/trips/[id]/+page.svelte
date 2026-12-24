@@ -61,9 +61,13 @@
 	let chosen = $state<Record<string, boolean>>({});
 	const nChosen = $derived(Object.values(chosen).filter(Boolean).length);
 	async function takeOut() {
-		for (const [tid, on] of Object.entries(chosen)) if (on) await store.removeFromTrip(t.id, tid);
+		const [trip, ids] = [t.id, Object.keys(chosen).filter((k) => chosen[k])];
 		chosen = {};
 		selecting = false;
+		for (const x of ids) await store.removeFromTrip(trip, x);
+		store.toast(`Took ${ids.length === 1 ? 'a payment' : ids.length + ' payments'} out of the trip.`, '', undefined, 'trip', async () => {
+			for (const x of ids) await store.addToTrip(trip, x);
+		});
 	}
 
 	// ---- rules: categories that never count
@@ -109,6 +113,14 @@
 	// ---- edit / delete
 	let editing = $state(false);
 	let menu = $state(false);
+	let menuEl = $state<HTMLElement>();
+	const away = (e: Event) => {
+		if (menu && !(e.target instanceof Node && menuEl?.contains(e.target))) menu = false;
+	};
+	const esc = (e: KeyboardEvent) => {
+		if (e.key === 'Escape' && menu) { menu = false; menuEl?.querySelector('button')?.focus(); }
+		else if (e.key === 'Escape' && selecting) { selecting = false; chosen = {}; }
+	};
 	let armDelete = $state(false);
 	async function del() {
 		if (!armDelete) { armDelete = true; setTimeout(() => (armDelete = false), 3000); return; }
@@ -140,6 +152,8 @@
 	</ul>
 {/snippet}
 
+<svelte:window onpointerdown={away} onkeydown={esc} />
+
 <main class="page" class:wide={store.wide}>
 	{#if !store.wide}<Header back />{/if}
 	{#if !t}
@@ -153,7 +167,7 @@
 					<p class="meta">{#if t.place}{t.place}&nbsp;· {/if}{rangeLabel(t.start, t.end, year)} · {whenLabel(t)}</p>
 				</div>
 				<span class="status {t.status}">{t.status === 'now' ? 'On now' : t.status === 'planned' ? 'Planned' : 'Done'}</span>
-				<div class="menu-wrap">
+				<div class="menu-wrap" bind:this={menuEl}>
 					<button class="icon-btn" aria-label="More" aria-expanded={menu} onclick={() => (menu = !menu)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6h.01M12 12h.01M12 18h.01" /></svg></button>
 					{#if menu}
 						<div class="menu" role="menu">
@@ -177,7 +191,7 @@
 				{#if show('overview')}
 					<!-- money -->
 					<section in:rise={{ y: 6, duration: 200 }} class="card spentcard">
-						<span class="lbl">Spent</span>
+						<span class="lbl">My spend</span>
 						<div class="big"><b>{r(t.total)}</b>{#if t.budget}<span class="of">of {r(t.budget)}</span>{/if}</div>
 						{#if t.budget}
 							<div class="bar {b.tone}"><span style="width:{b.pct * 100}%"></span></div>
@@ -188,8 +202,9 @@
 								{:else}<b>{r(t.left)} under budget</b>{/if}
 							</p>
 						{:else}
-							<p class="line">{t.count ? `${r(t.perDaySpent)} a day` : 'Nothing spent yet'} · <button class="link" onclick={() => (editing = true)}>Set a budget</button></p>
+							<p class="line">{t.total ? `${r(t.perDaySpent)} a day` : 'Nothing spent yet'} · <button class="link" onclick={() => (editing = true)}>Set a budget</button></p>
 						{/if}
+						{#if t.friends > 0}<p class="line"><b>{r(t.friends)}</b> more was for friends (split payments)</p>{/if}
 					</section>
 
 					{#if t.byCategory.length}
@@ -218,10 +233,11 @@
 							{#each store.tripNever as c (c)}
 								<span class="nchip">{c}{#if addingNever}<button aria-label="Count {c} in trips again" onclick={() => store.setTripNever(c, false)}>×</button>{/if}</span>
 							{/each}
-							<span class="nchip rec">Recurring payments</span>
+							{#if !store.snap?.tripCountsRecurring}<span class="nchip">Recurring payments{#if addingNever}<button aria-label="Count recurring payments in trips again" onclick={() => store.setTripRecurring(true)}>×</button>{/if}</span>{/if}
 							{#if addingNever}
-								<select onchange={(e) => { const v = e.currentTarget.value; if (v) store.setTripNever(v, true); e.currentTarget.value = ''; }} aria-label="Add a category">
+								<select onchange={(e) => { const v = e.currentTarget.value; if (v === 'recurring:') store.setTripRecurring(false); else if (v) store.setTripNever(v, true); e.currentTarget.value = ''; }} aria-label="Add a category">
 									<option value="">+ Add a category</option>
+									{#if store.snap?.tripCountsRecurring}<option value="recurring:">Recurring payments</option>{/if}
 									{#each allCats.filter((c) => !store.tripNever.some((n) => n.toLowerCase() === c.toLowerCase())) as c (c)}<option value={c}>{c}</option>{/each}
 								</select>
 							{/if}
@@ -255,7 +271,7 @@
 							{#each list as x (x.id)}
 								<div class="trow" class:sel={selecting}>
 									{#if selecting}<label class="chk"><input type="checkbox" checked={!!chosen[x.id]} onchange={(e) => (chosen = { ...chosen, [x.id]: e.currentTarget.checked })} aria-label="Select {nameOf(x)}" /></label>{/if}
-									<div class="tr-main">{#if outside(x)}<span class="byhand">added by hand</span>{/if}<TxnRow t={x} /></div>
+									<div class="tr-main"><TxnRow t={x} onTrip mark={outside(x) ? 'added by you' : ''} /></div>
 								</div>
 							{/each}
 						{/each}
@@ -273,14 +289,14 @@
 			{/if}
 		</div>
 
-		<!-- phone: one action at hand -->
-		{#if !store.wide && tab === 'payments'}
+		<!-- one action at hand -->
+		{#if show('payments')}
 			{#if selecting}
 				<div class="dock">
 					<span>{nChosen ? `${nChosen} selected` : 'Tap the ones that were not for the trip'}</span>
 					<button class="btn danger" disabled={!nChosen} onclick={takeOut}>Take out</button>
 				</div>
-			{:else}
+			{:else if !store.wide}
 				<button class="fab" use:press onclick={() => (adding = true)} aria-label="Add payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>Add</button>
 			{/if}
 		{/if}
@@ -385,20 +401,25 @@
 	.chk { display: grid; place-items: center; width: 40px; height: 52px; cursor: pointer; }
 	.chk input { width: 20px; height: 20px; margin: 0; accent-color: var(--debit); }
 	.tr-main { min-width: 0; position: relative; }
-	.byhand { position: absolute; right: 8px; bottom: 2px; z-index: 1; font-size: 10px; color: var(--dim-3); pointer-events: none; }
 	.fchip { height: 30px; padding: 0 12px; margin: 4px 0; border: 0; border-radius: var(--r-pill); background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 	.sidepanel { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
 
 	/* rules */
 	.nchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; align-items: center; }
 	.nchip { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border-radius: var(--r-pill); background: var(--chip); font-size: 12px; font-weight: 600; }
-	.nchip.rec { color: var(--dim-2); }
 	.nchip button { border: 0; background: none; color: var(--dim-2); font-size: 15px; cursor: pointer; padding: 0 0 0 4px; }
 	.nchips select { height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 600; }
 
 	/* phone actions */
 	.fab { position: fixed; z-index: 25; right: 16px; bottom: calc(var(--tabbar-h, 72px) + 16px); display: inline-flex; align-items: center; gap: 6px; height: 52px; padding: 0 20px 0 16px; border: 0; border-radius: var(--r-lg); background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 15px; font-weight: 700; box-shadow: 0 8px 24px rgb(0 0 0 / .4); cursor: pointer; }
 	.dock { position: fixed; z-index: 25; left: 12px; right: 12px; bottom: calc(var(--tabbar-h, 72px) + 12px); display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 16px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45); font-size: 13px; color: var(--dim-1); }
+
+	.wide .dock { left: auto; right: 28px; bottom: 20px; min-width: 380px; }
+	/* A narrow window: the open payment lies over the list, not beside it. */
+	@media (min-width: 900px) and (max-width: 1279px) {
+		.pay-col.with-side { grid-template-columns: minmax(0, 1fr); }
+		.sidepanel { position: fixed; z-index: 30; top: 0; right: 0; bottom: 0; width: 400px; max-height: none; border-radius: 0; box-shadow: var(--elev); }
+	}
 
 	/* add sheet */
 	.addtop { position: sticky; top: -4px; z-index: 2; margin: 0 -20px; padding: 4px 20px 6px; background: var(--raised); }

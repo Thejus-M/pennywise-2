@@ -119,7 +119,7 @@
 		gap: 10px;
 		padding: 10px 4px 12px;
 		margin: 2px 0 6px;
-		border-top: 1px dashed var(--line, rgba(127, 127, 127, 0.3));
+		border-top: 1px dashed var(--sep);
 	}
 	.who {
 		display: flex;
@@ -169,7 +169,7 @@
 		min-height: 40px;
 		padding: 0 12px;
 		border-radius: 999px;
-		border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
+		border: 1px solid var(--sep);
 		background: var(--surface);
 		color: inherit;
 		font-size: 16px;
@@ -196,7 +196,7 @@
 	}
 	.modes button.on {
 		background: transparent;
-		color: var(--accent-ink, var(--accent));
+		color: var(--accent-text);
 	}
 	.vals {
 		list-style: none;
@@ -250,7 +250,7 @@
 		color: var(--credit, var(--dim-2));
 	}
 	.live.off {
-		color: var(--warn);
+		color: var(--pending);
 	}
 	@media (max-width: 420px) {
 		.ml {

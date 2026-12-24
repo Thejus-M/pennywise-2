@@ -142,7 +142,7 @@
 		background: var(--fill-hover);
 	}
 	.row.on {
-		background: var(--accent-soft, var(--chip));
+		background: var(--accent-container);
 		color: var(--accent-text);
 		font-weight: 700;
 	}
@@ -207,7 +207,7 @@
 		align-items: center;
 		justify-content: space-between;
 		font-size: 12px;
-		color: var(--dim);
+		color: var(--dim-2);
 	}
 	.sel button {
 		color: var(--accent);
