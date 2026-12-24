@@ -66,6 +66,7 @@
 	let draft = $state('');
 	let error = $state('');
 	let field = $state<HTMLInputElement | HTMLTextAreaElement>();
+	let opened = ''; // the value when the field opened
 	let save: typeof onsave = () => {};
 	let gone = false;
 	const listId = `ie-${Math.random().toString(36).slice(2, 8)}`;
@@ -74,7 +75,7 @@
 
 	export async function start() {
 		if (editing || !editable) return;
-		draft = raw;
+		draft = opened = raw;
 		error = '';
 		save = onsave; // the one of now: the props may be of another payment when the field closes
 		editing = true;
@@ -87,7 +88,8 @@
 		if (!editing) return true;
 		const t = String(draft ?? '').trim();
 		if (held) return false;
-		if (t === raw.trim()) {
+		// Nothing typed: a newer value that came meanwhile stays.
+		if (t === raw.trim() || (t === opened.trim() && !error)) {
 			editing = false;
 			return true;
 		}

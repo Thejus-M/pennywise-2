@@ -218,7 +218,8 @@ class Store {
 	/** Items: every bill item name with its shop prices and history (snapshot.goods, lib/goods.ts). */
 	goods: Any[] = $derived(this.snap?.goods ?? []);
 	/** People for splits and the bill splitter's saved groups (txdb splits). */
-	people: Any[] = $derived(this.snap?.people ?? []);
+	/** Data that a device saved before an update has no other names and no parts yet. */
+	people: Any[] = $derived((this.snap?.people ?? []).map((p: Any) => (p.also && p.parts ? p : { also: [], parts: [], ...p })));
 	/** Persons of the bank payments that are in no split yet. */
 	contacts: Any[] = $derived(this.snap?.contacts ?? []);
 	groups: Any[] = $derived(this.snap?.groups ?? []);
@@ -720,9 +721,13 @@ class Store {
 	 *  failed write reloads the real snapshot, which undoes the patch. */
 	async write(args: string[], patch?: (s: Any) => Any): Promise<{ cmd?: string; payments?: number } | null> {
 		if (this.offline) {
-			this.toast('Needs the server. Try again when it is back.', 'debit');
+			// With Retry: a text typed in a field that has closed is not lost.
+			this.toast('Needs the server. Try again when it is back.', 'debit', () => this.write(args, patch), 'offline:' + args.slice(0, 2).join(' '));
 			return null;
 		}
+		// A newer change of the same thing: an old failed one must not be sent again over it.
+		const target = /^(txn|set|merchant|receipt|person)-(?!.*-many)/.test(args[0]) ? args.slice(0, 2).join(' ') : '';
+		if (target) this.toasts = this.toasts.filter((x) => x.key !== 'failed:' + target && x.key !== 'offline:' + target);
 		if (patch && this.snap) this.snap = patch(this.snap);
 		this.pendingWrites++;
 		this.lastWriteAt = Date.now();
@@ -738,7 +743,7 @@ class Store {
 			return done ?? {};
 		} catch (e) {
 			failed = true;
-			this.toast(`Could not save: ${(e as Error).message}`, 'debit', () => this.write(args, patch));
+			this.toast(`Could not save: ${(e as Error).message}`, 'debit', () => this.write(args, patch), target ? 'failed:' + target : undefined);
 			return null;
 		} finally {
 			this.pendingWrites--;
@@ -852,7 +857,8 @@ class Store {
 		);
 	}
 	// ---- select many -----------------------------------------------------
-	selectedIds: string[] = $derived(Object.keys(this.selected));
+	/** The ticked payments that show: one that a filter hides, or that is gone, is not changed unseen. */
+	selectedIds: string[] = $derived(this.selectionMode ? this.rows.filter((r: Any) => this.selected[r.id]).map((r: Any) => r.id) : []);
 	/** The row that was ticked last: Shift ticks from there. */
 	private lastTick = '';
 	endSelect() {
@@ -903,17 +909,19 @@ class Store {
 
 	/** A category picked in a review run: it answers the payment, and the next one opens at once. */
 	async reviewPick(t: Any, category: string, sub: string, onlyThis: boolean) {
+		this.reviewSent.add(t.id);
 		const first = this.write(['txn-category', t.id, category, sub, ...(onlyThis ? ['--only-this'] : [])], this.categoryPatch(t, category, sub, onlyThis));
 		this.reviewDone++;
 		this.openNext(t.id);
 		const done = await first;
 		// The category was not saved: the payment stays to review.
-		if (!done) return;
+		if (!done) return void this.reviewSent.delete(t.id);
 		const seen = this.cashewTracks ? null : await this.setReviewed([t.id], true);
 		const back = this.back(done.cmd, seen?.cmd);
 		const n = done.payments ?? 1;
 		this.toast(`${n > 1 && !onlyThis ? `${n} payments are` : `${M.transactionDisplayName(t, this.merchantNames)} is`} now ${sub ? `${category} › ${sub}` : category}.`, '', undefined, 'edit', back && (() => {
 			back();
+			this.reviewSent.delete(t.id);
 			if (!this.reviewRun) return;
 			this.reviewDone = Math.max(0, this.reviewDone - 1);
 			this.edit(t.id, 'category');
@@ -1013,10 +1021,13 @@ class Store {
 		if (this.cashewTracks) return; // nothing to mark by hand: in Cashew is found by the sync
 		this.showReview();
 		this.reviewSkipped.clear();
+		this.reviewSent.clear();
 		this.reviewRun = true;
 		this.reviewDone = this.reviewSkips = 0;
 		this.reviewNext();
 	}
+	/** Answered in this run, maybe not saved yet: the run does not go back to them. */
+	private reviewSent = new Set<string>();
 	/** Payments answered in this run. */
 	reviewDone = $state(0);
 	/** Payments passed over in this run; they stay to review. */
@@ -1035,7 +1046,7 @@ class Store {
 	}
 	private openNext(doneId?: string) {
 		const next = this.transactions.find(
-			(t: Any) => !t.tracked && !t.accountClosed && t.id !== doneId && !this.reviewSkipped.has(t.id)
+			(t: Any) => !t.tracked && !t.accountClosed && t.id !== doneId && !this.reviewSkipped.has(t.id) && !this.reviewSent.has(t.id)
 		);
 		if (!next) {
 			this.stopReview();
@@ -1216,9 +1227,14 @@ class Store {
 	}
 	/** The name as the people list has it; '' for nobody or for me. Saves nothing. */
 	personName(name: string): string {
-		name = name.trim();
+		name = name.trim().replace(/\s+/g, ' ');
 		if (/^(you|me)$/i.test(name)) return '';
-		return [...this.people, ...this.contacts].find((p: Any) => p.name.toLowerCase() === name.toLowerCase())?.name ?? name;
+		return this.personOf(name)?.name ?? name;
+	}
+	/** The person (or the name in my payments) with this name, or with it as another name. */
+	personOf(name: string): Any {
+		const low = name.trim().replace(/\s+/g, ' ').toLowerCase();
+		return [...this.people, ...this.contacts].find((p: Any) => [p.name, ...(p.also ?? [])].some((n: string) => n.toLowerCase() === low));
 	}
 	saveGroup(name: string, members: string[]) {
 		name = name.trim();

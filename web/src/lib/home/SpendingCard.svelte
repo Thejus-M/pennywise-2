@@ -5,8 +5,9 @@
 	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import { drawPath, firstTime, lerpArrays, quintOut, reduced } from '#lib/motion.ts';
+	import Button from '#lib/ui/Button.svelte';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { periodRange, transfersOut, cumulative, dailySpend, daysInMonth, heatDays, idealPace, isMonth, clipToMonth, periodSummary, monthName, periodMonths, shiftYm, usualMonthSpend, weekSpend } from '#lib/insights.ts';
+	import { periodRange, transfersOut, cumulative, dailySpend, daysInMonth, heatDays, isMonth, clipToMonth, periodSummary, monthName, periodMonths, periodWords, shiftYm, usualPace, paceWords } from '#lib/insights.ts';
 
 	// What the sum leaves out, with the way to see it.
 	const ms = $derived(periodSummary(store.transactions, store.homeMonth));
@@ -17,6 +18,7 @@
 		store.filter = M.filterWithPart(M.filterWithPeriod(store.filter, from, to), 'transfers', 'only');
 		goto('/transactions');
 	}
+	const rupees = (v: number) => '₹' + M.formatGrouped(v);
 	const W = 600;
 	const H = 120;
 	// FY mode: one bar per month of the financial year; a click opens that month.
@@ -33,10 +35,17 @@
 	const run = $derived(cumulative(days).slice(0, lastDay));
 	const prev = $derived(cumulative(dailySpend(store.transactions, shiftYm(ym, -1))));
 	const n = $derived(days.length);
-	const usual = $derived(usualMonthSpend(store.transactions, ym));
-	const ideal = $derived(usual > 0 ? idealPace(usual, n) : []);
-	const max = $derived(Math.max(1, ...run, ...prev.slice(0, n), ...ideal));
-	const barMax = $derived(Math.max(1, ...days));
+	const usual = $derived(usualPace(store.transactions, ym));
+	const ideal = $derived(usual.pace);
+	// One sentence says how the month goes.
+	const verdict = $derived(ideal.length && run.length ? paceWords(run[run.length - 1], ideal[run.length - 1] ?? 0, rupees) : '');
+	// Last month is a third line: only when asked for, and the device remembers it.
+	let withLast = $state(typeof localStorage !== 'undefined' && localStorage.getItem('pw-last-month') === '1');
+	function toggleLast() {
+		withLast = !withLast;
+		try { localStorage.setItem('pw-last-month', withLast ? '1' : '0'); } catch { /* private window */ }
+	}
+	const max = $derived(Math.max(1, ...run, ...(withLast ? prev.slice(0, n) : []), ...ideal));
 	const dues = $derived(store.cardList.map((c: any) => c.dueDate).filter(Boolean));
 	const heat = $derived(heatDays(store.transactions, ym, dues));
 	// Motion (hero: the chart draws in, then morphs between months). The
@@ -45,29 +54,25 @@
 	const intro = firstTime('spend-chart');
 	let sRun = $state<number[]>([]);
 	let sPrev = $state<number[]>([]);
-	let sDays = $state<number[]>([]);
 	let sIdeal = $state<number[]>([]);
 	let sMax = $state(1);
-	let sBar = $state(1);
 	let frame = 0;
 	$effect(() => {
-		const to = { run, prev: prev.slice(0, n), days, ideal, max, bar: barMax };
+		const to = { run, prev: prev.slice(0, n), ideal, max };
 		untrack(() => {
 			cancelAnimationFrame(frame);
 			if (reduced() || sRun.length === 0) {
-				[sRun, sPrev, sDays, sIdeal, sMax, sBar] = [to.run, to.prev, to.days, to.ideal, to.max, to.bar];
+				[sRun, sPrev, sIdeal, sMax] = [to.run, to.prev, to.ideal, to.max];
 				return;
 			}
-			const from = { run: sRun, prev: sPrev, days: sDays, ideal: sIdeal, max: sMax, bar: sBar };
+			const from = { run: sRun, prev: sPrev, ideal: sIdeal, max: sMax };
 			const start = performance.now();
 			const step = (now: number) => {
 				const t = quintOut(Math.min(1, (now - start) / 420));
 				sRun = lerpArrays(from.run.length ? from.run : to.run, to.run, t);
 				sPrev = lerpArrays(from.prev.length ? from.prev : to.prev, to.prev, t);
-				sDays = lerpArrays(from.days, to.days, t);
 				sIdeal = to.ideal.length ? lerpArrays(from.ideal.length ? from.ideal : to.ideal, to.ideal, t) : [];
 				sMax = from.max + (to.max - from.max) * t;
-				sBar = from.bar + (to.bar - from.bar) * t;
 				if (t < 1) frame = requestAnimationFrame(step);
 			};
 			frame = requestAnimationFrame(step);
@@ -80,13 +85,14 @@
 	const area = $derived(sRun.length ? `${line(sRun)}L${x(sRun.length - 1)},${H}L0,${H}Z` : '');
 
 	let hover = $state<number | null>(null);
+	// A finger picks a day and it stays; "Open" below the chart shows its payments.
+	let picked = $state(false);
 	let svgEl = $state<SVGSVGElement>();
 	function move(e: PointerEvent) {
 		if (!svgEl) return;
 		const b = svgEl.getBoundingClientRect();
 		hover = Math.max(0, Math.min(n - 1, Math.round(((e.clientX - b.left) / b.width) * (n - 1))));
 	}
-	const rupees = (v: number) => '₹' + M.formatGrouped(v);
 	const dateOf = (i: number) => `${ym}-${String(i + 1).padStart(2, '0')}`;
 	function open(i: number) {
 		store.showDay(dateOf(i));
@@ -105,6 +111,7 @@
 		if (touch && armed !== i) {
 			armed = i;
 			hover = i;
+			picked = true;
 			return;
 		}
 		armed = null;
@@ -116,9 +123,9 @@
 <section class="card" aria-labelledby="sp-title">
 	<h2 class="card-title" id="sp-title">
 		<span>Spending</span>
-		{#if fy}<span class="legend">spend per month · click a month to open it</span>{:else}<span class="legend" title={usual > 0 ? `Usual month: ${rupees(usual)} (median of the 3 months before)` : ''}>
+		{#if fy}<span class="legend">spend per month · pick a month to open it</span>{:else}<span class="legend" title={ideal.length ? `Usual month: ${rupees(ideal[n - 1])} (middle of the ${usual.months === 1 ? 'month' : usual.months + ' months'} before)` : ''}>
 			<span class="sub">avg <span class="num">{rupees(avg)}</span>/day</span>
-			<span class="key"><i class="inc"></i>money in</span> <span class="key"><i class="now"></i>this month</span> <span class="key"><i class="last"></i>last month</span>{#if ideal.length} <span class="key"><i class="ideal"></i>usual pace</span>{/if}
+			<span class="key"><i class="inc"></i>money in</span> <span class="key"><i class="now"></i>this month</span> <button class="key" aria-pressed={withLast} onclick={toggleLast}><i class="last"></i>last month</button>{#if ideal.length} <span class="key"><i class="ideal"></i>usual{usual.months < 3 ? ` (from ${usual.months} ${usual.months === 1 ? 'month' : 'months'})` : ''}</span>{/if}
 		</span>{/if}
 	</h2>
 	{#if fy}
@@ -132,6 +139,7 @@
 			{/each}
 		</div>
 	{:else}
+	{#if verdict}<p class="verdict">{verdict}{isNow ? ` for ${M.formatDate(store.today)}` : ' for the month'}</p>{/if}
 	<div class="chart" class:intro>
 		<!-- Mouse extra: every day is also reachable through the heat strip buttons below. -->
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -140,17 +148,13 @@
 			viewBox="0 0 {W} {H}"
 			preserveAspectRatio="none"
 			role="img"
-			aria-label="Running spend this month against last month"
+			aria-label="Spent {rupees(run[run.length - 1] ?? 0)} {periodWords(ym, store.today)}. {verdict}"
+			onpointerdown={(e) => { if (e.pointerType === 'touch') { move(e); picked = true; } }}
 			onpointermove={move}
-			onpointerleave={() => (hover = null)}
-			onclick={() => hover !== null && hover < lastDay && open(hover)}
+			onpointerleave={(e) => e.pointerType !== 'touch' && ((hover = null), (picked = false))}
+			onclick={() => !picked && hover !== null && hover < lastDay && open(hover)}
 		>
-			{#each sDays as d, i (i)}
-				{#if d > 0.004}
-					<rect x={x(i) - 3} y={H - (d / Math.max(1, sBar)) * 44} width="6" height={(d / Math.max(1, sBar)) * 44} rx="1.5" class="bar" class:hot={hover === i} style="--i: {i}" />
-				{/if}
-			{/each}
-			<path d={line(sPrev)} class="prev" />
+			{#if withLast}<path d={line(sPrev)} class="prev" />{/if}
 			{#if sIdeal.length}<path d={line(sIdeal)} class="ideal" />{/if}
 			<path d={area} class="area" />
 			{#if intro}<path d={line(sRun)} class="run" use:drawPath={{ duration: 760 }} />{:else}<path d={line(sRun)} class="run" />{/if}
@@ -168,11 +172,10 @@
 			<div class="tip" class:low={py < 0.5} class:flip={px > 55} style="left: {px}%">
 				<b>{M.formatDate(dateOf(hover))}</b>
 				<span>day <span class="num">{rupees(days[hover] ?? 0)}</span></span>
-				<span>week <span class="num">{rupees(weekSpend(days, ym, hover))}</span></span>
 				{#if heat[hover]?.income > 0}<span class="credit">in <span class="num">+{rupees(heat[hover].income)}</span></span>{/if}
 				{#if hover < run.length}<span>so far <span class="num">{rupees(run[hover])}</span></span>{/if}
-				<span class="dim">last month <span class="num">{rupees(prev[hover] ?? prev[prev.length - 1] ?? 0)}</span></span>
-				{#if ideal.length}<span class="dim">usual pace <span class="num">{rupees(ideal[hover] ?? 0)}</span></span>{/if}
+				{#if withLast}<span class="dim">last month <span class="num">{rupees(prev[hover] ?? prev[prev.length - 1] ?? 0)}</span></span>{/if}
+				{#if ideal.length}<span class="dim">usual <span class="num">{rupees(ideal[hover] ?? 0)}</span></span>{/if}
 			</div>
 		{/if}
 	</div>
@@ -193,6 +196,7 @@
 			></button>
 		{/each}
 	</div>
+	{#if picked && hover !== null && hover < lastDay}<div class="go"><Button small kind="tonal" onclick={() => hover !== null && open(hover)}>Open {M.formatDate(dateOf(hover))}</Button></div>{/if}
 	{/if}
 	{#if moved > 0 || ms.trips > 0}
 		<p class="out">Not in this sum: {#if moved > 0}<button class="hit" title="Money moved between your own accounts is not spending" onclick={showTransfers}><span class="num">{rupees(moved)}</span> moved between your accounts</button>{/if}{#if moved > 0 && ms.trips > 0}<span>and</span>{/if}{#if ms.trips > 0}<a class="hit" href="/trips" title="Trips are counted apart from everyday spending"><span class="num">{rupees(ms.trips)}</span> on trips</a>{/if}</p>
@@ -200,6 +204,12 @@
 </section>
 
 <style>
+	.chart svg { touch-action: pan-y; }
+	.go { margin-top: 8px; }
+	button.key { position: relative; border: 0; background: none; color: inherit; font: inherit; padding: 4px 6px; border-radius: var(--r-sm); cursor: pointer; opacity: 0.6; text-decoration: line-through; }
+	button.key::after { content: ''; position: absolute; inset: -10px 0; }
+	button.key[aria-pressed='true'] { opacity: 1; text-decoration: none; }
+	.verdict { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 	.out { display: flex; flex-wrap: wrap; gap: 2px 6px; margin: 10px 0 0; color: var(--dim-2); font-size: 12px; }
 	.out button, .out a { position: relative; padding: 0; color: var(--dim-1); font-size: inherit; text-decoration: underline; text-decoration-color: var(--border-normal); text-underline-offset: 3px; }
 	.legend {
@@ -258,12 +268,6 @@
 		from {
 			opacity: 0;
 		}
-	}
-	.intro .bar {
-		transform-box: fill-box;
-		transform-origin: 50% 100%;
-		animation: grow-y 520ms var(--ease-spring) both;
-		animation-delay: calc(var(--i) * 14ms);
 	}
 	.intro .area {
 		animation: fade-late 600ms var(--ease-out) 420ms both;
@@ -353,15 +357,7 @@
 		fill: none;
 		stroke: var(--dim-4);
 		stroke-width: 1.5;
-		stroke-dasharray: 4 4;
 		vector-effect: non-scaling-stroke;
-	}
-	.bar {
-		fill: rgb(var(--fg-rgb) / 0.22);
-		transition: fill var(--t-fast) var(--ease-out);
-	}
-	.bar.hot {
-		fill: var(--accent);
 	}
 	.cursor {
 		stroke: rgb(var(--fg-rgb) / 0.3);

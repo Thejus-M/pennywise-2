@@ -2569,3 +2569,135 @@ fn a_new_name_keeps_the_start_of_a_from_now_rule() {
         "the payment lost the category of its rule"
     );
 }
+
+// ---- cases a bug hunt proved wrong once ----
+
+fn waiting(names: [&str; 2]) -> (V, String, String) {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let id = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+        "details": { "items": [{ "description": "Dal", "qty": 1, "amount": 201.0 }, { "description": "Soap", "qty": 1, "amount": 201.0 }] } })).unwrap();
+    v.run(
+        "bill.assign",
+        json!({ "id": id, "items": [{ "line": 0, "people": names, "me": true }] }),
+    )
+    .unwrap();
+    let (_, r) = v.run("person.add", json!({ "name": "Asha" })).unwrap();
+    (v, conn, r["id"].as_str().unwrap().to_string())
+}
+fn pay(v: &mut V, conn: &str) -> Vec<(String, i64)> {
+    v.import(
+        conn,
+        &read(
+            vec![line("2026-12-09", -402_00, KIRANA, 99_598_00, 0)],
+            99_598_00,
+            "2026-12-09",
+        ),
+    )
+    .unwrap();
+    pennywise_store::split::people(&v.v.main)
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.name, p.owes_minor))
+        .collect()
+}
+#[test]
+fn name_add_when_a_waiting_bill_has_both() {
+    let (mut v, conn, a) = waiting(["Asha", "Asha K"]);
+    assert!(
+        v.run("person.name_add", json!({ "id": a, "name": "Asha K" }))
+            .is_err()
+    );
+    let p = pay(&mut v, &conn);
+    assert_eq!(
+        p.iter().map(|x| x.1).sum::<i64>(),
+        134_00,
+        "two of three people owe two thirds of 201"
+    );
+}
+#[test]
+fn rename_when_a_waiting_bill_has_both() {
+    let (mut v, conn, a) = waiting(["Asha", "Ravi"]);
+    assert!(
+        v.run("person.rename", json!({ "id": a, "name": "Ravi" }))
+            .is_err()
+    );
+    let p = pay(&mut v, &conn);
+    assert_eq!(p.iter().map(|x| x.1).sum::<i64>(), 134_00);
+}
+
+/// A fill in between with the pump's slip only: its litres were used too.
+#[test]
+fn km_per_litre_with_a_fill_that_has_no_dashboard_photo() {
+    let dash = |trip: i64| json!({ "kind": "petrol", "trip": { "trip_tenths": trip, "trip_sure": true, "time": null } });
+    let slip = |q: f64| json!({ "kind": "bill", "fuel": { "pump": "6", "nozzle": "11" }, "items": [{ "description": "Petrol", "qty": q, "unit": "L", "rate": 100.0, "amount": 300.0 }] });
+    let (mut v, _) = bank_with(&[
+        ("2026-12-01", -300_00, "UPI/DEMO PETROL PUMP/a"),
+        ("2026-12-05", -300_00, "UPI/DEMO PETROL PUMP/m"),
+        ("2026-12-09", -300_00, "UPI/DEMO FUELS/b"),
+    ]);
+    kind(&mut v, None, Some("2026-12-01"), dash(50_000));
+    kind(&mut v, Some(300.0), Some("2026-12-01"), slip(3.0));
+    let m = kind(&mut v, Some(300.0), Some("2026-12-05"), slip(3.0));
+    assert_eq!(bill_state(&v, &m).0, "linked");
+    let b = kind(&mut v, None, Some("2026-12-09"), dash(52_400));
+    let f = pennywise_store::bill::list(&v.v.main)
+        .unwrap()
+        .into_iter()
+        .find(|x| x.id == b)
+        .unwrap()
+        .facts;
+    // 240 km on 3 + 3 litres is 40 km a litre, never 80.
+    assert_ne!(f["since"]["km_per_litre_tenths"], json!(800));
+}
+
+/// Two names of one person picked on a bill that waits (the list offers the other name as new).
+fn two_names(names: [&str; 2]) -> i64 {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let (_, r) = v.run("person.add", json!({ "name": "Asha" })).unwrap();
+    let a = r["id"].as_str().unwrap().to_string();
+    v.run("person.name_add", json!({ "id": a, "name": "Asha Kumar" }))
+        .unwrap();
+    let id = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+        "details": { "items": [{ "description": "Dal", "qty": 1, "amount": 201.0 }, { "description": "Soap", "qty": 1, "amount": 201.0 }] } })).unwrap();
+    v.run(
+        "bill.assign",
+        json!({ "id": id, "items": [{ "line": 0, "people": names, "me": true }] }),
+    )
+    .unwrap();
+    let p = pay(&mut v, &conn);
+    v.healthy();
+    p.iter().map(|x| x.1).sum()
+}
+#[test]
+fn waiting_bill_with_a_name_and_its_other_name() {
+    assert_eq!(two_names(["Asha", "Asha Kumar"]), 100_50);
+}
+#[test]
+fn waiting_bill_with_one_name_in_two_cases() {
+    assert_eq!(two_names(["ASHA", "Asha"]), 100_50);
+}
+#[test]
+fn linked_bill_with_a_name_and_its_other_name() {
+    let mut v = bill_vault();
+    let t = v.txn_id(KIRANA);
+    let (_, r) = v.run("person.add", json!({ "name": "Asha" })).unwrap();
+    let a = r["id"].as_str().unwrap().to_string();
+    v.run("person.name_add", json!({ "id": a, "name": "Asha Kumar" }))
+        .unwrap();
+    let id = add_bill(&mut v, Some(&t));
+    v.run("bill.read", json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+        "details": { "items": [{ "description": "Dal", "qty": 1, "amount": 201.0 }, { "description": "Soap", "qty": 1, "amount": 201.0 }] } })).unwrap();
+    v.run("bill.assign", json!({ "id": id, "items": [{ "line": 0, "people": ["Asha", "Asha Kumar"], "me": true }, { "line": 1, "people": ["Asha"], "me": true }] })).unwrap();
+    let p = pennywise_store::split::people(&v.v.main).unwrap();
+    assert_eq!(p[0].owes_minor, 201_00);
+}

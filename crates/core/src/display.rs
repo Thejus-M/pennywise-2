@@ -148,7 +148,7 @@ pub fn shown(bank: &str, text: &str) -> Shown {
 
 static SHOP_WORDS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(pvt|private|priv|ltd|limited|llp|stores?|mart|market|supermarket|hotels?|restaurants?|cafe|bakery|bakers|enterprises?|agenc(y|ies)|services?|traders?|trading|ventures|technolog\w*|medicals?|pharma\w*|hospital\w*|clinic|fuels?|petro\w*|motors|textiles|jewel\w*|foods?|kitchen|bistro|tea|juice|shop|centre|center|solutions|industries|payments?|merchant|razorpay|paytm|bharatpe|phonepe|amazon|swiggy|zomato|flipkart|blinkit|zepto|uber|ola|rapido|cred|club|bank|insurance|finance|college|school|academy|hostel|pg|rent(al|als)?|travels?|tours|recharge|metro|railways?|electricity|upi ?lite|gpay|google|wallet|self|own account|transfer)\b",
+        r"(?i)\b(pvt|private|priv|ltd|limited|llp|stores?|mart|market|supermarket|hotels?|restaurants?|cafe|bakery|bakers|enterprises?|agenc(y|ies)|services?|traders?|trading|ventures|technolog\w*|medicals?|pharma\w*|hospital\w*|clinic|fuels?|petro\w*|motors|textiles|jewel\w*|foods?|kitchen|bistro|tea|juice|shop|centre|center|solutions|industries|payments?|merchant|razorpay|paytm|bharatpe|phonepe|amazon|swiggy|zomato|flipkart|blinkit|zepto|uber|rapido|cred|club|bank|insurance|finance|college|school|academy|hostel|pg|rent(al|als)?|travels?|tours|recharge|metro|railways?|electricity|upi ?lite|gpay|google|wallet|self|own account|transfer)\b",
     )
     .expect("shop words")
 });
@@ -159,9 +159,15 @@ static SHOP_WORDS: LazyLock<Regex> = LazyLock::new(|| {
 pub fn is_person(text: &str, name: &str) -> bool {
     let long = name.chars().count();
     (2..=40).contains(&long)
-        && name
-            .chars()
-            .all(|c| c.is_alphabetic() || c.is_whitespace() || matches!(c, '.' | '\''))
+        && name.chars().all(|c| {
+            c.is_alphabetic()
+                    || c.is_whitespace()
+                    || matches!(c, '.' | '\'' | '-')
+                    // The vowel signs of Indian scripts are no letters to Unicode.
+                    || (!c.is_ascii() && !c.is_numeric() && !c.is_control())
+        })
+        && !name.eq_ignore_ascii_case("ola")
+        && !name.to_lowercase().starts_with("ola cab")
         && !SHOP_WORDS.is_match(name)
         && !text.to_ascii_uppercase().contains("/P2M/")
 }
@@ -179,13 +185,22 @@ mod tests {
 
     #[test]
     fn a_person_is_not_a_shop() {
-        for n in ["ASHA NAIR", "Ravi K", "Dev M. K", "Martina D"] {
+        for n in [
+            "ASHA NAIR",
+            "Ravi K",
+            "Dev M. K",
+            "Martina D",
+            "Anne-Marie D",
+            "कृष्ण",
+            "Ola N",
+        ] {
             assert!(is_person("UPI/P2A/1/x", n), "{n}");
         }
         for n in [
             "Demo Stores",
             "HILL FUELS",
             "Swiggy",
+            "Ola",
             "Self",
             "A1 Traders",
             "x@ybl",

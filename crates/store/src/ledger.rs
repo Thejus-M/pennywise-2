@@ -767,8 +767,8 @@ pub struct TxnMany {
 }
 
 fn many_ids(a: &TxnMany) -> R<()> {
-    if a.ids.is_empty() || a.ids.len() > 500 {
-        return Err(CmdError::Rejected("pick 1 to 500 payments".into()));
+    if a.ids.is_empty() || a.ids.len() > 5_000 {
+        return Err(CmdError::Rejected("pick 1 to 5,000 payments".into()));
     }
     Ok(())
 }

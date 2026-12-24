@@ -25,29 +25,44 @@
 
 	const id = $derived(page.params.id ?? '');
 	const t = $derived<any>(store.transactions.find((x: any) => x.id === id) ?? null);
-	const receipt = $derived<any>(t ? (store.receiptByTxn[t.id] ?? null) : null);
+	const live = $derived<any>(t ? (store.receiptByTxn[t.id] ?? null) : null);
+	// The bill this page works with. One that arrives while a split is typed waits: it would change the amounts.
+	let receipt = $state.raw<any>(untrack(() => live));
 	const paid = $derived(t ? Math.abs(Number(t.amount)) : 0);
 	const lines = $derived(S.billLines(receipt, paid));
+	const billWaits = $derived(!!live && live !== receipt && S.billLines(live, paid).map((l) => l.line).join() !== lines.map((l) => l.line).join());
 	const r = money;
 
 	let draft = $state<S.Draft>({ people: [], items: [], overrides: {} });
 	let loadedFor = '';
 	let baseJson = $state(''); // the split as it is saved
 	// The bill has not arrived yet: saving now would store the single "Whole bill" line over an itemised split.
-	const waitingBill = $derived(!!t && !receipt && Number(t.bills ?? t.billCount ?? 0) > 0);
+	const waitingBill = $derived(!!t && !live && Number(t.bills ?? t.billCount ?? 0) > 0);
 	$effect(() => {
-		const key = (t?.id ?? '') + '|' + lines.map((l) => l.line).join(',');
+		const next = S.billLines(live, paid);
+		const key = (t?.id ?? '') + '|' + next.map((l) => l.line).join(',');
 		// A refresh of the same payment never replaces what is being typed.
 		const typing = untrack(() => !!loadedFor && loadedFor.split('|')[0] === (t?.id ?? '') && JSON.stringify(draft) !== baseJson);
+		if (key === loadedFor || !typing) receipt = live;
 		if (t && key !== loadedFor && !typing) {
 			loadedFor = key;
-			draft = S.load(t.split, lines);
+			draft = S.load(t.split, next);
 			baseJson = JSON.stringify(draft);
 			// Amounts worked out from the saved split, not typed here: changing who had what frees them.
 			const typedTotals = !!t.split?.detail && !t.split.detail.derived;
 			held = !typedTotals && Object.keys(draft.overrides).length ? { items: ticks(draft), overrides: JSON.stringify(draft.overrides) } : null;
 		}
 	});
+	/** Leave what was typed and split the bill that came, item by item. */
+	function takeBill() {
+		draft = JSON.parse(baseJson);
+		loadedFor = '';
+		receipt = live;
+		draft = S.load(t.split, S.billLines(live, paid));
+		loadedFor = t.id + '|' + S.billLines(live, paid).map((l) => l.line).join(',');
+		baseJson = JSON.stringify(draft);
+		held = null;
+	}
 	const ticks = (d: S.Draft) => JSON.stringify([d.people, d.items]);
 	let held = $state<{ items: string; overrides: string } | null>(null);
 	$effect(() => {
@@ -112,6 +127,7 @@
 	const close = () => (sheet = '');
 
 	// ---- people
+	let picker = $state<PeoplePicker>();
 	function togglePerson(name: string) {
 		if (draft.people.includes(name)) draft = S.removePerson(draft, name);
 		else draft = S.addPerson(draft, name);
@@ -210,7 +226,16 @@
 	function all(next: S.Draft, say: string) {
 		const before = draft;
 		draft = next;
-		store.toast(say, '', undefined, 'split', () => (draft = before));
+		// Undo gives each line back what it had, and keeps who joined since.
+		store.toast(say, '', undefined, 'split', () => {
+			const here = (n: string) => n === 'You' || draft.people.includes(n);
+			const old = new Map(before.items.map((x) => [x.line, x]));
+			draft = {
+				...draft,
+				overrides: Object.fromEntries(Object.entries(before.overrides).filter(([n]) => here(n))),
+				items: draft.items.map((x) => { const o = old.get(x.line); return o ? { ...o, people: o.people.filter(here) } : x; })
+			};
+		});
 	}
 	const MODES: [S.Mode, string][] = [['even', 'Even'], ['percent', '%'], ['amount', '₹'], ['shares', 'Shares']];
 	const curLine = $derived(rws[lineIx]);
@@ -261,6 +286,10 @@
 				<Menu items={more} />
 			{/snippet}
 		</PageHeader>
+
+		{#if billWaits}
+			<div class="came" role="status"><span>{live.items?.length ? 'The bill came in while you typed.' : 'The bill changed while you typed.'} Your split stays as it is.</span><Button small kind="tonal" onclick={takeBill}>Split by its items</Button></div>
+		{/if}
 
 		<!-- the people in the split, one row; + opens the people pop-up -->
 		<div class="people" role="group" aria-label="People in the split">
@@ -410,13 +439,13 @@
 						{/each}
 					</div>
 				{/if}
-				<PeoplePicker on={draft.people} ontoggle={togglePerson} color={(n) => color(n)} />
+				<PeoplePicker bind:this={picker} on={draft.people} ontoggle={togglePerson} color={(n) => color(n)} />
 				{#snippet foot()}
 					{#if draft.people.length > 1}
 						<input class="gname" placeholder="Name of the group" bind:value={groupName} aria-label="Group name" />
 						<Button disabled={!groupName.trim()} onclick={() => { store.saveGroup(groupName, draft.people); groupName = ''; }}>Save group</Button>
 					{:else}<span class="grow"></span>{/if}
-					<Button kind="main" onclick={close}>Done</Button>
+					<Button kind="main" onclick={() => { picker?.finish(); close(); }}>Done</Button>
 				{/snippet}
 			</Sheet>
 		{/if}
@@ -558,6 +587,7 @@
 	.sa.ok { color: var(--credit); }
 	.check { display: flex; align-items: center; gap: 6px; margin: 10px 6px 0; font-size: 12px; color: var(--credit); }
 	.check::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+	.came { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 8px 0; padding: 8px 8px 8px 14px; border-radius: var(--r-lg); background: var(--accent-container); color: var(--accent-text); font-size: 14px; }
 	.why { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--dim-1); font-size: 13px; line-height: 1.35; }
 	.why.bad { color: var(--debit); }
 	.why span { overflow-wrap: anywhere; }

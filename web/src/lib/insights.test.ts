@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tripsInPeriod, owedToMe, categorySpend, cumulative, dailySpend, daysInMonth, freshness, idealPace, shiftYm, weekSpend, spentToDay, usualMonthSpend, dailyIncome, fyOf, fyLabel, inPeriod, periodMonths, periodSummary, transfersOut, categoryChanges, topSources, balanceSeries } from './insights';
+import { tripsInPeriod, owedToMe, categorySpend, cumulative, dailySpend, daysInMonth, freshness, shiftYm, spentToDay, dailyIncome, fyOf, fyLabel, inPeriod, periodMonths, periodSummary, transfersOut, categoryChanges, topSources, balanceSeries } from './insights';
 import * as M from './model/widget.js';
 
 const rows = [
@@ -51,7 +51,7 @@ describe('insights', () => {
 	});
 });
 
-import { categoryUsual, heatDays, topPayees } from './insights';
+import { against, categoryUsual, heatDays, paceWords, periodWords, sameSpan, topPayees, usualPace } from './insights';
 
 describe('dashboard helpers', () => {
 	const hist = [
@@ -64,9 +64,27 @@ describe('dashboard helpers', () => {
 		{ id: 'g', date: '2026-11-04', amount: -500, groupKey: 'g2', merchant: 'Rent' }
 	];
 	it('usual = median of the 3 months before', () => {
-		const u = categoryUsual(hist, '2026-11');
-		expect(u.get('Food')).toBe(200);
-		expect(u.get('Fuel')).toBe(0);
+		const u = categoryUsual(hist, '2026-11', '2026-12-10');
+		expect([u.by.get('Food'), u.by.get('Fuel'), u.periods]).toEqual([200, 0, 3]);
+	});
+	it('a month that still runs is compared up to the same day', () => {
+		const on = (d: string) => categoryUsual(hist, '2026-11', d).by.get('Food') ?? 0;
+		expect([on('2026-11-04'), on('2026-11-05'), on('2026-11-30')]).toEqual([0, 200, 200]);
+		expect(sameSpan('2026-03', 1, '2026-03-30')).toBe('R:2026-02-01:2026-02-28');
+		expect(sameSpan('FY-2026', 1, '2026-12-24')).toBe('R:2025-04-01:2025-12-24');
+		expect(sameSpan('R:2026-12-11:2026-12-20', 1, '2026-12-12')).toBe('R:2026-12-01:2026-12-02');
+	});
+	it('"new" only when there was no payment before; no data is not a zero', () => {
+		const u = categoryUsual([...hist, { id: 'o', date: '2025-01-01', amount: -9, category: 'Old' }], '2026-11', '2026-11-20');
+		expect([u.seen.has('Old'), u.seen.has('Uncategorized')]).toEqual([true, false]);
+		expect(categoryUsual(hist, '2026-08', '2026-11-20').periods).toBe(0);
+		expect(categoryUsual(hist.slice(2), '2026-11', '2026-12-10').by.get('Food')).toBe(200);
+	});
+	it('small moves are as usual', () => {
+		expect([against(180, 100), against(1090, 1000), against(1500, 1000), against(100, 1000)]).toEqual(['same', 'same', 'more', 'less']);
+	});
+	it('period words', () => {
+		expect(['2026-11', '2026-10', 'FY-2026', 'FY-2025', 'R:2026-11-01:2026-11-05'].map((p) => periodWords(p, '2026-11-20'))).toEqual(['this month', 'in October 2026', 'this year', 'in FY 25-26', 'in this period']);
 	});
 	it('top payees', () => {
 		const p = topPayees(hist, '2026-11', (t) => t.merchant);
@@ -84,19 +102,24 @@ describe('dashboard helpers', () => {
 	});
 });
 
-describe('ideal pace', () => {
+describe('usual pace', () => {
 	const row = (date: string, amount: number) => ({ id: date + amount, date, amount });
-	it('usual month is the median of the months before, empty months left out', () => {
-		const rows = [row('2026-08-03', -300), row('2026-09-10', -100), row('2026-10-02', -200)];
-		expect(usualMonthSpend(rows, '2026-11')).toBe(200);
-		expect(usualMonthSpend([row('2026-10-02', -500)], '2026-11')).toBe(500);
-		expect(usualMonthSpend([], '2026-11')).toBe(0);
+	it('has the rent from the day it comes, and ends at the whole usual month', () => {
+		const rows = ['2026-08', '2026-09', '2026-10'].flatMap((m, i) => [row(`${m}-03`, -18000), row(`${m}-20`, -100 * (i + 1))]);
+		const { pace, months } = usualPace(rows, '2026-11');
+		expect([pace.length, months, pace[1], pace[2], pace[18], pace[29]]).toEqual([30, 3, 0, 18000, 18000, 18200]);
 	});
-	it('spreads the usual month evenly and ends at the whole of it', () => {
-		const p = idealPace(300, 30);
-		expect(p.length).toBe(30);
-		expect(p[0]).toBe(10);
-		expect(p[29]).toBe(300);
+	it('a short month keeps its last value; the last day of a short month has a whole long one', () => {
+		expect(usualPace([row('2026-02-28', -50)], '2026-03').pace[30]).toBe(50);
+		expect(usualPace([row('2026-01-31', -50)], '2026-02').pace.slice(-2)).toEqual([0, 50]);
+	});
+	it('empty months do not count; no history is no line', () => {
+		expect(usualPace([row('2026-10-02', -500)], '2026-11')).toMatchObject({ months: 1 });
+		expect(usualPace([], '2026-11')).toEqual({ pace: [], months: 0 });
+	});
+	it('says it in words', () => {
+		const m = (n: number) => `₹${n}`;
+		expect([paceWords(120, 100, m), paceWords(60, 100, m), paceWords(104, 100, m)]).toEqual(['₹20 above usual', '₹40 below usual', 'About usual']);
 	});
 });
 
@@ -112,11 +135,9 @@ describe('heat strip', () => {
 		expect(inc[2]).toBe(0);
 		expect(heatDays(rows, '2026-11')[1].income).toBe(5000);
 	});
-	it('week total runs Monday to Sunday and stays in the month', () => {
-		const days = new Array(30).fill(10); // November 2026: the 1st is a Sunday
-		expect(weekSpend(days, '2026-11', 0)).toBe(10); // Sun 1st: its week starts in October
-		expect(weekSpend(days, '2026-11', 1)).toBe(70); // Mon 2nd to Sun 8th
-		expect(weekSpend(days, '2026-11', 29)).toBe(10); // Mon 30th, alone in November
+	it('one rent day does not make all other days look the same', () => {
+		const rows = [18000, 50, 400, 900, 2000].map((v, i) => ({ id: String(i), date: `2026-11-0${i + 1}`, amount: -v }));
+		expect(heatDays(rows, '2026-11').slice(0, 6).map((d) => d.level)).toEqual([4, 1, 2, 3, 4, 0]);
 	});
 });
 
@@ -243,7 +264,7 @@ describe('trips', () => {
 		expect(categorySpend(rows, '2026-12').map((x) => x.name)).toEqual(['Groceries']);
 		const s = periodSummary(rows, '2026-12');
 		expect([s.spent, s.trips]).toEqual([100, 3300]);
-		expect(usualMonthSpend(rows, '2027-02')).toBe(100);
+		expect((usualPace(rows, '2027-02').pace.at(-1) ?? 0)).toBe(100);
 	});
 	it('shows each trip as one figure per period', () => {
 		expect(tripsInPeriod(rows, trips, '2026-12')).toEqual([{ id: 1, name: 'Goa', start: '2026-12-12', end: '2027-01-02', total: 3800, amount: 3300, count: 2 }]);

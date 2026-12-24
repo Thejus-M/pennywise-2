@@ -48,16 +48,87 @@ pub struct SettleMany {
     pub txn_id: Option<String>,
 }
 
+/// Every name in use: (name, person). SQLite's `lower` knows ASCII letters only,
+/// so names are compared here.
+fn names(tx: &Transaction) -> R<Vec<(String, String)>> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT name, id FROM person WHERE deleted_at IS NULL \
+             UNION ALL SELECT name, person_id FROM person_alias WHERE deleted_at IS NULL",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// The person with this name, or with it as another name.
 pub(crate) fn find(tx: &Transaction, name: &str) -> R<Option<String>> {
-    Ok(tx
-        .query_row(
-            "SELECT id FROM person WHERE lower(name) = lower(?1) AND deleted_at IS NULL \
-             UNION ALL SELECT person_id FROM person_alias WHERE lower(name) = lower(?1) AND deleted_at IS NULL LIMIT 1",
-            [name],
-            |r| r.get(0),
-        )
-        .optional()?)
+    let low = name.to_lowercase();
+    Ok(names(tx)?
+        .into_iter()
+        .find(|(n, _)| n.to_lowercase() == low)
+        .map(|(_, id)| id))
+}
+
+/// The name a person goes by now, for any of their names; a new name as it is.
+fn main_name(tx: &Transaction, name: &str) -> R<String> {
+    let n = clean_name(name)?;
+    Ok(match find(tx, &n)? {
+        Some(id) => name_of(tx, &id)?,
+        None => n,
+    })
+}
+
+/// A split's detail with the names people go by now. A page that was open during a
+/// rename, or a typed other name, still sends the old one.
+pub(crate) fn main_names_in(tx: &Transaction, detail: &Value) -> R<Value> {
+    let mut d = detail.clone();
+    let list: Vec<String> = d["people"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    for n in list {
+        let main = main_name(tx, &n)?;
+        if main != n {
+            in_detail(&mut d, &n, &main);
+        }
+    }
+    Ok(d)
+}
+
+/// The picks of a bill with the names people go by now, each person once on an item.
+pub(crate) fn main_picks(
+    tx: &Transaction,
+    picks: &[crate::split::ItemPick],
+) -> R<Vec<crate::split::ItemPick>> {
+    let mut out = picks.to_vec();
+    for p in &mut out {
+        let mut people: Vec<String> = Vec::with_capacity(p.people.len());
+        for n in &p.people {
+            let n = main_name(tx, n)?;
+            if !people.contains(&n) {
+                people.push(n);
+            }
+        }
+        p.people = people;
+    }
+    Ok(out)
+}
+
+/// No name may belong to two people. An undo can bring an old name back after
+/// somebody else took it.
+pub(crate) fn one_owner(tx: &Transaction) -> R<()> {
+    let mut seen = std::collections::HashMap::new();
+    for (n, id) in names(tx)? {
+        if seen
+            .insert(n.to_lowercase(), id.clone())
+            .is_some_and(|o| o != id)
+        {
+            return Err(rejected(format!("another person is called {n} now")));
+        }
+    }
+    Ok(())
 }
 
 fn name_of(tx: &Transaction, id: &str) -> R<String> {
@@ -79,13 +150,28 @@ fn add_name(tx: &Transaction, id: &str, name: &str) -> R<()> {
 }
 
 fn drop_name(tx: &Transaction, id: &str, name: &str) -> R<usize> {
-    Ok(tx.execute(
-        &format!(
-            "UPDATE person_alias SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} \
-             WHERE person_id = ?1 AND lower(name) = lower(?2) AND deleted_at IS NULL"
-        ),
-        params![id, name],
-    )?)
+    let mine: Vec<(String, String)> = tx
+        .prepare("SELECT id, name FROM person_alias WHERE person_id = ?1 AND deleted_at IS NULL")?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let low = name.to_lowercase();
+    let mut n = 0;
+    for (row, _) in mine.iter().filter(|(_, n)| n.to_lowercase() == low) {
+        n += tx.execute(
+            &format!("UPDATE person_alias SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE id = ?1"),
+            [row],
+        )?;
+    }
+    Ok(n)
+}
+
+fn not_both(tx: &Transaction, a: &str, b: &str) -> R<()> {
+    if a.to_lowercase() != b.to_lowercase() && waiting_bill_has_both(tx, a, b)? {
+        return Err(rejected(format!(
+            "{a} and {b} are both on a bill that waits for its payment, so they are two people"
+        )));
+    }
+    Ok(())
 }
 
 /// `person.rename`. The old name still finds the person.
@@ -98,6 +184,7 @@ pub fn rename(tx: &Transaction, a: &Rename) -> R<Value> {
     if old == new {
         return Ok(json!({ "id": a.id }));
     }
+    not_both(tx, &old, &new)?;
     drop_name(tx, &a.id, &new)?;
     tx.execute(
         &format!("UPDATE person SET name = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
@@ -131,11 +218,7 @@ pub fn merge(tx: &Transaction, a: &Merge) -> R<Value> {
             "{old} and {new} both have a part of the payment of {on}, so they are two people"
         )));
     }
-    if waiting_bill_has_both(tx, &old, &new)? {
-        return Err(rejected(format!(
-            "{old} and {new} are both on a bill that waits for its payment, so they are two people"
-        )));
-    }
+    not_both(tx, &old, &new)?;
     tx.execute(
         &format!("UPDATE split_share SET person_id = ?2, updated_at = {NOW_SQL} WHERE person_id = ?1 AND deleted_at IS NULL"),
         params![a.from_id, a.into_id],
@@ -165,6 +248,7 @@ pub fn name_add(tx: &Transaction, a: &Named) -> R<Value> {
             ));
         }
         None => {
+            not_both(tx, &n, &main)?;
             add_name(tx, &a.id, &n)?;
             // A waiting bill or a group may have it.
             rewrite(tx, &n, &main)?;
@@ -251,19 +335,35 @@ fn in_keys(v: &mut Value, old: &str, new: &str) -> bool {
 }
 
 fn in_detail(d: &mut Value, old: &str, new: &str) -> bool {
-    let mut hit = in_list(&mut d["people"], old, new);
-    hit |= in_keys(&mut d["overrides"], old, new);
-    for i in d["items"].as_array_mut().into_iter().flatten() {
-        hit |= in_list(&mut i["people"], old, new);
-        hit |= in_keys(&mut i["values"], old, new);
+    // `get_mut`, never `d["x"]`: that writes a null where there is nothing.
+    let list = |v: &mut Value, k: &str| v.get_mut(k).is_some_and(|l| in_list(l, old, new));
+    let keys = |v: &mut Value, k: &str| v.get_mut(k).is_some_and(|m| in_keys(m, old, new));
+    let mut hit = list(d, "people");
+    hit |= keys(d, "overrides");
+    if let Some(x) = d.get_mut("extras") {
+        hit |= keys(x, "pct");
+    }
+    for i in d
+        .get_mut("items")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        hit |= list(i, "people");
+        hit |= keys(i, "values");
     }
     hit
 }
 
 fn in_picks(d: &mut Value, old: &str, new: &str) -> bool {
     let mut hit = false;
-    for p in d["assign"].as_array_mut().into_iter().flatten() {
-        hit |= in_list(&mut p["people"], old, new);
+    for p in d
+        .get_mut("assign")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        hit |= p.get_mut("people").is_some_and(|l| in_list(l, old, new));
     }
     hit
 }
@@ -333,7 +433,7 @@ fn rewrite(tx: &Transaction, old: &str, new: &str) -> R<()> {
     for (key, mut g) in groups {
         let mut hit = false;
         for one in g.as_array_mut().into_iter().flatten() {
-            hit |= in_list(&mut one["members"], old, new);
+            hit |= one.get_mut("members").is_some_and(|m| in_list(m, old, new));
         }
         if hit {
             tx.execute(
