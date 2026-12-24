@@ -154,8 +154,8 @@
 		}
 	}
 
-	const rupees = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.round(n)));
-	const exact = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.round(n * 100) / 100));
+	const rupees = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(n));
+	const exact = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(n));
 	const unitOf = (g: Good) => (g.unit && g.unit !== 'each' ? g.unit : 'each');
 	const perUnit = (g: Good, n: number | null | undefined) => (n == null ? '–' : rupees(n) + (unitOf(g) === 'each' ? ' each' : '/' + unitOf(g)));
 	const day = (d: string | null | undefined) => (d ? M.formatDate(d) : '–');
@@ -220,7 +220,7 @@
 	<span class="range" title="Low {exact(s.min)} · high {exact(s.max)} · last {exact(g.lastPrice)} per {unitOf(g)}">
 		{#if s.max > s.min}
 			<span class="track"><i class="tick" class:hi={s.pos > 0.66} class:lo={s.pos < 0.34} style="left: {(s.pos * 100).toFixed(1)}%"></i></span>
-			<span class="num rtext">{rupees(s.min)}–{M.formatGrouped(Math.round(s.max))}</span>
+			<span class="num rtext">{rupees(s.min)}–{M.formatGrouped(s.max)}</span>
 		{:else}
 			<span class="none">–</span>
 		{/if}

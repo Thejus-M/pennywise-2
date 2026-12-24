@@ -198,7 +198,7 @@
 			{#if why}<span class="dim1">{why}</span>
 			{:else if preview}
 				<b>{preview.matches}</b> payment{preview.matches === 1 ? '' : 's'} match{preview.matches === 1 ? 'es' : ''}{preview.protected ? `; ${preview.protected} keep your own pick` : ''}.
-				{#each preview.examples as x (x.txn_id)}<span class="ex">{x.booked_on} · {x.text.slice(0, 40)} · ₹{(Math.abs(x.amount_minor) / 100).toLocaleString('en-IN')}</span>{/each}
+				{#each preview.examples as x (x.txn_id)}<span class="ex">{x.booked_on} · {x.text.slice(0, 40)} · ₹{(Math.abs(x.amount_minor) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>{/each}
 			{:else}<span class="dim1">Checking…</span>{/if}
 		</p>
 		<div class="buttons">

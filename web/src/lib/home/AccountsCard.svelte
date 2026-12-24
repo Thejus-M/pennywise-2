@@ -9,7 +9,7 @@
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const r = (n: number) => '₹' + M.formatGrouped(n);
 	const shown = $derived(store.banks.filter((b: any) => b.configured));
 	const rowsOf = (b: any) => [
 		...store.balances
@@ -26,7 +26,7 @@
 					last4: c.last4,
 					network: c.network,
 					// What the card owes in all, as the bank says it; red while a bill is to pay.
-					value: Math.round(owed) !== 0 ? r(Math.abs(owed)) : 'nothing owed',
+					value: Math.abs(owed) >= 0.005 ? r(Math.abs(owed)) : 'nothing owed',
 					tone: owed < 0 ? 'credit' : p.payNow > 0 ? 'debit' : ''
 				};
 			})
@@ -286,6 +286,17 @@
 	@media (max-width: 340px) {
 		.go {
 			width: 32px;
+		}
+	}
+	/* Narrow phone: "owed" goes under its amount and the refresh button takes no extra width. */
+	@media (max-width: 379px) {
+		.tbl :global(td),
+		.tbl :global(th) {
+			padding-inline: 3px;
+		}
+		.sub.gap {
+			display: block;
+			margin: 0;
 		}
 	}
 </style>

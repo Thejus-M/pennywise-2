@@ -67,7 +67,7 @@
 	const navWord = $derived(fy ? 'year' : range ? 'period' : 'month');
 	const cash = $derived(store.balances.filter((b: any) => b.accountType !== 'credit').reduce((s: number, b: any) => s + (b.balance || 0), 0));
 	const used = $derived(store.creditTotal?.percent ?? 0);
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(n)));
+	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(n));
 	const pct = (n: number) => Math.round(n) + '%';
 </script>
 
@@ -121,8 +121,8 @@
 	</div>
 	<a style="--i: 4" class:stagger-in={intro} class="kpi link lift-on-hover" href="/bills">
 		<span class="label">To pay</span>
-		<span class="v" class:debit={store.billsDue > 0} use:countUp={{ value: store.billsDue, format: r }}></span>
-		<span class="sub"><span class="num">{r(store.billsNext)}</span> this cycle</span>
+		<span class="v" class:debit={store.billsDue > 0} use:countUp={{ value: store.billsDue, format: (n) => (store.billsUnknown ? '–' : r(n)) }}></span>
+		<span class="sub"><span class="num">{store.billsUnknown ? '–' : r(store.billsNext)}</span> this cycle</span>
 	</a>
 	<a style="--i: 5" class:stagger-in={intro} class="kpi link lift-on-hover" href="/bills">
 		<span class="label">Credit used</span>

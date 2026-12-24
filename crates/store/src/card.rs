@@ -168,9 +168,20 @@ pub struct State {
     unsure: Vec<Unsure>,
 }
 
-/// Days a payment waits for a figure that tells whether the opening holds it: the days
-/// before the first figure, and two weeks for its line to come.
-const WAIT_DAYS: i64 = crate::opening::UNSETTLED_DAYS + 15;
+/// Days a payment waits for a figure that tells whether the opening holds it.
+const WAIT_DAYS: i64 = 25;
+
+/// An undo of a change to a card's state after a later fetch wrote it again: what the
+/// bank said stays, and what is known about the opening goes back with the opening.
+pub(crate) fn undo_state(now: &str, old: Option<&str>) -> R<String> {
+    let mut now: State = serde_json::from_str(now)?;
+    let old: Option<State> = old.map(serde_json::from_str).transpose()?;
+    let old = old.unwrap_or_default();
+    now.opened_by = old.opened_by;
+    now.unsure = old.unsure;
+    now.gap_since = old.gap_since;
+    Ok(serde_json::to_string(&now)?)
+}
 
 /// The newest reading of a day, as `opened_by` keeps it.
 fn reading_of(
@@ -310,7 +321,10 @@ pub(crate) fn explain(
     let was = (s.gap_since.clone(), s.unsure.clone());
     let mut waiting = std::mem::take(&mut s.unsure);
     if added {
-        waiting.extend(unsure);
+        waiting.extend(unsure.into_iter().map(|u| Unsure {
+            since: s.as_of.clone(),
+            ..u
+        }));
         waiting.sort_by(|a, b| a.booked_on.cmp(&b.booked_on));
     } else if let Some(at) = waiting
         .iter()
@@ -330,13 +344,18 @@ pub(crate) fn explain(
             // A payment with a like one beside it can be a copy: a difference it
             // makes is real, and the user has to see it.
             let mut sure = Vec::new();
+            let mut other_day = Vec::new();
             for u in &waiting {
-                if !has_twin(tx, account_id, u)? {
+                if !has_twin(tx, account_id, u, 3)? {
                     sure.push(u.clone());
+                }
+                if !has_twin(tx, account_id, u, 0)? {
+                    other_day.push(u.clone());
                 }
             }
             // But an opening that holds exactly this and nothing else says that it was
-            // waiting for these payments, twins or not.
+            // waiting for these payments, also with a like one on another day. The
+            // same amount on the same day stays a question for the user.
             let opening: i64 = tx.query_row(
                 "SELECT opening_minor FROM account WHERE id = ?1",
                 [account_id],
@@ -344,7 +363,7 @@ pub(crate) fn explain(
             )?;
             let held = held_ones(&sure, more).or_else(|| {
                 (opening == more)
-                    .then(|| held_ones(&waiting, more))
+                    .then(|| held_ones(&other_day, more))
                     .flatten()
             });
             if let Some(held) = held {
@@ -382,13 +401,13 @@ fn held_ones(unsure: &[Unsure], more: i64) -> Option<Vec<String>> {
     None
 }
 
-/// Another live payment of the same amount within three days.
-fn has_twin(tx: &Transaction, account_id: &str, u: &Unsure) -> R<bool> {
+/// Another live payment of the same amount within so many days.
+fn has_twin(tx: &Transaction, account_id: &str, u: &Unsure, days: i64) -> R<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM txn WHERE account_id = ?1 AND id <> ?2 AND amount_minor = ?3 \
          AND deleted_at IS NULL AND merged_into IS NULL AND status IN ('settled', 'pending') \
-         AND abs(julianday(booked_on) - julianday(?4)) <= 3)",
-        params![account_id, u.txn_id, u.amount_minor, u.booked_on],
+         AND abs(julianday(booked_on) - julianday(?4)) <= ?5)",
+        params![account_id, u.txn_id, u.amount_minor, u.booked_on, days],
         |r| r.get(0),
     )?)
 }
@@ -511,7 +530,7 @@ pub(crate) fn keep_read(
     // not take the blame for a new difference.
     if let Some(d) = Date::parse(as_of) {
         s.unsure
-            .retain(|u| Date::parse(&u.booked_on).is_none_or(|b| b.days_until(d) <= WAIT_DAYS));
+            .retain(|u| Date::parse(&u.since).is_none_or(|b| b.days_until(d) <= WAIT_DAYS));
     }
     let mut opening_set = false;
     if !s.opening_settled && r.figures.unsettled.is_some() && r.figures.outstanding.is_some() {

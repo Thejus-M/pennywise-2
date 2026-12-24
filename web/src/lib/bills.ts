@@ -70,7 +70,7 @@ export function billDetails(c: any, pools: any[]): { k: string; v: string }[] {
 		},
 		{ k: 'Left to pay', v: parts.payNow > 0 ? money(parts.payNow) : '' },
 		{ k: 'In credit', v: parts.inCredit ? money(Math.abs(parts.payNow)) : '' },
-		{ k: 'New spend this cycle', v: Math.round(parts.nextBill) > 0 ? money(parts.nextBill) : '' },
+		{ k: 'New spend this cycle', v: parts.nextBill >= 0.005 ? money(parts.nextBill) : '' },
 		// Under one rupee is a rounding rest of the bank's page, not a spend.
 		{ k: 'Not settled yet', v: Math.abs(p.unsettled ?? 0) >= 1 ? fmtMoney(p.unsettled < 0 ? '- ₹' + -p.unsettled : '₹' + p.unsettled) : '' },
 		{ k: 'Total owed now', v: fmtMoney(c.total_outstanding) },
@@ -130,7 +130,7 @@ export function billView(c: any, markedPaid: boolean, today = M.todayIso()) {
 		...v,
 		pill: overdue ? 'OVERDUE' : 'PART PAID',
 		pillTone: overdue ? 'debit' : 'pending',
-		line2: `${money(Math.round(paid))} of ${money(Math.round(total))} paid · ${money(Math.round(p.payNow))} left` + (v.line2 ? ' · ' + v.line2 : ''),
+		line2: `${money(paid)} of ${money(total)} paid · ${money(p.payNow)} left` + (v.line2 ? ' · ' + v.line2 : ''),
 		partPaid: { paid, total, left: p.payNow }
 	};
 }

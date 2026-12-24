@@ -30,7 +30,7 @@
 	const tick = $derived(draft.items.find((t) => t.line === rowKey) ?? null);
 	const everyone = $derived(['You', ...draft.people]);
 	const mode = $derived<S.Mode>(tick?.mode ?? 'even');
-	const rs = (n: number) => '₹' + M.formatGrouped(Math.round((Number(n) || 0) * 100) / 100);
+	const rs = (n: number) => '₹' + M.formatGrouped(Number(n) || 0);
 	const MODES: [S.Mode, string, 'equals' | 'percent' | 'layers' | 'rupee'][] = [['even', 'Even', 'equals'], ['percent', 'Percent', 'percent'], ['shares', 'Shares', 'layers'], ['amount', 'Amount', 'rupee']];
 	const unit = $derived(mode === 'percent' ? '%' : mode === 'shares' ? '×' : '₹');
 	const parts = $derived(Object.fromEntries(lineShares(draft, rowKey as number, amount).map((p: any) => [p.name, p.amount])));

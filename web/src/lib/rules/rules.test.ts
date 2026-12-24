@@ -12,7 +12,7 @@ describe('custom rules text', () => {
 		r.cond.amount_min = 10000;
 		r.act.category_id = 'c1';
 		r.act.trip_id = 't1';
-		expect(whenText(r.cond, names)).toBe('SBI ••4999 · money in · from Ravi · at least ₹100');
+		expect(whenText(r.cond, names)).toBe('SBI ••4999 · money in · from Ravi · at least ₹100.00');
 		expect(doText(r.act, names)).toBe('category Gifts in · add to Goa');
 	});
 	it('says why a draft cannot be saved', () => {

@@ -21,8 +21,7 @@ export type ShareModel = {
 const r2 = (n: number) => Math.round(n * 100) / 100;
 export const money = (n: number) => {
 	const v = Math.round(Math.abs(n) * 100) / 100;
-	const d = Number.isInteger(v) ? 0 : 2;
-	return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+	return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 
 /** The bill's own tax and charge lines (CGST, SGST, IGST, cess per rate, fees, discount, round off). */

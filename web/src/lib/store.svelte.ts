@@ -21,6 +21,16 @@ const ETAG_KEY = 'pw.etag';
 const FILTER_KEY = 'pw.filter';
 const PENDING_KEY = 'pw.pendingLinks';
 
+/** The snapshot's keys that come from each part (`failed` names parts). */
+const PART_KEYS: Record<string, string[]> = {
+	cards: ['cardOverviews', 'bills'],
+	bills: ['receipts', 'receiptCategories', 'sameOrder', 'deliveries'],
+	people: ['people', 'groups'],
+	trips: ['trips', 'tripNever'],
+	recurring: ['recurring'],
+	goods: ['goods']
+};
+
 class Store {
 	snap = $state.raw<Any>(null);
 	etag: string | null = null;
@@ -142,6 +152,8 @@ class Store {
 	}
 
 	monthSummary = $derived(periodSummary(this.transactions, this.today.slice(0, 7)));
+	/** The cards did not load and nothing older is here: no figure, not ₹0. */
+	billsUnknown: boolean = $derived(!this.snap || ((this.snap.failed ?? []).includes('cards') && this.cardList.length === 0));
 	billsDue: number = $derived(M.billsDueTotal(this.cardList, this.bills));
 	billsNext: number = $derived(M.billsNextTotal(this.cardList));
 	creditPools: Any[] = $derived(M.creditLimitPools(this.cardList));
@@ -362,12 +374,15 @@ class Store {
 			this.refreshError = '';
 			if (res) {
 				const before = this.snap && !this.partial ? new Set<string>(this.transactions.map((t: Any) => t.id)) : null;
-				this.snap = JSON.parse(res.text);
+				const next = JSON.parse(res.text);
+				// A part that did not load keeps what is on screen (also after a reload).
+				if (this.snap && next.owner && this.snap.owner === next.owner && next.failed?.length) for (const part of next.failed) for (const k of PART_KEYS[part] ?? []) next[k] = this.snap[k] ?? next[k];
+				this.snap = next;
 				this.partial = false;
 				if (before) this.markFresh(before);
 				this.etag = res.etag;
 				this.cachedAt = new Date().toISOString();
-				cacheSet(SNAP_KEY, res.text);
+				cacheSet(SNAP_KEY, next.failed?.length ? JSON.stringify(next) : res.text);
 				save(ETAG_KEY, res.etag);
 				save('pw.cachedAt', this.cachedAt);
 				this.applyPendingLinks();

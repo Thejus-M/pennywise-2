@@ -44,10 +44,17 @@ async function allTxns(): Promise<Any[]> {
  *  list would look like lost data. */
 export let failedParts: string[] = [];
 let lastGood: Partial<Views> = {};
+let lastUser = '';
+/** Goes up when a user leaves: a load that was on its way then is worth nothing. */
+let turn = 0;
+/** The session belongs to somebody else now (a login in another tab). */
+export class OtherUser extends Error {}
 /** At a log out: the next user must not see a part of this one. */
 export function forgetViews() {
 	lastGood = {};
+	lastUser = '';
 	failedParts = [];
+	turn++;
 }
 
 export type Views = {
@@ -66,6 +73,7 @@ export type Views = {
 
 export async function loadViews(): Promise<Views> {
 	const failed: string[] = [];
+	const mine = turn;
 	const soft = <T>(name: keyof Views, p: Promise<T>, fallback: T): Promise<T> =>
 		p.catch((e) => {
 			if (e instanceof P2Error && (e.status === 401 || e.status === 423)) throw e;
@@ -73,7 +81,8 @@ export async function loadViews(): Promise<Views> {
 			return (lastGood[name] as T | undefined) ?? fallback;
 		});
 	const today = todayIso();
-	const [accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses] = await Promise.all([
+	const [session, accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses] = await Promise.all([
+		p2('/auth/session'),
 		p2('/views/accounts'),
 		soft('cards', p2(`/views/cards?today=${today}`), { cards: [] }),
 		p2('/views/categories'),
@@ -86,6 +95,12 @@ export async function loadViews(): Promise<Views> {
 		soft('goods', p2('/views/goods'), { goods: [] }),
 		soft('guesses', p2('/views/guesses'), { guesses: [] })
 	]);
+	const user = String(session?.username ?? '');
+	if (mine !== turn || (lastUser && user !== lastUser)) {
+		if (mine === turn) forgetViews();
+		throw new OtherUser('The signed-in user changed.');
+	}
+	lastUser = user;
 	lastGood = { accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses };
 	failedParts = failed;
 	return lastGood as Views;
@@ -223,7 +238,13 @@ export function buildSnapshot(v: Views): Any {
 
 	// ---- transactions --------------------------------------------------
 	const tripOf = new Map<string, string>();
-	for (const t of v.trips.trips ?? []) for (const x of t.txns ?? []) if (x.how !== 'remove') tripOf.set(x.id, t.id);
+	const inTrip = new Map<string, Any>();
+	for (const t of v.trips.trips ?? [])
+		for (const x of t.txns ?? [])
+			if (x.how !== 'remove') {
+				tripOf.set(x.id, t.id);
+				inTrip.set(x.id, x);
+			}
 
 	// A confirmed transfer whose both sides are here becomes Pennywise 1's "out>in" pair.
 	const byLink = new Map<string, Any[]>();
@@ -319,7 +340,13 @@ export function buildSnapshot(v: Views): Any {
 			t.split = { people: shares.map(({ detail: _, ...x }: Any) => x), paid, myShare: Math.round((paid - others) * 100) / 100, owed, detail: shares[0].detail };
 		}
 		const trip = tripOf.get(r.id);
-		if (trip) t.tripId = trip;
+		if (trip) {
+			t.tripId = trip;
+			// The server's own figures: the trip's part, and what stays everyday spending.
+			const x = inTrip.get(r.id);
+			if (x.my_minor != null) t.tripPart = rupees(x.my_minor);
+			if (x.rest_minor > 0) t.tripRest = { amount: rupees(x.rest_minor), category: catNames(L, x.rest_category_id).category };
+		}
 		return t;
 	});
 
@@ -597,6 +624,8 @@ export function buildSnapshot(v: Views): Any {
 		groups,
 		trips,
 		tripNever,
+		/** Whose data this is: parts of it are never mixed with another user's. */
+		owner: lastUser,
 		failed: failedParts,
 		tripCountsRecurring,
 		recurring,

@@ -32,7 +32,7 @@
 	const problem = $derived(
 		!name.trim() ? 'Give the trip a name.' : nameTaken ? 'There is already a trip with this name.' : !start || !end ? 'Pick the dates.' : start > end ? 'The trip ends before it starts.' : overlap ? `These dates overlap ${overlap.name} (${rangeLabel(overlap.start, overlap.end, year)}).` : ''
 	);
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const r = (n: number) => '₹' + M.formatGrouped(n);
 
 	async function save() {
 		if (problem || saving) return;

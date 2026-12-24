@@ -14,9 +14,8 @@
 	import { press } from '#lib/motion.ts';
 	import { filterToQuery } from '#lib/urlFilter.ts';
 
+	const paisa = (n?: number) => Math.round((n ?? 0) * 100) / 100;
 	const rupees = (n: number) => '₹' + M.formatGrouped(n);
-	// What a card owes, in whole rupees, as on Bills and Home (QA R1-19).
-	const whole = (n: number) => '₹' + M.formatGrouped(Math.round(n));
 	// AN7: arrange mode shows up and down buttons beside each bank.
 	let arranging = $state(false);
 	const accountsOf = (txdb: string) => store.balances.filter((x: any) => x.bank === txdb && x.accountType !== 'credit');
@@ -85,8 +84,8 @@
 							...accountsOf(b.txdb).map((a: any) => ({ id: a.accountId, label: 'Savings ••' + a.last4, amount: rupees(a.balance), word: '', tone: '', network: '', lockable: true })),
 							...cardsOf(b.txdb).map((c: any) => {
 								const p = M.billParts(c);
-								const owed = Math.round(c.p2?.owed ?? 0);
-								return { lockable: false, network: c.network, id: c.accountId, label: 'Card ••' + c.last4, amount: owed ? whole(Math.abs(owed)) : '', word: owed < 0 ? 'credit' : owed ? 'owed' : 'nothing owed', tone: owed < 0 ? 'credit' : p.payNow > 0 ? 'debit' : '' };
+								const owed = paisa(c.p2?.owed);
+								return { lockable: false, network: c.network, id: c.accountId, label: 'Card ••' + c.last4, amount: owed ? rupees(Math.abs(owed)) : '', word: owed < 0 ? 'credit' : owed ? 'owed' : 'nothing owed', tone: owed < 0 ? 'credit' : p.payNow > 0 ? 'debit' : '' };
 							})
 						]}
 					<tbody animate:flip={{ duration: 360, easing: springOut }}>
@@ -165,11 +164,11 @@
 					{/each}
 					{#each cardsOf(b.txdb) as c (c.last4)}
 						{@const p = M.billParts(c)}
-						{@const owed = Math.round(c.p2?.owed ?? 0)}
+						{@const owed = paisa(c.p2?.owed)}
 						<li>
 							<span>{#if c.network}<span class="net"><NetworkMark network={c.network} size={12} /></span>{/if}Card ••{c.last4}</span>
 							<span class:debit={p.payNow > 0} class:credit={owed < 0}>
-								{#if owed}<span class="num">{whole(Math.abs(owed))}</span> {owed < 0 ? 'in credit' : 'owed'}{:else}nothing owed{/if}
+								{#if owed}<span class="num">{rupees(Math.abs(owed))}</span> {owed < 0 ? 'in credit' : 'owed'}{:else}nothing owed{/if}
 							</span>
 						</li>
 					{/each}

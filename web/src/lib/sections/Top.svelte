@@ -7,7 +7,7 @@
 	import BankMark from '#lib/ui/BankMark.svelte';
 
 	const ms = $derived(store.monthSummary);
-	const rupees = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const rupees = (n: number) => '₹' + M.formatGrouped(n);
 
 	const balanceOf = (txdb: string) =>
 		store.balances.filter((b: any) => b.bank === txdb && b.accountType !== 'credit');
@@ -33,8 +33,8 @@
 	<div class="hero">
 		<div class="figures">
 			<span class="month">{new Date(store.today + 'T00:00:00').toLocaleString('en-IN', { month: 'long' })}</span>
-			<span class="spent num"><Odometer value={ms.spent} round /></span>
-			<span class="sub"><span class="label">spent</span> · <span class="credit num">+<Odometer value={ms.income} round /></span> in</span>
+			<span class="spent num"><Odometer value={ms.spent} /></span>
+			<span class="sub"><span class="label">spent</span> · <span class="credit num">+<Odometer value={ms.income} /></span> in</span>
 		</div>
 		<button
 			class="fetch-all"
