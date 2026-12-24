@@ -11,8 +11,10 @@
 	// Same maths and saved detail as the widget's splitter (lib/split).
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
+	import { money } from '#lib/format.ts';
+	import { leaveGuard } from '#lib/leave.ts';
+	import { openTransaction } from '#lib/open.ts';
 	import { store, M } from '#lib/store.svelte.ts';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import ShareSheet from '#lib/split/ShareSheet.svelte';
@@ -25,11 +27,11 @@
 	const receipt = $derived<any>(t ? (store.receiptByTxn[t.id] ?? null) : null);
 	const paid = $derived(t ? Math.abs(Number(t.amount)) : 0);
 	const lines = $derived(S.billLines(receipt, paid));
-	const r = (n: number) => '₹' + M.formatGrouped(Number(n) || 0);
+	const r = money;
 
 	let draft = $state<S.Draft>({ people: [], items: [], overrides: {} });
 	let loadedFor = '';
-	let baseJson = '';
+	let baseJson = $state(''); // the split as it is saved
 	// The bill has not arrived yet: saving now would store the single "Whole bill" line over an itemised split.
 	const waitingBill = $derived(!!t && !receipt && Number(t.bills ?? t.billCount ?? 0) > 0);
 	$effect(() => {
@@ -56,7 +58,10 @@
 		}
 	});
 	const paidBack = $derived<string[]>((t?.split?.people ?? []).filter((p: any) => p.settled).map((p: any) => p.person));
-	const res = $derived<any>(t && draft.items.length ? S.work(draft, lines, paid) : null);
+	const st = $derived(t && draft.items.length ? S.splitState(draft, lines, paid) : null);
+	const res = $derived<any>(st?.res ?? null);
+	const dirty = $derived(!!baseJson && JSON.stringify(draft) !== baseJson);
+	leaveGuard(() => dirty, 'This split is not saved. Go again to leave without it.', 'split');
 	// the rows shown and ticked: the lines, each club of lines as one
 	const rws = $derived(S.rows(draft, lines));
 	let clubbing = $state(false);
@@ -82,6 +87,7 @@
 		if (n === 'You' && tk.mode === 'amount' && !tk.people.includes('You')) return Math.max(0, l.amount - tk.people.reduce((a, p) => a + (Number(tk.values[p]) || 0), 0));
 		if (!tk.people.includes(n)) return 0;
 		if (tk.mode === 'amount') return Number(tk.values[n]) || 0;
+		if (tk.mode === 'percent' && tk.people.length > 1) return (l.amount * (Number(tk.values[n]) || 0)) / 100;
 		const w = (p: string) => (tk.mode === 'even' ? 1 : Math.max(0, Number(tk.values[p]) || 0));
 		const tot = tk.people.reduce((a, p) => a + w(p), 0);
 		return tot > 0 ? (l.amount * w(n)) / tot : 0;
@@ -112,16 +118,14 @@
 		const q = query.trim().toLowerCase();
 		return (q ? known.filter((p: any) => p.name.toLowerCase().includes(q)) : known).slice(0, 30);
 	});
-	const isNew = $derived(query.trim() !== '' && !store.people.some((p: any) => p.name.toLowerCase() === query.trim().toLowerCase()));
+	const isNew = $derived(query.trim() !== '' && ![...draft.people, ...store.people.map((p: any) => p.name)].some((n) => n.toLowerCase() === query.trim().toLowerCase()) && !!store.personName(query));
 	function togglePerson(name: string) {
 		if (draft.people.includes(name)) draft = S.removePerson(draft, name);
-		else {
-			const n = store.addPerson(name);
-			if (n) draft = S.addPerson(draft, n);
-		}
+		else draft = S.addPerson(draft, name);
 	}
+	/** A new name joins this split; Save puts it in the people list. */
 	function addNew() {
-		const n = store.addPerson(query);
+		const n = store.personName(query);
 		if (n) draft = S.addPerson(draft, n);
 		query = '';
 	}
@@ -183,42 +187,74 @@
 	function doImport() {
 		if (!parsed) return;
 		const out = S.applyImport(parsed, me, names, lines);
-		for (const p of out.draft.people) store.addPerson(p);
 		draft = out.draft;
 		importNote = `Imported. ${out.matched} of ${lines.length} lines matched` + (out.unmatched.length ? `; not on the bill: ${out.unmatched.join(', ')}` : '') + '.';
 		close();
 	}
 
 	// ---- save
-	const payload = $derived(t && draft.items.length ? S.savePayload(draft, lines, paid) : null);
-	function save() {
-		if (!t || !payload || waitingBill) return;
-		if ('unsplit' in payload) store.unsplitTxn(t.id);
-		else store.splitTxn(t.id, payload.people, payload.detail);
-		goBack();
+	const payload = $derived(st?.ok ? S.savePayload(draft, lines, paid) : null);
+	let saving = $state(false);
+	/** Why Save is off, in words; '' when it is on. */
+	const why = $derived(
+		waitingBill ? 'The bill is still loading.'
+		: paidBack.length ? `${paidBack.join(', ')} paid back. Undo that first to change the split.`
+		: st?.problem ? st.problem.text
+		: !t?.split && payload && 'unsplit' in payload ? 'Nobody else has a part yet.'
+		: store.offline ? 'Needs the server. Your changes stay on this page.'
+		: ''
+	);
+	function fix() {
+		const p = st?.problem;
+		if (p?.line !== undefined) openLine(rws.findIndex((x) => x.line === p.line));
+		else if (p?.person) openPerson(p.person);
 	}
-	// Back to where the user came from; a direct link goes to the transactions page, not out of the app.
+	/** True: saved. When it was not, the page stays with the draft. */
+	async function saveNow(): Promise<boolean> {
+		if (!t || !payload || why || saving) return false;
+		const now = JSON.stringify(draft);
+		saving = true;
+		const ok = 'unsplit' in payload ? await store.unsplitTxn(t.id) : await store.splitTxn(t.id, payload.people, payload.detail);
+		saving = false;
+		if (ok) baseJson = now;
+		return ok;
+	}
+	async function save() {
+		if (await saveNow()) goBack();
+	}
+	// Back to where the user came from; with no such page, to the payment.
 	function goBack() {
-		if (history.length > 1 && document.referrer.startsWith(location.origin)) history.back();
-		else goto('/transactions');
+		if (store.navigated) history.back();
+		else openTransaction(id);
 	}
-	function remove() {
-		store.unsplitTxn(t.id);
+	async function remove() {
+		if (!(await store.unsplitTxn(t.id))) return;
+		baseJson = JSON.stringify(draft);
 		goBack();
+	}
+	/** One press that changes many lines: it says so, with Undo. */
+	function all(next: S.Draft, say: string) {
+		const before = draft;
+		draft = next;
+		store.toast(say, '', undefined, 'split', () => (draft = before));
 	}
 	const MODES: [S.Mode, string][] = [['even', 'Even'], ['percent', '%'], ['amount', '₹'], ['shares', 'Shares']];
 	const curLine = $derived(rws[lineIx]);
-	// Sharing uses the saved split (what friends will be asked for), not unsaved edits.
-	const sm = $derived(t?.split ? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), t.split, receipt) : null);
+	// Share what is on the screen, and only when it adds up.
+	const sm = $derived(
+		st?.ok && draft.people.length
+			? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), { paid, detail: draft, myShare: res.mine, people: draft.people.map((n) => ({ person: n, share: res.shares[n] ?? 0, settled: !!saved[n]?.settled })) }, receipt)
+			: null
+	);
 	let shareWho = $state('');
 	/** The ⋯ menu: what fits this split now. */
 	const more = $derived<MenuItem[]>([
-		...(sm ? [{ icon: 'join' as const, label: 'Share the split', run: () => { shareWho = ''; open('share'); } }] : []),
+		...(draft.people.length ? [{ icon: 'join' as const, label: 'Share the split', disabled: !sm, run: () => { shareWho = ''; open('share'); } }] : []),
 		{ icon: 'down', label: 'Import from Cashew', run: () => open('import') },
-		{ icon: 'users', label: 'Share every line with everyone', run: () => (draft = S.setAll(draft, 'everyone')) },
-		{ icon: 'check', label: 'Make every line mine', run: () => (draft = S.setAll(draft, 'mine')) },
-		...(draft.people.length ? [{ icon: 'percent' as const, label: S.includesMe(draft) ? 'Leave me out' : 'Include me again', run: () => (draft = S.setIncludeMe(draft, !S.includesMe(draft))) }] : []),
-		...(Object.keys(draft.overrides).length ? [{ icon: 'undo' as const, label: 'Reset typed totals', run: () => (draft = S.resetOverrides(draft)) }] : []),
+		{ icon: 'users', label: 'Share every line with everyone', run: () => all(S.setAll(draft, 'everyone'), 'Every line is shared by everyone.') },
+		{ icon: 'check', label: 'Make every line mine', run: () => all(S.setAll(draft, 'mine'), 'Every line is yours.') },
+		...(draft.people.length ? [{ icon: 'percent' as const, label: S.includesMe(draft) ? 'Leave me out' : 'Include me again', run: () => all(S.setIncludeMe(draft, !S.includesMe(draft)), S.includesMe(draft) ? 'You have no part now.' : 'You are on every line again.') }] : []),
+		...(Object.keys(draft.overrides).length ? [{ icon: 'undo' as const, label: 'Clear typed totals', run: () => all(S.resetOverrides(draft), 'The totals follow the lines again.') }] : []),
 		...(t?.split && !paidBack.length ? [{ icon: 'trash' as const, label: 'Remove split', ask: 'Remove it? Press again', danger: true, run: remove }] : [])
 	]);
 	const curTick = $derived(draft.items[lineIx]);
@@ -231,13 +267,21 @@
 	</span>
 {/snippet}
 
+{#snippet reason()}
+	{#if why}
+		<div class="why" class:bad={why === st?.problem?.text} role="status"><span>{why}</span>{#if st?.problem && why === st.problem.text && (st.problem.line !== undefined || st.problem.person)}<Button small onclick={fix}>Fix</Button>{/if}</div>
+	{/if}
+{/snippet}
+
+<svelte:window onkeydown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !sheet) { e.preventDefault(); void save(); } }} />
+
 <main class="pw-page page" class:wide={store.wide}>
 	{#if !t}
 		<PageHeader title="Split" back="/transactions" backLabel="Back to the payments" />
 		{#if store.snap}<EmptyState title="This payment is not in the list" text="It may be hidden as a copy, or removed."><Button href="/transactions">All payments</Button></EmptyState>
 		{:else}<Skeleton rows={4} />{/if}
 	{:else}
-		<PageHeader title={M.transactionDisplayName(t, store.merchantNames)} back="/transactions" backLabel="Back to the payments" sub="{t.split ? 'Edit split' : 'Split with friends'} · {M.formatFullDate(t.date)}">
+		<PageHeader title={M.transactionDisplayName(t, store.merchantNames)} back="/transactions" backLabel="Back to the payments" sub="{M.formatFullDate(t.date)}{dirty ? ' · not saved' : t.split ? '' : ' · not split yet'}">
 			{#snippet actions()}
 				<span class="fig num">{r(paid)}</span>
 				<Menu items={more} />
@@ -258,7 +302,7 @@
 				<span class="pn">People</span>
 			</button>
 		</div>
-		{#if paidBack.length}<p class="note" role="status">{paidBack.join(', ')} already paid back. To change this split, first tap Undo next to {paidBack.length > 1 ? 'their names' : 'that name'} on the payment.</p>{/if}
+		{#if paidBack.length}<p class="note" role="status">{paidBack.join(', ')} already paid back. To change this split, first press Undo next to {paidBack.length > 1 ? 'their names' : 'that name'} on the payment.</p>{/if}
 		{#if importNote}<p class="note">{importNote}</p>{/if}
 
 		<div class="grid">
@@ -278,14 +322,15 @@
 						{@const tk = draft.items[i]}
 						{#if tk && !(onlyFocus && focusP && !tk.people.includes(focusP))}
 							{@const mine = focusP ? lineShare(tk, l, focusP) : 0}
-							<li class:off={focusP && !tk.people.includes(focusP)} class:bad={res?.lineErrors?.[l.line]}>
+							<li class:off={focusP && !tk.people.includes(focusP)} class:bad={st?.lines[l.line]}>
 								<button class="line" class:picked={clubbing && clubPick.includes(l.line as number)} onclick={() => (clubbing ? pickLine(l) : openLine(i))}>
-									<span class="ln">{#if clubbing && !l.members}{clubPick.includes(l.line as number) ? '☑ ' : '☐ '}{/if}{#if l.members}<span class="club">club</span> {/if}{l.description}{#if l.qty && l.qty !== 1}<span class="q"> × {l.qty}</span>{/if}</span>
+									<span class="ln">{#if clubbing && !l.members}{clubPick.includes(l.line as number) ? '☑ ' : '☐ '}{/if}{#if l.members}<span class="club">club</span> {/if}{l.description}{#if S.qtyText(l)}<span class="q">&nbsp;{S.qtyText(l).trim()}</span>{/if}</span>
 									<span class="la">{#if focusP && mine > 0}<b>{r(mine)}</b><span class="of">&nbsp;of&nbsp;</span>{/if}{r(l.amount)}</span>
 									<span class="lw">
 										{#if tk.people.length === 0 || (tk.people.length === 1 && tk.people[0] === 'You')}<span class="yours">Yours</span>
 										{:else}{@render avatars(tk.people, 5)}{#if tk.people.length > 1}<span class="mode">{tk.mode === 'even' ? 'even' : tk.mode === 'percent' ? 'by %' : tk.mode === 'amount' ? 'by ₹' : 'by shares'}</span>{/if}{/if}
 									</span>
+									{#if st?.lines[l.line]}<span class="lbad">{st.lines[l.line]}</span>{/if}
 									{#if tk.people.length > 1}
 										<span class="bar" aria-hidden="true">{#each tk.people as p (p)}{@const v = lineShare(tk, l, p)}{#if v > 0}<span class:lit={focusP === p} class:fade={focusP && focusP !== p} style="flex:{v};background:{color(p)}"></span>{/if}{/each}</span>
 									{/if}
@@ -294,7 +339,7 @@
 						{/if}
 					{/each}
 					{#if res && Math.abs(res.extras) >= 0.01}
-						<li class="quiet"><span>Tax and charges <span class="hint">· split by {res.sharing.length}</span></span><span class="la">{r(res.extras)}</span></li>
+						<li class="quiet"><span>Tax and charges <span class="hint">· {res.sharing.length < 2 ? '' : res.extrasMode === 'percent' ? 'by what each had' : `equal, ${res.sharing.length} people`}</span></span><span class="la">{r(res.extras)}</span></li>
 					{/if}
 					<li class="quiet total"><span>Paid</span><span>{r(paid)}</span></li>
 				</ul>
@@ -308,7 +353,7 @@
 			</section>
 
 			<aside class="card summary" aria-label="Summary">
-				<h2>Summary</h2>
+				<h2>Who owes what</h2>
 				{#if res}
 					<ul class="sum-list">
 						{#each order as n (n)}
@@ -317,18 +362,19 @@
 								<button class="srow" onclick={() => (n === 'You' ? (focusP = focusP === n ? null : n) : openPerson(n))}>
 									<span class="av" style="--c:{color(n)}">{ini(n)}</span>
 									<span class="sn">{n === 'You' ? 'You' : n}
-										<span class="hint">{n === 'You' ? 'my spend' : sv?.settled ? 'paid back ✓' : sv ? 'owes' : 'new'}{draft.overrides[n] !== undefined ? ' · fixed' : ''}</span>
+										<span class="hint">{n === 'You' ? 'your part' : sv?.settled ? 'paid back' : sv ? 'owes you' : 'new'}{draft.overrides[n] !== undefined ? ` · typed, lines say ${r(res.computed[n] ?? 0)}` : ''}</span>
 									</span>
 									<span class="sa" class:ok={sv?.settled}>{r(totalOf(n))}</span>
 								</button>
 							</li>
 						{/each}
 					</ul>
-					<p class="check" class:bad={!res.ok} role="status">{res.ok ? `Adds up to ${r(res.total)}` : `More than the ${r(paid)} paid`}</p>
+					{#if !why}<p class="check" role="status">Adds up to {r(res.total)}</p>{/if}
 					{#if store.wide}
+						{@render reason()}
 						<div class="acts">
-							<Button onclick={() => history.back()}>Cancel</Button>
-							<Button kind="main" disabled={!payload || waitingBill || paidBack.length > 0} onclick={save}>Save split</Button>
+							<Button onclick={goBack}>Cancel</Button>
+							<Button kind="main" busy={saving} disabled={!!why || !payload} onclick={save}>{saving ? 'Saving…' : 'Save split'}</Button>
 						</div>
 					{/if}
 				{/if}
@@ -337,8 +383,8 @@
 
 		{#if res && !store.wide}
 			<div class="dock">
-				<span class="dock-fig"><span class="hint">Mine</span>{r(res.mine)}</span>
-				<Button kind="main" disabled={!payload || waitingBill || paidBack.length > 0} onclick={save}>Save split</Button>
+				{#if why}{@render reason()}{:else}<span class="dock-fig"><span class="hint">Your part</span>{r(res.mine)}</span>{/if}
+				<Button kind="main" busy={saving} disabled={!!why || !payload} onclick={save}>{saving ? 'Saving…' : 'Save split'}</Button>
 			</div>
 		{/if}
 
@@ -354,20 +400,27 @@
 								<input type="checkbox" checked={on} onchange={() => (draft = S.toggle(draft, curLine.line, p))} />
 								<span class="av" style="--c:{on ? color(p) : 'var(--track)'}">{ini(p)}</span>
 								<span class="pname">{p === 'You' ? 'You' : p}</span>
-								{#if on && curTick.mode !== 'even' && curTick.people.length > 1}
+								{#if on && curTick.mode !== 'even' && (curTick.people.length > 1 || curTick.mode === 'amount')}
 									<span class="vin"><input type="number" inputmode="decimal" min="0" step="any" value={curTick.values[p] ?? 0} onclick={(e) => e.preventDefault()} oninput={(e) => (draft = S.setValue(draft, curLine.line, p, Number(e.currentTarget.value)))} aria-label={p} /><span>{curTick.mode === 'percent' ? '%' : curTick.mode === 'shares' ? '×' : '₹'}</span></span>
 								{/if}
-								<span class="pv">{on && !(curTick.mode === 'amount' && curTick.people.length > 1) ? r(lineShare(curTick, curLine, p)) : ''}</span>
+								<span class="pv">{on && curTick.mode !== 'amount' ? r(lineShare(curTick, curLine, p)) : ''}</span>
 							</label>
 						</li>
 					{/each}
 				</ul>
-				{#if res?.lineErrors?.[curLine.line]}<p class="warn">{r(res.lineErrors[curLine.line])} of this line is not given to anyone.</p>{/if}
 				{#snippet foot()}
+					{@const gap = st?.left[curLine.line] ?? 0}
+					<div class="rest" class:bad={st?.lines[curLine.line]} role="status">
+						{#if st?.lines[curLine.line]}
+							<span>{st.lines[curLine.line]}</span>
+							{#if gap > 0}<span class="give">Give it to {#each curTick.people as p (p)}<Button small onclick={() => (draft = S.setValue(draft, curLine.line, p, Math.round(((curTick.values[p] ?? 0) + gap) * 100) / 100))}>{p === 'You' ? 'You' : p.split(' ')[0]}</Button>{/each}</span>{/if}
+						{:else if !curTick.people.length}Nobody has this. It stays with you.
+						{:else}Adds up to {r(curLine.amount)}{/if}
+					</div>
 					<Button onclick={() => setLine(lineIx, order)}>Everyone</Button>
 					<Button onclick={() => setLine(lineIx, ['You'])}>Only me</Button>
 					<span class="grow"></span>
-					{#if curLine?.members}<Button onclick={() => { draft = S.unclub(draft, lines, curLine.line as string); close(); }}>Unclub</Button>{/if}
+					{#if curLine?.members}<Button onclick={() => { draft = S.unclub(draft, lines, curLine.line as string); close(); }}>Split them again</Button>{/if}
 					{#if lineIx < rws.length - 1}<Button onclick={() => (lineIx += 1)}>Next</Button>{/if}
 					<Button kind="main" onclick={close}>Done</Button>
 				{/snippet}
@@ -401,7 +454,7 @@
 				</ul>
 				{#snippet foot()}
 					{#if draft.people.length > 1}
-						<input class="gname" placeholder="Save these {draft.people.length} as…" bind:value={groupName} aria-label="Group name" />
+						<input class="gname" placeholder="Name of the group" bind:value={groupName} aria-label="Group name" />
 						<Button disabled={!groupName.trim()} onclick={() => { store.saveGroup(groupName, draft.people); groupName = ''; }}>Save group</Button>
 					{:else}<span class="grow"></span>{/if}
 					<Button kind="main" onclick={close}>Done</Button>
@@ -418,19 +471,19 @@
 						{#if draft.overrides[personSel] !== undefined}<Button onclick={() => (draft = S.setOverride(draft, personSel, null))}>Use the lines</Button>{/if}
 					</span>
 				</label>
-				<p class="hint">Typing a total fixes it; the rest is spread over the others.</p>
+				<p class="hint">A total that you type stays. The others share the rest.</p>
 				<h3>Lines</h3>
 				{@const bd = S.breakdown(draft, lines, paid, personSel, extraLines)}
 				{@const names = Object.fromEntries(rws.map((x) => [x.line, x.description]))}
 				<ul class="mini">
 					{#each bd.lines as l (l.line)}<li><span>{names[l.line] ?? 'Item'}{#if l.of > l.amount + 0.005}<span class="hint"> · of {r(l.of)}</span>{/if}</span><span class="la">{r(l.amount)}</span></li>{/each}
 					{#each bd.extras as x (x.label)}<li class="quiet"><span>{x.label}</span><span class="la">{r(x.amount)}</span></li>{/each}
-					{#if Math.abs(bd.adjust) >= 0.01}<li class="quiet"><span>Typed total / rounding</span><span class="la">{r(bd.adjust)}</span></li>{/if}
+					{#if Math.abs(bd.adjust) >= 0.01}<li class="quiet"><span>{Math.abs(bd.adjust) < 0.05 ? 'Rounding' : 'Change to the typed total'}</span><span class="la">{r(bd.adjust)}</span></li>{/if}
 					<li class="total"><span>Total</span><span class="la">{r(bd.total)}</span></li>
 				</ul>
 				{#snippet foot()}
 					<Button kind="danger" onclick={() => { draft = S.removePerson(draft, personSel); close(); }}>Remove</Button>
-					{#if sm && sv}<Button onclick={() => { shareWho = personSel; sheet = 'share'; }}>Share</Button>{/if}
+					{#if sm}<Button onclick={() => { shareWho = personSel; sheet = 'share'; }}>Share</Button>{/if}
 					<span class="grow"></span>
 					{#if sv}
 						{#if sv.settled}<Button onclick={() => store.unsettleSplit(t.id, personSel)}>Undo paid back</Button>
@@ -440,7 +493,7 @@
 			</Sheet>
 		{/if}
 
-		{#if sheet === 'share' && sm}<ShareSheet m={sm} person={shareWho} onclose={close} />{/if}
+		{#if sheet === 'share' && sm}<ShareSheet m={sm} person={shareWho} onclose={close} onsave={dirty || !t.split ? saveNow : undefined} />{/if}
 
 		{#if sheet === 'import'}
 			<Sheet title="Import from Cashew" sub="Paste the Summary from Cashew's Bill Splitter" onclose={close}>
@@ -470,6 +523,7 @@
 
 <style>
 	.page { display: block; }
+	.page.wide { max-width: 1240px; }
 	.page:not(.wide) { max-width: 560px; padding-bottom: 110px; }
 	button, label, input { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 	svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -519,7 +573,6 @@
 	.lines li.off { opacity: .35; }
 	.line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; width: 100%; padding: 10px 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background 120ms; }
 	.line:hover { background: var(--fill-hover); }
-	.bad .line { box-shadow: inset 2px 0 0 var(--debit); }
 	.ln { font-size: 14px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.q { color: var(--dim-2); font-weight: 400; font-size: 12px; }
 	.la { font-family: var(--mono); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
@@ -546,7 +599,14 @@
 	.sa.ok { color: var(--credit); }
 	.check { display: flex; align-items: center; gap: 6px; margin: 10px 6px 0; font-size: 12px; color: var(--credit); }
 	.check::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-	.check.bad { color: var(--debit); }
+	.why { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--dim-1); font-size: 13px; line-height: 1.35; }
+	.why.bad { color: var(--debit); }
+	.why span { overflow-wrap: anywhere; }
+	.summary .why { margin: 10px 6px 0; }
+	.lbad { grid-column: 1 / -1; color: var(--debit); font-size: 12px; font-weight: 600; }
+	.rest { flex: 1 0 100%; display: grid; gap: 6px; color: var(--credit); font-size: 13px; font-weight: 600; }
+	.rest.bad { color: var(--debit); }
+	.give { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--dim-1); font-weight: 400; }
 	.acts { display: flex; gap: 8px; margin-top: 12px; }
 	.grow { flex: 1; }
 
@@ -564,8 +624,9 @@
 	.pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.prow.new { color: var(--accent-text); }
 	.pv { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--dim-1); min-width: 64px; text-align: right; }
-	.vin { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; border-radius: var(--r-md); background: var(--surface); color: var(--dim-3); font-size: 12px; }
-	.vin input { width: 56px; border: 0; background: none; color: var(--fg); font-family: var(--mono); font-size: 13px; font-weight: 700; text-align: right; }
+	.vin { display: inline-flex; align-items: center; gap: 4px; height: 40px; padding: 0 10px; border-radius: var(--r-md); background: var(--surface); color: var(--dim-3); font-size: 13px; }
+	.vin input::-webkit-inner-spin-button { appearance: none; }
+	.vin input { appearance: textfield; width: 72px; border: 0; background: none; color: var(--fg); font-family: var(--mono); font-size: 16px; font-weight: 700; text-align: right; }
 	.vin input:focus { outline: none; }
 	.vin:focus-within { box-shadow: 0 0 0 2px var(--focus); }
 	.search { display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 12px; margin-bottom: 8px; border-radius: var(--r-pill); background: var(--surface); color: var(--dim-3); }
@@ -579,8 +640,9 @@
 	.chip { height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--chip); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 	.chip:hover { background: var(--accent-container); color: var(--accent-text); }
 	.field-l { display: grid; gap: 6px; color: var(--dim-1); font-size: 12px; margin-top: 4px; }
-	.tot { display: flex; gap: 8px; }
-	.tot input, select, textarea { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 14px; }
+	.tot { display: flex; flex-wrap: wrap; gap: 8px; }
+	.tot input { flex-basis: 140px; }
+	.tot input, select, textarea { flex: 1 1 auto; min-width: 0; height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 14px; }
 	.tot input { font-family: var(--mono); font-weight: 700; }
 	textarea { width: 100%; height: auto; padding: 10px 12px; box-sizing: border-box; resize: vertical; font-family: var(--mono); font-size: 12px; line-height: 1.5; }
 	.tot input:focus, select:focus, textarea:focus { outline: none; box-shadow: 0 0 0 2px var(--focus); }
@@ -598,6 +660,8 @@
 	.warn { color: var(--debit); font-size: 12px; margin: 8px 0 0; }
 	button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 	@media (max-width: 899px) { .icon-btn { width: 44px; height: 44px; } .icon-btn.xs { width: 32px; height: 32px; } .srow { min-height: 48px; } .line { padding: 12px 8px; } }
+	/* A narrow phone: the full name on its own line, the box under it. */
+	@media (max-width: 479px) { .prow:has(.vin) { flex-wrap: wrap; padding-block: 6px; } .prow:has(.vin) .pname { flex-basis: calc(100% - 80px); } .vin { margin-left: 66px; } .vin input { width: 64px; } .prow:has(.vin) .pv { margin-left: auto; } }
 	@media (hover: none) { .line:hover, .srow:hover, .person:hover { background: none; } .line:active, .srow:active, .person:active { background: var(--fill-pressed); } }
 	@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 	.onlybar { display: flex; justify-content: flex-end; padding: 0 0 6px; }

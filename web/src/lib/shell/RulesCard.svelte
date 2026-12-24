@@ -5,7 +5,7 @@
 	// how many payments the rule would match (a read-only preview from the server).
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { onMount, tick } from 'svelte';
-	import { beforeNavigate } from '$app/navigation';
+	import { leaveGuard } from '#lib/leave.ts';
 	import Ask from '#lib/ui/Ask.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
@@ -66,7 +66,7 @@
 
 	/** Another rule while this one has changes: the first tap only says so. */
 	function open(v?: View) {
-		if (dirty && !letGo()) return;
+		if (!letGo()) return;
 		editing = v ? v.id : 'new';
 		name = v?.name ?? '';
 		draft = v ? (JSON.parse(JSON.stringify(v.rule)) as Rule) : emptyRule();
@@ -89,20 +89,7 @@
 	});
 	let form = $state<HTMLFormElement>();
 	const dirty = $derived(editing !== null && JSON.stringify([name, current, scope]) !== opened);
-	// Leaving throws the draft away: the first try only says so.
-	let warned = 0;
-	function letGo() {
-		if (Date.now() - warned < 6000) {
-			warned = 0;
-			return true;
-		}
-		warned = Date.now();
-		store.toast('This rule is not saved. Do it again to go on without it.', 'debit', undefined, 'rule');
-		return false;
-	}
-	beforeNavigate((nav) => {
-		if (dirty && (nav.willUnload || !letGo())) nav.cancel();
-	}); // leaving the app: the browser asks
+	const letGo = leaveGuard(() => dirty, 'This rule is not saved. Do it again to go on without it.', 'rule');
 	const why = $derived(problem(current, name));
 
 	// The preview follows the draft after a short pause.

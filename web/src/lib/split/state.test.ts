@@ -222,3 +222,30 @@ describe('who had what on a saved split', () => {
 		expect(back.youOut).toBe(false);
 	});
 });
+
+describe('does it add up', () => {
+	const L = [{ line: 1, description: 'Dal', amount: 168 }, { line: 2, description: 'Rice', amount: 100 }];
+	const base = () => S.addPerson(S.addPerson(S.load(null, L), 'Asha'), 'Karan');
+	const put = (mode: S.Mode, v: Record<string, number>) => Object.entries(v).reduce((d, [n, x]) => S.setValue(d, 1, n, x), S.setMode(base(), 1, 168, mode));
+	const say = (d: S.Draft) => { const s = S.splitState(d, L, 268); return [s.ok, s.problem?.text, s.problem?.line ?? s.problem?.person]; };
+	it('names the line and what is wrong with it', () => {
+		expect(say(base())).toEqual([true, undefined, undefined]);
+		expect(say(put('amount', { You: 56, Asha: 56, Karan: 42.73 }))).toEqual([false, 'Dal: ₹13.27 not given to anyone', 1]);
+		expect(say(put('amount', { You: 56, Asha: 56, Karan: 76 }))).toEqual([false, 'Dal: ₹20.00 too much', 1]);
+		expect(say(put('percent', { You: 10, Asha: 10, Karan: 10 }))).toEqual([false, 'Dal: 70% still to give', 1]);
+		expect(say(put('percent', { You: 33.3, Asha: 33.3, Karan: 33.3 }))[0]).toBe(true);
+		expect(say(put('shares', { You: 0, Asha: 0, Karan: 0 }))).toEqual([false, 'Dal: Nobody has a share', 1]);
+		expect(S.savePayload(put('percent', { You: 10, Asha: 10, Karan: 10 }), L, 268)).toBeNull();
+	});
+	it('typed totals above the payment: the person with the largest one', () => {
+		expect(say(S.setOverride(S.setOverride(base(), 'Asha', 300), 'Karan', 20))).toEqual([false, 'Typed totals are ₹52.00 more than the ₹268.00 paid', 'Asha']);
+	});
+	it('a typed total for every other person: a line that does not add up blocks nothing', () => {
+		const d = S.setOverride(S.setOverride(put('percent', { You: 10, Asha: 10, Karan: 10 }), 'Asha', 80), 'Karan', 80);
+		expect(say(d)[0]).toBe(true);
+	});
+	it('the quantity is not said twice', () => {
+		const q = (description: string, qty: number) => S.qtyText({ line: 1, description, amount: 1, qty });
+		expect([q('Naan x4', 4), q('Paneer 200g', 200), q('Naan', 4), q('Coke 1.4 l', 4), q('Fish', 0.5)]).toEqual(['', '', ' × 4', ' × 4', '']);
+	});
+});

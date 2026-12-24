@@ -55,3 +55,5 @@ export function grouped(n: number, digits = 2): string {
 	return (rest ? rest.replace(/\B(?=(\d{2})+$)/g, ',') + ',' : '') + int.slice(-3) + (part ? '.' + part : '');
 }
 export const rupees = (n: number) => '₹' + grouped(n);
+/** The same with its sign below zero: "−₹90.50". */
+export const money = (n: number) => (Math.round((Number(n) || 0) * 100) < 0 ? '−' : '') + rupees(n);

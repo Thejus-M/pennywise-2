@@ -1,7 +1,7 @@
 // Sharing a split with friends: the whole split or one person's part, as text or as a PNG image.
 // Everything is built in the browser from the saved split (txn.split) and the linked bill.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { lineShares, splitColor, splitShares } from './maths';
+import { lineShares, splitBreakdown, splitColor, splitShares } from './maths';
 
 export type ShareLine = { description: string; amount: number; shares: { name: string; amount: number; pct: number }[] };
 export type SharePerson = { name: string; total: number; settled: boolean; you: boolean };
@@ -13,14 +13,21 @@ export type ShareModel = {
 	extras: number;
 	extrasParts: { label: string; amount: number }[];
 	sharing: string[];
-	extraEach: number;
+	/** Each person's part of tax and charges. */
+	extraOf: Record<string, number>;
+	/** Tax follows what each person had; else it is equal. */
+	taxByItems: boolean;
+	/** The split says who had which line. */
+	byItem: boolean;
+	/** Each person's part of each tax line. */
+	extraLines: Record<string, { label: string; amount: number }[]>;
 	people: SharePerson[];
 	order: string[];
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-export { rupees as money } from '../format.ts';
-import { rupees as money } from '../format.ts';
+export { money } from '../format.ts';
+import { money } from '../format.ts';
 
 /** The bill's own tax and charge lines (CGST, SGST, IGST, cess per rate, fees, discount, round off). */
 export function billExtras(receipt: any): { label: string; amount: number }[] {
@@ -49,7 +56,9 @@ export function shareModel(merchant: string, date: string, split: any, receipt: 
 	const src = items.length ? items : [{ line: 1, description: 'Whole bill', amount: paid }];
 	const others: string[] = detail?.people ?? (split?.people ?? []).map((p: any) => p.person);
 	const order = ['You', ...others];
-	const res: any = splitShares(src.map((i: any) => ({ line: i.line, amount: Number(i.amount) })), detail ?? { people: others, items: [] }, paid);
+	const bare = src.map((i: any) => ({ line: i.line, amount: Number(i.amount) }));
+	const d = detail ?? { people: others, items: [] };
+	const res: any = splitShares(bare, d, paid);
 	const lines = src.map((i: any) => ({
 		description: String(i.description || 'Item'),
 		amount: Number(i.amount),
@@ -67,20 +76,38 @@ export function shareModel(merchant: string, date: string, split: any, receipt: 
 		settled: !!saved[n]?.settled,
 		you: n === 'You'
 	}));
-	return { merchant, date, paid, lines, extras, extrasParts, sharing: res.sharing ?? [], extraEach: Number(res.extraEach) || 0, people, order };
+	return {
+		merchant, date, paid, lines, extras, extrasParts, sharing: res.sharing ?? [], order,
+		people: people.filter((p) => !p.you || !res.youOut),
+		extraOf: res.extraOf ?? {},
+		taxByItems: res.extrasMode === 'percent',
+		byItem: !!detail?.items?.length,
+		extraLines: Object.fromEntries(order.map((n) => [n, extrasParts.length ? splitBreakdown(bare, d, paid, n, extrasParts).extras : []]))
+	};
 }
 
-/** One person's lines (with their ₹ on each) and their part of tax and charges. */
+/** One person's lines (with their ₹ on each), their part of tax and charges, and what a typed total changes:
+ *  the rows always add up to the total, to the paisa. */
 export function personPart(m: ShareModel, name: string) {
 	const lines = m.lines
 		.map((l) => ({ description: l.description, of: l.amount, n: l.shares.length, amount: l.shares.find((s) => s.name === name)?.amount ?? 0 }))
 		.filter((l) => l.amount > 0);
-	const extra = m.sharing.includes(name) ? m.extraEach : 0;
-	// their part of each tax line (CGST, SGST, …), in proportion, when the bill lists them
-	const k = m.extras ? extra / m.extras : 0;
-	const extraParts = extra ? m.extrasParts.map((x) => ({ label: x.label, amount: Math.round(x.amount * k * 100) / 100 })) : [];
 	const p = m.people.find((x) => x.name === name);
-	return { lines, extra, extraParts, total: p?.total ?? 0, settled: p?.settled ?? false };
+	const total = p?.total ?? 0;
+	let extra = m.byItem ? (m.extraOf[name] ?? 0) : 0;
+	let adjust = m.byItem ? r2(total - lines.reduce((a, l) => a + l.amount, 0) - extra) : 0;
+	// A few paise of rounding go into the tax row.
+	if (extra && Math.abs(adjust) < 0.05) {
+		extra = r2(extra + adjust);
+		adjust = 0;
+	}
+	const parts = extra ? (m.extraLines[name] ?? []) : [];
+	const extraParts = parts.length === m.extrasParts.length ? parts.map((x) => ({ ...x })) : [];
+	if (extraParts.length) {
+		const last = extraParts[extraParts.length - 1];
+		last.amount = r2(last.amount + extra - extraParts.reduce((a, x) => a + x.amount, 0));
+	}
+	return { lines, extra, extraParts, adjust, adjustLabel: Math.abs(adjust) < 0.05 ? 'Rounding' : 'Change to the agreed total', total, settled: p?.settled ?? false };
 }
 
 const nameOf = (n: string) => (n === 'You' ? 'Me' : n);
@@ -89,6 +116,14 @@ const first = (n: string) => (n === 'You' ? 'Me' : n.split(' ')[0]);
 const sharedBy = (n: number) => (n > 1 ? ` (${n} people)` : '');
 const partsText = (parts: { label: string; amount: number }[]) => (parts.length ? ' — ' + parts.map((x) => `${x.label} ${money(x.amount)}`).join(', ') : '');
 
+/** How tax and charges are shared: "₹5.00 each", or each person's own part. */
+function extrasBy(m: ShareModel): string {
+	if (!m.byItem) return '';
+	if (m.sharing.length < 2) return ` — ${first(m.sharing[0] ?? 'You')}`;
+	if (!m.taxByItems) return `${sharedBy(m.sharing.length)}, ${money(m.extraOf[m.sharing[0]] ?? 0)} each`;
+	return `, by what each had: ${m.sharing.map((n) => `${first(n)} ${money(m.extraOf[n] ?? 0)}`).join(', ')}`;
+}
+
 /** The text to send: one person's part, or the whole split with every item and who had it. */
 export function shareText(m: ShareModel, person?: string): string {
 	const head = `${m.merchant} · ${m.date}\nBill ${money(m.paid)}`;
@@ -96,17 +131,18 @@ export function shareText(m: ShareModel, person?: string): string {
 		const p = personPart(m, person);
 		const out = [head, '', `${nameOf(person)}'s part`];
 		for (const l of p.lines) out.push(`• ${l.description}${sharedBy(l.n)}: ${money(l.amount)}${Math.abs(l.amount - l.of) > 0.005 ? ' of ' + money(l.of) : ''}`);
-		if (Math.abs(p.extra) >= 0.01) out.push(`• ${p.extra < 0 ? 'Discount' : 'Tax and charges'}${sharedBy(m.sharing.length)}: ${money(p.extra)}${partsText(p.extraParts)}`);
+		if (Math.abs(p.extra) >= 0.01) out.push(`• ${p.extra < 0 ? 'Discount' : 'Tax and charges'}${m.taxByItems ? ' (by what each had)' : sharedBy(m.sharing.length)}: ${money(p.extra)}${partsText(p.extraParts)}`);
+		if (p.adjust) out.push(`• ${p.adjustLabel}: ${money(p.adjust)}`);
 		out.push('', `Total: ${money(p.total)}${p.settled ? ' (paid back, thanks!)' : ''}`);
 		return out.join('\n');
 	}
 	const out = [head, '', 'Items'];
 	for (const l of m.lines) {
 		const same = l.shares.length > 1 && l.shares.every((x) => Math.abs(x.amount - l.shares[0].amount) < 0.005);
-		const who = !l.shares.length ? 'Me' : same ? `${money(l.shares[0].amount)} each: ${l.shares.map((x) => first(x.name)).join(', ')}` : l.shares.map((x) => `${first(x.name)} ${money(x.amount)}`).join(', ');
-		out.push(`• ${l.description} ${money(l.amount)}${sharedBy(l.shares.length)} — ${who}`);
+		const who = !m.byItem ? '' : !l.shares.length ? 'Me' : same ? `${money(l.shares[0].amount)} each: ${l.shares.map((x) => first(x.name)).join(', ')}` : l.shares.map((x) => `${first(x.name)} ${money(x.amount)}`).join(', ');
+		out.push(`• ${l.description} ${money(l.amount)}${sharedBy(l.shares.length)}${who && ' — ' + who}`);
 	}
-	if (Math.abs(m.extras) >= 0.01) out.push(`• ${m.extras < 0 ? 'Discount' : 'Tax and charges'} ${money(m.extras)}${sharedBy(m.sharing.length)}, ${money(m.extraEach)} each${partsText(m.extrasParts)}`);
+	if (Math.abs(m.extras) >= 0.01) out.push(`• ${m.extras < 0 ? 'Discount' : 'Tax and charges'} ${money(m.extras)}${extrasBy(m)}${partsText(m.extrasParts)}`);
 	out.push('', 'Totals');
 	for (const p of m.people) out.push(`${nameOf(p.name)}: ${money(p.total)}${p.you ? '' : p.settled ? ' ✓ paid' : ''}`);
 	const owed = m.people.filter((p) => !p.you && !p.settled).reduce((a, p) => a + p.total, 0);
@@ -196,7 +232,7 @@ export async function shareImage(m: ShareModel, person?: string): Promise<Blob> 
 		rows.push({ h: 34 + parts.length * 20, draw: (c, y) => {
 			c.textBaseline = 'alphabetic';
 			c.fillStyle = T.dim; c.font = font(500, 15);
-			c.fillText((extra < 0 ? 'Discount' : 'Tax and charges') + (m.sharing.length > 1 ? ` · ÷ ${m.sharing.length} people` : ''), PAD, y + 22);
+			c.fillText((extra < 0 ? 'Discount' : 'Tax and charges') + (!m.byItem || m.sharing.length < 2 ? '' : m.taxByItems ? ' · by what each had' : ` · ÷ ${m.sharing.length} people`), PAD, y + 22);
 			c.textAlign = 'right'; c.font = font(700, 15, true); c.fillText(money(extra), W - PAD, y + 22); c.textAlign = 'left';
 			parts.forEach((p, i) => {
 				c.font = font(400, 12); c.fillText(p.label, PAD + 12, y + 42 + i * 20);
@@ -204,6 +240,10 @@ export async function shareImage(m: ShareModel, person?: string): Promise<Blob> 
 			});
 		} });
 	}
+	if (one?.adjust) rows.push({ h: 34, draw: (c, y) => {
+		c.textBaseline = 'alphabetic'; c.fillStyle = T.dim; c.font = font(500, 15); c.fillText(one.adjustLabel, PAD, y + 22);
+		c.textAlign = 'right'; c.font = font(700, 15, true); c.fillText(money(one.adjust), W - PAD, y + 22); c.textAlign = 'left';
+	} });
 	rule();
 
 	// totals per person
