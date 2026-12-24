@@ -9,6 +9,7 @@
 	import AccountsCard from '#lib/home/AccountsCard.svelte';
 	import CategoriesCard from '#lib/home/CategoriesCard.svelte';
 	import TopPayees from '#lib/home/TopPayees.svelte';
+	import HomeState from '#lib/home/HomeState.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 
 	$effect(() => {
@@ -18,7 +19,9 @@
 
 <main class="feed">
 	<PageHeader title="Insights" back="" />
-	{#if store.snap}
+	{#if store.snap ? !store.transactions.length && !store.partial && !store.failed.length && store.banks.length > 0 : store.offline || store.refreshError}
+		<HomeState />
+	{:else if store.snap}
 		<div class="stagger-in" style="--i: 0"><KpiStrip /></div>
 		<div class="stagger-in" style="--i: 1"><SpendingCard /></div>
 		<div class="stagger-in" style="--i: 2"><CategoriesCard limit={12} /></div>

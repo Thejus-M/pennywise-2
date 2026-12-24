@@ -1,95 +1,45 @@
 <script lang="ts">
-	// Phone feed: RECENT header, selection, search and filters, then the
-	// virtual list scrolling with the page. FEATURES §6, §9, §12.
+	// Phone Home: the newest payments, or the ones to review. A short look: the search, the filters and the
+	// whole list are on Transactions. It reads all payments, so a filter from another page never shows here.
 	import { goto } from '$app/navigation';
-	import { store } from '#lib/store.svelte.ts';
-	import FilterBar from './FilterBar.svelte';
+	import { store, M } from '#lib/store.svelte.ts';
+	import Button from '#lib/ui/Button.svelte';
+	import EmptyState from '#lib/ui/EmptyState.svelte';
+	import Segment from '#lib/ui/Segment.svelte';
 	import TxnList from './TxnList.svelte';
 	import SelectBar from './SelectBar.svelte';
 
-	let { searchEl = $bindable() }: { searchEl?: HTMLInputElement } = $props();
+	const COUNT = 12;
+	let tab = $state<'all' | 'review'>('all');
+	const waiting = $derived(store.transactions.filter((t: any) => !t.tracked && !t.accountClosed));
+	const shown = $derived(M.collapseTransfers(tab === 'review' ? waiting : store.transactions, store.snap?.transfers ?? [], store.transactions).slice(0, COUNT));
+	const rows = $derived(M.flattenGroups(M.groupByDate(shown, store.today)));
+	function start() {
+		store.startReview();
+		void goto('/transactions');
+	}
+	function all() {
+		if (tab === 'review') store.showReview();
+		void goto('/transactions');
+	}
 </script>
 
-<section class="recent" aria-label="Recent transactions">
+<section class="recent" aria-label="Newest payments">
 	<div class="head">
-		<h2>Recent</h2>
-		{#if store.refreshError}
-			<span class="warn" title={store.refreshError}>not refreshed</span>
-		{:else if store.toReview > 0}
-			<button class="review" onclick={() => store.setFilterPart('tracked', store.filter.tracked === 'untracked' ? 'any' : 'untracked')}>
-				{store.toReview} {store.cashewTracks ? 'not in Cashew yet' : 'to review'}
-			</button>
-			{#if store.cashewTracks}<button class="review" disabled={store.cashewSyncing !== null} onclick={() => store.cashewSync()}>{store.cashewSyncing !== null ? 'Syncing…' : 'Sync now'}</button>{/if}
-			{#if !store.cashewTracks}<button class="review" onclick={() => { store.startReview(); goto('/transactions'); }}>Start review</button>{/if}
-		{/if}
-		<span class="spacer"></span>
-		<button class="icon" class:on={store.selectionMode} title={store.selectionMode ? 'Done selecting' : 'Select'} aria-pressed={store.selectionMode} onclick={() => (store.selectionMode ? store.endSelect() : (store.selectionMode = true))}>
-			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6" /></svg>
-			<span class="lbl">{store.selectionMode ? 'Done' : 'Select'}</span>
-		</button>
+		<Segment title tabs label="Newest payments or the ones to review" value={tab} onpick={(v) => (tab = v)} options={[{ id: 'all', label: 'Recent' }, { id: 'review', label: 'To review', count: waiting.length }]} />
+		{#if store.cashewTracks}<Button small disabled={store.cashewSyncing !== null} onclick={() => store.cashewSync()}>{store.cashewSyncing !== null ? 'Syncing…' : 'Sync now'}</Button>
+		{:else if tab === 'review' && waiting.length}<Button kind="tonal" small onclick={start}>Start</Button>{/if}
 	</div>
-
-	<FilterBar bind:searchEl />
-	<TxnList rows={store.rows} />
-	<SelectBar />
+	{#if rows.length}
+		<TxnList {rows} />
+		<Button kind="quiet" onclick={all}>{tab === 'review' ? `All ${waiting.length} to review` : 'All payments'}</Button>
+	{:else}
+		<EmptyState title={tab === 'review' ? 'Nothing to review' : 'No payments yet'} text={tab === 'review' ? 'Every payment is checked.' : ''} />
+	{/if}
+	<SelectBar all={false} />
 </section>
 
 <style>
-	.recent {
-		display: grid;
-		gap: 10px;
-	}
-	.head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 4px 10px;
-		padding: 4px 4px 0;
-	}
-	h2 {
-		margin: 0;
-		font-size: 20px;
-		font-weight: 700;
-	}
-	.review {
-		white-space: nowrap;
-		padding: 4px 10px;
-		border-radius: var(--r-md);
-		background: var(--accent-container);
-		color: var(--accent-text);
-		font-size: 13px;
-		font-weight: 700;
-	}
-	.warn {
-		font-size: 13px;
-		color: var(--debit);
-		font-weight: 600;
-	}
-	.spacer {
-		flex: 1;
-	}
-	.icon {
-		height: 44px;
-		padding: 0 12px;
-		border-radius: var(--r-lg);
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		color: var(--dim-1);
-		font-size: 14px;
-		font-weight: 600;
-	}
-	.icon.on {
-		background: var(--accent-container);
-		color: var(--accent-text);
-	}
-	.icon svg {
-		width: 20px;
-		height: 20px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
+	.recent { display: grid; gap: 10px; }
+	.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
 </style>

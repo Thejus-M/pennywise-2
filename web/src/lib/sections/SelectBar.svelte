@@ -9,6 +9,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { rise } from '#lib/motion.ts';
 
+	let { all: whole = true }: { /** False where only a part of the list shows: no "Tick all". */ all?: boolean } = $props();
 	const ids = $derived(store.selectedIds);
 	const picked = $derived(store.transactions.filter((t: any) => store.selected[t.id]));
 	const sum = $derived(picked.reduce((s: number, t: any) => s + t.amount, 0));
@@ -28,12 +29,12 @@
 		...(store.cashewTracks ? [] : [{ icon: 'undo' as const, label: 'Not reviewed', disabled: !ids.length || store.offline, run: () => void store.reviewMany(ids, false) }]),
 		...(store.snap?.ai?.ready ? [{ icon: 'sparkle' as const, label: 'Ask AI', disabled: !ids.length || store.offline, run: () => { void store.askAi(ids); store.selected = {}; } }] : []),
 		...(store.trips.length ? [{ icon: 'plane' as const, label: 'Add to a trip', disabled: !picked.some((t: any) => t.amount < 0) || store.offline, run: () => (tripping = true) }] : []),
-		{ icon: 'check' as const, label: `Tick all ${all}`, run: () => store.tickAll() }
+		...(whole ? [{ icon: 'check' as const, label: `Tick all ${all}`, run: () => store.tickAll() }] : [])
 	]);
 	function keys(e: KeyboardEvent) {
 		const el = e.target as HTMLElement;
 		if (picking || tripping || e.defaultPrevented || el.closest('input, textarea, select, [role=dialog], [role=menu]')) return;
-		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') store.tickAll();
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { if (whole) store.tickAll(); }
 		else if (e.ctrlKey || e.metaKey || e.altKey) return;
 		else if (e.key === 'Escape') store.endSelect();
 		else if (e.key.toLowerCase() === 'c' && ids.length) picking = true;

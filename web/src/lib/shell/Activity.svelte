@@ -24,7 +24,7 @@
 		<span>A new version is ready.</span>
 		<button class="why" onclick={() => location.reload()}>Reload</button>
 	</div>
-{:else if !runBank && !(errorBank && errorKey !== dismissed) && (store.snap || store.offline || store.refreshError) && (store.partial || store.offline || store.refreshError || store.failed.length || (store.refreshing && store.cachedAt))}
+{:else if !runBank && !(errorBank && errorKey !== dismissed) && (store.snap || store.offline || store.refreshError) && (store.partial || store.offline || store.refreshError || store.failed.length || (store.refreshing && store.now - Date.parse(store.cachedAt || '') > 60_000))}
 	<div class="line" class:room={store.offline || !!store.refreshError || store.failed.length > 0} role="status" aria-live="polite" transition:rise={{ y: 10, scale: 0.96, duration: 260 }}>
 		<span class="pulse" class:still={store.offline}></span>
 		{#if store.offline}
