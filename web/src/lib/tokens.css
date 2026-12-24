@@ -46,6 +46,7 @@
 	--pending: #e2b24f;
 	--debit-container: #3b1f1d;
 	--credit-container: #1b3321;
+	--pending-container: #3a2f14;
 	/* Text on a solid debit fill (a 'late' badge). */
 	--on-debit: #2a0a08;
 	/* A hairline that lifts a tonal card off the ground. */
@@ -120,6 +121,17 @@
 	--s-6: 24px;
 	--s-8: 32px;
 
+	/* Controls: 36px with a mouse, 44px with a finger (below). */
+	--ctl: 36px;
+	--ctl-sm: 28px;
+	/* Space at the sides of a page. */
+	--page-pad: 28px;
+	/* One order of layers. */
+	--z-sticky: 10;
+	--z-notice: 50;
+	--z-sheet: 60;
+	--z-toast: 100;
+
 	/* Motion: slow in / slow out, snappy durations, one spring. */
 	--ease: cubic-bezier(0.2, 0.9, 0.3, 1);
 	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -150,16 +162,17 @@
 	--fg: #1c1d20;
 	--fg-rgb: 28 29 32;
 	--muted: #5d6068;
-	--accent: #b5650a;
-	--accent-rgb: 181 101 10;
+	--accent: #a85c08;
+	--accent-rgb: 168 92 8;
 	--on-accent: #ffffff;
 	--accent-container: #fbe6c8;
 	--accent-text: #7a4306;
-	--debit: #c0392b;
-	--credit: #23803a;
-	--pending: #956108;
+	--debit: #b33226;
+	--credit: #1f7535;
+	--pending: #8a5906;
 	--debit-container: #fbe1de;
 	--credit-container: #dcf1e0;
+	--pending-container: #faedcf;
 	--on-debit: #ffffff;
 	--hairline: rgb(var(--fg-rgb) / 0.08);
 	--dim-1: #4f525a;
@@ -184,16 +197,17 @@
 		--fg: #1c1d20;
 		--fg-rgb: 28 29 32;
 		--muted: #5d6068;
-		--accent: #b5650a;
-		--accent-rgb: 181 101 10;
+		--accent: #a85c08;
+		--accent-rgb: 168 92 8;
 		--on-accent: #ffffff;
 		--accent-container: #fbe6c8;
 		--accent-text: #7a4306;
-		--debit: #c0392b;
-		--credit: #23803a;
-		--pending: #956108;
+		--debit: #b33226;
+		--credit: #1f7535;
+		--pending: #8a5906;
 		--debit-container: #fbe1de;
 		--credit-container: #dcf1e0;
+	--pending-container: #faedcf;
 		--on-debit: #ffffff;
 		--hairline: rgb(var(--fg-rgb) / 0.08);
 		--dim-1: #4f525a;
@@ -208,6 +222,43 @@
 		--chip-active-hover: #f7d9ae;
 		--elev: 0 12px 40px rgb(0 0 0 / 0.14), 0 2px 8px rgb(0 0 0 / 0.08);
 		color-scheme: light;
+	}
+}
+
+@media (pointer: coarse) {
+	:root {
+		--ctl: 44px;
+		--ctl-sm: 44px;
+	}
+}
+@media (max-width: 899px) {
+	:root {
+		--page-pad: 16px;
+	}
+}
+@media (max-width: 359px) {
+	:root {
+		--page-pad: 12px;
+	}
+}
+
+/* The frame of a page: one left edge and one width everywhere. `read` keeps lines short. */
+.pw-page {
+	width: 100%;
+	max-width: var(--page-max);
+	margin: 0 auto;
+	padding: 4px var(--page-pad) 48px;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	align-content: start;
+	gap: 16px;
+}
+.pw-page.read > :not(header) {
+	max-width: 1040px;
+}
+@media (min-width: 900px) {
+	.pw-page {
+		padding-top: 20px;
 	}
 }
 
@@ -837,9 +888,9 @@ p {
 }
 .swipe-bg[data-side='right'] { justify-content: flex-start; }
 .swipe-bg[data-side='left'] { justify-content: flex-end; }
-.swipe-bg[data-tone='ok'] { background: var(--ok-bg); color: var(--in); }
-.swipe-bg[data-tone='warn'] { background: var(--warn-bg); color: var(--warn); }
-.swipe-bg[data-tone='danger'] { background: var(--danger-bg); color: var(--danger); }
+.swipe-bg[data-tone='ok'] { background: var(--credit-container); color: var(--credit); }
+.swipe-bg[data-tone='warn'] { background: var(--pending-container); color: var(--pending); }
+.swipe-bg[data-tone='danger'] { background: var(--debit-container); color: var(--debit); }
 .swipe-bg.armed { filter: saturate(1.6) brightness(1.1); }
 .swiping { user-select: none; }
 

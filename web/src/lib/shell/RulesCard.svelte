@@ -231,7 +231,7 @@
 		display: grid;
 		gap: 8px;
 		padding: 10px 0;
-		border-top: 1px solid var(--line, #333);
+		border-top: 1px solid var(--sep);
 	}
 	.rule.off .txt {
 		opacity: 0.55;
@@ -275,7 +275,7 @@
 		gap: 10px;
 		margin-top: 12px;
 		padding-top: 10px;
-		border-top: 1px solid var(--line, #333);
+		border-top: 1px solid var(--sep);
 	}
 	label {
 		display: grid;
@@ -291,7 +291,7 @@
 	select {
 		min-height: 44px;
 		padding: 0 12px;
-		border: 1px solid var(--line, #333);
+		border: 1px solid var(--sep);
 		border-radius: var(--r-md, 10px);
 		background: var(--surface);
 		color: inherit;
@@ -311,7 +311,7 @@
 	.chip {
 		min-height: 40px;
 		padding: 0 14px;
-		border: 1px solid var(--line, #333);
+		border: 1px solid var(--sep);
 		border-radius: 999px;
 		background: transparent;
 		color: inherit;

@@ -101,6 +101,16 @@ pub fn resolve_new(tx: &Transaction, a: &ObservationId) -> R<Value> {
         &format!("UPDATE observation SET txn_id = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
         params![a.observation_id, id],
     )?;
+    crate::opening::hold(
+        tx,
+        &h.account_id,
+        &[crate::opening::Moved {
+            txn_id: id.clone(),
+            booked_on: h.posted_on,
+            amount_minor: h.amount_minor,
+        }],
+        true,
+    )?;
     Ok(json!({ "observation_id": a.observation_id, "txn_id": id }))
 }
 

@@ -372,18 +372,27 @@ pub fn hide_duplicate(tx: &Transaction, a: &TxnId) -> R<Value> {
     Ok(json!({ "id": a.id }))
 }
 
-/// Hide a copy. An old one was in the opening balance's sum, so that moves too.
+/// Hide a copy. An old one is in the opening balance too, so that moves with it.
 fn hide(tx: &Transaction, id: &str) -> R<()> {
-    let (account, booked_on, amount): (String, String, i64) = tx.query_row(
-        "SELECT account_id, booked_on, amount_minor FROM txn WHERE id = ?1",
-        [id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
     tx.execute(
         &format!("UPDATE txn SET status = 'void', updated_at = {NOW_SQL} WHERE id = ?1"),
         [id],
     )?;
-    crate::bank::hold_balance(tx, &account, &booked_on, amount, false)
+    let (account, moved) = tx.query_row(
+        "SELECT account_id, booked_on, amount_minor FROM txn WHERE id = ?1",
+        [id],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                crate::opening::Moved {
+                    txn_id: id.into(),
+                    booked_on: r.get(1)?,
+                    amount_minor: r.get(2)?,
+                },
+            ))
+        },
+    )?;
+    crate::opening::hold(tx, &account, &[moved], false)
 }
 
 #[derive(Debug, Deserialize, Default)]

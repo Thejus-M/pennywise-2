@@ -9,6 +9,7 @@
 //! it has history and undo.
 
 use crate::command::CmdError;
+use crate::opening::Unsure;
 use crate::{NOW_SQL, new_id};
 use pennywise_core::calendar::Date;
 use pennywise_core::card::{self as rule, BankFigures, on_day};
@@ -155,6 +156,12 @@ pub struct State {
     pub opening_settled: bool,
     /// The fetch that first showed the difference there is now.
     pub gap_since: Option<String>,
+    /// A read once gave a total the bank printed, so the opening came from one.
+    #[serde(default)]
+    had_total: bool,
+    /// Payments the opening may hold too; no figure told yet (`opening::hold`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unsure: Vec<Unsure>,
 }
 
 fn state_key(account_id: &str) -> String {
@@ -238,8 +245,127 @@ fn difference(conn: &Connection, account_id: &str, s: &State) -> crate::Result<O
     if s.read.estimated {
         return Ok(None);
     }
-    let ledger = crate::lock::balance_at(conn, account_id, &s.as_of)?;
-    Ok(rule::compare(ledger, &s.read.figures))
+    Ok(rule::compare(
+        balance_then(conn, account_id, &s.as_of, &s.read.figures)?,
+        &s.read.figures,
+    ))
+}
+
+/// The payments' balance when the bank gave its figure of this day.
+pub(crate) fn balance_then(
+    conn: &Connection,
+    account_id: &str,
+    as_of: &str,
+    figures: &BankFigures,
+) -> crate::Result<i64> {
+    let at: Option<String> = conn.query_row(
+        "SELECT max(created_at) FROM balance_reading WHERE account_id = ?1 AND as_of = ?2 AND deleted_at IS NULL",
+        params![account_id, as_of],
+        |r| r.get(0),
+    )?;
+    match at {
+        Some(at) => crate::opening::balance_for(conn, account_id, as_of, &at, |b| {
+            figures.outstanding.is_some() && rule::compare(b, figures).is_none()
+        }),
+        None => crate::lock::balance_at(conn, account_id, as_of),
+    }
+}
+
+/// Payments came or went. The opening moved for the ones the first figure held for
+/// sure; `back` undoes that. The `unsure` ones did not move it. The bank's own figure
+/// knows better: when the other choice, and only that, makes the card agree to the
+/// paisa, take it. What no figure tells yet waits for the next one.
+pub(crate) fn explain(
+    tx: &Transaction,
+    account_id: &str,
+    back: Option<i64>,
+    unsure: Vec<Unsure>,
+    added: bool,
+) -> R<()> {
+    let Some(mut s) = state(tx, account_id)? else {
+        return Ok(());
+    };
+    let was = (s.gap_since.clone(), s.unsure.clone());
+    let mut waiting = std::mem::take(&mut s.unsure);
+    if added {
+        waiting.extend(unsure);
+        waiting.sort_by(|a, b| a.booked_on.cmp(&b.booked_on));
+    } else if let Some(at) = waiting
+        .iter()
+        .position(|w| unsure.iter().any(|u| u.txn_id == w.txn_id))
+    {
+        waiting.remove(at); // it never was in the opening: nothing to move
+    } else if let Some(more) = difference(tx, account_id, &s)?
+        && !unsure.is_empty()
+        && more == unsure.iter().map(|u| u.amount_minor).sum::<i64>()
+    {
+        move_opening(tx, account_id, -more)?;
+    }
+    if let Some(more) = difference(tx, account_id, &s)? {
+        if back.is_some_and(|b| more == -b) {
+            move_opening(tx, account_id, -more)?;
+        } else {
+            // A payment with a like one beside it can be a copy: a difference it
+            // makes is real, and the user has to see it.
+            let mut sure = Vec::new();
+            for u in &waiting {
+                if !has_twin(tx, account_id, u)? {
+                    sure.push(u.clone());
+                }
+            }
+            if let Some(held) = held_ones(&sure, more) {
+                move_opening(tx, account_id, -more)?;
+                waiting.retain(|w| !held.contains(&w.txn_id));
+            }
+        }
+    }
+    let now = difference(tx, account_id, &s)?;
+    // The bank agrees, with a total of its own: nothing is unsure any more.
+    if now.is_none() && !s.read.estimated && s.read.figures.outstanding.is_some() {
+        waiting.clear();
+    }
+    s.gap_since = now.map(|_| s.gap_since.clone().unwrap_or_else(|| s.as_of.clone()));
+    s.unsure = waiting;
+    if (&s.gap_since, &s.unsure) != (&was.0, &was.1) {
+        save_state(tx, account_id, &s)?;
+    }
+    Ok(())
+}
+
+/// The payments (in day order) that add up to `more`: one of them, or all up to a day.
+fn held_ones(unsure: &[Unsure], more: i64) -> Option<Vec<String>> {
+    if let Some(u) = unsure.iter().find(|u| u.amount_minor == more) {
+        return Some(vec![u.txn_id.clone()]);
+    }
+    let mut sum = 0;
+    for (i, u) in unsure.iter().enumerate() {
+        sum += u.amount_minor;
+        let day_ends = unsure.get(i + 1).is_none_or(|n| n.booked_on != u.booked_on);
+        if day_ends && sum == more {
+            return Some(unsure[..=i].iter().map(|u| u.txn_id.clone()).collect());
+        }
+    }
+    None
+}
+
+/// Another live payment of the same amount within three days.
+fn has_twin(tx: &Transaction, account_id: &str, u: &Unsure) -> R<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM txn WHERE account_id = ?1 AND id <> ?2 AND amount_minor = ?3 \
+         AND deleted_at IS NULL AND merged_into IS NULL AND status IN ('settled', 'pending') \
+         AND abs(julianday(booked_on) - julianday(?4)) <= 3)",
+        params![account_id, u.txn_id, u.amount_minor, u.booked_on],
+        |r| r.get(0),
+    )?)
+}
+
+fn move_opening(tx: &Transaction, account_id: &str, by: i64) -> R<()> {
+    let opening: i64 = tx.query_row(
+        "SELECT opening_minor FROM account WHERE id = ?1",
+        [account_id],
+        |r| r.get(0),
+    )?;
+    shift_opening(tx, account_id, opening + by)
 }
 
 pub(crate) fn shift_opening(tx: &Transaction, account_id: &str, opening: i64) -> R<()> {
@@ -252,7 +378,7 @@ pub(crate) fn shift_opening(tx: &Transaction, account_id: &str, opening: i64) ->
 
 /// Once per card: take the unsettled spends out of an opening balance that an
 /// older version worked out from the card's whole total (`rule::repair_opening`).
-fn settle_opening(tx: &Transaction, account_id: &str, s: &State) -> R<()> {
+fn settle_opening(tx: &Transaction, account_id: &str, s: &State) -> R<bool> {
     let first: Option<(i64, String)> = tx
         .query_row(
             "SELECT amount_minor, as_of FROM balance_reading WHERE account_id = ?1 AND deleted_at IS NULL \
@@ -262,7 +388,7 @@ fn settle_opening(tx: &Transaction, account_id: &str, s: &State) -> R<()> {
         )
         .optional()?;
     let Some((bank, day)) = first else {
-        return Ok(());
+        return Ok(false);
     };
     let opening: Option<i64> = tx
         .query_row(
@@ -272,11 +398,11 @@ fn settle_opening(tx: &Transaction, account_id: &str, s: &State) -> R<()> {
         )
         .optional()?;
     let Some(opening) = opening else {
-        return Ok(()); // the opening is newer than that figure
+        return Ok(false); // the opening is newer than that figure
     };
     let gap_then = crate::lock::balance_at(tx, account_id, &day)? - bank;
     if gap_then == 0 {
-        return Ok(());
+        return Ok(true);
     }
     // Payments dated on that very day that only a later fetch brought.
     let new_that_day: i64 = tx.query_row(
@@ -289,12 +415,14 @@ fn settle_opening(tx: &Transaction, account_id: &str, s: &State) -> R<()> {
     )?;
     let more_now = difference(tx, account_id, s)?.unwrap_or(0);
     let fixed = rule::repair_opening(opening, gap_then, new_that_day, more_now);
-    shift_opening(tx, account_id, fixed)
+    shift_opening(tx, account_id, fixed)?;
+    Ok(true)
 }
 
 /// Keep what this read says about a card: its terms, its last bill and its
 /// figures. Runs after the read's payments and its balance are in the ledger.
-/// An older read never replaces a newer one.
+/// An older read never replaces a newer one. True: this read set the opening, from
+/// every payment there is.
 pub(crate) fn keep_read(
     tx: &Transaction,
     account_id: &str,
@@ -302,13 +430,13 @@ pub(crate) fn keep_read(
     fetched_at: &str,
     as_of: &str,
     r: &ReadCard,
-) -> R<()> {
+) -> R<bool> {
     let before = state(tx, account_id)?;
     if before
         .as_ref()
         .is_some_and(|b| (b.as_of.as_str(), b.fetched_at.as_str()) > (as_of, fetched_at))
     {
-        return Ok(());
+        return Ok(false);
     }
     let day = |s: &Option<String>| s.as_deref().and_then(Date::parse);
     let (closes, due) = (day(&r.closes_on), day(&r.due_on));
@@ -338,35 +466,50 @@ pub(crate) fn keep_read(
         read: r.clone(),
         opening_settled: before.as_ref().is_some_and(|b| b.opening_settled),
         gap_since: None,
+        had_total: false,
+        unsure: before
+            .as_ref()
+            .map(|b| b.unsure.clone())
+            .unwrap_or_default(),
     };
+    let mut opening_set = false;
     if !s.opening_settled && r.figures.unsettled.is_some() && r.figures.outstanding.is_some() {
         // A card first read now got a settled opening (`bank::account_for`).
         if !is_new {
-            settle_opening(tx, account_id, &s)?;
+            opening_set = settle_opening(tx, account_id, &s)?;
         }
         s.opening_settled = true;
     }
     // The first total ICICI's page gives (limit less what is left of it) sets
     // the opening: until then it came from a figure that was worked out.
+    let had_total = before
+        .as_ref()
+        .is_some_and(|b| b.had_total || !b.read.estimated);
+    s.had_total = had_total || !r.estimated;
     if !r.estimated
-        && before.as_ref().is_none_or(|b| b.read.estimated)
+        && !had_total
         && prints_no_total(tx, account_id)?
         && let Some(owed) = r.figures.outstanding
     {
-        let more = owed + crate::lock::balance_at(tx, account_id, as_of)?;
+        let more = owed + balance_then(tx, account_id, as_of, &r.figures)?;
         let opening: i64 = tx.query_row(
             "SELECT opening_minor FROM account WHERE id = ?1",
             [account_id],
             |x| x.get(0),
         )?;
         shift_opening(tx, account_id, opening - more)?;
+        opening_set = true;
+    }
+    if opening_set {
+        s.unsure.clear(); // worked out from all the payments there are now
     }
     if difference(tx, account_id, &s)?.is_some() {
         s.gap_since = before
             .and_then(|b| b.gap_since)
             .or_else(|| Some(as_of.into()));
     }
-    save_state(tx, account_id, &s)
+    save_state(tx, account_id, &s)?;
+    Ok(opening_set)
 }
 
 /// The bank's own bill, kept in the list of bills. A bill already there for
@@ -412,11 +555,12 @@ pub struct AccountId {
 /// figure. The opening balance moves by it; no payment changes.
 pub fn accept_bank(tx: &Transaction, a: &AccountId) -> R<Value> {
     card(tx, &a.account_id)?;
-    let more = match state(tx, &a.account_id)? {
-        Some(s) => difference(tx, &a.account_id, &s)?,
+    let page = state(tx, &a.account_id)?;
+    let more = match &page {
+        Some(s) => difference(tx, &a.account_id, s)?,
         None => None,
     };
-    let Some(more) = more else {
+    let (Some(mut page), Some(more)) = (page, more) else {
         return Err(rejected("the payments already agree with the bank"));
     };
     let opening: i64 = tx.query_row(
@@ -425,6 +569,10 @@ pub fn accept_bank(tx: &Transaction, a: &AccountId) -> R<Value> {
         |r| r.get(0),
     )?;
     shift_opening(tx, &a.account_id, opening - more)?;
+    if !page.unsure.is_empty() {
+        page.unsure.clear(); // the user decided
+        save_state(tx, &a.account_id, &page)?;
+    }
     Ok(json!({ "account_id": a.account_id }))
 }
 
@@ -680,6 +828,8 @@ pub(crate) fn demo_page(
         },
         opening_settled: true,
         gap_since: None,
+        had_total: true,
+        unsure: Vec::new(),
     };
     conn.execute(
         &format!("INSERT INTO setting (key, value, updated_at) VALUES (?1, ?2, {NOW_SQL})"),
@@ -722,6 +872,20 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         )?,
         _ => 0,
     };
+    // Paid from another account after the page, and the card has no line of it yet.
+    let paid_since: i64 = match (&reading_on, same) {
+        (Some(on), Some(b)) if page.is_some() => {
+            let mut own = conn.prepare_cached("SELECT account_id = ?2 FROM txn WHERE id = ?1")?;
+            let mut sum = 0;
+            for p in b.payments.iter().filter(|p| p.booked_on > *on) {
+                if !own.query_row(params![p.txn_id, c.account_id], |r| r.get::<_, bool>(0))? {
+                    sum += p.amount_minor;
+                }
+            }
+            sum
+        }
+        _ => 0,
+    };
     c.parts = rule::parts(
         owed,
         same.map(|b| rule::Bill {
@@ -730,8 +894,37 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         }),
         page.map(|p| &p.figures),
         page.is_some_and(|p| rule::says_paid(&p.status)),
-        credits_after,
+        credits_after + paid_since,
     );
+
+    // The bank knows best what is left of its newest bill. Every place that asks for
+    // it (Bills, the calendar feed) must say the same.
+    let (left, same_id) = (c.parts.left_minor, same.map(|b| b.id.clone()));
+    let asks = page.is_some_and(|p| p.figures.statement.is_some() || rule::says_paid(&p.status));
+    if asks
+        && let Some(b) = c
+            .statements
+            .iter_mut()
+            .find(|b| Some(&b.id) == same_id.as_ref())
+        && b.amount_minor > 0
+        && !b.paid_marked
+    {
+        b.left_minor = left;
+        b.state = if left == 0 {
+            "paid"
+        } else if b.days_left < 0 {
+            "overdue"
+        } else if left < b.amount_minor {
+            "part_paid"
+        } else {
+            "not_paid"
+        }
+        .into();
+    }
+    let same = c
+        .statements
+        .iter()
+        .find(|b| Some(&b.id) == same_id.as_ref());
 
     if same.is_some() || page.is_some_and(|p| p.figures.statement.is_some()) {
         let closes = page_closes
@@ -767,10 +960,15 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         c.cycle_to = Some(to.to_string());
     }
     let Some(s) = state else { return Ok(()) };
-    // The page was read before (or on) the last bill day: that bill is not in it.
+    // Fetched before or on the last bill day: that bill is not in it. The figure's own
+    // day does not say this: some banks date it by the last payment.
+    let fetched_on: Option<String> =
+        conn.query_row("SELECT date(?1, 'localtime')", [&s.fetched_at], |r| {
+            r.get(0)
+        })?;
     if let Some(last) = c.statement_day.and_then(|d| rule::last_close(today, d))
         && last < today
-        && s.as_of < last.to_string()
+        && fetched_on.unwrap_or_else(|| s.as_of.clone()) <= last.to_string()
         && c.bill
             .as_ref()
             .and_then(|b| b.closes_on.as_ref())

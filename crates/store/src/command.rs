@@ -230,6 +230,13 @@ struct RowChange {
 }
 
 /// Undo command `target` as the new command `meta`.
+/// Commands that bring in what a bank or a photo says. The bank is the source
+/// of truth: taking such a command back would remove real payments, so nobody
+/// can. A copy is hidden with `txn.hide_duplicate` instead.
+pub fn is_source(name: &str) -> bool {
+    name == "import.commit" || name.starts_with("seed.")
+}
+
 pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdError> {
     execute(db, meta, |tx| {
         let status: Option<(String, String)> = tx
@@ -240,9 +247,11 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
             )
             .optional()?;
         if let Some((_, name)) = &status
-            && name.starts_with("seed.")
+            && is_source(name)
         {
-            return Err(CmdError::Rejected("built-in data cannot be undone".into()));
+            return Err(CmdError::Rejected(
+                "payments from the bank stay as they are; hide a copy instead".into(),
+            ));
         }
         match status.as_ref().map(|s| s.0.as_str()) {
             Some("ok") => {}
@@ -335,6 +344,13 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                         "rows in {} cannot be removed",
                         c.tbl
                     )));
+                }
+                // A name made along the way (a new person in a split) can have more
+                // uses by now: it stays, the rest goes back.
+                if matches!(c.tbl.as_str(), "person" | "payee")
+                    && crate::check::is_used(tx, &c.tbl, &c.row_key)?
+                {
+                    continue;
                 }
                 tx.execute(
                     &format!(

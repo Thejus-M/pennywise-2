@@ -204,7 +204,7 @@
 		grid-template-columns: minmax(320px, 1fr) var(--detail-w, 400px);
 		position: relative;
 		gap: 20px;
-		height: 100dvh;
+		height: calc(100dvh - var(--notice-h, 0px));
 		grid-template-rows: minmax(0, 1fr);
 		max-width: var(--page-max);
 		margin: 0 auto;

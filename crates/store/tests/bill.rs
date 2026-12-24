@@ -1232,7 +1232,7 @@ fn the_activity_log_tells_each_saved_change_and_keeps_undone_ones() {
         .run("txn.categorise", json!({"id": t, "category_id": groceries}))
         .unwrap();
     v.run("undo", json!({"target": c})).unwrap();
-    let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all").unwrap();
+    let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all", None).unwrap();
     let text = |e: &pennywise_store::activity::Entry| -> Vec<String> {
         e.items
             .iter()
@@ -1267,13 +1267,14 @@ fn the_activity_log_tells_each_saved_change_and_keeps_undone_ones() {
     assert!(all.iter().any(|e| e.is_undo));
     assert!(all.iter().any(|e| e.cmd_id == c && e.undone));
     // only this payment
-    let mine = pennywise_store::activity::list(&v.v.main, None, 50, Some(&t), "all").unwrap();
+    let mine = pennywise_store::activity::list(&v.v.main, None, 50, Some(&t), "all", None).unwrap();
     assert!(
         mine.iter()
             .any(|e| text(e).iter().any(|l| l.starts_with("Note")))
     );
     let other = v.txn_id(OTHER);
-    let theirs = pennywise_store::activity::list(&v.v.main, None, 50, Some(&other), "all").unwrap();
+    let theirs =
+        pennywise_store::activity::list(&v.v.main, None, 50, Some(&other), "all", None).unwrap();
     assert!(
         theirs
             .iter()
@@ -1329,7 +1330,7 @@ fn the_activity_log_names_people_amounts_and_bills() {
         json!({ "id": id, "items": [ { "line": 0, "people": ["Asha"] }, { "line": 1 } ] }),
     )
     .unwrap();
-    let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all").unwrap();
+    let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all", None).unwrap();
     let said: Vec<String> = all
         .iter()
         .flat_map(|e| e.items.iter())
@@ -2339,7 +2340,7 @@ fn an_import_that_changes_no_bill_does_not_name_its_payment() {
     let id = kind(&mut v, Some(150.0), Some("2026-12-09"), json!({}));
     assert_eq!(bill_state(&v, &id).0, "suggested");
     let imports = |v: &V| {
-        pennywise_store::activity::list(&v.v.main, None, 50, None, "all")
+        pennywise_store::activity::list(&v.v.main, None, 50, None, "all", None)
             .unwrap()
             .into_iter()
             .filter(|e| e.name == "import.commit")
@@ -2379,4 +2380,89 @@ fn an_import_that_changes_no_bill_does_not_name_its_payment() {
     })
     .unwrap();
     assert_eq!(imports(&v).len(), 2);
+}
+
+/// A trip costs what it cost me: my part of a split, less a refund. What I pay every
+/// month is no trip cost, and a category stands for its subcategories.
+#[test]
+fn a_trip_counts_my_part_and_follows_its_rules() {
+    let mut v = bill_vault();
+    v.run(
+        "trip.add",
+        json!({ "name": "Goa", "start_on": "2026-12-09", "end_on": "2026-12-10" }),
+    )
+    .unwrap();
+    let trip = |v: &V| pennywise_store::trip::list(&v.v.main).unwrap().0.remove(0);
+    let agree = |v: &V, want: i64, others: i64| {
+        let t = trip(v);
+        assert_eq!((t.spent_minor, t.friends_minor), (want, others));
+        assert_eq!(t.by_category.iter().map(|c| c.1).sum::<i64>(), want);
+        let month = pennywise_store::trip::month_spent(&v.v.main, "2026-12").unwrap();
+        assert_eq!(month.iter().map(|m| m.1).sum::<i64>(), want, "Home agrees");
+    };
+    agree(&v, 702_00, 0);
+    let kirana = v.txn_id(KIRANA);
+    v.run(
+        "split.set",
+        json!({ "txn_id": kirana, "shares": [{ "name": "Asha", "amount_minor": 201_00 }] }),
+    )
+    .unwrap();
+    agree(&v, 501_00, 201_00);
+
+    // A category that never counts takes its subcategories along.
+    let sub: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM category WHERE deleted_at IS NULL AND parent_id IN \
+                 (SELECT id FROM category WHERE key = 'transport') LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    let top: String =
+        v.v.main
+            .query_row(
+                "SELECT parent_id FROM category WHERE id = ?1",
+                [&sub],
+                |r| r.get(0),
+            )
+            .unwrap();
+    let other = v.txn_id(OTHER);
+    v.run("txn.categorise", json!({ "id": other, "category_id": sub }))
+        .unwrap();
+    agree(&v, 501_00, 201_00);
+    // On, off and on again: the last answer counts.
+    for (never, want) in [
+        (true, 351_00),
+        (false, 501_00),
+        (true, 351_00),
+        (false, 501_00),
+    ] {
+        v.run("trip.never", json!({ "category_id": top, "never": never }))
+            .unwrap();
+        agree(&v, want, 201_00);
+    }
+
+    // A payment of a tracked series stays out, unless the user counts those too.
+    let (text, account): (String, String) =
+        v.v.main
+            .query_row(
+                "SELECT text, account_id FROM txn WHERE id = ?1",
+                [&other],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+    v.run(
+        "recurring.add",
+        json!({ "name": text, "account_id": account, "amount_minor": -150_00, "cadence": "monthly", "start_on": "2026-12-01" }),
+    )
+    .unwrap();
+    agree(&v, 351_00, 201_00);
+    v.run(
+        "setting.set",
+        json!({ "key": "trip.count_recurring", "value": true }),
+    )
+    .unwrap();
+    agree(&v, 501_00, 201_00);
+    v.healthy();
 }
