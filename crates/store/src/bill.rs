@@ -760,11 +760,12 @@ fn same(a: &Value, b: &Value) -> bool {
 const COLUMNS: [&str; 4] = ["merchant", "date", "total", "tax_total"];
 /// The parts of `details` the reader fills. One the user changed is kept when
 /// the photo is read again (`details.edited` lists them).
-const READER: [&str; 17] = [
+const READER: [&str; 18] = [
     "upi",
     "ticket",
     "salary",
     "trip",
+    "fuel",
     "items",
     "taxes",
     "fees",

@@ -890,11 +890,11 @@ fn kinds(
                 "gross": 7_950_000, "total_deductions": 750_000, "net": 7_200_000, "days_paid": 30}}}),
         )?;
     }
-    // Three fills; the point of the newest photo is not clear.
+    // Three fills; each with the pump's slip.
     for (n, trip, sure, bars) in [
         (33, 4_480, true, 1),
         (19, 9_120, true, 5),
-        (4, 1_577, false, 2),
+        (4, 1_177, true, 5),
     ] {
         let on = day(n).to_string();
         f.pay(
@@ -911,6 +911,13 @@ fn kinds(
             &photos[4],
             json!({"date": on, "details": {"kind": "petrol", "time": "09:42", "trip": {
                 "time": "09:42", "trip_tenths": trip, "trip_sure": sure, "fuel_bars": bars, "fuel_max": 5}}}),
+        )?;
+        add(
+            f,
+            &photos[4],
+            json!({"merchant": "Hilltop Fuels", "date": on, "total": 300.0, "details": {"kind": "bill", "time": "09:44",
+                "payment_method": "Card", "invoice_no": "000123", "fuel": {"pump": "6", "nozzle": "11"},
+                "items": [{"description": "Petrol", "qty": 2.985, "unit": "L", "rate": 100.5, "amount": 300.0}]}}),
         )?;
     }
     Ok(())

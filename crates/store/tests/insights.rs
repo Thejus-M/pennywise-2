@@ -764,7 +764,7 @@ fn demo_data_fills_every_screen() {
     let n = |sql: &str| -> i64 { v.v.main.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(
         n("SELECT count(*) FROM bill WHERE deleted_at IS NULL AND state = 'read'"),
-        16
+        19
     );
     assert_eq!(
         n("SELECT count(*) FROM bill WHERE deleted_at IS NULL AND filed_as = 'cash'"),

@@ -14,6 +14,7 @@
 	import { lineShares, personInitials, splitColor } from '#lib/split/maths.ts';
 	import { collapse } from '#lib/motion.ts';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
+	import { km } from './kinds.ts';
 	import { checkLine, parseAmount, receiptNotes, slipLines } from './bill-lines.ts';
 	import { billCategory, itemDiscount, savedOn, sumsHold } from './bill-list.ts';
 	import type { BillOp, HeadField, ItemField, TaxKey } from './bill-patch.ts';
@@ -286,6 +287,16 @@
 		<span>Total</span>
 		<b><InlineEdit value={s.printed ?? receipt.total} text={s.printed != null ? '₹' + money(s.printed) : ''} kind="number" label="Total" {editable} empty="Add the total" align="right" onsave={saveHead('total', 'Total')} /></b>
 	</div>
+	{#if receipt.fuel && !compact}
+		<!-- A petrol pump's slip, with what the dashboard photo of the same payment knows. -->
+		{@const f = receipt.facts}
+		<dl class="fuel">
+			{#each [['pump', 'Pump'], ['nozzle', 'Nozzle']] as [k, name] (k)}{#if receipt.fuel[k] || arrange}<div><dt>{name}</dt><dd><InlineEdit value={receipt.fuel[k]} label={name} {editable} empty="Add" allowEmpty onsave={(v) => store.editBill(receipt.id, [{ op: 'block', block: 'fuel', set: { [k]: v } }], `${name} saved.`)} /></dd></div>{/if}{/each}
+			{#if f?.trip_tenths != null}<div><dt>Trip meter</dt><dd>{km(f.trip_tenths)} km</dd></div>{/if}
+			{#if f?.since}<div><dt>Since {M.formatDate(f.since.on)}</dt><dd>{km(f.since.km_tenths)} km</dd></div>{/if}
+			{#if f?.since?.km_per_litre_tenths}<div><dt>About</dt><dd>{km(f.since.km_per_litre_tenths)} km a litre</dd></div>{/if}
+		</dl>
+	{/if}
 	{#if receipt.paymentMethod || saved > 0 || arrange}
 		<div class="foot">
 			{#if receipt.paymentMethod || arrange}<span><Icon name="card" size={14} /><InlineEdit value={receipt.paymentMethod} text={receipt.paymentMethod ? `Paid by ${receipt.paymentMethod}` : ''} label="Paid by" {editable} empty="Paid by" allowEmpty onsave={saveHead('payment_method', 'Payment method')} /></span>{/if}
@@ -350,6 +361,9 @@
 {/snippet}
 
 <style>
+	.fuel { margin: 4px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px 14px; }
+	.fuel dt { font-size: 12px; color: var(--dim-2); }
+	.fuel dd { margin: 0; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
 	.paper {
 		container-type: inline-size;
 		min-width: 0;

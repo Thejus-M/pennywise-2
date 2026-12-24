@@ -47,8 +47,19 @@ _BILL_SIGNS = re.compile(
     r"\b(?:gstin|tax\s*invoice|cgst|sgst|fssai|hsn|qty|sub\s*total|item\s*total|bill\s*no|invoice\s*no|m\.?r\.?p)\b", re.I)
 
 
+# Words only a petrol pump's slip prints together: the litres, the price of one, the pump.
+_PUMP_SIGNS = (r"\b(?:petrol|diesel|motor\s*spirit|speed|xp\s*9\d)\b", r"\b(?:nozzle|pump)\s*(?:no|id|\d)",
+               r"\b(?:unit\s*price|rate)\b", r"\d\s*(?:ltrs?|litres?|liters?|l)\b|\b(?:quantity|volume|qty)\b")
+
+
+def is_pump_slip(text: str) -> bool:
+    return sum(bool(re.search(p, text or "", re.I)) for p in _PUMP_SIGNS) >= 3
+
+
 def detect(text: str) -> tuple[str, bool]:
     """(kind, sure) from the quick OCR text alone."""
+    if is_pump_slip(text):
+        return BILL, True
     points: dict[str, int] = {}
     for kind, pattern, worth in _SIGNS:
         if re.search(pattern, text or "", re.I):
@@ -249,6 +260,57 @@ def train(d: dict, text: str) -> dict:
             "km": _count(d.get("km"), 5000), "fare": _paise(d.get("fare"))}
 
 
+def _after(text: str, label: str, value: str) -> str | None:
+    """What a slip prints after a label, on the same line."""
+    m = re.search(rf"\b(?:{label})[^\S\n]*(?:\((?:rs|inr|₹|ltrs?|l)\.?\))?[^\S\n]*[:.\-]*[^\S\n]*(?:rs\.?|₹)?[^\S\n]*({value})", text, re.I)
+    return m.group(1).strip() if m else None
+
+
+_PUMP_NAME = re.compile(r"\b(?:fuels?|petrol\w*|filling|service\s*station|agenc(?:y|ies)|automobiles?|motors|traders|enterprises|energy)\b", re.I)
+
+
+def pump_slip(text: str) -> dict | None:
+    """A petrol pump's slip, from its words alone. Only when the litres times the
+    price of one reach the total: three numbers that agree were read right. None
+    sends the photo to the model, as any other bill."""
+    if not is_pump_slip(text):
+        return None
+    number = r"\d[\d,]*\.?\d*"
+    litres = _after(text, r"quantity|volume|qty|litres|liters", r"\d{1,3}\.\d{1,3}")
+    rate = _after(text, r"unit\s*price|rate(?:\s*/\s*l(?:tr|itre)?)?|price", r"\d{2,3}\.\d{1,2}")
+    total = next((v for v in (_after(text, p, number) for p in (r"net\s*amount", r"total\s*sale", r"sale\s*amount", r"total\s*amount", r"amount")) if v), None)
+    if not (litres and rate and total):
+        return None
+    qty, each, paise = float(litres), float(rate), _paise(total)
+    if not paise or abs(qty * each * 100 - paise) > 100:
+        return None
+    lines = [" ".join(x.split()) for x in text.splitlines()]
+    top = next((i for i, x in enumerate(lines) if ":" in x), len(lines))
+    name = next((x for x in lines[:top] if _PUMP_NAME.search(x) and not re.search(r"\d", x)), None)
+    product = _after(text, "product|fuel(?:\\s*type)?", r"[A-Za-z][A-Za-z ]{2,20}")
+    if not product:
+        product = "Diesel" if re.search(r"\bdiesel\b", text, re.I) else "Petrol"
+    how = _after(text, r"txn\s*type|payment\s*mode|paid\s*by", r"card|upi|cash|wallet")
+    printed = _after(text, "date", r"\d{1,2}[-/.]\w{2,3}[-/.]\d{2,4}")
+    return {"merchant": _text(name), "date": _date(printed), "time": _clock(_after(text, "time", r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?")),
+            "invoice_no": _after(text, r"(?:invoice|bill|receipt)\s*(?:no|number)", r"\w{3,20}"), "total": paise / 100,
+            "payment_method": {"upi": "UPI"}.get((how or "").lower(), (how or "").capitalize()) or None,
+            "items": [{"description": product.strip().capitalize(), "qty": qty, "unit": "L", "rate": each, "amount": paise / 100}],
+            "fuel": {"pump": _after(text, r"pump\s*(?:no|id)?", r"\d{1,3}\b"), "nozzle": _after(text, r"nozzle\s*(?:no|id)?", r"\d{1,3}\b")}}
+
+
+def pump_line(text: str) -> dict | None:
+    """The slip as the finished bill line, or None when the words do not prove it."""
+    slip = pump_slip(text)
+    if not slip:
+        return None
+    cat = _category(r"petrol|fuel", r"travel|transport")
+    for i in slip["items"]:
+        if cat:
+            i["category"] = {**cat, "from": "bill"}
+    return {**slip, "printed_total": slip["total"], "kind": BILL, "warnings": [], "confidence": 95, "method": "pump-slip", "category": cat}
+
+
 def movie(d: dict) -> dict:
     return {"type": "movie", "film": _text(d.get("film")), "rating": _text(d.get("rating"), 10), "date": _date(d.get("date")),
             "time": _clock(d.get("time")), "screen": _text(d.get("screen"), 40), "seats": _text(d.get("seats"), 80),
@@ -273,12 +335,59 @@ def petrol(d: dict, text: str) -> dict:
             "odometer_km": int(odo) if 0 < len(odo) <= 6 else None, "fuel_bars": bars, "fuel_max": most}
 
 
+DISPLAY_PROMPT = """Find the small LCD screen of the instrument panel: the lit display with the digits and the fuel
+gauge. Reply with only JSON: {"box_2d": [y1, x1, y2, x2]} with whole numbers from 0 to 1000."""
+
+
+def display(image, model: str) -> list:
+    """The display cut out of the photo and enlarged, in two sizes, or []. It is a small part of
+    the photo: in the whole one the clock and the fuel blocks are too small to read."""
+    data, size = llm._encode(image, 768, 500_000)
+    box = llm.generate_json(model, DISPLAY_PROMPT, images=[data], image_sizes=[size], num_predict=200, retries=0,
+                            kind="kind", think=False).get("box_2d")
+    if not (isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) and 0 <= v <= 1000 for v in box)):
+        return []
+    y1, x1, y2, x2 = box
+    if not (30 <= y2 - y1 <= 900 and 30 <= x2 - x1 <= 900):
+        return []
+    import cv2
+
+    h, w = image.shape[:2]
+    out = []
+    for room in (80, 110):  # the box is rough
+        cut = image[int(max(0, y1 - room) * h / 1000):int(min(1000, y2 + room) * h / 1000),
+                    int(max(0, x1 - room) * w / 1000):int(min(1000, x2 + room) * w / 1000)]
+        scale = 900 / cut.shape[1]
+        out.append(cv2.resize(cut, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC) if scale > 1 else cut)
+    return out
+
+
+def agreed(looks: list[dict]) -> dict:
+    """What every look at the display says the same. Worn digits read differently at
+    another size, and an empty field is better than a wrong one. The trip is kept
+    from the first look, marked not sure."""
+    first = looks[0]
+    out = {k: v if all(x.get(k) == v for x in looks) else None for k, v in first.items()}
+    if out.get("trip") is None and first.get("trip"):
+        out.update(trip=first["trip"], trip_point=False)
+    return out
+
+
 def read(kind: str, image, text: str, model: str, source: str, on_chunk=None) -> dict:
     """One photo of `kind`, as the bill line the server stores."""
     if image is None:
         raise llm.no_answer(model, source)
-    data, size = llm._encode(image)
-    reply = llm.generate_json(model, _PROMPTS[kind], images=[data], image_sizes=[size], on_chunk=on_chunk)
+    reply = {}
+    if kind == PETROL:
+        looks = []
+        for close in display(image, model):
+            data, size = llm._encode(close)
+            looks.append(llm.generate_json(model, _PROMPTS[kind], images=[data], image_sizes=[size], num_predict=400,
+                                           retries=0, on_chunk=on_chunk, think=False))
+        reply = agreed(looks) if looks and all(looks) else {}
+    if not reply or (kind == PETROL and not reply.get("trip")):
+        data, size = llm._encode(image)
+        reply = llm.generate_json(model, _PROMPTS[kind], images=[data], image_sizes=[size], on_chunk=on_chunk)
     if not reply:
         raise llm.no_answer(model, source)
     out: dict = {"kind": kind, "items": [], "warnings": [], "confidence": 80, "method": "kind-" + kind}
@@ -318,13 +427,17 @@ def read(kind: str, image, text: str, model: str, source: str, on_chunk=None) ->
     return out
 
 
-def _train_category() -> dict | None:
-    """A train ticket needs no model to be filed: the category that names trains."""
+def _category(sub_words: str, name_words: str) -> dict | None:
+    """The user's own category whose subcategory (else name) has one of these words."""
     for name, subs in llm.CATEGORIES.items():
         for sub in subs:
-            if re.search(r"\b(?:train|rail)", sub, re.I):
+            if re.search(rf"\b(?:{sub_words})", sub, re.I):
                 return {"category": name, "subcategory": sub}
-    return next(({"category": n, "subcategory": ""} for n in llm.CATEGORIES if re.search(r"travel|transport", n, re.I)), None)
+    return next(({"category": n, "subcategory": ""} for n in llm.CATEGORIES if re.search(name_words, n, re.I)), None)
+
+
+def _train_category() -> dict | None:
+    return _category("train|rail", "travel|transport")
 
 
 def _missing(kind: str, out: dict) -> list[str]:

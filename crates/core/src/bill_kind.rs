@@ -266,6 +266,22 @@ pub fn since_last(now: Fill, last: Fill, paid_minor: i64) -> Option<(i64, i64)> 
     }
 }
 
+/// Tenths of a km for each litre, over the km since the last fill. Those km
+/// used the petrol of that fill when the gauge stands at the same block again;
+/// two gauges that differ say nothing. Outside 5 to 120 km a reading is wrong.
+pub fn per_litre(
+    km_tenths: i64,
+    last_ml: i64,
+    now_bars: Option<i64>,
+    last_bars: Option<i64>,
+) -> Option<i64> {
+    if last_ml <= 0 || matches!((now_bars, last_bars), (Some(a), Some(b)) if a != b) {
+        return None;
+    }
+    let out = km_tenths.checked_mul(1_000)? / last_ml;
+    (50..=1_200).contains(&out).then_some(out)
+}
+
 /// Days a payment may be from the date a UPI screen or a train ticket prints.
 pub const NEAR: i64 = MAX_DAYS;
 
@@ -447,5 +463,15 @@ mod tests {
         };
         assert_eq!(since_last(o(12_150), o(12_000), 30_000), Some((1_500, 200)));
         assert_eq!(since_last(o(12_000), o(12_000), 30_000), None);
+    }
+
+    #[test]
+    fn km_for_each_litre() {
+        // 120.0 km on 3 litres.
+        assert_eq!(per_litre(1_200, 3_000, Some(1), Some(1)), Some(400));
+        assert_eq!(per_litre(1_200, 3_000, None, Some(1)), Some(400));
+        assert_eq!(per_litre(1_200, 3_000, Some(1), Some(3)), None);
+        assert_eq!(per_litre(12_000, 3_000, None, None), None);
+        assert_eq!(per_litre(1_200, 0, None, None), None);
     }
 }

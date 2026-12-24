@@ -86,9 +86,12 @@ export function kindLine(r: Any): string {
 		case 'petrol':
 			return r.trip?.trip_tenths != null ? `Trip meter ${km(r.trip.trip_tenths)} km` : 'Petrol dashboard';
 		default:
-			return '';
+			return r.fuel && r.items?.length ? `${litres(Number(r.items[0].qty) * 1000)} of ${String(r.items[0].description || 'petrol').toLowerCase()}` : '';
 	}
 }
+
+/** 3470 ml as "3.47 litres". */
+export const litres = (ml: number): string => `${Math.round(ml) / 1000} litres`;
 
 /** Tenths of a km as "157.7". */
 export const km = (tenths: number): string => grouped(tenths / 10, 1);

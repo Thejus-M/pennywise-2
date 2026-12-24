@@ -38,7 +38,7 @@
 </div>
 
 <style>
-	.pay { display: grid; }
+	.pay { display: grid; grid-template-columns: minmax(0, 1fr); }
 	.card2 { display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 4px; border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--credit) 40%, transparent); }
 	.guess .card2 { padding-right: 4px; background: none; box-shadow: none; outline: 1.5px dashed color-mix(in srgb, var(--pending) 60%, transparent); outline-offset: -1.5px; }
 	.open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: var(--r-md); text-align: left; }

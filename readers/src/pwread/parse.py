@@ -569,6 +569,10 @@ def classify(parse: Parse, model: str, on_chunk=None, clock: str | None = None) 
                              != (bill.get("category"), bill.get("subcategory") or "")]
 
 
+def _minutes(clock: str) -> int:
+    return int(clock[:2]) * 60 + int(clock[3:5])
+
+
 def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None = None,
                kind: str | None = None):
     """A photo of any kind: (reading, seconds). A shop bill or movie ticket gives a
@@ -585,6 +589,11 @@ def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None =
     if not sure:
         with llm.timing(path.name):
             kind, sure = kinds.find(text, page.color, model, on_chunk)
+    if kind == kinds.BILL and (slip := kinds.pump_line(text)):
+        # Its words prove themselves: no model. The slip's own date is the payment's; a screenshot's is later.
+        slip["kind_sure"] = True
+        slip["date"] = slip["date"] or creation_date(meta or {})[0]
+        return slip, time.monotonic() - started
     if kind in kinds.AS_BILL:
         parse, seconds = parse_file(path, method, on_chunk, meta, page=page, quick_text=text,
                                     ask_more=kinds.MOVIE_EXTRA if kind == kinds.MOVIE else "")
@@ -602,7 +611,12 @@ def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None =
     # A dashboard shows no date: the camera's own is the only one.
     if kind == kinds.PETROL:
         out["date"] = creation_date(meta)[0]
-        out["time"] = out["time"] or creation_time(meta)
+        # The camera's clock is right to the minute; the digits on a display are easy to misread.
+        taken = creation_time(meta)
+        if taken and out["time"] != taken:
+            near = out["time"] and abs(_minutes(taken) - _minutes(out["time"])) <= 10
+            if near or not out["time"]:
+                out["time"] = out["trip"]["time"] = taken
     return out, time.monotonic() - started
 
 

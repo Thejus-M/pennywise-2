@@ -733,7 +733,7 @@ function itemMore(x: Any): Any {
 }
 
 /** The fields of a bill that is not a shop's: one block for each kind (receipts/kinds.ts). */
-export const kindBlocks = (d: Any) => ({ kind: d.kind ?? 'bill', upi: d.upi ?? null, salary: d.salary ?? null, ticket: d.ticket ?? null, trip: d.trip ?? null });
+export const kindBlocks = (d: Any) => ({ kind: d.kind ?? 'bill', upi: d.upi ?? null, salary: d.salary ?? null, ticket: d.ticket ?? null, trip: d.trip ?? null, fuel: d.fuel ?? null });
 /** A salary slip has no total; what it paid is its net. */
 export const netPay = (d: Any): number | null => (d.kind === 'salary' && d.salary?.net != null ? d.salary.net / 100 : null);
 

@@ -2266,8 +2266,31 @@ fn a_dashboard_takes_the_petrol_of_its_day() {
     };
     assert_eq!(
         view(&v, &b).facts["since"],
-        json!({ "on": "2026-12-01", "km_tenths": 1_500, "per_km_minor": 200 })
+        json!({ "on": "2026-12-01", "km_tenths": 1_500, "per_km_minor": 200, "km_per_litre_tenths": null })
     );
+    // The pump's own slip goes on the same payment; each photo then knows what the other says.
+    let slip = |qty: f64| {
+        json!({ "kind": "bill", "fuel": { "pump": "6", "nozzle": "11" },
+        "items": [{ "description": "Petrol", "qty": qty, "unit": "L", "rate": 100.0, "amount": 300.0 }] })
+    };
+    let old = kind(&mut v, Some(300.0), Some("2026-12-01"), slip(3.0));
+    let new = kind(&mut v, Some(300.0), Some("2026-12-09"), slip(3.0));
+    assert_eq!(
+        bill_state(&v, &old),
+        ("linked".into(), Some(v.txn_id("UPI/DEMO PETROL PUMP/a")))
+    );
+    // 150 km on the 3 litres of the fill before.
+    for id in [&b, &new] {
+        let f = view(&v, id).facts;
+        assert_eq!(
+            (
+                &f["since"]["km_per_litre_tenths"],
+                &f["litres_ml"],
+                &f["trip_tenths"]
+            ),
+            (&json!(500), &json!(3_000), &json!(51_500))
+        );
+    }
     // Two on one day: the nearest in time; with no time the user is asked.
     let c = kind(&mut v, None, Some("2026-12-10"), dash(10, Some("18:20")));
     assert_eq!(
