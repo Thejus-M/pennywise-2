@@ -40,7 +40,7 @@
 			cats = (c.categories ?? []).filter((x: any) => !x.archived);
 			trips = t.trips ?? [];
 		} catch (e) {
-			store.toast(`Could not load rules: ${(e as Error).message}`, 'debit');
+			if (!store.offline) store.toast(`Could not load rules: ${(e as Error).message}`, 'debit');
 		} finally {
 			loading = false;
 		}

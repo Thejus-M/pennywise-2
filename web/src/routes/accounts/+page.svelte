@@ -104,7 +104,7 @@
 										{:else if store.running === b.id}
 											<button class="btn small" use:press onclick={() => store.cancelFetch()}>Cancel</button>
 										{:else}
-											<button class="btn small" use:press disabled={!!store.running} onclick={() => store.startFetch(b.id)}>Fetch</button>
+											<button class="btn small" use:press disabled={!!store.running || store.offline} onclick={() => store.startFetch(b.id)}>Fetch</button>
 										{/if}
 									{/if}
 								</td>
@@ -135,7 +135,7 @@
 						{#if store.running === b.id}
 							<button class="btn" onclick={() => store.cancelFetch()}>Cancel</button>
 						{:else}
-							<button class="btn" disabled={!!store.running} onclick={() => store.startFetch(b.id)}>Fetch</button>
+							<button class="btn" disabled={!!store.running || store.offline} onclick={() => store.startFetch(b.id)}>Fetch</button>
 						{/if}
 					{/if}
 				</header>

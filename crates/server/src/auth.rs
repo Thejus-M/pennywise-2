@@ -243,6 +243,8 @@ pub async fn session(
         "csrf": a.session.csrf,
         "totp": totp,
         "version": env!("CARGO_PKG_VERSION"),
+        // Where a browser can install the app and save data (https), for the Install card.
+        "safe_origin": state.cfg().origin.split(',').map(str::trim).find(|o| o.starts_with("https://")),
     })))
 }
 

@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { store } from '#lib/store.svelte.ts';
 	import { glide, press, fadeQuick, sheet as sheetIn } from '#lib/motion.ts';
+	import { install } from '#lib/install.svelte.ts';
 	import { amountsHidden, getPref, setThemeAnimated, toggleAmounts } from '#lib/prefs.ts';
 
 	const tabs = [
@@ -77,10 +78,17 @@
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" /></svg>
 			<span>Theme: {theme}</span>
 		</button>
-		<button class="stagger-in" style="--i: 5" onclick={() => { open = false; store.fetchAll(); }} disabled={!!store.running} use:press>
+		<button class="stagger-in" style="--i: 5" onclick={() => { open = false; store.fetchAll(); }} disabled={!!store.running || store.offline} use:press>
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" /></svg>
 			<span>{store.running ? 'Fetching…' : 'Fetch all banks'}</span>
 		</button>
+		{#if !install.inApp && !install.done}
+			<!-- One tap where the browser can; else the steps in Settings. -->
+			<a class="stagger-in" style="--i: 6" href="/settings#app" use:press onclick={(e) => { if (install.ready) { e.preventDefault(); open = false; install.ask(); } }}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14" /></svg>
+				<span>Install app</span>
+			</a>
+		{/if}
 	</div>
 {/if}
 

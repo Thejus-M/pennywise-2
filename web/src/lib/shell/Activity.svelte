@@ -18,7 +18,12 @@
 	const partNames = $derived(store.failed.map((f) => NAMES[f] ?? f).join(', '));
 </script>
 
-{#if !runBank && !(errorBank && errorKey !== dismissed) && (store.snap || store.offline || store.refreshError) && (store.partial || store.offline || store.refreshError || store.failed.length || (store.refreshing && store.cachedAt))}
+{#if store.newVersion && !runBank && !store.offline}
+	<div class="line room" role="status" aria-live="polite" transition:rise={{ y: 10, scale: 0.96, duration: 260 }}>
+		<span>A new version is ready.</span>
+		<button class="why" onclick={() => location.reload()}>Reload</button>
+	</div>
+{:else if !runBank && !(errorBank && errorKey !== dismissed) && (store.snap || store.offline || store.refreshError) && (store.partial || store.offline || store.refreshError || store.failed.length || (store.refreshing && store.cachedAt))}
 	<div class="line" class:room={store.offline || !!store.refreshError || store.failed.length > 0} role="status" aria-live="polite" transition:rise={{ y: 10, scale: 0.96, duration: 260 }}>
 		<span class="pulse" class:still={store.offline}></span>
 		{#if store.offline}

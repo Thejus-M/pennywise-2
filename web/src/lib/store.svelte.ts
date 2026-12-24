@@ -2,24 +2,24 @@
 // own Model.js), optimistic edits, the write queue and the live events.
 
 import * as M from '#lib/model/widget.js';
-import { api, getSnapshot, load, save, ApiError } from '#lib/api.ts';
+import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
 import { BridgeEvents, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { answered, answerText, type Answer, type Delivery, type Target } from './receipts/delivery.ts';
 import { kindOf, mainBill, needsLink, type KindId } from './receipts/kinds.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
 import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
-import { cacheGet, cacheSet } from '#lib/cache.ts';
+import * as device from '#lib/device.ts';
 import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 export type Toast = { id: number; text: string; tone?: 'debit' | 'credit' | ''; retry?: () => void; undo?: () => void; key?: string };
 
-const SNAP_KEY = 'pw.snapshot';
-const ETAG_KEY = 'pw.etag';
-const FILTER_KEY = 'pw.filter';
-const PENDING_KEY = 'pw.pendingLinks';
+// Names of what device.ts keeps, encrypted.
+const SNAP_KEY = 'snapshot';
+const FILTER_KEY = 'filter';
+const PENDING_KEY = 'pendingLinks';
 
 /** The snapshot's keys that come from each part (`failed` names parts). */
 const PART_KEYS: Record<string, string[]> = {
@@ -275,19 +275,20 @@ class Store {
 	// ---- loading ---------------------------------------------------------
 
 	init() {
-		// Saved data first (IndexedDB), then the server. Small things (banks,
-		// about) come from localStorage at once.
-		this.restoreSmall();
-		cacheGet(SNAP_KEY).then((cached) => {
+		this.stopped = false; // the login page stops the store before the first login
+		// Data saved on this device first (device.ts), then the server.
+		Promise.all([device.getSaved(SNAP_KEY), device.getSaved('savedAt'), this.restoreSmall()]).then(([cached, at]) => {
 			if (cached && !this.snap) {
 				try {
-					this.snap = JSON.parse(cached);
-					this.etag = load(ETAG_KEY);
-					this.cachedAt = load('pw.cachedAt') ?? '';
+					// The etag, then the snapshot.
+					const a = cached.indexOf('\n');
+					this.snap = JSON.parse(cached.slice(a + 1));
+					this.etag = cached.slice(0, a);
+					this.cachedAt = at ?? '';
 					this.loading = false;
 					this.restoreFilter();
 				} catch {
-					cacheSet(SNAP_KEY, null);
+					/* an older or broken copy: the server sends a new one */
 				}
 			}
 			this.refresh().then(() => this.restoreFilter());
@@ -381,12 +382,15 @@ class Store {
 				this.partial = false;
 				if (before) this.markFresh(before);
 				this.etag = res.etag;
-				this.cachedAt = new Date().toISOString();
-				cacheSet(SNAP_KEY, next.failed?.length ? JSON.stringify(next) : res.text);
-				save(ETAG_KEY, res.etag);
-				save('pw.cachedAt', this.cachedAt);
+				device.setSaved(SNAP_KEY, `${res.etag}\n${next.failed?.length ? JSON.stringify(next) : res.text}`);
+				// Tells the next start that there is something to draw at once (no data in it).
+				save('pw.saved', device.ready() ? '1' : null);
 				this.applyPendingLinks();
 			}
+			// Also when nothing changed: the saved data is right as of now.
+			this.cachedAt = new Date().toISOString();
+			device.setSaved('savedAt', this.cachedAt);
+			this.keepPhotos();
 		} catch (e) {
 			if (e instanceof ApiError) {
 				if (e.status !== 401) this.refreshError = e.message;
@@ -413,13 +417,14 @@ class Store {
 	}
 
 	/** The last banks and about answers, so Accounts and Settings draw at once. */
-	private restoreSmall() {
+	private async restoreSmall() {
+		const [banks, about, pending, filter] = await Promise.all(['banks', 'about', PENDING_KEY, FILTER_KEY].map(device.getSaved));
+		this.savedFilter = filter;
 		try {
-			const b = load('pw.banks');
-			if (b) this.banks = JSON.parse(b);
-			const a = load('pw.about');
-			if (a) {
-				const x = JSON.parse(a);
+			if (pending) this.pendingLinks = { ...JSON.parse(pending), ...this.pendingLinks };
+			if (banks && !this.banks.length) this.banks = JSON.parse(banks);
+			if (about) {
+				const x = JSON.parse(about);
 				this.developer = !!x.developer;
 				this.modules = x.modules ?? {};
 			}
@@ -442,7 +447,48 @@ class Store {
 		}, 40_000);
 	}
 
+	/** Called when the server answers again: it may have a new version of the app. */
+	onback: (() => void) | undefined;
+	/** A new version of the app is ready: a reload shows it. */
+	newVersion = $state(false);
+	/** The user is gone from this device: nothing of them stays on the page. */
+	stop() {
+		clearTimeout(this.watchdog);
+		this.stopped = true;
+		this.source?.close();
+		this.snap = null;
+		this.etag = null;
+		this.banks = [];
+	}
+	private stopped = false;
+
+	/** Bill photos of the last 90 days are saved for the time the server is out of reach. The
+	 *  service worker saves each one that passes through it. */
+	private keeping = false;
+	private async keepPhotos() {
+		const net = (navigator as Any).connection;
+		if (this.keeping || !device.ready() || !navigator.serviceWorker?.controller || net?.saveData) return;
+		this.keeping = true;
+		try {
+			const from = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
+			const have = new Set((await device.photos()).map((p) => p.path));
+			for (const r of [...(this.snap?.receipts ?? [])]) {
+				if (!r.storedPath || !(r.date >= from)) continue;
+				for (const id of [r.id, ...(r.pages ?? []).map((p: Any) => p.id)]) {
+					const path = this.photoUrl(id);
+					if (have.has(path)) continue;
+					if (this.offline || !device.ready()) return;
+					await fetch(path).then((x) => x.blob()).catch(() => null);
+					await new Promise((ok) => setTimeout(ok, 300));
+				}
+			}
+		} finally {
+			this.keeping = false;
+		}
+	}
+
 	connect() {
+		if (this.stopped) return;
 		this.source?.close();
 		const es = new BridgeEvents();
 		this.source = es;
@@ -452,6 +498,7 @@ class Store {
 			this.alive();
 			// changes made while the stream was down sent no event: fetch them now
 			if (this.opened) this.refresh();
+			this.onback?.();
 			this.opened = true;
 		};
 		es.onerror = () => {
@@ -460,7 +507,9 @@ class Store {
 			// A dropped event stream alone (screen off, a proxy timeout) is
 			// not "offline": ask the server once before saying so (QA R1-12).
 			api.get('/session')
-				.then(() => {
+				.then((s) => {
+					// It answers again, but this device has no session there (an offline login).
+					if (!(s as Any).loggedIn) onUnauthorized?.();
 					if (this.source === es) this.offline = false;
 				})
 				.catch((e) => {
@@ -517,7 +566,7 @@ class Store {
 			const a = await api.get<Any>('/about');
 			this.developer = !!a.developer;
 			this.modules = a.modules ?? {};
-			save('pw.about', JSON.stringify({ developer: a.developer, modules: a.modules }));
+			device.setSaved('about', JSON.stringify({ developer: a.developer, modules: a.modules }));
 		} catch {
 			/* offline */
 		}
@@ -527,7 +576,7 @@ class Store {
 		try {
 			const b = await api.get<Any>('/banks');
 			this.banks = b.banks;
-			save('pw.banks', JSON.stringify(b.banks));
+			device.setSaved('banks', JSON.stringify(b.banks));
 			this.running = b.running;
 			const st: Record<string, Any> = {};
 			for (const x of b.banks) st[x.id] = x.status;
@@ -1189,13 +1238,7 @@ class Store {
 
 	/** Uploaded file name → the transaction it was dropped on. When the
 	 *  reader has made a receipt from that file, it is linked to the row. */
-	pendingLinks: Record<string, string> = (() => {
-		try {
-			return JSON.parse(load(PENDING_KEY) || '{}');
-		} catch {
-			return {};
-		}
-	})();
+	pendingLinks: Record<string, string> = {};
 	private applyPendingLinks() {
 		const files = Object.keys(this.pendingLinks);
 		if (files.length === 0) return;
@@ -1209,7 +1252,7 @@ class Store {
 			if (r.state === 'unmatched') this.linkReceipt(r.id, txn);
 			else if (r.transactionId !== txn) this.toast('The dropped receipt was linked to another payment by the reader. Check it in Receipts.');
 		}
-		if (changed) save(PENDING_KEY, JSON.stringify(this.pendingLinks));
+		if (changed) device.setSaved(PENDING_KEY, JSON.stringify(this.pendingLinks));
 	}
 
 	// ---- duplicates (TR9) and merged payees (TR16) --------------------------
@@ -1383,9 +1426,10 @@ class Store {
 		this.saveFilter();
 	}
 	private saveFilter() {
-		save(FILTER_KEY, M.serializeFilter(this.filter, ''));
+		device.setSaved(FILTER_KEY, M.serializeFilter(this.filter, ''));
 	}
 	private filterRestored = false;
+	private savedFilter: string | null = null;
 	/** A filter from the URL wins over the one saved on this device. */
 	useUrlFilter(filter: Any, picks: Pick[]) {
 		this.filterRestored = true;
@@ -1397,7 +1441,7 @@ class Store {
 	private restoreFilter() {
 		if (this.filterRestored || this.transactions.length === 0) return;
 		this.filterRestored = true;
-		const text = load(FILTER_KEY);
+		const text = this.savedFilter;
 		if (!text) return;
 		try {
 			const f = M.restoreFilter(text, this.accountOptions);
