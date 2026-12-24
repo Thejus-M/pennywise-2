@@ -209,7 +209,8 @@ Columns below are the design; the migration is the source of truth once written.
 - `txn_alloc` (R3).
 - `suggestion` (AI or detector output; never applied without the user).
 
-**Cards**: `card_state`, `card_statement` (dates, total due, minimum due),
+**Cards**: the last page figures as JSON in `setting` (`card.state.<account id>`,
+written only by a fetch), `card_statement` (dates, total due, minimum due),
 `bill_mark`.
 
 **People**: `person`, `person_group`, `person_group_member`, `split` (on a txn or

@@ -62,6 +62,7 @@ pub mod bill;
 pub mod bill_join;
 pub mod bill_kind;
 pub mod calendar;
+pub mod card;
 pub mod category;
 pub mod delivery;
 pub mod display;
