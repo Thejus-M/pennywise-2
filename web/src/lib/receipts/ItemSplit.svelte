@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PeopleSheet from '#lib/people/PeopleSheet.svelte';
 	import Segment from '#lib/ui/Segment.svelte';
 	// The split of one bill item (or one club of items), inside the bill: who
 	// has it, and how: evenly, by percent, by number of shares, or by amount.
@@ -15,7 +16,6 @@
 		rowKey,
 		amount,
 		title,
-		known = [],
 		isClub = false,
 		onunclub
 	}: {
@@ -23,7 +23,6 @@
 		rowKey: number | string;
 		amount: number;
 		title: string;
-		known?: string[];
 		isClub?: boolean;
 		onunclub?: () => void;
 	} = $props();
@@ -39,9 +38,7 @@
 	// "adds up": percent 100, amount = the price; shares and even always do.
 	const gap = $derived(mode === 'percent' ? Math.round((100 - total) * 100) / 100 : mode === 'amount' ? Math.round((amount - total) * 100) / 100 : 0);
 	const ok = $derived(Math.abs(gap) < 0.01);
-	let newName = $state('');
 	let adding = $state(false);
-	const listId = `is-${Math.random().toString(36).slice(2, 8)}`;
 
 	function flip(n: string) {
 		draft = S.toggle(draft, rowKey, n);
@@ -51,15 +48,15 @@
 		draft = S.setMode(draft, rowKey, amount, m);
 		buzz('tap');
 	}
-	function addPerson() {
-		const n = newName.trim().replace(/\s+/g, ' ');
-		newName = '';
-		adding = false;
-		if (!n || /^(you|me)$/i.test(n)) return;
-		const have = draft.people.find((x) => x.toLowerCase() === n.toLowerCase()) ?? n;
-		if (!draft.people.includes(have)) draft = S.addPerson(draft, have);
-		if (!tick?.people.includes(have)) draft = S.toggle(draft, rowKey, have);
+	/** A name from the list: on this item, or off it again. */
+	function pick(n: string) {
+		if (!n) return;
+		if (!draft.people.includes(n)) draft = S.addPerson(draft, n);
+		else if (tick?.people.includes(n)) return flip(n);
+		if (!tick?.people.includes(n)) draft = S.toggle(draft, rowKey, n);
+		buzz('tap');
 	}
+
 </script>
 
 <div class="panel" role="group" aria-label="Split {title}">
@@ -70,19 +67,7 @@
 				<span class="ini">{n === 'You' ? 'Y' : personInitials(n)}</span>{n}
 			</button>
 		{/each}
-		{#if adding}
-			<!-- svelte-ignore a11y_autofocus -->
-			<input class="add-in" bind:value={newName} list={listId} placeholder="Name" maxlength="60" autofocus
-				onkeydown={(e) => { if (e.key === 'Enter') addPerson(); if (e.key === 'Escape') { adding = false; newName = ''; } }}
-				onblur={() => { if (newName.trim()) addPerson(); }} />
-			<datalist id={listId}>{#each known as n (n)}<option value={n}></option>{/each}</datalist>
-			{#each known.filter((n) => !everyone.includes(n)).slice(0, 6) as n (n)}
-				<button class="chip add" onpointerdown={(e) => e.preventDefault()} onmousedown={(e) => e.preventDefault()} onclick={() => { newName = n; addPerson(); }}>+ {n}</button>
-			{/each}
-			<button class="chip add" onpointerdown={(e) => e.preventDefault()} onclick={() => { adding = false; newName = ''; }}>Cancel</button>
-		{:else}
-			<button class="chip add" onclick={() => (adding = true)}>+ Add</button>
-		{/if}
+		<button class="chip add" onclick={() => (adding = true)}>+ Add</button>
 	</div>
 
 	<div><Segment label="How to split" value={mode} onpick={setMode} options={MODES.map(([id, label, icon]) => ({ id, label, icon }))} /></div>
@@ -109,6 +94,8 @@
 	{/if}
 	{#if isClub && onunclub}<button class="link" onclick={onunclub}>Split these items one by one again</button>{/if}
 </div>
+
+{#if adding}<PeopleSheet title="Who had {title}?" on={(tick?.people ?? []).filter((n) => n !== 'You')} ontoggle={pick} color={(n) => splitColor(n, everyone)} onclose={() => (adding = false)} />{/if}
 
 <style>
 	.panel {
@@ -160,16 +147,6 @@
 		--c: var(--dim-3, #888);
 		padding: 3px 14px;
 		border-style: dashed;
-	}
-	.add-in {
-		width: 9em;
-		min-height: 40px;
-		padding: 0 12px;
-		border-radius: 999px;
-		border: 1px solid var(--sep);
-		background: var(--surface);
-		color: inherit;
-		font-size: 16px;
 	}
 	.vals {
 		list-style: none;

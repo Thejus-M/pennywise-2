@@ -101,7 +101,7 @@ export async function loadViews(): Promise<Views> {
 		p2('/views/categories'),
 		allTxns(),
 		soft('bills', p2('/views/bills'), { bills: [] }),
-		soft('people', p2('/views/people'), { people: [], names: [] }),
+		soft('people', p2('/views/people'), { people: [], contacts: [] }),
 		soft('trips', p2(`/views/trips?today=${today}`), { trips: [], never: [] }),
 		soft('recurring', p2(`/views/recurring?today=${today}`), { series: [], suggestions: [] }),
 		p2('/views/settings') /* never made up: a write sends whole maps back */,
@@ -527,6 +527,11 @@ export function buildSnapshot(v: Views): Any {
 		lastDate: (p.shares ?? []).map((s: Any) => s.booked_on).sort().pop() ?? '',
 		owes: rupees(p.owes_minor)
 	}));
+	// Persons of my bank payments that no split has yet: names to pick from.
+	const has = new Set(people.map((p: Any) => p.name.toLowerCase()));
+	const contacts = (v.people.contacts ?? [])
+		.filter((c: Any) => !has.has(c.name.toLowerCase()))
+		.map((c: Any) => ({ name: c.name, count: c.payments, lastDate: c.last_on, out: rupees(c.out_minor), in: rupees(c.in_minor) }));
 	const groups = Array.isArray(v.settings.settings?.['split.groups']) ? v.settings.settings['split.groups'] : [];
 
 	const today = todayIso();
@@ -639,6 +644,7 @@ export function buildSnapshot(v: Views): Any {
 		})),
 		goods: goodsOf(v),
 		people,
+		contacts,
 		groups,
 		trips,
 		tripNever,

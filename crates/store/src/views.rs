@@ -821,29 +821,81 @@ pub fn parse_month(s: &str) -> Option<Month> {
     Month::parse(s).or_else(|| Date::parse(s).map(|d| d.month_of()))
 }
 
-/// Names to split with: the counterparties of UPI and NEFT payments on the
-/// bank accounts (not credit cards), read the widget's way, most used first.
-pub fn split_names(conn: &Connection) -> Result<Vec<String>> {
+/// Someone the bank payments name: a friend to split with, never a shop.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Contact {
+    pub name: String,
+    pub payments: i64,
+    pub out_minor: i64,
+    pub in_minor: i64,
+    pub last_on: String,
+    /// Only paid, and mostly for what shops sell: it can be a shop without a shop's name.
+    pub maybe_shop: bool,
+}
+
+/// The persons of the UPI and NEFT payments on the bank accounts (not credit
+/// cards), most used first, those that can be a shop last. Money moved between my own accounts is left out.
+pub fn contacts(conn: &Connection) -> Result<Vec<Contact>> {
     let mut st = conn.prepare(
-        "SELECT t.text, coalesce(a.institution, a.name) FROM txn t JOIN account a ON a.id = t.account_id \
-         WHERE t.deleted_at IS NULL AND a.kind <> 'credit_card'",
+        "SELECT t.text, coalesce(a.institution, a.name), t.amount_minor, t.booked_on, \
+         coalesce((SELECT substr(c.key, 1, instr(c.key, '.') - 1) IN ('food_out','groceries','shopping','transport','health','entertainment','personal','utilities') \
+          FROM d_txn d JOIN category c ON c.id = d.category_id WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1), 0) \
+         FROM txn t JOIN account a ON a.id = t.account_id \
+         WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' AND a.kind <> 'credit_card' \
+         AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
+          AND l.state = 'linked' AND l.deleted_at IS NULL) ORDER BY t.booked_on",
     )?;
-    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-    let mut count: std::collections::HashMap<String, (String, usize)> = Default::default();
+    let rows = st.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, bool>(4)?,
+        ))
+    })?;
+    let mut by: std::collections::HashMap<String, (Contact, i64)> = Default::default();
     for row in rows {
-        let (text, inst) = row?;
+        let (text, inst, amount, on, sold) = row?;
         let bank = pennywise_core::display::bank_code(&inst);
-        let Some(n) = pennywise_core::display::shown(bank, &text).name else {
+        let Some(name) = pennywise_core::display::shown(bank, &text)
+            .name
+            .filter(|n| pennywise_core::display::is_person(&text, n))
+        else {
             continue;
         };
-        // A person's name: letters and spaces, not an id or a number.
-        if n.contains('@') || n.chars().any(|c| c.is_ascii_digit()) || n.chars().count() > 40 {
-            continue;
+        let (c, shop) = by.entry(name.to_lowercase()).or_insert_with(|| {
+            let c = Contact {
+                name,
+                payments: 0,
+                out_minor: 0,
+                in_minor: 0,
+                last_on: String::new(),
+                maybe_shop: false,
+            };
+            (c, 0)
+        });
+        *shop += i64::from(sold);
+        c.payments += 1;
+        if amount < 0 {
+            c.out_minor -= amount;
+        } else {
+            c.in_minor += amount;
         }
-        let e = count.entry(n.to_lowercase()).or_insert((n, 0));
-        e.1 += 1;
+        c.last_on = on;
     }
-    let mut v: Vec<(String, usize)> = count.into_values().collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    Ok(v.into_iter().take(300).map(|x| x.0).collect())
+    let mut v: Vec<Contact> = by
+        .into_values()
+        .map(|(mut c, shop)| {
+            c.maybe_shop = c.in_minor == 0 && shop * 2 > c.payments;
+            c
+        })
+        .collect();
+    v.sort_by(|a, b| {
+        a.maybe_shop
+            .cmp(&b.maybe_shop)
+            .then_with(|| b.payments.cmp(&a.payments))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(v)
 }
