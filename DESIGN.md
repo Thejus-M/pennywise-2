@@ -1,4 +1,4 @@
-# Pennywise 2.0 — design rules ("Khata Night")
+# Pennywise 2.0: design rules
 
 The web app follows these rules on every screen. Product truth is in
 [PRODUCT.md](PRODUCT.md); the feature list and build order in
@@ -18,37 +18,37 @@ Owner's words that rule every decision: *fast like a native app, calm and
 private, clear numbers first, some personality.* Dark is the default; light
 is a full equal theme, never an afterthought.
 
-## 2. Colour
+## Colors
 
-Restrained strategy: neutrals tinted wine, one accent (gold), money colours
-for in and out. Every colour is a token; components read roles, not hex.
+Every colour is a token in `web/src/lib/tokens.css`; components read roles, not
+hex. Neutral dark ground, one accent (amber), money colours for in and out.
 
 | Role (token) | Dark (default) | Light | Use |
 |---|---|---|---|
-| `--bg` | `#150e0e` | `#ffffff` | page ground |
-| `--cover` | `#3d0f12` | `#8f1c1c` | cover band (top of Home, sheet headers), tab bar active pill ground |
-| `--on-cover` | `#fff5f2` | `#ffffff` | text on the cover |
-| `--on-cover-muted` | `#e0b8b2` | `#f6d3cf` | secondary text on the cover |
-| `--surface` | `#1f1516` | `#fbf4f3` | rows that are raised: selected row, chips, inputs |
-| `--raised` | `#2a1c1d` | `#f4e6e4` | sheets, menus, cards inside sheets |
-| `--line` | `#2e1f20` | `#f0dcdc` | hairlines, row rules |
-| `--margin` | `rgb(255 154 143 / .32)` | `rgb(179 38 30 / .28)` | the red ledger margin line |
-| `--fg` | `#f6ece8` | `#1d1515` | main text |
-| `--muted` | `#b39a95` | `#7a6563` | secondary text (≥ 4.5:1 on `--bg`) |
-| `--accent` | `#f2b705` | `#9e1b1b` | primary buttons, active tab, focus, chips on the page |
-| `--cover-accent` | `#f2b705` | `#f2b705` | gold on the cover band and the rail (Fetch, dashed edge) |
-| `--on-cover-accent` | `#3d0f12` | `#3d0f12` | text on `--cover-accent` |
-| `--accent-ink` | `#f2b705` | `#9e1b1b` | accent used as text or icon on the page |
-| `--on-accent` | `#3d0f12` | `#ffffff` | text on an accent fill |
-| `--out` | `#ff9a8f` | `#b3261e` | money out (always with a − sign) |
-| `--in` | `#77d69c` | `#1f7a4d` | money in (always with a + sign) |
-| `--warn` | `#f2b705` | `#865a00` | due soon, needs a look |
-| `--warn-bg` | `#3e2d08` | `#fcefc8` | ground of warn pills |
-| `--danger` | `#ff6b5e` | `#b3261e` | errors, destructive actions |
-| `--danger-bg` / `--ok-bg` | `#3b1a19` / `#18301f` | `#fbe4e1` / `#ddf1e5` | error and success boxes |
-| `--press` | fg at 7 % | fg at 7 % | pressed and hovered rows |
-| `--bank-<id>` / `--on-bank` | bank colour / `#ffffff` | same | the bank's ring on the Banks page (sbi, hdfc, icici, axis, indmoney) |
-| `--qr-tile` | `#ffffff` | `#ffffff` | the white quiet zone under a login QR code (a scanner needs it in both themes) |
+| `--bg` | `#0f1012` | `#f4f4f1` | page ground |
+| `--surface` | `#17181b` | `#ffffff` | cards |
+| `--raised` | `#1f2125` | `#f0efeb` | sheets, menus, hovered cards |
+| `--sunken` | `#0b0c0d` | `#e9e8e4` | ground below the page |
+| `--fg` | `#ececee` | `#1c1d20` | main text |
+| `--muted` | `#a3a5ad` | `#5d6068` | secondary text |
+| `--accent` | `#f0a33a` | `#a85c08` | primary buttons, focus, active marks |
+| `--on-accent` | `#1d1305` | `#ffffff` | text on an accent fill |
+| `--accent-container` | `#3a2a12` | `#fbe6c8` | active chips and tabs |
+| `--accent-text` | `#f6c27d` | `#7a4306` | accent used as text |
+| `--debit` | `#ef7a72` | `#b33226` | money out |
+| `--credit` | `#5cc26e` | `#1f7535` | money in |
+| `--pending` | `#e2b24f` | `#8a5906` | due soon, needs a look |
+| `--debit-container` | `#3b1f1d` | `#fbe1de` | ground of an error or late box |
+| `--credit-container` | `#1b3321` | `#dcf1e0` | ground of a success box |
+| `--on-debit` | `#2a0a08` | `#ffffff` | text on a solid debit fill |
+| `--dim-1` | `#b3b5bc` | `#4f525a` | text grey, strongest |
+| `--dim-2` | `#a3a5ad` | `#5d6068` | text grey |
+| `--dim-3` | `#9b9da5` | `#63666e` | text grey |
+| `--dim-4` | `#92949c` | `#6b6e76` | text grey, weakest |
+| `--track` | `#2b2d32` | `#e3e2dd` | empty part of a bar |
+| `--mark-bill` | `#5cc26e` | `#23803a` | bill mark |
+| `--mark-note` | `#6aa9ff` | `#1f63c6` | note mark |
+| `--mark-refund` | `#b48cff` | `#7443c9` | refund mark |
 
 Rules:
 - **Gold is rare.** One gold fill per screen at most (the primary action, e.g.
@@ -60,20 +60,19 @@ Rules:
 - Category colours (ring grounds) come from the category's own hue, darkened
   for dark mode, lightened for light mode; never from the accent.
 
-## 3. Type
+## Typography
 
 | Token | Font | Use |
 |---|---|---|
-| `--font` | **Anek Latin** (variable, self-hosted) | all UI text and every number |
-| `--brand` | **Baloo 2** (variable, self-hosted) | the wordmark "Pennywise", empty-state titles, शुभ लाभ |
+| `--sans` (`--font`) | **Figtree** (variable, self-hosted) | all UI text and display-size figures |
+| `--mono` | **PW Mono** (JetBrains Mono Nerd Font, 400 and 700, self-hosted) | amounts and category glyphs |
 
 - Numbers: always `font-variant-numeric: tabular-nums` (class `.num`), so
-  amounts line up in columns. Indian grouping `₹1,00,000`; paise only when not
-  zero, except balances and bill figures.
-- Scale (px): 12 caption · 13 meta · 15 body · 17 row title · 20 section ·
-  28 sheet title · 40 cover figure. Weights: 400 body, 600 titles, 700 amounts,
-  800 the cover figure.
-- Inputs are 16 px (phones must not zoom). Body line height 1.45; figures 1.05.
+  amounts line up in columns. Indian grouping `₹1,00,000`.
+- App page scale: 12 `--t-xs` · 13 `--t-sm` · 15 `--t-md` · 18 `--t-lg` ·
+  24 `--t-xl` · `--t-display` clamp(30px, 2.6vw, 40px). The phone feed uses the
+  `--fs-*` sizes, which follow the text size setting.
+- Inputs are at least 16 px on touch (phones must not zoom). Body line height 1.4.
 - Payee names keep the bank's case; long names end with `…`, and a row never
   wraps.
 - No eyebrow labels above headings and no all-caps paragraphs. Day headers
@@ -124,10 +123,10 @@ Rules:
   brand marks, split people and sync marks join when their features exist;
   never as placeholders.
 - **Category icons:** every built-in category key has one Lucide icon
-  (`web/src/lib/catIcons.ts`, 1.8 px stroke); a child without its own uses its
-  parent's. `CatRing.svelte` draws the ring; with `badge` the ring is the top
-  category and the badge the subcategory, without it the ring is the
-  category's own icon.
+  (names and drawings in `web/src/lib/p2/catIcons.ts`; `web/src/lib/ui/CatIcon.svelte`
+  draws it with a 1.9 px stroke). `web/src/lib/ui/CatAvatar.svelte` draws the
+  ring: the ring holds the subcategory's icon and the badge the top category;
+  with no subcategory the ring holds the category's own icon.
 - **Category picker** (`CategoryPicker.svelte`): the current category as a
   row; tap opens a grid of top categories (44 px rings, 96 px cells) ordered
   by the payment's direction; a category with subcategories opens them, with
@@ -216,12 +215,12 @@ Rules:
 - Every tap shows **visual feedback within 50 ms**: pressed scale .97 and a
   `--surface` flash on rows. This is the feedback on iPhone, where the web
   cannot vibrate.
-- **Haptics** (`web/src/lib/haptics.ts`, Android via `navigator.vibrate`;
-  a switch in More turns it off; reduced motion also turns it off):
-  - `tap` 8 ms — tab change, filter change, month step, Fetch;
-  - `select` 12 ms — category saved, row marked reviewed, OTP asked;
-  - `success` [12, 40, 18] — fetch done;
-  - `warn` [30, 60, 30] — failed fetch, failed save, rejected answer;
+- **Haptics** (`buzz()` in `web/src/lib/motion.ts`, Android via
+  `navigator.vibrate`; "Vibration on taps" in Settings turns it off; reduced
+  motion also turns it off):
+  - `tap` 8 ms: a press, a swipe that reaches its commit point;
+  - `success` [10, 40, 14]: a swipe or a hold that is done, a bill saved;
+  - `warn` [24, 60, 24]: with the shake on an error;
   - never on scroll or on every keypress.
 - Gestures now: swipe a payment row left to mark it reviewed; swipe the cover
   band left/right to change month; drag a sheet down to close it. Planned:
@@ -255,12 +254,11 @@ the first paint; the server hashes that script into its CSP.
 
 ## 11. Logo
 
-- The mark: the Pennywise 1 "p" with its small red balloon, recoloured: gold
-  `#f2b705` p, red `#e5484d` balloon and string, on a wine `#5a1418` tile
-  (app icon, 112/512 corner radius). In headers the mark sits bare on the
-  cover, 28 px, next to the Baloo 2 wordmark.
-- Files: `web/static/icon.svg` (tile, also the favicon),
-  `web/src/lib/Logo.svelte` (bare mark, `tile` adds the wine tile),
+- The mark: the Pennywise 1 "p" with its small red balloon: amber `#f0a33a`
+  p, red `#e5484d` balloon and string, on a near-black `#121212` tile
+  (112/512 corner radius). Headers show the tile itself: 34 px in the rail,
+  26 px in the phone header, 48 px on the login page.
+- Files: `web/static/icon.svg` (tile, also the favicon and the header logo),
   `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`,
   `apple-touch-icon.png`.
 - Never recolour the balloon, never put the mark on gold, never stretch it.
@@ -271,6 +269,22 @@ Contrast ≥ 4.5:1 for text (checked for both themes); colour is never the only
 signal; every icon button has a label; sheets trap focus and return it;
 reduced motion respected; the app works at 200 % text zoom without horizontal
 scroll.
+
+## Shared parts (2026-12-24)
+
+These parts win over an older line above that says something else. A page uses them and draws no copy; `web/src/lib/ui/shared.test.js`, `tokens.test.js` and `format.test.ts` stop copies.
+
+- **Page frame.** `<main class="pw-page">` gives the width, the side space and the top space. Every title starts at the same place.
+- **`PageHeader`**: the title, a figure or count beside it, the buttons at the right. With `sub` it is a page below another one: a second line and a back arrow on every width.
+- **`Button`**: `main` (amber, one in a view), `tonal`, normal, `quiet`, `danger`. `busy` while it works; a second press does nothing.
+- **`Segment`**: one of 2 to 5. Arrow keys, Home and End. `tabs` for views of the page, `title` in the head of a card.
+- **`Chip`**: a filter that can be on beside others.
+- **`Sheet`**: the one pop-up. A bottom sheet under 900 px, a dialog in the centre from there. `modal.ts` keeps the focus inside, gives it back, and closes with Esc or the Back button of the phone.
+- **`Ask`**: a question in the place of its button, the safe answer first. Never `confirm()`. When Undo can bring it back, do not ask.
+- **`Menu`**: the one ⋯ menu. A risky line asks a second time in its place.
+- **`EmptyState`**: what is missing, one line, one action. With `error` it says that a load failed. "Empty" never shows for a failed load.
+- **`format.ts`**: every date, time and amount. "18-Dec", or "18-Dec-25" when it is not this year; amounts always with two decimals. Never `toLocaleString`.
+- **Signs** come from `Icon`, not from letters such as ✈, ▲ or ›.
 
 ## Touch and motion helpers (Transactions and Receipts)
 
