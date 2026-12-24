@@ -367,7 +367,16 @@ fn fill_facts(conn: &Connection, t: &Value, kind: Kind, d: &Value) -> crate::Res
         let o = parse(Some(o));
         if let Some((tenths, per_km)) = core::since_last(fill(&dash), fill(&o), paid) {
             let bars = |d: &Value| d["trip"]["fuel_bars"].as_i64();
+            // A fill in between with no dashboard photo: its litres are missing, so nothing is said.
+            let between: bool = conn
+                .prepare_cached(
+                    "SELECT count(*) > 0 FROM bill o JOIN txn t ON t.id = o.txn_id \
+                     WHERE o.deleted_at IS NULL AND o.link_state = 'linked' AND json_type(o.details, '$.fuel') = 'object' \
+                     AND o.txn_id NOT IN (?1, ?2) AND t.booked_on BETWEEN ?3 AND ?4",
+                )?
+                .query_row(params![id, last_txn, on, t["booked_on"].as_str()], |r| r.get(0))?;
             let each = litres_ml(&other(Some(&last_txn), false)?)
+                .filter(|_| !between)
                 .and_then(|ml| core::per_litre(tenths, ml, bars(&dash), bars(&o)));
             since = json!({ "on": on, "km_tenths": tenths, "per_km_minor": per_km, "km_per_litre_tenths": each });
         }

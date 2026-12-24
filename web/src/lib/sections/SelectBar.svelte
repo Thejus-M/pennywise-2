@@ -11,7 +11,7 @@
 
 	let { all: whole = true }: { /** False where only a part of the list shows: no "Tick all". */ all?: boolean } = $props();
 	const ids = $derived(store.selectedIds);
-	const picked = $derived(store.transactions.filter((t: any) => store.selected[t.id]));
+	const picked = $derived(store.transactions.filter((t: any) => ids.includes(t.id)));
 	const sum = $derived(picked.reduce((s: number, t: any) => s + t.amount, 0));
 	const all = $derived(store.rows.filter((r: any) => !r.isTransfer).length);
 	let picking = $state(false);

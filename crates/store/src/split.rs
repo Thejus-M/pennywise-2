@@ -159,7 +159,10 @@ pub fn set_detail(tx: &Transaction, a: &SplitDetail) -> R<Value> {
     }
     tx.execute(
         &format!("UPDATE split SET detail = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
-        params![s, detail_text(&a.detail)?],
+        params![
+            s,
+            detail_text(&crate::person::main_names_in(tx, &a.detail)?)?
+        ],
     )?;
     Ok(json!({ "id": s }))
 }
@@ -234,7 +237,11 @@ pub fn set(tx: &Transaction, a: &SplitSet) -> R<Value> {
         )
         .optional()?
         .flatten();
-    let detail = a.detail.as_ref().map(detail_text).transpose()?;
+    let detail = a
+        .detail
+        .as_ref()
+        .map(|d| detail_text(&crate::person::main_names_in(tx, d)?))
+        .transpose()?;
     let split_id = new_id();
     tx.execute(
         &format!("INSERT INTO split (id, txn_id, detail, created_at, updated_at) VALUES (?1, ?2, ?3, {NOW_SQL}, {NOW_SQL})"),
@@ -663,6 +670,7 @@ pub struct BillAssign {
 /// with a split for paying back. The picks stay on the bill for the screen.
 pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
     crate::bill::whole_bill(tx, &a.id)?;
+    let items = crate::person::main_picks(tx, &a.items)?;
     let row: Option<(Option<String>, String, Option<String>)> = tx
         .query_row(
             "SELECT txn_id, link_state, details FROM bill WHERE id = ?1 AND deleted_at IS NULL",
@@ -682,11 +690,11 @@ pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
     let Some(txn_id) = txn_id.filter(|_| link_state == "linked") else {
         // No payment yet (the bank has not sent it): check the picks and keep
         // them on the bill; linking the payment later applies them.
-        picked(tx, &details, &a.items)?;
-        keep_picks(tx, &a.id, details, &a.items, true)?;
+        picked(tx, &details, &items)?;
+        keep_picks(tx, &a.id, details, &items, true)?;
         return Ok(json!({ "id": a.id, "pending": true }));
     };
-    apply(tx, &a.id, txn_id, details, &a.items)
+    apply(tx, &a.id, txn_id, details, &items)
 }
 
 /// Save the picks on the bill; `pending` until a payment takes them.
@@ -812,6 +820,8 @@ pub(crate) fn apply(
 ) -> R<Value> {
     use pennywise_core::itemize::{ItemizeError, itemize};
     crate::lock::check(tx, &txn_id)?;
+    // Picks that waited can have a name that was joined or changed since.
+    let picks_in = &crate::person::main_picks(tx, picks_in)?[..];
     let amount: i64 = tx.query_row(
         "SELECT amount_minor FROM txn WHERE id = ?1",
         [&txn_id],
