@@ -16,14 +16,14 @@
 	const max = $derived(Math.max(1, ...list.map((p) => p.amount)));
 	const r = (n: number) => '₹' + M.formatGrouped(n);
 	// The card is one month (or one year), so the list is too (QA R2-15).
-	function open(name: string) {
+	function open(name = '') {
 		store.clearFilters();
 		const ym = store.homeMonth;
 		if (ym.startsWith('FY-')) store.showFy(ym);
 		else if (ym.startsWith('R:')) store.setPeriod(ym.slice(2, 12), ym.slice(13, 23));
 		else if (ym) store.setFilterPart('month', ym);
 		store.setFilterPart('dir', tab);
-		store.setFilterPart('q', name);
+		if (name) store.setFilterPart('q', name);
 		goto('/transactions');
 	}
 </script>
@@ -43,12 +43,13 @@
 							<span class="who"><CatAvatar category={p.category} amount={tab === 'in' ? 1 : -1} size={20} /><span class="name">{p.name}</span></span>
 							<span class="bar-cell thin"><span style="--i: {i}; width: {(p.amount / max) * 100}%; background: {tab === 'in' ? 'var(--credit)' : 'var(--accent)'}"></span></span>
 						</td>
-						<td class="r sub">{p.count}×</td>
+						<td class="r sub"><span role="img" aria-label="{p.count} payment{p.count === 1 ? '' : 's'}">{p.count}×</span></td>
 						<td class="r num" class:credit={tab === 'in'}>{tab === 'in' ? '+' : ''}{r(p.amount)}</td>
 					</tr>
 				{/each}
 			</tbody>
 		</table>
+		<button class="all" onclick={() => open()}>{tab === 'out' ? 'All payments' : 'All money in'} {words}</button>
 	{/if}
 </section>
 
@@ -63,6 +64,8 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	.all { width: 100%; min-height: 40px; margin-top: 4px; padding: 0; text-align: left; font-size: 13px; font-weight: 600; color: var(--accent-text); }
+	@media (pointer: coarse) { .all { min-height: 44px; } }
 	.thin {
 		height: 3px;
 		margin: 3px 0 0 28px;

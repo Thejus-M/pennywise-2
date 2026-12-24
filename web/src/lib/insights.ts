@@ -528,3 +528,37 @@ export function shownSums(shown: Txn[], all: Txn[]): { spent: number; came: numb
 	}
 	return { spent: Math.round(spent * 100) / 100, came: Math.round(came * 100) / 100 };
 }
+
+/** The period goes on today: nothing comes after it yet. */
+export const periodIsNow = (p: string, today: string): boolean => (isRange(p) ? periodRange(p)[1] >= today : p === (isFy(p) ? fyOf(today) : today.slice(0, 7)));
+
+/** Two or three round amounts for the lines of a chart that goes up to `max`. */
+export function axisSteps(max: number): number[] {
+	if (!(max > 0)) return [];
+	const unit = 10 ** Math.floor(Math.log10(max / 2));
+	const step = [1, 2, 2.5, 5, 10].map((k) => k * unit).find((s) => Math.floor(max / s) <= 3) ?? max;
+	return Array.from({ length: Math.floor(max / step) }, (_, i) => (i + 1) * step);
+}
+
+/** "₹940", "₹41k", "₹1.2L", "₹3Cr": for a chart, where the exact amount has no room. */
+export function shortRupees(n: number): string {
+	const v = Math.abs(n);
+	const one = (x: number) => String(Math.round(x * 10) / 10);
+	if (v < 1000) return '₹' + Math.round(v);
+	if (v < 99_500) return '₹' + (v < 10_000 ? one(v / 1000) : Math.round(v / 1000)) + 'k';
+	if (v < 9_950_000) return '₹' + one(v / 100_000) + 'L';
+	return '₹' + one(v / 10_000_000) + 'Cr';
+}
+
+export type MonthBar = { ym: string; name: string; spent: number; days: string; future: boolean };
+
+/** One bar for each month of a year or a range. `days` says which part of a month
+ *  counts when it is not all of it ("10–30"). */
+export function monthBars(rows: Txn[], p: string, today: string): MonthBar[] {
+	return periodMonths(p).map((ym) => {
+		const part = clipToMonth(p, ym);
+		const [from, to] = periodRange(part);
+		const whole = from.slice(8) === '01' && Number(to.slice(8)) === daysInMonth(ym);
+		return { ym, name: monthName(ym, false).slice(0, 3), spent: periodSummary(rows, part).spent, days: whole ? '' : `${Number(from.slice(8))}–${Number(to.slice(8))}`, future: ym > today.slice(0, 7) };
+	});
+}
