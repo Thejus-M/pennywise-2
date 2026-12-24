@@ -157,7 +157,7 @@
 	const rupees = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.round(n)));
 	const exact = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.round(n * 100) / 100));
 	const unitOf = (g: Good) => (g.unit && g.unit !== 'each' ? g.unit : 'each');
-	const perUnit = (g: Good, n: number | null | undefined) => (n == null ? '–' : rupees(n) + '/' + unitOf(g));
+	const perUnit = (g: Good, n: number | null | undefined) => (n == null ? '–' : rupees(n) + (unitOf(g) === 'each' ? ' each' : '/' + unitOf(g)));
 	const day = (d: string | null | undefined) => (d ? M.formatDate(d) : '–');
 	const ago = (d: string | null | undefined) => relativeDay(d, store.today);
 	const pct = (c: number | null) => (c == null ? '–' : (c > 0 ? '+' : c < 0 ? '−' : '') + Math.abs(Math.round(c * 100)) + '%');
@@ -455,7 +455,7 @@
 			<ul class="cards">
 				{#each several as g (g.key)}{@render item(g)}{/each}
 				{#if once.length && several.length && !activeCount}
-					<li class="fold"><button aria-expanded={showOnce} onclick={() => (onceOpen = !showOnce)}><svg class="chev" class:open={showOnce} viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>Bought once · {once.length} item{once.length === 1 ? '' : 's'}</button></li>
+					<li class="oncerow"><button aria-expanded={showOnce} onclick={() => (onceOpen = !showOnce)}><svg class="chev" class:open={showOnce} viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>Bought once · {once.length} item{once.length === 1 ? '' : 's'}</button></li>
 				{/if}
 				{#if showOnce}{#each once as g (g.key)}{@render item(g)}{/each}{/if}
 			</ul>
@@ -520,7 +520,7 @@
 	.c-x { width: 20px; }
 	.chev { width: 16px; height: 16px; fill: none; stroke: var(--dim-2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--t-fast) var(--ease-out); vertical-align: middle; }
 	.chev.open { transform: rotate(90deg); }
-	.more button, .fold button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 600; font-size: 13px; color: var(--dim-1); }
+	.more button, .oncerow button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 600; font-size: 13px; color: var(--dim-1); }
 	@container (max-width: 1000px) { .cat, .c-chg :global(.spark) { display: none; } }
 	@container (max-width: 860px) { .c-cheap { display: none; } }
 	@container (max-width: 640px) { .c-buys, .c-spent { display: none; } }

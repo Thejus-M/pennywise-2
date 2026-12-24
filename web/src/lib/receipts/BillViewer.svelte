@@ -64,8 +64,10 @@
 	function step(by: number) {
 		const next = ids[at + by];
 		if (!next) return;
-		side = by;
-		store.viewerId = next;
+		sure(() => {
+			side = by;
+			store.viewerId = next;
+		});
 	}
 
 	// ---- layout: saved on this device ----
@@ -106,12 +108,31 @@
 		paneW = Math.min(Math.max(280, paneW + (e.key === 'ArrowLeft' ? -40 : 40)), widest());
 	}
 
+	const first = (el: HTMLElement) => {
+		el.focus();
+		el.scrollIntoView({ block: 'nearest' });
+	};
+
 	// ---- tools ----
 	let linking = $state(false);
 	let joining = $state(false);
 	let fileEl = $state<HTMLInputElement>();
 	let arrange = $state(false);
 	let splitting = $state(false);
+	/** The split has picks that are not saved. Whatever would lose them asks first. */
+	let unsaved = $state(false);
+	let held = $state.raw<(() => void) | null>(null);
+	function sure(go: () => void) {
+		if (splitting && unsaved) held = go;
+		else go();
+	}
+	function throwAway() {
+		const go = held;
+		held = null;
+		unsaved = false;
+		splitting = false;
+		go?.();
+	}
 	let picking = $state(false);
 	let active = $state<string | null>(null);
 	let info = $state<{ mime: string; bytes: number; width: number | null; height: number | null; taken: string | null; camera: string | null } | null>(null);
@@ -121,6 +142,7 @@
 	$effect(() => {
 		void store.viewerId;
 		untrack(() => {
+			held = null;
 			linking = joining = arrange = splitting = picking = showInfo = false;
 			shot = 0;
 			active = null;
@@ -171,14 +193,18 @@
 	/** The page a "Separate" is about: the one shown, or the only one there is. */
 	const loose = $derived(photos.length > 1 ? (photo !== receipt?.id ? photo : photos.length === 2 ? photos[1] : '') : '');
 	function toggleSplit() {
-		splitting = !splitting;
-		arrange = false;
-		tab = 'bill';
+		sure(() => {
+			splitting = !splitting;
+			arrange = false;
+			tab = 'bill';
+		});
 	}
 	function toggleArrange() {
-		arrange = !arrange;
-		splitting = false;
-		tab = 'bill';
+		sure(() => {
+			arrange = !arrange;
+			splitting = false;
+			tab = 'bill';
+		});
 	}
 	function recalc() {
 		const changed = store.editBill(receipt.id, [{ op: 'recalc' }], 'Worked out again.');
@@ -265,8 +291,10 @@
 	let quiet = false;
 	let box = $state<HTMLElement>();
 	function close() {
-		store.closeViewer();
-		dropEntry();
+		sure(() => {
+			store.closeViewer();
+			dropEntry();
+		});
 	}
 	function dropEntry() {
 		if (!pushed) return;
@@ -275,8 +303,10 @@
 		history.back();
 	}
 	function minimise() {
-		store.viewerMin = true;
-		dropEntry();
+		sure(() => {
+			store.viewerMin = true;
+			dropEntry();
+		});
 	}
 	async function restore() {
 		store.viewerMin = false;
@@ -299,6 +329,11 @@
 			}
 			if (!pushed) return;
 			pushed = false;
+			if (splitting && unsaved) {
+				enter(); // Back asks too
+				held = close;
+				return;
+			}
 			store.closeViewer();
 		};
 		addEventListener('popstate', pop);
@@ -343,10 +378,11 @@
 		}
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 		if (e.key === 'Escape') {
-			if (linking) linking = false;
+			if (held) held = null;
+			else if (linking) linking = false;
 			else if (joining) joining = false;
 			else if (picking) picking = false;
-			else if (splitting) splitting = false;
+			else if (splitting) toggleSplit();
 			else if (arrange) arrange = false;
 			else close();
 		} else if (e.key === 'ArrowLeft') step(-1);
@@ -508,13 +544,20 @@
 									{#if !wide && showInfo}{@render facts()}{/if}
 
 									{#each others as o (o.id)}
-										<button type="button" class="also" onclick={() => (store.viewerId = o.id)}><Icon name={kindOf(o).icon} size={16} /><span>This payment also has: <b>{kindOf(o).label.toLowerCase()}</b></span><Icon name="right" size={14} /></button>
+										<button type="button" class="also" onclick={() => sure(() => (store.viewerId = o.id))}><Icon name={kindOf(o).icon} size={16} /><span>This payment also has: <b>{kindOf(o).label.toLowerCase()}</b></span><Icon name="right" size={14} /></button>
 									{/each}
+									{#if held}
+										<div class="ask" role="alertdialog" aria-label="The split is not saved">
+											<span>The split is not saved.</span>
+											<button type="button" class="btn" onclick={throwAway}>Do not save</button>
+											<button type="button" class="btn main" use:first onclick={() => (held = null)}>Keep working</button>
+										</div>
+									{/if}
 									{#if splitting}
-										<BillBoard {receipt} {txn} startUnlocked bind:active />
+										<BillBoard {receipt} {txn} startUnlocked bind:active bind:unsaved />
 										<div class="after">
-											{#if txn}<button type="button" class="btn" onclick={() => leave(`/split/${txn.id}`)}><Icon name="percent" size={16} /> Exact amounts and shares</button>{/if}
-											<button type="button" class="btn" onclick={() => (splitting = false)}><Icon name="receipt" size={16} /> Back to the bill</button>
+											{#if txn}<button type="button" class="btn" onclick={() => sure(() => leave(`/split/${txn.id}`))}><Icon name="percent" size={16} /> Exact amounts and shares</button>{/if}
+											<button type="button" class="btn" onclick={toggleSplit}><Icon name="receipt" size={16} /> Back to the bill</button>
 										</div>
 									{:else}
 										<KindBody {receipt} {txn} editable={!receipt.scanning} {arrange} bind:active onsplit={toggleSplit} />
@@ -590,6 +633,8 @@
 {/snippet}
 
 <style>
+	.ask { position: sticky; top: 8px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--raised); box-shadow: var(--elev); font-weight: 600; font-size: 14px; }
+	.ask span { flex: 1 1 160px; }
 	.viewer { position: fixed; inset: 0; z-index: 80; height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; background: var(--bg); color: var(--fg); outline: none; }
 	.viewer.wide { grid-template-rows: auto minmax(0, 1fr); }
 	.top { position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 20px; padding-top: max(8px, env(safe-area-inset-top)); border-bottom: 1px solid var(--sep); }

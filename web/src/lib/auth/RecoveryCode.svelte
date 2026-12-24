@@ -69,8 +69,8 @@
 	.new { color: var(--pending); }
 	.code {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
-		gap: 8px 10px;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 10px 4px;
 		padding: 16px 12px;
 		border-radius: var(--r-md);
 		background: var(--surface);

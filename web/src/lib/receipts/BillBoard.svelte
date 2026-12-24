@@ -34,8 +34,9 @@
 		startUnlocked = false,
 		onexpand,
 		active = $bindable(null),
+		unsaved = $bindable(false),
 		aside
-	}: { onexpand?: () => void; receipt: any; txn?: any; open?: string; readonly?: boolean; onmark?: (who: string, settled: boolean) => void; startUnlocked?: boolean; active?: string | null; aside?: import('svelte').Snippet } = $props();
+	}: { onexpand?: () => void; receipt: any; txn?: any; open?: string; readonly?: boolean; onmark?: (who: string, settled: boolean) => void; startUnlocked?: boolean; active?: string | null; unsaved?: boolean; aside?: import('svelte').Snippet } = $props();
 
 	const items = $derived<any[]>(receipt.items ?? []);
 	const s = $derived(slipLines(receipt));
@@ -78,6 +79,11 @@
 		extra = [];
 	});
 	const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(fromSaved()));
+
+	$effect(() => {
+		unsaved = editable && (dirty || splitDirty);
+		return () => (unsaved = false);
+	});
 
 	// Everyone on the bill: the ones picked, the ones on the payment's split, the ones just added.
 	const names = $derived.by(() => {

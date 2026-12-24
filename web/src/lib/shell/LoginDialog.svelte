@@ -157,7 +157,7 @@
 	h2 { flex: 1; min-width: 0; margin: 0; font-size: 18px; line-height: 1.25; }
 	.x { flex: none; width: 44px; height: 44px; margin-right: -10px; display: grid; place-items: center; border-radius: var(--r-md); color: var(--dim-2); }
 	.x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-	form { display: grid; gap: 14px; margin: 6px 0 0; }
+	form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 6px 0 0; }
 	p { margin: 0; }
 	.lead { color: var(--dim-1); font-size: 14px; line-height: 1.45; }
 	.lead.mid { text-align: center; margin: 12px 0 8px; }
