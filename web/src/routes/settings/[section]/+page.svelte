@@ -10,6 +10,7 @@
 	import Calendar from '#lib/settings/Calendar.svelte';
 	import About from '#lib/settings/About.svelte';
 	import Developer from '#lib/settings/Developer.svelte';
+	import Ai from '#lib/settings/Ai.svelte';
 	import Cleanup from '#lib/settings/Cleanup.svelte';
 	import People from '#lib/settings/People.svelte';
 	import BanksCard from '#lib/shell/BanksCard.svelte';
@@ -17,7 +18,7 @@
 	import SecurityCard from '#lib/shell/SecurityCard.svelte';
 	import InstallCard from '#lib/shell/InstallCard.svelte';
 
-	const parts: Record<SectionId, Component> = { look: Look, banks: BanksCard, rules: RulesCard, cleanup: Cleanup, calendar: Calendar, app: InstallCard, security: SecurityCard, people: People, about: About, developer: Developer };
+	const parts: Record<SectionId, Component> = { look: Look, banks: BanksCard, rules: RulesCard, cleanup: Cleanup, ai: Ai, calendar: Calendar, app: InstallCard, security: SecurityCard, people: People, about: About, developer: Developer };
 	const id = $derived(page.params.section as SectionId);
 	const Part = $derived(settings.sections.some((s) => s.id === id) ? parts[id] : null);
 	const waits = $derived(!settings.me && SECTIONS.some((s) => s.id === id && s.only));

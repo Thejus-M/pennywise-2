@@ -8,7 +8,7 @@ use crate::state::AppState;
 use crate::tenancy::UserDb;
 use axum::Json;
 use axum::extract::State;
-use pennywise_store::{guess, settings};
+use pennywise_store::{guess, model_time, settings};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::process::Stdio;
@@ -94,6 +94,13 @@ pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
                  "error": run.error, "answers": run.answers },
         "ready": !st.cfg().reader.is_empty() && !db.demo,
     })))
+}
+
+/// `GET /api/v1/views/model_times`: how long the local model took for each answer.
+pub async fn times(db: UserDb) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        db.with(|v| Ok(model_time::view(&v.main, 300)?)).await?,
+    ))
 }
 
 /// The most payments one call may name.
@@ -359,6 +366,11 @@ async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
                         }
                     });
                     db.changed().await;
+                }
+                Some("timing") => {
+                    let _ = db
+                        .with(move |v| Ok(model_time::add(&v.main, &m, None)?))
+                        .await;
                 }
                 Some("done") => return Ok(()),
                 Some("error") => {
