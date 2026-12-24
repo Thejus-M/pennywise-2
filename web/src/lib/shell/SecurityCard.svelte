@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { day } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	// Settings → Security: password, two-step codes (TOTP) and, for an admin,
 	// the people on this server (invites, turn off, erase data). Talks to the
@@ -111,7 +112,7 @@
 			fail(e);
 		}
 	}
-	const when = (t: string | null) => (t ? new Date(t).toLocaleDateString() : 'never');
+	const when = (t: string | null) => (t ? day(t) : 'never');
 </script>
 
 <section class="card stagger-in" style="--i: {i}">

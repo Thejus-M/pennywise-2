@@ -141,8 +141,8 @@
 </header>
 
 <style>
-	:global(.calscrim) { position: fixed; inset: 0; z-index: 60; border: 0; background: transparent; }
-	:global(.calpop) { position: fixed; z-index: 61; padding: 14px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / 0.3); width: 320px; }
+	:global(.calscrim) { position: fixed; inset: 0; z-index: var(--z-sheet); border: 0; background: transparent; }
+	:global(.calpop) { position: fixed; z-index: calc(var(--z-sheet) + 1); padding: 14px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / 0.3); width: 320px; }
 	.strip {
 		position: relative;
 		display: grid;

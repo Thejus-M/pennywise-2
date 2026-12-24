@@ -149,8 +149,8 @@
 	.thumb { position: relative; flex: none; display: grid; border-radius: var(--r-sm); }
 	.thumb img { display: block; object-fit: cover; object-position: top; border-radius: var(--r-sm); background: var(--sunken); }
 	.badge { position: absolute; right: -5px; bottom: -4px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
-	.name { font-size: 14.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.sub { font-size: 12.5px; color: var(--dim-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.name { font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.sub { font-size: 13px; color: var(--dim-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.kind :global(svg) { display: inline-block; vertical-align: -2px; margin-right: 6px; }
 	.coming { font-weight: 600; color: var(--dim-1); }
 	.coming.ask { color: var(--pending); }
@@ -166,7 +166,7 @@
 	.fan i + i { margin-left: -6px; }
 	.owed { color: var(--credit); font-weight: 600; }
 	.right { display: grid; justify-items: end; gap: 3px; }
-	.total { font-size: 14.5px; font-weight: 700; white-space: nowrap; }
+	.total { font-size: 14px; font-weight: 700; white-space: nowrap; }
 	.state { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px 2px 7px; border-radius: var(--r-pill); font-size: 12px; font-weight: 650; white-space: nowrap; color: var(--dim-1); background: var(--chip); }
 	.state.accent { color: var(--accent-text); background: var(--accent-container); }
 	.state.credit { color: var(--credit); background: none; padding-right: 0; }

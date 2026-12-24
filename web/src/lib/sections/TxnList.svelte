@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
+	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Odometer from '#lib/ui/Odometer.svelte';
 	import { replay } from '#lib/motion.ts';
 	// The transaction list as one virtual list: day headers and rows, only
@@ -130,12 +132,9 @@
 {/if}
 {#if store.snap && !store.loading && rows.length === 0 && !store.partial}
 	{#if store.transactions.length === 0}
-		<p class="empty">No transactions yet. Fetch a bank to start.</p>
+		<div class="none"><EmptyState title="No payments yet" text="They come from your bank, or from a statement file that you import."><Button kind="main" href="/accounts">Go to Accounts</Button></EmptyState></div>
 	{:else}
-		<p class="empty">
-			Nothing matches these filters.
-			<button class="link" onclick={() => store.clearFilters()}>Clear all</button>
-		</p>
+		<div class="none"><EmptyState title="No payment fits" text="Change or clear the filters to see more."><Button onclick={() => store.clearFilters()}>Clear the filters</Button></EmptyState></div>
 	{/if}
 {/if}
 
@@ -166,11 +165,9 @@
 		text-align: center;
 		color: var(--dim-2);
 	}
-	.link {
-		color: var(--accent-text);
-		font-weight: 700;
-	}
 .list { opacity: 0; transform: translateY(6px); transition: opacity 320ms var(--ease-out), transform 320ms var(--ease-out); }
 	.list.ready { opacity: 1; transform: none; }
 	@media (prefers-reduced-motion: reduce) { .list { transition: none; transform: none; } }
+	.none { padding: 0 16px; }
+	@media (max-width: 899px) { .none { padding: 0; } }
 </style>

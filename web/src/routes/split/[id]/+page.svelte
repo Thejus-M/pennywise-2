@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Skeleton from '#lib/ui/Skeleton.svelte';
+	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Segment from '#lib/ui/Segment.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Menu, { type MenuItem } from '#lib/ui/Menu.svelte';
@@ -231,7 +233,9 @@
 
 <main class="pw-page page" class:wide={store.wide}>
 	{#if !t}
-		<p class="empty">{store.snap ? 'This payment is not in the list.' : 'Loading…'} <a href="/transactions">All payments</a></p>
+		<PageHeader title="Split" back="/transactions" backLabel="Back to the payments" />
+		{#if store.snap}<EmptyState title="This payment is not in the list" text="It may be hidden as a copy, or removed."><Button href="/transactions">All payments</Button></EmptyState>
+		{:else}<Skeleton rows={4} />{/if}
 	{:else}
 		<PageHeader title={M.transactionDisplayName(t, store.merchantNames)} back="/transactions" backLabel="Back to the payments" sub="{t.split ? 'Edit split' : 'Split with friends'} · {M.formatFullDate(t.date)}">
 			{#snippet actions()}
@@ -467,7 +471,6 @@
 <style>
 	.page { display: block; }
 	.page:not(.wide) { max-width: 560px; padding-bottom: 110px; }
-	.empty { color: var(--dim-2); padding: 24px 0; }
 	button, label, input { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 	svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 

@@ -48,7 +48,7 @@
 
 <style>
 	.dl { container-type: inline-size; min-width: 0; }
-	.dl { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 2px 4px 2px 13px; border-radius: var(--r-md); background: var(--surface); color: var(--dim-1); font-size: 13.5px; font-weight: 600; }
+	.dl { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 2px 4px 2px 13px; border-radius: var(--r-md); background: var(--surface); color: var(--dim-1); font-size: 14px; font-weight: 600; }
 	.dl.ask:not(.named) { background: color-mix(in srgb, var(--pending) 13%, var(--surface)); }
 	.dl.ask > :global(svg) { color: var(--pending); }
 	/* No room for the name beside the buttons (phone): they go on the next line. */
@@ -60,7 +60,7 @@
 	.what:hover { background: var(--fill-hover); }
 	.what b, .what span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.what b { font-size: 14px; font-weight: 650; color: var(--fg); }
-	.what span { font-size: 12.5px; font-weight: 500; color: var(--dim-2); }
+	.what span { font-size: 13px; font-weight: 500; color: var(--dim-2); }
 	.acts { flex: none; display: flex; align-items: center; gap: 6px; }
 	form { flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 4px 4px 4px 0; }
 	label { display: inline-flex; align-items: center; gap: 8px; }

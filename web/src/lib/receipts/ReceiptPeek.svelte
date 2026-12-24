@@ -26,7 +26,7 @@
 	.text { display: grid; gap: 10px; justify-items: start; min-width: 0; }
 	.text > :global(article) { width: 100%; }
 	.text > :global(.paper) { background: var(--raised); }
-	.open { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: var(--r-md); background: var(--chip); font-size: 13.5px; font-weight: 700; }
+	.open { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; font-weight: 700; }
 	.open:hover { background: var(--chip-hover); }
 	@media (max-width: 899px) {
 		.peek, .peek.nophoto { grid-template-columns: minmax(0, 1fr); padding: 4px 0 8px; }

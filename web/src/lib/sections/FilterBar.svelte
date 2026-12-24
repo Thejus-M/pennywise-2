@@ -424,7 +424,7 @@
 		display: block;
 		position: fixed;
 		inset: 0;
-		z-index: 90;
+		z-index: var(--z-sheet);
 		background: var(--scrim);
 		animation: fade 180ms var(--ease);
 	}
@@ -452,7 +452,7 @@
 		left: 0;
 		right: 0;
 		bottom: var(--tabbar-h, 72px);
-		z-index: 91;
+		z-index: calc(var(--z-sheet) + 1);
 		max-height: calc(100dvh - var(--tabbar-h, 72px) - 56px);
 		overflow: auto;
 		overscroll-behavior: contain;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { day, rupees } from '#lib/format.ts';
 	// Payments saved twice in two wordings: fix them, and pick one copy of each
 	// pair where both copies have the user's edits. Used in Settings and
 	// Transactions; Settings also has "Find transfers" here.
@@ -16,7 +17,7 @@
 			<div class="copy">
 			<div class="what">
 				<b>{me.text}</b>
-				<span class="cap dim1">{me.account ? `${me.account} · ` : ''}{me.day} · ₹{(Math.abs(me.amount_minor) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}{me.category ? ` · ${me.category}` : ''}{me.note ? ` · note: ${me.note}` : ''}{me.split ? ' · split' : ''}{me.bill ? ' · bill' : ''}</span>
+				<span class="cap dim1">{me.account ? `${me.account} · ` : ''}{day(me.day)} · {rupees(me.amount_minor / 100)}{me.category ? ` · ${me.category}` : ''}{me.note ? ` · note: ${me.note}` : ''}{me.split ? ' · split' : ''}{me.bill ? ' · bill' : ''}</span>
 			</div>
 			<button class="cbtn" onclick={() => store.keepCopy(me.id, other.id)}>Keep this</button>
 			</div>

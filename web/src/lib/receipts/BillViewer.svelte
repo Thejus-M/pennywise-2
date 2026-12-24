@@ -675,24 +675,24 @@
 	.hint span { flex: 1; }
 	.hint button { min-height: 32px; padding: 0 11px; border-radius: var(--r-sm); font-weight: 750; background: rgb(var(--fg-rgb) / 0.09); }
 
-	.also { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 14px; border-radius: var(--r-md); background: var(--surface); font-size: 13.5px; text-align: left; }
+	.also { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 14px; border-radius: var(--r-md); background: var(--surface); font-size: 14px; text-align: left; }
 	.also span { flex: 1; }
 	.also:hover { background: var(--chip-hover); }
 	.file { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-	.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; max-width: 100%; padding: 0 13px 0 8px; border-radius: var(--r-pill); background: var(--chip); font-size: 13.5px; font-weight: 600; text-align: left; }
+	.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; max-width: 100%; padding: 0 13px 0 8px; border-radius: var(--r-pill); background: var(--chip); font-size: 14px; font-weight: 600; text-align: left; }
 	label.chip { padding-left: 13px; }
 	.chip:hover { background: var(--chip-hover); }
 	.chip small { font-size: 12px; font-weight: 500; color: var(--dim-2); }
 	.chip :global(svg) { flex: none; }
 	.chip.unset { color: var(--dim-2); }
-	.chip select, .chip input { min-width: 0; border: 0; padding: 0; background: none; color: inherit; font-weight: 600; font-size: 13.5px; }
+	.chip select, .chip input { min-width: 0; border: 0; padding: 0; background: none; color: inherit; font-weight: 600; font-size: 14px; }
 	.chip select option { background: var(--raised); color: var(--fg); }
 	.chip.note { flex: 1 1 12em; }
 	.chip.note input { width: 100%; outline: none; }
 	.chip:focus-within { box-shadow: 0 0 0 2px var(--focus); }
 	.pick { display: grid; gap: 10px; justify-items: start; }
 	.pick > :global(.picker) { width: 100%; }
-	.later { margin: -2px 4px 0; font-size: 12.5px; color: var(--dim-2); }
+	.later { margin: -2px 4px 0; font-size: 13px; color: var(--dim-2); }
 	.facts { margin: 0; padding: 10px 14px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 18px; font-size: 13px; background: var(--surface); border-radius: var(--r-md); }
 	.photo-pane .facts { margin: 0 8px 8px; }
 	.facts dt { color: var(--dim-2); }

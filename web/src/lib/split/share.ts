@@ -19,10 +19,8 @@ export type ShareModel = {
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-export const money = (n: number) => {
-	const v = Math.round(Math.abs(n) * 100) / 100;
-	return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-};
+export { rupees as money } from '../format.ts';
+import { rupees as money } from '../format.ts';
 
 /** The bill's own tax and charge lines (CGST, SGST, IGST, cess per rate, fees, discount, round off). */
 export function billExtras(receipt: any): { label: string; amount: number }[] {

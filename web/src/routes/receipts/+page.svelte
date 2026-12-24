@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	// Receipts (shop bills): add a photo, find a bill, peek at it in the list,
 	// or open it over the whole screen (receipts/BillViewer) to read, edit, link
@@ -183,7 +184,7 @@
 						{/if}
 					</li>
 				{:else}
-					{#if store.snap}<li class="empty">{q.trim() ? `No bill matches “${q.trim()}”.` : nothing[filter]}{#if q.trim()}<Button onclick={() => (q = '')}>Clear the search</Button>{:else if filter !== 'all'}<Button onclick={() => (filter = 'all')}>Show all bills</Button>{/if}</li>{/if}
+					{#if store.snap}<li class="none"><EmptyState title={q.trim() ? `No bill matches “${q.trim()}”` : nothing[filter]}>{#if q.trim()}<Button onclick={() => (q = '')}>Clear the search</Button>{:else if filter !== 'all'}<Button onclick={() => (filter = 'all')}>Show all bills</Button>{/if}</EmptyState></li>{/if}
 				{/each}
 			</ul>
 			{#if list.length > shown.length}
@@ -234,7 +235,7 @@
 		.heads, .list :global(li > .row.wide) { --cols: 32px 40px minmax(140px, 1fr) 76px 120px 104px 104px; }
 		.h-pay, .list :global(li > .row > .pay) { display: none; }
 	}
-	.empty { display: grid; justify-items: center; gap: 14px; padding: 36px 16px; color: var(--dim-2); font-size: 14px; text-align: center; }
+	.none { padding: 0 16px; }
 	.ghost { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 6px 8px; }
 	.ghost i { width: 44px; height: 44px; border-radius: var(--r-sm); background: var(--raised); }
 	.ghost span { width: 45%; height: 14px; border-radius: 6px; background: var(--raised); }
