@@ -54,6 +54,7 @@
 	let back: HTMLElement | null = null;
 	function show() {
 		back = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+		if (!settings.me) void settings.loadMe(); // an admin finds more
 		q = '';
 		sel = 0;
 		open = true;

@@ -2,6 +2,7 @@
 // Same shape the widget saves as txn.split.detail: {people, items: [{line, people, mode, values}], overrides}.
 // "You" is me. Every function returns a new draft; nothing is changed in place.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { money } from '../format.ts';
 import { cashewSplitToDetail, clubItems, clubOf, splitBreakdown, splitShares } from './maths.ts';
 
 export type Mode = 'even' | 'percent' | 'amount' | 'shares';
@@ -234,13 +235,53 @@ export function work(d: Draft, lines: Line[], paid: number): any {
 	return splitShares(lines.map((l) => ({ line: l.line, amount: l.amount })), d, Math.abs(paid));
 }
 
+export type Problem = { text: string; /** The line to open. */ line?: number | string; /** The person whose total to open. */ person?: string };
+export type SplitState = { ok: boolean; res: any; problem: Problem | null; /** What is wrong with a line, by line. */ lines: Record<string, string>; /** What is left of a line to give, in its own unit (₹ or %). */ left: Record<string, number> };
+
+/** Does the split add up, and if not, where is it wrong? The page, the pop-up, Save and Share all ask here. */
+export function splitState(d: Draft, lines: Line[], paid: number): SplitState {
+	const res = work(d, lines, paid);
+	const bad: Record<string, string> = {};
+	const left: Record<string, number> = {};
+	let first: Problem | null = null;
+	for (const r of rows(d, lines)) {
+		const t = d.items.find((x) => x.line === r.line);
+		if (!t || !t.people.length) continue;
+		const sum = t.people.reduce((a, n) => a + Math.max(0, Number(t.values[n]) || 0), 0);
+		const gap = res.lineErrors[r.line];
+		if (t.mode === 'amount' && gap) {
+			left[r.line] = gap;
+			bad[r.line] = gap > 0 ? `${money(gap)} not given to anyone` : `${money(-gap)} too much`;
+		} else if (t.mode === 'percent' && t.people.length > 1 && Math.abs(100 - sum) > 0.05 * t.people.length + 1e-6) {
+			// 3 × 33.3 is rounding, 90 is not.
+			left[r.line] = r2(100 - sum);
+			bad[r.line] = sum < 100 ? `${left[r.line]}% still to give` : `${-left[r.line]}% too much`;
+		} else if (t.mode === 'shares' && sum <= 0) bad[r.line] = 'Nobody has a share';
+		if (bad[r.line]) first ??= { text: `${r.description}: ${bad[r.line]}`, line: r.line };
+	}
+	// Every other person has a typed total: the lines only explain it, and change no amount.
+	if (res.allFixed) first = null;
+	const typed = d.people.filter((n) => d.overrides[n] !== undefined);
+	const over = r2(typed.reduce((a, n) => a + d.overrides[n], 0) - Math.abs(paid));
+	if (over > 0) first = { text: `Typed totals are ${money(over)} more than the ${money(Math.abs(paid))} paid`, person: [...typed].sort((a, b) => d.overrides[b] - d.overrides[a])[0] };
+	else if (!res.ok) first ??= { text: `More than the ${money(Math.abs(paid))} paid` };
+	return { ok: !first, res, problem: first, lines: bad, left };
+}
+
+/** " × 4", or nothing when the name says it already ("Garlic naan x4") or it is a weight. */
+export function qtyText(l: Row): string {
+	const q = Number(l.qty);
+	if (!q || q === 1 || !Number.isInteger(q)) return '';
+	return new RegExp(`(^|[^0-9.])${q}(?![0-9.])`).test(l.description) ? '' : ` × ${q}`;
+}
+
 /**
  * What Save sends: {people: [{person, amount}], detail} for `txn-split`, or {unsplit: true} when nobody
  * else pays anything. Null when it does not add up.
  */
 export function savePayload(d: Draft, lines: Line[], paid: number): { unsplit: true } | { people: { person: string; amount: number }[]; detail: Draft } | null {
-	const r = work(d, lines, paid);
-	if (!r.ok) return null;
+	const { ok, res: r } = splitState(d, lines, paid);
+	if (!ok) return null;
 	const people = d.people.map((p) => ({ person: p, amount: r.shares[p] ?? 0 })).filter((p) => p.amount > 0);
 	if (!people.length) return { unsplit: true };
 	return { people, detail: d };

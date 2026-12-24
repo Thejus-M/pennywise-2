@@ -263,7 +263,7 @@ pub fn save(
     rows: &[Value],
     results: &[Value],
 ) -> crate::Result<usize> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     let n = save_in(&tx, model, rows, results)?;
     tx.commit()?;
     Ok(n)
@@ -352,7 +352,7 @@ fn save_in(
 /// The user said no: the guess goes, and the payment is not asked about again
 /// on our own while its note stays the same.
 pub fn dismiss(conn: &Connection, ids: &[String]) -> crate::Result<()> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     for id in ids {
         tx.execute(
             "UPDATE category_guess SET rejected = json_insert(rejected, '$[#]', category_id), category_id = NULL \
@@ -367,7 +367,7 @@ pub fn dismiss(conn: &Connection, ids: &[String]) -> crate::Result<()> {
 
 /// Undo of [`dismiss`]: the guess said no to last comes back.
 pub fn restore(conn: &Connection, ids: &[String]) -> crate::Result<()> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     for id in ids {
         tx.execute(
             "UPDATE category_guess SET category_id = json_extract(rejected, '$[#-1]'), \

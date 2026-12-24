@@ -13,7 +13,7 @@
 	const s = $derived(receipt.salary ?? {});
 	const save = (set: Record<string, unknown>, what: string) => store.editBill(receipt.id, [{ op: 'block', block: 'salary', set }], what);
 	const paise = (v: string | number | null) => (v == null || v === '' ? null : Math.round(Number(v) * 100));
-	const amt = (p: number) => grouped(p / 100);
+	const amt = (p: number) => (p < 0 ? '−' : '') + grouped(p / 100);
 	const sum = (rows: any[] | undefined) => (rows ?? []).reduce((a: number, l: any) => a + (l.amount ?? 0), 0);
 	const checks = $derived<any[]>(receipt.facts?.checks ?? []);
 	const wrong = (what: string) => checks.find((c) => c.what === what && !c.ok);

@@ -192,15 +192,13 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 					return { name: p.slice(0, at), amount_minor: minor(p.slice(at + 1)) };
 				});
 			const detail = opt(rest, '--detail');
-			await command('split.set', { txn_id: id, shares, detail: detail ? JSON.parse(detail) : null });
-			return;
+			return commandDone('split.set', { txn_id: id, shares, detail: detail ? JSON.parse(detail) : null });
 		}
 		case 'txn-unsplit': {
 			// Pennywise 2 keeps a split whose shares were paid back; Pennywise 1 dropped it all at once.
 			for (const p of ctx.views.people.people ?? [])
 				for (const s of p.shares ?? []) if (s.txn_id === pos[0] && s.settled_at) await command('split.unsettle', { id: s.id });
-			await command('split.remove', { txn_id: pos[0] });
-			return;
+			return commandDone('split.remove', { txn_id: pos[0] });
 		}
 		case 'split-settle':
 		case 'split-unsettle': {

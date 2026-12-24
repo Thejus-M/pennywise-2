@@ -268,7 +268,7 @@
 	});
 	const dd = $derived<S.Draft | null>(sd ?? (split ? S.load({ ...split, detail: detail0 }, lines) : null));
 	const splitDirty = $derived(!!sd && JSON.stringify(sd) !== sdBase);
-	const check = $derived(sd ? S.work(sd, lines, paid) : null);
+	const check = $derived(sd ? S.splitState(sd, lines, paid) : null);
 	const clubs = $derived<S.Club[]>(dd?.clubs ?? []);
 	const clubOfLine = $derived(new Map(clubs.flatMap((c) => c.lines.map((l) => [l, c] as const))));
 	const groups = $derived.by(() => {
@@ -347,8 +347,7 @@
 		}
 		splitSaving = true;
 		try {
-			if ('unsplit' in p) await store.unsplitTxn(txn.id);
-			else await store.splitTxn(txn.id, p.people, p.detail);
+			if (!('unsplit' in p ? await store.unsplitTxn(txn.id) : await store.splitTxn(txn.id, p.people, p.detail))) return; // the draft stays
 			buzz('success');
 			sd = null;
 			openKey = null;
@@ -591,7 +590,7 @@
 					{#each ['You', ...sd.people] as n (n)}
 						<li><i class="pc" style="background:{splitColor(n, order)}">{n === 'You' ? 'Y' : personInitials(n)}</i><span class="nm">{n}</span>
 							<label class="val"><input inputmode="decimal" disabled={n === 'You'} value={pcts[n] ?? 0} aria-label="{n} percent" onchange={(e) => setPct(n, Number(e.currentTarget.value))} /><span>%</span></label>
-							<span class="num got">{rs(n === 'You' ? check?.mine ?? 0 : check?.shares?.[n] ?? 0)}</span></li>
+							<span class="num got">{rs(n === 'You' ? check?.res.mine ?? 0 : check?.res.shares?.[n] ?? 0)}</span></li>
 					{/each}
 				</ul>
 				<p class="live" class:off={Math.abs(pctSum - 100) >= 0.2}>{pctSum}% of 100%{Math.abs(pctSum - 100) < 0.2 ? ' ✓' : ''}. You keep what the others do not take.</p>
@@ -692,7 +691,7 @@
 		</div>
 	{:else if splitDirty}
 		<div class="savebar" transition:slide={{ duration: 160 }}>
-			<span class="dim2" class:warn={check && !check.ok}>{check && !check.ok ? 'Some item does not add up yet' : 'Split not saved yet'}</span>
+			<span class="dim2" class:warn={check && !check.ok}>{check && !check.ok ? check.problem?.text : 'Split not saved yet'}</span>
 			<Button label="Undo changes" title="Undo" onclick={() => { sd = null; openKey = null; }}><Icon name="undo" size={16} /><span class="lbl">Undo</span></Button>
 			<Button kind="main" disabled={splitSaving || !check?.ok} onclick={saveSplit}>{#if splitSaving}Saving…{:else}<Icon name="check" size={16} /><span class="lbl">Save split</span>{/if}</Button>
 		</div>

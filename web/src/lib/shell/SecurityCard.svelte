@@ -2,6 +2,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	// Settings, Security: the password, two-step codes (TOTP) and the other devices. Talks to the
 	// Pennywise 2 auth routes directly.
+	import { leaveGuard } from '#lib/leave.ts';
 	import Ask from '#lib/ui/Ask.svelte';
 	import CodeBoxes from '#lib/ui/CodeBoxes.svelte';
 	import SettingRow from '#lib/settings/SettingRow.svelte';
@@ -45,6 +46,7 @@
 	let setup = $state<{ secret: string; uri: string; qr?: { size: number; path: string } } | null>(null);
 	let code = $state('');
 	let backup = $state<string[] | null>(null);
+	leaveGuard(() => !!backup, 'Save the backup codes first: you see them only now. Go again to leave.', 'backup');
 	let offOpen = $state(false);
 	let offPw = $state('');
 	async function totpBegin() {

@@ -1829,3 +1829,107 @@ fn bill_days_go_back_also_after_a_new_limit() {
         assert_eq!(c.limit_minor, Some(then), "the limit of the bank stays");
     }
 }
+
+#[test]
+fn undo_of_the_days_does_not_bring_back_days_that_were_undone() {
+    let mut v = vault("icici");
+    let bare = |l| {
+        let mut p = icp(700_00, 0, None, None).unwrap();
+        p.figures.limit = l;
+        Some(p)
+    };
+    v.fetch("2026-12-05", &[ic(&[SHOES], 700_00, bare(None))]);
+    let first = set_days(&mut v, 10);
+    v.run("undo", json!({ "target": first })).unwrap();
+    let days = |v: &V| {
+        let c = v.cards("2026-12-06").remove(0);
+        (c.statement_day, c.due_day)
+    };
+    assert_eq!(days(&v), (None, None), "set-up");
+    let second = set_days(&mut v, 15);
+    v.fetch(
+        "2026-12-06",
+        &[ic(&[SHOES], 700_00, bare(Some(1_00_000_00)))],
+    );
+    v.run("undo", json!({ "target": second })).unwrap();
+    assert_eq!(days(&v), (None, None));
+}
+
+/// The minimum of the bill that goes is kept with the one that stays.
+#[test]
+fn a_typed_minimum_survives_the_join_of_two_bills() {
+    let mut v = vault("icici");
+    let p = || icp(700_00, 700_00, Some("2026-12-02"), Some("2026-12-20"));
+    v.fetch("2026-12-05", &[ic(&[SHOES], 700_00, p())]);
+    let account = v.cards("2026-12-05")[0].account_id.clone();
+    let twin = json!({"account_id": account, "closes_on": "2026-12-03", "due_on": "2026-12-20", "amount_minor": 700_00, "min_due_minor": 50_00});
+    v.run("card.statement_set", twin).unwrap();
+    v.fetch("2026-12-07", &[ic(&[SHOES], 700_00, p())]);
+    let s = v.cards("2026-12-07").remove(0).statements;
+    assert_eq!((s.len(), s[0].min_due_minor), (1, Some(50_00)));
+}
+
+/// Two bills of one due day, the page asks for the rest: the bill keeps the larger amount.
+#[test]
+fn the_join_of_two_bills_keeps_the_whole_bill() {
+    let mut v = vault("icici");
+    let part = ("2026-12-08", 400_00, "PAYMENT");
+    let p = icp(700_00, 700_00, Some("2026-12-02"), Some("2026-12-20"));
+    v.fetch("2026-12-05", &[ic(&[SHOES], 700_00, p)]);
+    let account = v.cards("2026-12-05")[0].account_id.clone();
+    let twin = json!({"account_id": account, "closes_on": "2026-12-03", "due_on": "2026-12-20", "amount_minor": 300_00});
+    v.run("card.statement_set", twin).unwrap();
+    let p = icp(300_00, 300_00, None, Some("2026-12-20"));
+    v.fetch("2026-12-09", &[ic(&[SHOES, part], 300_00, p)]);
+    let s = listed(&v, "2026-12-09");
+    assert_eq!((s.len(), s[0].2), (1, 700_00), "{s:?}");
+}
+
+/// The bank moves the due day by one day (a holiday) after a part payment.
+#[test]
+fn a_due_day_that_moves_after_a_part_payment_keeps_the_bill() {
+    let mut v = vault("icici");
+    let part = ("2026-12-08", 400_00, "PAYMENT");
+    let p = icp(700_00, 700_00, Some("2026-12-02"), Some("2026-12-20"));
+    v.fetch("2026-12-05", &[ic(&[SHOES], 700_00, p)]);
+    let p = icp(300_00, 300_00, None, Some("2026-12-21"));
+    v.fetch("2026-12-09", &[ic(&[SHOES, part], 300_00, p)]);
+    let s = listed(&v, "2026-12-09");
+    assert_eq!((s.len(), s[0].2, s[0].3), (1, 700_00, 300_00), "{s:?}");
+}
+
+/// The first fetch goes back; the second one read the bill day too.
+#[test]
+fn undo_of_a_fetch_keeps_the_bill_day_that_a_later_fetch_read() {
+    let mut v = vault("icici");
+    let pg = |l| {
+        let mut p = icp(700_00, 0, None, None).unwrap();
+        p.figures.limit = Some(l);
+        p.statement_day = Some(12);
+        Some(p)
+    };
+    v.fetch("2026-12-05", &[ic(&[SHOES], 700_00, pg(1_00_000_00))]);
+    let (a, _) = v.fetch("2026-12-06", &[ic(&[SHOES], 700_00, pg(2_00_000_00))]);
+    v.fetch("2026-12-07", &[ic(&[SHOES], 700_00, pg(3_00_000_00))]);
+    let r = v.run("undo", json!({ "target": a }));
+    println!("undo of a fetch: {r:?}");
+    assert_eq!(v.cards("2026-12-07")[0].statement_day, Some(12));
+}
+
+/// The first read of a bill comes after a part payment: the page asks for the rest.
+#[test]
+fn a_bill_first_read_after_a_part_payment_is_not_paid() {
+    let mut v = vault("icici");
+    v.fetch(
+        "2026-11-25",
+        &[ic(&[SHOES], 700_00, icp(700_00, 0, None, None))],
+    );
+    set_days(&mut v, 2);
+    let part = ("2026-12-08", 400_00, "PAYMENT");
+    let p = icp(300_00, 300_00, None, Some("2026-12-20"));
+    v.fetch("2026-12-09", &[ic(&[SHOES, part], 300_00, p)]);
+    let s = listed(&v, "2026-12-09");
+    assert_eq!(s.len(), 1);
+    assert_eq!((s[0].3, s[0].4.as_str()), (300_00, "part_paid"), "{s:?}");
+    assert_eq!(v.cards("2026-12-09")[0].parts.left_minor, 300_00);
+}

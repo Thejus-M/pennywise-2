@@ -1,6 +1,7 @@
 // App state: the snapshot, the values worked out from it (with the widget's
 // own Model.js), optimistic edits, the write queue and the live events.
 
+import { money } from './format.ts';
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
 import { BridgeEvents, invalidate, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
@@ -1147,11 +1148,19 @@ class Store {
 	}
 
 	// ---- splits (same commands as the widget; the snapshot reloads after each)
-	splitTxn(id: string, people: { person: string; amount: number }[], detail: Any) {
-		this.write(['txn-split', id, ...people.map((p) => `${p.person}=${p.amount}`), ...(detail ? ['--detail', JSON.stringify(detail)] : [])]);
+	/** Saves the split; false: it was not saved. */
+	async splitTxn(id: string, people: { person: string; amount: number }[], detail: Any): Promise<boolean> {
+		const done = await this.write(['txn-split', id, ...people.map((p) => `${p.person}=${p.amount}`), ...(detail ? ['--detail', JSON.stringify(detail)] : [])]);
+		if (!done) return false;
+		const sum = people.reduce((a, p) => a + p.amount, 0);
+		this.toast(`Split saved. ${people.length === 1 ? `${people[0].person} owes` : `${people.length} people owe`} ${money(sum)}.`, '', undefined, 'edit', this.back(done.cmd));
+		return true;
 	}
-	unsplitTxn(id: string) {
-		this.write(['txn-unsplit', id]);
+	async unsplitTxn(id: string): Promise<boolean> {
+		const done = await this.write(['txn-unsplit', id]);
+		if (!done) return false;
+		this.toast('The split is removed.', '', undefined, 'edit', this.back(done.cmd));
+		return true;
 	}
 	settleSplit(id: string, person: string, creditId = '') {
 		this.write(creditId ? ['split-settle', id, person, creditId] : ['split-settle', id, person]);
@@ -1177,6 +1186,12 @@ class Store {
 		if (have) return have.name;
 		this.write(['person-add', name], (s) => ({ ...s, people: [...(s.people ?? []), { name, source: 'manual', count: 0, lastDate: '' }] }));
 		return name;
+	}
+	/** The name as the people list has it; '' for nobody or for me. Saves nothing. */
+	personName(name: string): string {
+		name = name.trim();
+		if (/^(you|me)$/i.test(name)) return '';
+		return this.people.find((p: Any) => p.name.toLowerCase() === name.toLowerCase())?.name ?? name;
 	}
 	saveGroup(name: string, members: string[]) {
 		name = name.trim();

@@ -118,7 +118,9 @@ fn apply(conn: &mut Connection, kind: Kind, have: i64, upto: i64, check_keys: bo
     if upto > want {
         return Err(Error::Schema(format!("no migration {upto}")));
     }
-    let tx = conn.transaction()?;
+    // It reads before it writes: without the write lock at the start, SQLite refuses it at once
+    // ("database is locked") when another login writes in between.
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let pending = (upto - have).max(0) as usize;
     for (i, sql) in steps(kind)
         .iter()

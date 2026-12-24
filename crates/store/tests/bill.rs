@@ -2466,3 +2466,39 @@ fn a_trip_counts_my_part_and_follows_its_rules() {
     agree(&v, 501_00, 201_00);
     v.healthy();
 }
+
+#[test]
+fn a_new_name_keeps_the_start_of_a_from_now_rule() {
+    let mut v = bill_vault();
+    let shopping = cat_id(&v, "shopping");
+    let args = json!({ "name": "later", "from_now": true, "cond": { "direction": "out" }, "act": { "category_id": shopping } });
+    let (_, r) = v.run("rule.add", args.clone()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let conn: String =
+        v.v.main
+            .query_row("SELECT id FROM connector LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+    let text = "UPI/DR/999900001111/NEW SHOP/YESB/new@ybl/x";
+    v.import(
+        &conn,
+        &read(
+            vec![line("2026-12-11", -200_00, text, 99_098_00, 0)],
+            99_098_00,
+            "2026-12-11",
+        ),
+    )
+    .unwrap();
+    let id = v.txn_id(text);
+    assert_eq!(rcat(&v, &id).as_deref(), Some(shopping.as_str()), "set-up");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    // What the editor sends when only the name changed.
+    let mut u = args;
+    u["id"] = r["id"].clone();
+    u["name"] = json!("later on");
+    v.run("rule.update", u).unwrap();
+    assert_eq!(
+        rcat(&v, &id).as_deref(),
+        Some(shopping.as_str()),
+        "the payment lost the category of its rule"
+    );
+}
