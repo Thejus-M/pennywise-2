@@ -3,7 +3,7 @@
 
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
-import { BridgeEvents, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
+import { BridgeEvents, invalidate, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { answered, answerText, type Answer, type Delivery, type Target } from './receipts/delivery.ts';
 import { kindOf, mainBill, needsLink, type KindId } from './receipts/kinds.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
@@ -370,6 +370,8 @@ class Store {
 					/* the full read below reports the error */
 				}
 			}
+			// With no live stream nobody told us about changes, so what the bridge holds may be old.
+			if (force || this.source?.readyState !== 1) invalidate();
 			const res = await getSnapshot(force || this.partial ? null : this.etag);
 			this.offline = false;
 			this.refreshError = '';
@@ -435,7 +437,6 @@ class Store {
 
 	private source: BridgeEvents | null = null;
 	private retry = 1000;
-	private opened = false;
 	private watchdog: ReturnType<typeof setTimeout> | undefined;
 	private snapSeen = 0;
 	/** Any event (the server pings every 15 s) proves the stream is alive. 40 s of silence: it is dead
@@ -471,7 +472,10 @@ class Store {
 		this.keeping = true;
 		try {
 			const from = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
-			const have = new Set((await device.photos()).map((p) => p.path));
+			const saved = await device.photos();
+			// Full: a new photo would push out one that this loop then asks for again, for ever.
+			if (saved.reduce((n, p) => n + p.size, 0) > device.PHOTO_LIMIT * 0.9) return;
+			const have = new Set(saved.map((p) => p.path));
 			for (const r of [...(this.snap?.receipts ?? [])]) {
 				if (!r.storedPath || !(r.date >= from)) continue;
 				for (const id of [r.id, ...(r.pages ?? []).map((p: Any) => p.id)]) {
@@ -496,10 +500,10 @@ class Store {
 			this.retry = 1000;
 			this.offline = false;
 			this.alive();
-			// changes made while the stream was down sent no event: fetch them now
-			if (this.opened) this.refresh();
+			// changes made while the stream was down sent no event, and after a start with no server there is
+			// nothing yet: ask now (it costs nothing when nothing changed)
+			this.refresh();
 			this.onback?.();
-			this.opened = true;
 		};
 		es.onerror = () => {
 			clearTimeout(this.watchdog);
@@ -509,7 +513,8 @@ class Store {
 			api.get('/session')
 				.then((s) => {
 					// It answers again, but this device has no session there (an offline login).
-					if (!(s as Any).loggedIn) onUnauthorized?.();
+					// Or the session there is another user's.
+					if (!(s as Any).loggedIn || (device.who() && (s as Any).username !== device.who())) onUnauthorized?.();
 					if (this.source === es) this.offline = false;
 				})
 				.catch((e) => {

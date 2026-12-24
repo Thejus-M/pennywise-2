@@ -114,7 +114,11 @@ pub fn ics(cards: &[CardView], amounts: bool, stamp: &str) -> String {
             }
             let mut summary = format!("{label} card bill due");
             if amounts {
-                summary.push_str(&format!(" · ₹{}", grouped((s.left_minor + 50) / 100)));
+                summary.push_str(&format!(
+                    " · ₹{}.{:02}",
+                    grouped(s.left_minor / 100),
+                    s.left_minor % 100
+                ));
             }
             let summary = escape(&summary);
             lines.extend([
@@ -166,9 +170,9 @@ mod tests {
         vec![CardView {
             account_id: "a".into(),
             name: "HDFC Platinum".into(),
-            last4: Some("2202".into()),
+            last4: Some("9876".into()),
             statements: vec![
-                st("s1", "2026-12-02", 1_084_000, false, 5),
+                st("s1", "2026-12-02", 1_084_005, false, 5),
                 st("s2", "2026-11-02", 50_000, true, -25),
                 st("s3", "2026-10-02", 0, false, -55),
                 st("s4", "2026-06-02", 900, false, -180),
@@ -183,7 +187,7 @@ mod tests {
         assert_eq!(text.matches("BEGIN:VEVENT").count(), 1);
         assert!(text.contains("UID:pw-due-s1@pennywise\r\n"));
         assert!(text.contains("DTSTART;VALUE=DATE:20261202\r\n"));
-        assert!(text.contains("SUMMARY:HDFC Platinum ••2202 card bill due\r\n"));
+        assert!(text.contains("SUMMARY:HDFC Platinum ••9876 card bill due\r\n"));
         assert!(!text.contains('₹'));
         assert!(text.ends_with("END:VCALENDAR\r\n"));
     }
@@ -191,7 +195,7 @@ mod tests {
     #[test]
     fn amounts_when_turned_on() {
         let text = ics(&cards(), true, "20261121T000000Z");
-        assert!(text.contains("SUMMARY:HDFC Platinum ••2202 card bill due · ₹10\\,840\r\n"));
+        assert!(text.contains("SUMMARY:HDFC Platinum ••9876 card bill due · ₹10\\,840.05\r\n"));
     }
 
     #[test]

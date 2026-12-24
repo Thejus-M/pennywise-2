@@ -346,8 +346,11 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                             .as_deref()
                             .map(serde_json::from_str)
                             .transpose()?;
-                        let back =
-                            crate::card::undo_state(&v, old.as_ref().and_then(value).as_deref())?;
+                        let back = crate::card::undo_state(
+                            &v,
+                            old.as_ref().and_then(value).as_deref(),
+                            expected.as_ref().and_then(value).as_deref(),
+                        )?;
                         tx.execute(
                             &format!(
                                 "UPDATE setting SET value = ?1, updated_at = {} WHERE {}",

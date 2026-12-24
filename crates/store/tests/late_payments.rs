@@ -801,7 +801,7 @@ mod trips {
             let x = t.txns.iter().find(|x| x.id == kirana).unwrap();
             assert_eq!(x.my_minor + x.rest_minor, 402_00);
             assert_eq!(x.rest_minor, 702_00 - want);
-            assert_eq!(x.rest_category_id.as_ref(), Some(never));
+            assert_eq!(x.rest_by_category, [(never.clone(), 702_00 - want)]);
         }
     }
     #[test]

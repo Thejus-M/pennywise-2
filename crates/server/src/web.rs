@@ -61,6 +61,8 @@ pub(crate) async fn serve(req: Request) -> Response {
     let path = path.trim_start_matches('/');
     let (file, path) = match Web::get(path) {
         Some(f) if !path.is_empty() => (f, path.to_string()),
+        // An app file of another build is not there: the page must know, and not get a page back.
+        _ if path.starts_with("_app/") => return ApiError::not_found().into_response(),
         _ => match Web::get("index.html") {
             Some(f) => (f, "index.html".to_string()),
             None => {

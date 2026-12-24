@@ -5,7 +5,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { p2, P2Error } from './client.ts';
+import { p2, P2Error, setCsrf } from './client.ts';
+import { who } from '../device.ts';
 import { catIconName, seedIcons, spareIcons } from './catIcons.ts';
 import { billLines, itemDetail } from '../split/state.ts';
 import { mainBill } from '../receipts/kinds.ts';
@@ -57,6 +58,15 @@ export function forgetViews() {
 	turn++;
 }
 
+/** The data on the page, and the data saved on this device, belong to one user. An answer for
+ *  another one (a login in another tab, or a log out that never reached the server) is refused. */
+export function sameUser(user: string, first = '') {
+	const want = lastUser || who() || first;
+	if (!want || user === want) return;
+	forgetViews();
+	throw new OtherUser('The signed-in user changed.');
+}
+
 export type Views = {
 	accounts: Any;
 	cards: Any;
@@ -96,10 +106,12 @@ export async function loadViews(): Promise<Views> {
 		soft('guesses', p2('/views/guesses'), { guesses: [] })
 	]);
 	const user = String(session?.username ?? '');
-	if (mine !== turn || (lastUser && user !== lastUser)) {
-		if (mine === turn) forgetViews();
-		throw new OtherUser('The signed-in user changed.');
-	}
+	// The payments come in pages: another tab can log in between two of them, so ask again at the end.
+	const end = await p2('/auth/session');
+	if (mine !== turn) throw new OtherUser('The signed-in user changed.');
+	sameUser(user, user);
+	sameUser(String(end?.username ?? ''), user);
+	if (end?.csrf) setCsrf(end.csrf);
 	lastUser = user;
 	lastGood = { accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses };
 	failedParts = failed;
@@ -347,7 +359,7 @@ export function buildSnapshot(v: Views): Any {
 			// The server's own figures: the trip's part, and what stays everyday spending.
 			const x = inTrip.get(r.id);
 			if (x.my_minor != null) t.tripPart = rupees(x.my_minor);
-			if (x.rest_minor > 0) t.tripRest = { amount: rupees(x.rest_minor), category: catNames(L, x.rest_category_id).category };
+			if (x.rest_minor > 0) t.tripRest = { amount: rupees(x.rest_minor), parts: (x.rest_by_category ?? []).map(([c, m]: [string, number]) => ({ category: catNames(L, c).category, amount: rupees(m) })) };
 		}
 		return t;
 	});
