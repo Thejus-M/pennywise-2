@@ -68,6 +68,12 @@ impl Db {
     }
 }
 
+/// A transaction that holds the write lock from its start. One that reads first and then
+/// writes is refused at once when another login wrote in between; this one waits its turn.
+pub(crate) fn write_tx(conn: &Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+    rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+}
+
 pub(crate) struct PurgeGuard(Arc<AtomicBool>);
 
 impl Drop for PurgeGuard {
