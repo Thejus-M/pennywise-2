@@ -2,7 +2,7 @@
 	// The bank asks something during a fetch: a code, the letters in a picture, its own question, a
 	// sign-in page or a QR scan. This takes the focus until it is answered or the fetch is stopped.
 	// An answer goes to the server and is kept nowhere: not in a log, a toast or the browser.
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { store } from '#lib/store.svelte.ts';
 	import { time } from '#lib/format.ts';
 	import type { Ask } from './ask.ts';
@@ -22,6 +22,7 @@
 	let failed = $state('');
 	let stopping = $state(false);
 	let again = $state(0);
+	let fails = $state(0); // a send that failed: new, empty boxes
 	let ticker: ReturnType<typeof setInterval> | undefined;
 	onDestroy(() => (clearInterval(ticker), clearTimeout(patience)));
 
@@ -57,12 +58,16 @@
 		if (open && !dialog.open) dialog.showModal();
 		if (!open && dialog.open) dialog.close();
 	});
-	// A new question: empty the field and start again.
+	// A new question: empty the field and start again. Only the question's own number starts this:
+	// the page asks the server every 1.5 s, and the same question must not empty a half-typed answer.
 	$effect(() => {
-		if (!ask || last === sentFor) return;
-		sentFor = '';
-		text = '';
-		failed = '';
+		void last;
+		untrack(() => {
+			if (!ask || last === sentFor) return;
+			sentFor = '';
+			text = '';
+			failed = '';
+		});
 	});
 	$effect(() => {
 		if (!open) {
@@ -83,7 +88,7 @@
 		patience = setTimeout(() => (tooLong = true), 20_000);
 		text = '';
 		const why = await store.answerBank(value);
-		if (why) [sentFor, failed] = ['', why];
+		if (why) [sentFor, failed, fails] = ['', why, fails + 1];
 	}
 	function resend() {
 		void send('resend');
@@ -113,7 +118,7 @@
 			<form onsubmit={(e) => { e.preventDefault(); void send(text); }}>
 				{#if shown.kind === 'otp'}
 					<p class="lead">It comes as an SMS on your phone.{shown.clipboard ? ' A code that you copy on the PC goes in by itself.' : ''}</p>
-					{#key last}<CodeBoxes length={shown.digits} label="Code from {label}" disabled={waiting} bad={!!shown.why && !waiting} onfull={send} />{/key}
+					{#key `${last}/${fails}`}<CodeBoxes length={shown.digits} label="Code from {label}" disabled={waiting} bad={shown.wrong && !waiting} onfull={send} />{/key}
 				{:else}
 					{#if shown.kind === 'captcha'}
 						{#if shown.picture}<div class="pic"><img src={shown.picture} alt="Letters to type" /></div>{:else}<p class="lead">The picture did not come. Stop the fetch and try again.</p>{/if}
@@ -127,7 +132,7 @@
 					</label>
 					<Button kind="main" type="submit" busy={waiting} disabled={!text.trim() && !waiting}>{waiting ? 'Checking…' : 'Send'}</Button>
 				{/if}
-				<p class="state" class:bad={!waiting && !!(failed || shown.why)} role="status">
+				<p class="state" class:bad={!waiting && !!(failed || shown.wrong)} role="status">
 					{waiting ? 'Checking the answer…' : failed || shown.why}
 				</p>
 			</form>

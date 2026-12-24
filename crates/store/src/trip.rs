@@ -225,6 +225,8 @@ pub struct TripView {
 struct Cost {
     by_category: Vec<(String, i64)>,
     others: i64,
+    /// Every own line has a category that stays out: nothing of it is the trip's.
+    all_out: bool,
 }
 
 impl Cost {
@@ -234,8 +236,10 @@ impl Cost {
 }
 
 /// The one rule for what a payment costs on a trip: the spending lines of the ledger
-/// (a friend's part is lent, not spent), less every refund linked to it.
-fn cost_of(conn: &Connection, txn: &str) -> crate::Result<Cost> {
+/// (a friend's part is lent, not spent), less every refund linked to it. A refund
+/// pays back each part of the payment by its size. Lines of a category that is `out`
+/// (it never belongs to a trip) are left away.
+fn cost_of(conn: &Connection, txn: &str, out: impl Fn(&String) -> bool) -> crate::Result<Cost> {
     let mut st = conn.prepare_cached(
         "SELECT coalesce(d.category_id, ''), d.amount_minor, d.expense_minor, coalesce(d.flow, '') \
          FROM d_txn d WHERE d.txn_id = ?1 \
@@ -248,9 +252,16 @@ fn cost_of(conn: &Connection, txn: &str) -> crate::Result<Cost> {
         .query_map([txn], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut c = Cost::default();
+    let (mut whole, mut kept) = (0, 0);
+    let mut back: Vec<(String, i64)> = Vec::new();
     for (cat, amount, expense, flow) in rows {
         if flow == "lent" {
             c.others -= amount;
+            whole -= amount;
+            continue;
+        }
+        if flow == "refund" {
+            back.push((cat, expense));
             continue;
         }
         // Own money moved elsewhere is no spending, but a person who puts it in the
@@ -260,7 +271,32 @@ fn cost_of(conn: &Connection, txn: &str) -> crate::Result<Cost> {
         } else {
             expense
         };
+        whole += cost;
+        if out(&cat) {
+            c.all_out = c.by_category.is_empty();
+            continue;
+        }
+        c.all_out = false;
+        kept += cost;
         c.by_category.push((cat, cost));
+    }
+    let friends = c.others;
+    for (cat, r) in back {
+        let part = |of: i64| {
+            if whole == 0 {
+                return 0;
+            }
+            (r as i128 * of as i128 / whole as i128) as i64
+        };
+        let theirs = part(friends);
+        // With nothing left away, my part is the exact rest: no paisa is lost.
+        let mine = if kept + friends == whole {
+            r - theirs
+        } else {
+            part(kept)
+        };
+        c.others += theirs;
+        c.by_category.push((cat, mine));
     }
     Ok(c)
 }
@@ -306,7 +342,7 @@ pub fn list_on(
         |c: &String| never.contains(c) || parent.get(c).is_some_and(|p| never.contains(p));
     // Rent and subscriptions go on without the trip, unless the user counts them.
     let count_recurring: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM setting WHERE key = 'trip.count_recurring' AND value = 'true')",
+        "SELECT EXISTS (SELECT 1 FROM setting WHERE key = 'trip.count_recurring' AND value = 'true' AND deleted_at IS NULL)",
         [],
         |r| r.get(0),
     )?;
@@ -366,15 +402,21 @@ pub fn list_on(
                 Some("add") => "add",
                 Some("rule") => "rule",
                 Some("remove") => "remove",
-                _ if transfer
-                    || recurring.contains(&tid)
-                    || cat.as_ref().is_some_and(&is_never) =>
-                {
-                    continue;
-                }
+                _ if transfer || recurring.contains(&tid) => continue,
                 _ => "date",
             };
-            let cost = cost_of(conn, &tid)?;
+            // Only what joined by its date leaves lines away: a payment that the user or
+            // their rule put in counts in full.
+            let cost = cost_of(conn, &tid, |c| how == "date" && is_never(c))?;
+            if cost.all_out {
+                continue;
+            }
+            let cat = match cat {
+                Some(c) if how == "date" && is_never(&c) => {
+                    cost.by_category.first().map(|c| c.0.clone())
+                }
+                c => c,
+            };
             let mine = cost.mine();
             if how != "remove" {
                 spent += mine;

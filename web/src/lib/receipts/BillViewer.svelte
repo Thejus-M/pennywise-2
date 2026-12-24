@@ -475,7 +475,7 @@
 			{#if !wide && hasPhoto}
 				<div class="tabs" role="tablist" aria-label="Bill or photo">
 					<button role="tab" aria-selected={tab === 'bill'} onclick={() => (tab = 'bill')}><Icon name={kind.icon} size={16} /> {kind.tab}</button>
-					<button role="tab" aria-selected={tab === 'photo'} onclick={() => (tab = 'photo')}><Icon name="image" size={16} /> Photo</button>
+					<button role="tab" aria-selected={tab === 'photo'} onclick={() => sure(() => (tab = 'photo'))}><Icon name="image" size={16} /> Photo</button>
 				</div>
 			{/if}
 
@@ -510,7 +510,7 @@
 								{#if kind.paper}<IconBtn icon="calculator" label="Check the sums" disabled={!items.length} onclick={recalc} />{/if}
 								{#if again.length}<BillMenu icon="refresh" label="Read again" items={again} disabled={receipt.scanning || finding} />{/if}
 								<span class="sp"></span>
-								{#if hasPhoto && !folded}<IconBtn icon="billside" label="Hide the bill" tip="left" onclick={() => (folded = 'bill')} />{/if}
+								{#if hasPhoto && !folded}<IconBtn icon="billside" label="Hide the bill" tip="left" onclick={() => sure(() => (folded = 'bill'))} />{/if}
 								<BillMenu items={more} />
 							</div>
 						{/if}

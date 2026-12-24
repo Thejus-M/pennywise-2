@@ -881,6 +881,8 @@ class Store {
 		return this.write(['trip-remove', String(id), txnId]);
 	}
 	/** Categories that never join a trip by themselves (txdb trip-never). */
+	/** Parts of the data that did not load (the pages show what they had). */
+	failed: string[] = $derived(this.snap?.failed ?? []);
 	tripNever: string[] = $derived(this.snap?.tripNever ?? []);
 	setTripNever(category: string, on: boolean) {
 		return this.write(['trip-never', category, on ? '1' : '0'], (s) => ({

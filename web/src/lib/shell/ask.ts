@@ -15,6 +15,8 @@ export interface Ask {
 	clipboard: boolean;
 	/** What the bank said about the last answer, when it asks again. */
 	why: string;
+	/** The last answer was refused (not only: a new code was asked for). */
+	wrong: boolean;
 }
 
 /** The one-time code in a typed or pasted text: "123456", "123 456" or a whole
@@ -34,6 +36,8 @@ export function askOf(job: { asks?: number; status: string; progress?: string[];
 	const digits = Math.round(Number(need.digits) || 6);
 	const n = Number(job.asks) || 1;
 	const png = text('png_b64');
+	// Asked again: the fetcher's last step says why.
+	const why = n > 1 && kind === 'otp' ? (job.progress?.at(-1) ?? '') : '';
 	return {
 		n,
 		kind,
@@ -42,7 +46,7 @@ export function askOf(job: { asks?: number; status: string; progress?: string[];
 		prompt: text('prompt'),
 		url: text('url').startsWith('https://') ? text('url') : '',
 		clipboard: need.clipboard === true,
-		// Asked again: the fetcher's last step says why.
-		why: n > 1 && kind === 'otp' ? (job.progress?.at(-1) ?? '') : ''
+		why,
+		wrong: !!why && !/^a new (code|otp)\b/i.test(why)
 	};
 }

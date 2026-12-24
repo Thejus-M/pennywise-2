@@ -1,0 +1,56 @@
+import { afterEach, expect, test } from 'vitest';
+import { mount, flushSync, unmount, tick } from 'svelte';
+import LoginDialog from '#lib/shell/LoginDialog.svelte';
+import CodeBoxes from '#lib/ui/CodeBoxes.svelte';
+import { store } from '#lib/store.svelte.ts';
+import { askOf } from '#lib/shell/ask.ts';
+
+let c: any;
+afterEach(() => { if (c) c = null; document.body.innerHTML = ''; });
+const say = (job: any, msg = 'step') => {
+	store.fetchStatus = { b1: { stage: job ? 'otp-needed' : 'running', message: msg, ask: job ? askOf(job) : undefined, updated: String(Math.random()) } };
+	flushSync();
+};
+const type = (el: HTMLInputElement, v: string) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
+
+test('a half-typed captcha stays when the next poll says the same', () => {
+	store.banks = [{ id: 'b1', label: 'SBI', txdb: 'SBI' }]; store.running = 'b1';
+	const job = { asks: 1, status: 'need_input', need: { kind: 'captcha', png_b64: 'AA' } };
+	say(job);
+	c = mount(LoginDialog, { target: document.body }); flushSync();
+	const el = document.querySelector('dialog input') as HTMLInputElement;
+	type(el, 'aB3');
+	expect(el.value).toBe('aB3');
+	say(job); // the poll 1.5 s later: only `updated` differs
+	const v = el.value;
+	expect(v).toBe('aB3');
+});
+test('a failed send keeps its message', async () => {
+	let calls = 0;
+	store.answerBank = async () => (calls++, 'no connection');
+	const job = { asks: 1, status: 'need_otp', need: { digits: 6 } };
+	say(job);
+	c = mount(LoginDialog, { target: document.body }); flushSync(); await tick();
+	const el = document.querySelector('dialog input') as HTMLInputElement;
+	type(el, '123456'); await new Promise((r) => setTimeout(r)); flushSync();
+	expect(calls).toBe(1);
+	expect(document.querySelector('.state')!.textContent).toContain('no connection');
+	say(job);
+	const t = document.querySelector('.state')!.textContent;
+	expect(t).toContain('no connection');
+});
+test('typing a new code over a full one sends only the new code', async () => {
+	const sent: string[] = [];
+	c = mount(CodeBoxes, { target: document.body, props: { length: 6, label: 'x', onfull: (s: string) => sent.push(s) } }); flushSync(); await tick();
+	const b = [...document.querySelectorAll('.boxes input')] as HTMLInputElement[];
+	type(b[0], '111111');
+	'234567'.split('').forEach((d, i) => type(b[i], d));
+	expect(sent).toEqual(['111111', '234567']);
+});
+test('a resend is no wrong code', async () => {
+	const job = (n: number, m: string) => ({ asks: n, status: 'need_otp', progress: [m], need: { digits: 6 } });
+	say(job(2, 'A new code was requested. Enter it when it arrives.'));
+	c = mount(LoginDialog, { target: document.body }); flushSync();
+	const bad = !!document.querySelector('.boxes.bad');
+	expect(bad).toBe(false);
+});
