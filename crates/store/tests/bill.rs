@@ -1232,7 +1232,7 @@ fn the_activity_log_tells_each_saved_change_and_keeps_undone_ones() {
         .run("txn.categorise", json!({"id": t, "category_id": groceries}))
         .unwrap();
     v.run("undo", json!({"target": c})).unwrap();
-    let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all").unwrap();
+    let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all", None).unwrap();
     let text = |e: &pennywise_store::activity::Entry| -> Vec<String> {
         e.items
             .iter()
@@ -1267,13 +1267,13 @@ fn the_activity_log_tells_each_saved_change_and_keeps_undone_ones() {
     assert!(all.iter().any(|e| e.is_undo));
     assert!(all.iter().any(|e| e.cmd_id == c && e.undone));
     // only this payment
-    let mine = pennywise_store::activity::list(&v.v.main, None, 50, Some(&t), "all").unwrap();
+    let mine = pennywise_store::activity::list(&v.v.main, None, 50, Some(&t), "all", None).unwrap();
     assert!(
         mine.iter()
             .any(|e| text(e).iter().any(|l| l.starts_with("Note")))
     );
     let other = v.txn_id(OTHER);
-    let theirs = pennywise_store::activity::list(&v.v.main, None, 50, Some(&other), "all").unwrap();
+    let theirs = pennywise_store::activity::list(&v.v.main, None, 50, Some(&other), "all", None).unwrap();
     assert!(
         theirs
             .iter()
@@ -1329,7 +1329,7 @@ fn the_activity_log_names_people_amounts_and_bills() {
         json!({ "id": id, "items": [ { "line": 0, "people": ["Asha"] }, { "line": 1 } ] }),
     )
     .unwrap();
-    let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all").unwrap();
+    let all = pennywise_store::activity::list(&v.v.main, None, 50, None, "all", None).unwrap();
     let said: Vec<String> = all
         .iter()
         .flat_map(|e| e.items.iter())
@@ -2339,7 +2339,7 @@ fn an_import_that_changes_no_bill_does_not_name_its_payment() {
     let id = kind(&mut v, Some(150.0), Some("2026-12-09"), json!({}));
     assert_eq!(bill_state(&v, &id).0, "suggested");
     let imports = |v: &V| {
-        pennywise_store::activity::list(&v.v.main, None, 50, None, "all")
+        pennywise_store::activity::list(&v.v.main, None, 50, None, "all", None)
             .unwrap()
             .into_iter()
             .filter(|e| e.name == "import.commit")

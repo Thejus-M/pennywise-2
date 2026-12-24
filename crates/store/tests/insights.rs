@@ -1158,3 +1158,93 @@ fn wealth_tax_and_tips_from_demo() {
         .is_err()
     );
 }
+
+/// Activity: what can be taken back, by whom it was done, and no empty changes.
+#[test]
+fn activity_says_what_can_be_taken_back() {
+    use pennywise_store::activity::{Entry, list};
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let l = line(
+        "2026-12-01",
+        -100_00,
+        "UPI/DR/1/TEA STALL/YESB/t@ybl/a",
+        900_00,
+        0,
+    );
+    let (fetch, _) = v
+        .import(&conn, &read(vec![l], 900_00, "2026-12-01"))
+        .unwrap();
+    let id = pennywise_store::views::txns(&v.v.main, &Default::default()).unwrap()[0]
+        .id
+        .clone();
+    let entry = |v: &V, cmd: &str| -> Entry {
+        list(&v.v.main, None, 50, None, "all", None)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.cmd_id == cmd)
+            .unwrap()
+    };
+    let f = entry(&v, &fetch);
+    assert!(!f.can_undo);
+    assert!(v.run("undo", json!({ "target": fetch })).is_err());
+    assert_eq!(
+        v.v.main
+            .query_row("SELECT count(*) FROM d_txn", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+
+    let (n1, _) = v
+        .run("txn.note", json!({ "id": id, "note": "one" }))
+        .unwrap();
+    let e = entry(&v, &n1);
+    assert!(e.can_undo && !e.changed_later);
+    // A new row has many empty fields; only the note is a change.
+    let labels: Vec<_> = e.items[0]
+        .changes
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Note"]);
+
+    let found = |f: &str| list(&v.v.main, None, 50, None, "all", Some(f)).unwrap().len();
+    assert!(found("tea") >= 2 && found("zebra") == 0);
+
+    // A later change comes first.
+    let (n2, _) = v
+        .run("txn.note", json!({ "id": id, "note": "two" }))
+        .unwrap();
+    assert!(entry(&v, &n1).changed_later);
+    assert!(matches!(
+        v.run("undo", json!({ "target": n1 })),
+        Err(CmdError::Conflict(_))
+    ));
+    let c = &entry(&v, &n2).items[0].changes[0];
+    assert_eq!(c.from.as_deref(), Some("“one”"));
+
+    // Take it back, bring it back, take it back again: the note follows, and so do the marks.
+    let note = |v: &V| -> String {
+        v.v.main
+            .query_row("SELECT note FROM txn_user WHERE txn_id = ?1", [&id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let (u1, _) = v.run("undo", json!({ "target": n2 })).unwrap();
+    assert_eq!(note(&v), "one");
+    assert!(entry(&v, &n2).undone && entry(&v, &n2).undone_at.is_some());
+    assert_eq!(entry(&v, &u1).title, "Took back: Edited a note");
+    let (u2, _) = v.run("undo", json!({ "target": u1 })).unwrap();
+    assert_eq!(note(&v), "two");
+    assert!(!entry(&v, &n2).undone, "brought back");
+    assert!(entry(&v, &u1).undone && !entry(&v, &u1).can_undo);
+    assert_eq!(entry(&v, &u2).title, "Put again: Edited a note");
+    v.run("undo", json!({ "target": u2 })).unwrap();
+    assert_eq!(note(&v), "one");
+    assert!(entry(&v, &n2).undone);
+    v.healthy();
+}

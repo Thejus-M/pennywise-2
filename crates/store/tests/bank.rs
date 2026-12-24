@@ -119,7 +119,7 @@ impl V {
 }
 
 #[test]
-fn first_read_then_overlap_then_undo() {
+fn first_read_then_overlap_and_no_undo() {
     let mut t = vault();
     let (_, r) = t.run("bank.add", json!({ "bank": "sbi" })).unwrap();
     let conn = r["id"].as_str().unwrap().to_string();
@@ -183,13 +183,15 @@ fn first_read_then_overlap_then_undo() {
         Command::parse_client("txn.categorise", &json!({"id": "x", "category_id": null})).is_ok()
     );
 
-    // The second import's payment is still seen by the third: undo refuses
-    // to pull it from under it. Undo the newest first, then the second.
-    assert!(t.run("undo", json!({ "target": undo_me })).is_err());
-    t.run("undo", json!({ "target": again })).unwrap();
-    t.run("undo", json!({ "target": undo_me })).unwrap();
-    assert_eq!(t.txns(), 3);
-    assert_eq!(t.balance(), 14_500_00);
+    // The bank is the source of truth: no fetch can be taken back, new or old.
+    for target in [again, undo_me] {
+        assert!(matches!(
+            t.run("undo", json!({ "target": target })),
+            Err(CmdError::Rejected(_))
+        ));
+    }
+    assert_eq!(t.txns(), 4);
+    assert_eq!(t.balance(), 14_410_00);
     t.healthy();
 }
 

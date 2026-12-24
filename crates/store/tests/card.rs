@@ -344,10 +344,9 @@ fn two_cards_on_one_limit_keep_their_own_figures() {
         c.iter()
             .all(|c| c.difference.is_none() && c.limit_minor == Some(1_00_000_00))
     );
-    // Undo of a fetch takes its figures away with its payments.
+    // A fetch cannot be taken back, so its figures stay too.
     let (id, _) = v.fetch("2026-12-06", &[one(&[], 999_00, 0)]);
-    v.run("undo", json!({ "target": id })).unwrap();
-    assert_eq!(v.first("2026-12-06"), (900_00, None));
+    assert!(v.run("undo", json!({ "target": id })).is_err());
 }
 
 #[test]

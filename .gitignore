@@ -32,3 +32,4 @@ node_modules/
 # UI review captures (kept on disk for the promo video, never committed)
 .impeccable/review/
 .impeccable/questions/
+/target-*/
