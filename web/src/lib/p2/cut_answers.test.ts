@@ -9,7 +9,7 @@ const mem = new Map<string,string>();
 (globalThis as any).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) };
 const base: Record<string, any> = {
 	accounts: { accounts: [] }, cards: { cards: [] }, categories: { categories: [] }, txns: { txns: [] }, bills: { bills: [] },
-	people: { people: [], names: [] }, trips: { trips: [], never: [] }, recurring: { series: [], suggestions: [] },
+	people: { people: [], contacts: [] }, trips: { trips: [], never: [] }, recurring: { series: [], suggestions: [] },
 	settings: { settings: {} }, goods: { goods: [] }, guesses: { guesses: [] }, banks: { banks: [] }
 };
 const J = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });

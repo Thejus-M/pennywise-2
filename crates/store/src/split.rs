@@ -574,7 +574,7 @@ pub fn people(conn: &Connection) -> crate::Result<Vec<PersonView>> {
          LEFT JOIN d_txn d ON d.txn_id = t.id AND d.line_no = (SELECT min(line_no) FROM d_txn WHERE txn_id = t.id) \
          LEFT JOIN payee p ON p.id = d.payee_id \
          WHERE s.person_id = ?1 AND s.deleted_at IS NULL \
-         ORDER BY s.settled_at IS NOT NULL, t.booked_on DESC LIMIT 200",
+         ORDER BY s.settled_at IS NOT NULL, t.booked_on DESC",
     )?;
     let mut out = Vec::with_capacity(ps.len());
     for (id, name) in ps {

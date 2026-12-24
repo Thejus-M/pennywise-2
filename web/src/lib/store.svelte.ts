@@ -27,7 +27,7 @@ const PENDING_KEY = 'pendingLinks';
 const PART_KEYS: Record<string, string[]> = {
 	cards: ['cardOverviews', 'bills'],
 	bills: ['receipts', 'receiptCategories', 'sameOrder', 'deliveries'],
-	people: ['people', 'groups'],
+	people: ['people', 'contacts', 'groups'],
 	trips: ['trips', 'tripNever'],
 	recurring: ['recurring'],
 	goods: ['goods']
@@ -219,6 +219,8 @@ class Store {
 	goods: Any[] = $derived(this.snap?.goods ?? []);
 	/** People for splits and the bill splitter's saved groups (txdb splits). */
 	people: Any[] = $derived(this.snap?.people ?? []);
+	/** Persons of the bank payments that are in no split yet. */
+	contacts: Any[] = $derived(this.snap?.contacts ?? []);
 	groups: Any[] = $derived(this.snap?.groups ?? []);
 	receipts: Any[] = $derived(
 		[...(this.snap?.receipts ?? [])].sort((a: Any, b: Any) => String(b.date ?? '').localeCompare(String(a.date ?? '')))
@@ -1193,7 +1195,7 @@ class Store {
 	personName(name: string): string {
 		name = name.trim();
 		if (/^(you|me)$/i.test(name)) return '';
-		return this.people.find((p: Any) => p.name.toLowerCase() === name.toLowerCase())?.name ?? name;
+		return [...this.people, ...this.contacts].find((p: Any) => p.name.toLowerCase() === name.toLowerCase())?.name ?? name;
 	}
 	saveGroup(name: string, members: string[]) {
 		name = name.trim();

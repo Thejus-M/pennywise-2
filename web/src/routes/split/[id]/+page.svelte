@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PeoplePicker from '#lib/people/PeoplePicker.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Segment from '#lib/ui/Segment.svelte';
@@ -111,38 +112,11 @@
 	const close = () => (sheet = '');
 
 	// ---- people
-	let query = $state('');
-	let hi = $state(0);
-	const known = $derived([...store.people].sort((a: any, b: any) => (b.count || 0) - (a.count || 0) || String(b.lastDate).localeCompare(String(a.lastDate))));
-	const hits = $derived.by(() => {
-		const q = query.trim().toLowerCase();
-		return (q ? known.filter((p: any) => p.name.toLowerCase().includes(q)) : known).slice(0, 30);
-	});
-	const isNew = $derived(query.trim() !== '' && ![...draft.people, ...store.people.map((p: any) => p.name)].some((n) => n.toLowerCase() === query.trim().toLowerCase()) && !!store.personName(query));
 	function togglePerson(name: string) {
 		if (draft.people.includes(name)) draft = S.removePerson(draft, name);
 		else draft = S.addPerson(draft, name);
 	}
-	/** A new name joins this split; Save puts it in the people list. */
-	function addNew() {
-		const n = store.personName(query);
-		if (n) draft = S.addPerson(draft, n);
-		query = '';
-	}
-	function onKey(e: KeyboardEvent) {
-		const max = hits.length - (isNew ? 0 : 1);
-		if (e.key === 'ArrowDown') { e.preventDefault(); hi = Math.min(max, hi + 1); }
-		else if (e.key === 'ArrowUp') { e.preventDefault(); hi = Math.max(0, hi - 1); }
-		else if (e.key === 'Enter') {
-			e.preventDefault();
-			if (isNew && hi === 0) addNew();
-			else {
-				const h = hits[isNew ? hi - 1 : hi];
-				if (h) togglePerson(h.name);
-				query = '';
-			}
-		}
-	}
+
 	let groupName = $state('');
 	let armGroup = $state('');
 	function useGroup(g: any) {
@@ -429,29 +403,14 @@
 
 		{#if sheet === 'people'}
 			<Sheet title="People" sub="{order.length} in this split" onclose={close}>
-				<div class="search">
-					<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></svg>
-					<input placeholder="Search or add a name" bind:value={query} onkeydown={onKey} oninput={() => (hi = 0)} aria-label="Search people" />
-				</div>
-				{#if store.groups.length && !query.trim()}
+				{#if store.groups.length}
 					<div class="groups">
 						{#each store.groups as g (g.name)}
 							<span class="grp"><button class="chip" onclick={() => useGroup(g)} title={g.members.join(', ')}>{g.name} <span class="hint">{g.members.length}</span></button><button class="icon-btn xs" class:armed={armGroup === g.name} aria-label="Delete group {g.name}" title={armGroup === g.name ? 'Click again to delete' : 'Delete group'} onclick={() => delGroup(g.name)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></span>
 						{/each}
 					</div>
 				{/if}
-				<ul class="pick">
-					{#if isNew}<li><button class="prow new" class:hi={hi === 0} onclick={addNew}><span class="av plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></span>Add “{query.trim()}”</button></li>{/if}
-					{#if !query.trim()}
-						{#each draft.people.filter((n) => !known.some((k: any) => k.name === n)) as n (n)}
-							<li><label class="prow on"><input type="checkbox" checked onchange={() => togglePerson(n)} /><span class="av" style="--c:{color(n)}">{ini(n)}</span><span class="pname">{n}</span></label></li>
-						{/each}
-					{/if}
-					{#each hits as p, i (p.name)}
-						{@const on = draft.people.includes(p.name)}
-						<li><label class="prow" class:on class:hi={hi === (isNew ? i + 1 : i)}><input type="checkbox" checked={on} onchange={() => togglePerson(p.name)} /><span class="av" style="--c:{on ? color(p.name) : 'var(--track)'}">{ini(p.name)}</span><span class="pname">{p.name}</span>{#if p.count}<span class="hint">{p.count}×</span>{/if}</label></li>
-					{/each}
-				</ul>
+				<PeoplePicker on={draft.people} ontoggle={togglePerson} color={(n) => color(n)} />
 				{#snippet foot()}
 					{#if draft.people.length > 1}
 						<input class="gname" placeholder="Name of the group" bind:value={groupName} aria-label="Group name" />
@@ -618,21 +577,16 @@
 	.how { margin-bottom: 8px; }
 	.pick { list-style: none; margin: 0; padding: 0; }
 	.prow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
-	.prow:hover, .prow.hi { background: var(--fill-hover); }
+	.prow:hover { background: var(--fill-hover); }
 	.prow input[type='checkbox'] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
 	.prow:not(.on) .pname { color: var(--dim-1); }
 	.pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.prow.new { color: var(--accent-text); }
 	.pv { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--dim-1); min-width: 64px; text-align: right; }
 	.vin { display: inline-flex; align-items: center; gap: 4px; height: 40px; padding: 0 10px; border-radius: var(--r-md); background: var(--surface); color: var(--dim-3); font-size: 13px; }
 	.vin input::-webkit-inner-spin-button { appearance: none; }
 	.vin input { appearance: textfield; width: 72px; border: 0; background: none; color: var(--fg); font-family: var(--mono); font-size: 16px; font-weight: 700; text-align: right; }
 	.vin input:focus { outline: none; }
 	.vin:focus-within { box-shadow: 0 0 0 2px var(--focus); }
-	.search { display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 12px; margin-bottom: 8px; border-radius: var(--r-pill); background: var(--surface); color: var(--dim-3); }
-	.search:focus-within { box-shadow: 0 0 0 2px var(--focus); }
-	.search input, .gname { flex: 1; min-width: 0; border: 0; background: none; color: var(--fg); font: inherit; font-size: 14px; }
-	.search input:focus, .gname:focus { outline: none; }
 	.gname { height: 40px; padding: 0 12px; border-radius: var(--r-lg); background: var(--surface); }
 	.gname:focus { box-shadow: 0 0 0 2px var(--focus); }
 	.groups { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }

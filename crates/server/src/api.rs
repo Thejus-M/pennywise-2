@@ -538,15 +538,15 @@ pub async fn job_cancel(State(st): State<AppState>, db: UserDb) -> ApiResult<Jso
 
 /// People I split with, what each owes, and their parts.
 pub async fn people(db: UserDb) -> ApiResult<Json<Value>> {
-    let (p, names) = db
+    let (p, contacts) = db
         .with(|v| {
             Ok((
                 pennywise_store::split::people(&v.main)?,
-                pennywise_store::views::split_names(&v.main)?,
+                pennywise_store::views::contacts(&v.main)?,
             ))
         })
         .await?;
-    Ok(Json(json!({ "people": p, "names": names })))
+    Ok(Json(json!({ "people": p, "contacts": contacts })))
 }
 
 #[derive(Deserialize)]
