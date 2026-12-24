@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import type { Component } from 'svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import { settings } from '#lib/settings/state.svelte.ts';
 	import { SECTIONS, type SectionId } from '#lib/settings/index.ts';
@@ -24,6 +25,10 @@
 
 {#if Part}
 	<Part />
-{:else if !waits}
+{:else if waits && settings.failed.me}
+	<EmptyState error title="This page did not load"><Button onclick={() => settings.load()}>Try again</Button></EmptyState>
+{:else if waits}
+	<Skeleton rows={3} />
+{:else}
 	<EmptyState title="There is no such page in Settings" text="It may have moved."><Button href="/settings">All settings</Button></EmptyState>
 {/if}

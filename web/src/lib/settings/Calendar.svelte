@@ -1,6 +1,7 @@
 <script lang="ts">
 	// A calendar feed of card due dates. The link holds a secret, so it is behind the Copy button.
 	import Button from '#lib/ui/Button.svelte';
+	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import Ask from '#lib/ui/Ask.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import { api } from '#lib/api.ts';
@@ -29,7 +30,9 @@
 </script>
 
 <section class="card">
-	{#if !cal}
+	{#if !cal && !settings.failed.cal}
+		<Skeleton rows={2} />
+	{:else if !cal}
 		<p class="help">The calendar did not load.</p>
 		<span><Button onclick={() => settings.load()}>Try again</Button></span>
 	{:else}

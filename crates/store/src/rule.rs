@@ -140,7 +140,15 @@ pub fn add(tx: &Transaction, f: &Fields) -> R<Value> {
 /// `rule.update`.
 pub fn update(tx: &Transaction, a: &Update) -> R<Value> {
     let name = check(tx, &a.f)?;
-    let (cond, act) = json_of(tx, &a.f)?;
+    let (mut cond, act) = json_of(tx, &a.f)?;
+    if a.f.from_now {
+        cond = tx.query_row(
+            "SELECT json_set(?2, '$.added_after', coalesce(json_extract(cond, '$.added_after'), json_extract(?2, '$.added_after'))) \
+             FROM custom_rule WHERE id = ?1",
+            params![a.id, cond],
+            |r| r.get(0),
+        )?;
+    }
     let n = tx.execute(
         &format!(
             "UPDATE custom_rule SET name = ?2, cond = ?3, act = ?4, updated_at = {NOW_SQL} \

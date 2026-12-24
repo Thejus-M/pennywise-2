@@ -18,12 +18,12 @@ export const SECTIONS: Section[] = [
 ];
 
 /** `at`: the id of the row on the page of the section. */
-export type Setting = { name: string; section: SectionId; words: string; at?: string };
+export type Setting = { name: string; section: SectionId; words: string; at?: string; /** Only on a touch screen. */ touch?: boolean };
 export const SETTINGS: Setting[] = [
 	{ name: 'Theme', section: 'look', at: 'theme', words: 'dark light night day colour color black white mode' },
 	{ name: 'Text size', section: 'look', at: 'size', words: 'font big small large zoom letters' },
 	{ name: 'Hide amounts', section: 'look', at: 'hide', words: 'blur private privacy money numbers eye' },
-	{ name: 'Vibration on taps', section: 'look', at: 'vibration', words: 'haptic buzz shake touch' },
+	{ name: 'Vibration on taps', section: 'look', at: 'vibration', words: 'haptic buzz shake touch', touch: true },
 	{ name: 'Add a bank', section: 'banks', at: 'add-bank', words: 'sbi hdfc icici axis indmoney new account connect' },
 	{ name: 'Bank login', section: 'banks', words: 'user id customer password otp qr captcha security question answers sbi hdfc icici axis' },
 	{ name: 'Fetch all history', section: 'banks', words: 'old payments statements full past sync' },
@@ -56,7 +56,8 @@ export function findSettings(q: string, sections: Section[] = SECTIONS): Setting
 	if (!asked.length) return [];
 	const open = new Set(sections.map((s) => s.id));
 	const has = (text: string, w: string) => norm(text).split(' ').some((x) => x.startsWith(w));
-	return SETTINGS.filter((s) => open.has(s.section))
+	const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+	return SETTINGS.filter((s) => open.has(s.section) && (!s.touch || touch))
 		.map((s) => {
 			const section = SECTIONS.find((x) => x.id === s.section)!.name;
 			if (asked.every((w) => has(s.name, w))) return { s, at: 0 };

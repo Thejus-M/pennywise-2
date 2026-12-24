@@ -2,6 +2,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	// Settings, Security: the password, two-step codes (TOTP) and the other devices. Talks to the
 	// Pennywise 2 auth routes directly.
+	import { beforeNavigate } from '$app/navigation';
 	import Ask from '#lib/ui/Ask.svelte';
 	import CodeBoxes from '#lib/ui/CodeBoxes.svelte';
 	import SettingRow from '#lib/settings/SettingRow.svelte';
@@ -45,6 +46,15 @@
 	let setup = $state<{ secret: string; uri: string; qr?: { size: number; path: string } } | null>(null);
 	let code = $state('');
 	let backup = $state<string[] | null>(null);
+	// The codes are shown only once: the first try to leave only says so.
+	let warned = 0;
+	beforeNavigate((nav) => {
+		if (!backup || (!nav.willUnload && Date.now() - warned < 6000)) return;
+		nav.cancel();
+		if (nav.willUnload) return;
+		warned = Date.now();
+		store.toast('Save the backup codes first: you see them only now. Go again to leave.', 'debit', undefined, 'backup');
+	});
 	let offOpen = $state(false);
 	let offPw = $state('');
 	async function totpBegin() {

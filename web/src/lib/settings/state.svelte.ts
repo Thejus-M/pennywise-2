@@ -8,16 +8,24 @@ import { SECTIONS, type SectionId } from './index.ts';
 class SettingsState {
 	me = $state<{ username: string; role: string; totp: boolean } | null>(null);
 	cal = $state<{ enabled: boolean; token: string | null; amounts: boolean } | null>(null);
+	/** A read that did not come: the page says so. */
+	failed = $state<{ me?: boolean; cal?: boolean }>({});
 	rules = $state<{ on: number; all: number } | null>(null);
 	theme = $state('system');
 	sections = $derived(SECTIONS.filter((s) => (s.only === 'admin' ? this.me?.role === 'admin' : s.only === 'developer' ? store.developer : true)));
 
 	loadMe = async () => {
-		this.me = await p2<any>('/auth/session').catch(() => this.me);
+		this.failed.me = false;
+		try {
+			this.me = await p2<any>('/auth/session');
+		} catch {
+			this.failed.me = !this.me;
+		}
 	};
 	load() {
 		this.loadMe();
-		p2<any>('/calendar').then((c) => (this.cal = c)).catch(() => null);
+		this.failed.cal = false;
+		p2<any>('/calendar').then((c) => (this.cal = c)).catch(() => (this.failed.cal = true));
 		p2<any>('/views/rules').then((r) => this.setRules(r.rules ?? [])).catch(() => null);
 	}
 	setRules(all: { enabled: boolean }[]) {

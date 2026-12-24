@@ -712,6 +712,11 @@ fn keep_statement(
     let days = params![account_id, closes.to_string(), due.to_string()];
     let live = "account_id = ?1 AND deleted_at IS NULL";
     let twins = format!("{live} AND closes_on <> ?2 AND due_on = ?3");
+    let (saved, saved_min): (Option<i64>, Option<i64>) = tx.query_row(
+        &format!("SELECT max(amount_minor), max(min_due_minor) FROM card_statement WHERE {live} AND (closes_on = ?2 OR due_on = ?3)"),
+        days,
+        |x| Ok((x.get(0)?, x.get(1)?)),
+    )?;
     let there: bool = tx.query_row(
         &format!("SELECT EXISTS (SELECT 1 FROM card_statement WHERE {live} AND closes_on = ?2 AND ?3 = ?3)"),
         days,
@@ -741,16 +746,21 @@ fn keep_statement(
         ),
         days,
     )?;
-    let saved: Option<i64> = tx
-        .query_row(
-            &format!("SELECT amount_minor FROM card_statement WHERE {live} AND closes_on = ?2 AND due_on = ?3"),
-            days,
-            |x| x.get(0),
-        )
-        .optional()?;
-    let amount = saved
-        .filter(|_| asks_rest)
-        .map_or(amount, |s| s.max(amount));
+    let amount = match saved {
+        _ if !asks_rest => amount,
+        Some(s) => s.max(amount),
+        // First read after a part payment: what is paid already belongs to the bill.
+        None => {
+            amount
+                + tx.query_row(
+                    "SELECT coalesce(sum(amount_minor), 0) FROM txn WHERE account_id = ?1 AND booked_on > ?2 AND amount_minor > 0 \
+                     AND deleted_at IS NULL AND merged_into IS NULL AND status <> 'void'",
+                    params![account_id, closes.to_string()],
+                    |x| x.get::<_, i64>(0),
+                )?
+        }
+    };
+    let min_due = min_due.or(saved_min);
     let min_due = min_due.filter(|m| (0..=amount).contains(m));
     let n = tx.execute(
         &format!(

@@ -379,7 +379,13 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                             crate::NOW_SQL,
                             row_key_match(&cols, 2)
                         ),
-                        params![c.first_old.as_deref().unwrap_or("{}"), c.row_key],
+                        params![
+                            c.first_old
+                                .as_deref()
+                                .filter(|o| serde_json::from_str::<Value>(o).is_ok_and(|o| o["deleted_at"].is_null()))
+                                .unwrap_or("{}"),
+                            c.row_key
+                        ],
                     )?;
                     undone += 1;
                     continue;

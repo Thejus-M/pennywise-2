@@ -184,7 +184,8 @@
 						{/if}
 					</li>
 				{:else}
-					{#if store.snap}<li class="none"><EmptyState title={q.trim() ? `No bill matches “${q.trim()}”` : nothing[filter]}>{#if q.trim()}<Button onclick={() => (q = '')}>Clear the search</Button>{:else if filter !== 'all'}<Button onclick={() => (filter = 'all')}>Show all bills</Button>{/if}</EmptyState></li>{/if}
+					{#if store.snap?.failed?.includes('bills')}<li class="none"><EmptyState error title="Your bills did not load" text="They are still on the server."><Button onclick={() => store.refresh(true)}>Try again</Button></EmptyState></li>
+					{:else if store.snap}<li class="none"><EmptyState title={q.trim() ? `No bill matches “${q.trim()}”` : nothing[filter]}>{#if q.trim()}<Button onclick={() => (q = '')}>Clear the search</Button>{:else if filter !== 'all'}<Button onclick={() => (filter = 'all')}>Show all bills</Button>{/if}</EmptyState></li>{/if}
 				{/each}
 			</ul>
 			{#if list.length > shown.length}

@@ -35,6 +35,7 @@ export function toggleAmounts(): boolean {
 	const on = !amountsHidden();
 	save('pw.hide', on ? '1' : '');
 	applyPrefs();
+	window.dispatchEvent(new Event('pw:amounts'));
 	return on;
 }
 

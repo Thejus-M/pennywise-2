@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { amounts } from '#lib/amounts.svelte.ts';
 	// Bottom tab bar for phones (< 900px): Home, Insights, Transactions,
 	// Bills, and More (a sheet with the other pages and the look settings).
 	import { page } from '$app/state';
@@ -7,7 +8,7 @@
 	import { store } from '#lib/store.svelte.ts';
 	import { glide, press, fadeQuick, sheet as sheetIn } from '#lib/motion.ts';
 	import { install } from '#lib/install.svelte.ts';
-	import { amountsHidden, getPref, setThemeAnimated, toggleAmounts } from '#lib/prefs.ts';
+	import { getPref, setThemeAnimated, toggleAmounts } from '#lib/prefs.ts';
 
 	const tabs = [
 		{ href: '/', label: 'Home', icon: 'M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z' },
@@ -39,7 +40,7 @@
 		goto(href, { replaceState: true });
 	}
 	let theme = $state(getPref('theme'));
-	let hidden = $state(amountsHidden());
+	const hidden = $derived(amounts.hidden);
 	function cycleTheme(e?: MouseEvent) {
 		const order = ['system', 'dark', 'light'];
 		theme = order[(order.indexOf(theme) + 1) % order.length];
@@ -69,7 +70,7 @@
 				{#if m.href === '/receipts' && store.toLink > 0}<span class="badge">{store.toLink}</span>{/if}
 			</a>
 		{/each}
-		<button class="stagger-in" style="--i: 3" onclick={() => (hidden = toggleAmounts())} use:press aria-pressed={hidden}>
+		<button class="stagger-in" style="--i: 3" onclick={() => toggleAmounts()} use:press aria-pressed={hidden}>
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d={hidden ? 'M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.4 5.2A9.7 9.7 0 0 1 12 5c5 0 9 5 9 7a12 12 0 0 1-2.6 3.4M6.1 6.1C3.9 7.6 3 10.4 3 12c0 2 4 7 9 7a9.5 9.5 0 0 0 4.3-1' : 'M3 12s3.5-7 9-7 9 7 9 7-3.5 7-9 7-9-7-9-7z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'} /></svg>
 			<span>{hidden ? 'Show amounts' : 'Hide amounts'}</span>
 		</button>
