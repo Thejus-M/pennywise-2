@@ -6,7 +6,7 @@
 //! one change: a line printed twice on a page counts twice, and only as many
 //! copies as the main bill already has are left out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// The words of a name, to compare it: lower case, single spaces.
 pub fn key(text: &str) -> String {
@@ -32,20 +32,96 @@ impl Line {
     }
 }
 
-/// Which lines of the page (by position) the main bill does not have yet.
-pub fn missing(main: &[Line], page: &[Line]) -> Vec<usize> {
-    let mut have: HashMap<&Line, usize> = HashMap::new();
-    for l in main {
-        *have.entry(l).or_default() += 1;
+/// What a line of the page is to the main bill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    /// The bill has it already.
+    Same,
+    /// The bill lacks it.
+    New,
+    /// The amount is the same and the names look alike, but not alike enough:
+    /// two readings of one line, or two things of one price.
+    Unsure,
+}
+
+/// How alike two names are, 0 to 1 (pairs of letters they share).
+fn alike(a: &str, b: &str) -> f64 {
+    let pairs = |s: &str| -> Vec<(char, char)> {
+        let c: Vec<char> = s.chars().filter(|c| c.is_alphanumeric()).collect();
+        c.windows(2).map(|w| (w[0], w[1])).collect()
+    };
+    let (pa, mut pb) = (pairs(a), pairs(b));
+    let n = pa.len() + pb.len();
+    if n == 0 {
+        return f64::from(u8::from(a == b));
     }
-    page.iter()
-        .enumerate()
-        .filter(|(_, l)| match have.get_mut(l) {
-            Some(n) if *n > 0 => {
-                *n -= 1;
-                false
+    let both = pa
+        .iter()
+        .filter(|x| {
+            pb.iter()
+                .position(|y| y == *x)
+                .map(|i| pb.remove(i))
+                .is_some()
+        })
+        .count();
+    2.0 * both as f64 / n as f64
+}
+
+/// Two readings of one name: each word of the shorter one is in the longer one,
+/// give or take a misread letter. A number must be the same ("500 g", "1 kg").
+fn one_name(a: &str, b: &str) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let (mut short, mut long) = (words(a), words(b));
+    if short.len() > long.len() {
+        std::mem::swap(&mut short, &mut long);
+    }
+    let digits = |w: &str| w.chars().any(|c| c.is_ascii_digit());
+    let fits = |x: &str, y: &str| x == y || (!digits(x) && !digits(y) && alike(x, y) >= 0.6);
+    // One short word ("Milk") is in many names.
+    let enough = short.len() >= 2 || short.len() == long.len();
+    enough && !short.is_empty() && short.iter().all(|x| long.iter().any(|y| fits(x, y)))
+}
+
+/// What each line of the page is to the main bill. A line printed twice counts twice.
+pub fn compare(main: &[Line], page: &[Line]) -> Vec<Fit> {
+    let mut left: Vec<Option<&Line>> = main.iter().map(Some).collect();
+    let mut out = vec![Fit::New; page.len()];
+    let mut pass = |fit: Fit, test: &dyn Fn(&Line, &Line) -> bool| {
+        for (i, l) in page.iter().enumerate() {
+            if out[i] != Fit::New {
+                continue;
             }
-            _ => true,
+            if let Some(m) = left.iter_mut().find(|m| m.is_some_and(|m| test(m, l))) {
+                *m = None;
+                out[i] = fit;
+            }
+        }
+    };
+    let price = |a: &Line, b: &Line| a.amount_minor.is_some() && a.amount_minor == b.amount_minor;
+    pass(Fit::Same, &|a, b| a == b);
+    pass(Fit::Same, &|a, b| price(a, b) && one_name(&a.name, &b.name));
+    pass(Fit::Unsure, &|a, b| {
+        price(a, b) && alike(&a.name, &b.name) >= 0.3
+    });
+    out
+}
+
+/// Which lines of the page (by position) the main bill does not have yet.
+/// `same`: the names (by [`key`]) of unsure lines that are known to be on it.
+/// `full`: its lines add up to its total, so an unsure line is one of them.
+pub fn missing(main: &[Line], page: &[Line], same: &[String], full: bool) -> Vec<usize> {
+    compare(main, page)
+        .into_iter()
+        .enumerate()
+        .filter(|(i, f)| match f {
+            Fit::Same => false,
+            Fit::New => true,
+            Fit::Unsure => !full && !same.contains(&page[*i].name),
         })
         .map(|(i, _)| i)
         .collect()
@@ -64,6 +140,7 @@ pub struct Seen {
     pub shop: String,
     pub order_id: Option<String>,
     pub has_total: bool,
+    pub total_minor: Option<i64>,
     pub items: usize,
     /// The payment it is linked to.
     pub txn_id: Option<String>,
@@ -76,6 +153,10 @@ pub struct Seen {
 impl Seen {
     fn partial(&self) -> bool {
         !self.has_total || self.items == 0
+    }
+    /// Only a picture was read, no bill.
+    fn blank(&self) -> bool {
+        !self.has_total && self.items == 0
     }
     /// The main bill is the linked one, else the one with a total, else the one with more items.
     fn rank(&self) -> (bool, bool, usize) {
@@ -121,12 +202,20 @@ pub fn suggest(bills: &[Seen], not_same: &HashSet<(String, String)>) -> Vec<Pair
                         .is_some_and(|(x, y)| (x - y).abs() <= SUGGEST_SECONDS);
                 // Two different order numbers are two orders.
                 let other_order = oa.is_some() && ob.is_some();
+                let same_day = a.day.is_some() && a.day == b.day;
+                // A picture has no day of its own to compare.
+                let picture = (a.blank() || b.blank()) && (a.day.is_none() || b.day.is_none());
+                // One bill photographed twice, at any time.
+                let twice = same_day
+                    && !sa.is_empty()
+                    && sa == sb
+                    && a.total_minor.is_some()
+                    && a.total_minor == b.total_minor;
                 if other_order
-                    || !near
+                    || !(near || twice)
                     || !same_shop
-                    || a.day.is_none()
-                    || a.day != b.day
-                    || !(a.partial() || b.partial())
+                    || !(same_day || picture)
+                    || !(a.partial() || b.partial() || twice)
                 {
                     continue;
                 }
@@ -142,7 +231,15 @@ pub fn suggest(bills: &[Seen], not_same: &HashSet<(String, String)>) -> Vec<Pair
             });
         }
     }
-    found.sort_by_key(|p| !p.same_id);
+    // Two bills before a bill and a picture; a picture goes to the bill with a total.
+    let of = |id: &str| bills.iter().find(|b| b.id == id);
+    found.sort_by_key(|p| {
+        (
+            !p.same_id,
+            of(&p.page).is_some_and(Seen::blank),
+            !of(&p.main).is_some_and(|m| m.has_total),
+        )
+    });
     let mut used: HashSet<String> = HashSet::new();
     found.retain(|p| {
         if used.contains(&p.main) || used.contains(&p.page) {
@@ -174,9 +271,80 @@ mod tests {
             l("Rice 1kg", 7000),
         ];
         // The second soap is a second soap; the dearer rice is another line.
-        assert_eq!(missing(&main, &page), vec![2, 3, 4]);
-        assert!(missing(&main, &main).is_empty());
-        assert_eq!(missing(&[], &main), vec![0, 1]);
+        assert_eq!(missing(&main, &page, &[], false), vec![2, 3, 4]);
+        assert!(missing(&main, &main, &[], false).is_empty());
+        assert_eq!(missing(&[], &main, &[], false), vec![0, 1]);
+    }
+
+    #[test]
+    fn two_readings_of_one_line_are_not_two_items() {
+        let fit = |a: &str, b: &str| compare(&[l(a, 100)], &[l(b, 100)])[0];
+        for (a, b) in [
+            ("Demo Toned Milk 1L", "Demo Tonned Milk 1L"),
+            ("Demo Wheat Bread", "DEMO WHEAT BREAD 400 g"),
+            ("Demo Red Tomat0", "Demo Red Tomato"),
+        ] {
+            // A digit in a word stands for a size, so a misread one is asked about.
+            let want = if a.ends_with('0') {
+                Fit::Unsure
+            } else {
+                Fit::Same
+            };
+            assert_eq!(fit(a, b), want, "{a} / {b}");
+        }
+        // One price, maybe two things: never dropped without a look.
+        assert_eq!(fit("Demo Chips Red", "Demo Chips Green"), Fit::Unsure);
+        assert_eq!(fit("Demo Milk 500 ml", "Demo Milk 200 ml"), Fit::Unsure);
+        assert_eq!(fit("Milk", "Milk Chocolate Bar"), Fit::Unsure);
+        assert_eq!(fit("Demo Soap", "Rice"), Fit::New);
+        // Another price is another line.
+        assert_eq!(
+            compare(&[l("Demo Soap", 1)], &[l("Demo Soap", 2)]),
+            [Fit::New]
+        );
+        let (m, p) = ([l("Demo Chips Red", 100)], [l("Demo Chips Green", 100)]);
+        assert_eq!(missing(&m, &p, &[], false), [0]);
+        assert!(missing(&m, &p, &[key("Demo Chips Green")], false).is_empty());
+        assert!(
+            missing(&m, &p, &[], true).is_empty(),
+            "the bill is complete"
+        );
+    }
+
+    #[test]
+    fn a_bill_photographed_twice_and_a_picture_are_asked_about() {
+        let full = |id: &str, added: i64| Seen {
+            id: id.into(),
+            day: Some("2026-12-09".into()),
+            shop: "Demo Mart".into(),
+            has_total: true,
+            total_minor: Some(5000),
+            items: 2,
+            added: Some(added),
+            ..Seen::default()
+        };
+        let none = HashSet::new();
+        assert_eq!(suggest(&[full("a", 0), full("b", 90_000)], &none).len(), 1);
+        let other = Seen {
+            total_minor: Some(5100),
+            ..full("b", 10)
+        };
+        assert!(suggest(&[full("a", 0), other], &none).is_empty());
+        let picture = |added| Seen {
+            id: "p".into(),
+            added: Some(added),
+            ..Seen::default()
+        };
+        assert_eq!(suggest(&[picture(60), full("a", 0)], &none)[0].page, "p");
+        assert!(suggest(&[picture(9_000), full("a", 0)], &none).is_empty());
+        // The two halves of a bill are asked about before the picture beside them.
+        let half = Seen {
+            has_total: false,
+            total_minor: None,
+            ..full("b", 20)
+        };
+        let p = suggest(&[picture(60), half, full("a", 0)], &none);
+        assert_eq!((p[0].main.as_str(), p[0].page.as_str()), ("a", "b"));
     }
 
     fn seen(id: &str, shop: &str, total: bool, items: usize) -> Seen {

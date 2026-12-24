@@ -538,6 +538,7 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
         spawn_read(st.clone(), db.clone(), id);
     }
     crop_old(&st, &db);
+    let same_order = with_adds(&st, &db, same_order).await?;
     Ok(Json(
         json!({ "bills": bills, "same_order": same_order, "deliveries": deliveries }),
     ))
@@ -632,6 +633,7 @@ fn bill_args(id: &str, b: Value) -> Value {
         "salary",
         "trip",
         "fuel",
+        "same_lines",
     ] {
         if let Some(v) = b.get(k).filter(|v| !v.is_null()) {
             details.insert(k.into(), v.clone());
@@ -676,7 +678,96 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
     .to_string();
     req.push('\n');
     drop(photo);
-    run_reader(st, db, id, req, "bill").await
+    let mut read = run_reader(st, db, id, req, "bill").await?;
+    // One more photo of a bill: which of its lines are on the bill already.
+    let (id2, details) = (id.to_string(), read.clone());
+    let ask = db
+        .with(move |v| {
+            let Some(main) = bill_page::main_of(&v.main, &id2)? else {
+                return Ok(None);
+            };
+            let ask = bill_page::adds_new(&v.main, &main, &details)?["ask"].clone();
+            Ok((!ask.is_null()).then_some((main, ask)))
+        })
+        .await;
+    if let Ok(Some((main, ask))) = ask {
+        let names = same_names(st, db, id, ask).await;
+        read["same_lines"] = json!({ "main": main, "names": names });
+    }
+    Ok(read)
+}
+
+/// Ask the local model which lines of a photo are on the bill already. No
+/// answer: none, so a line is shown twice rather than lost.
+async fn same_names(st: &AppState, db: &UserDb, id: &str, ask: Value) -> Vec<String> {
+    let mut req = ask;
+    req["t"] = json!("same");
+    let found = run_reader(st, db, id, format!("{req}\n"), "same").await;
+    let on: Vec<u64> = found
+        .ok()
+        .and_then(|f| serde_json::from_value(f["same"].clone()).ok())
+        .unwrap_or_default();
+    let photo = req["photo"].as_array().cloned().unwrap_or_default();
+    on.iter()
+        .filter_map(|n| photo.get(*n as usize)?["name"].as_str().map(String::from))
+        .collect()
+}
+
+/// The answers for two bills that may be one, by vault and pair, in memory
+/// only. None: the model is at it.
+static PAIRS: std::sync::Mutex<std::collections::BTreeMap<String, Option<Vec<String>>>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Say on each "Same order?" pair what the second photo adds. Lines only the
+/// model can tell apart are asked about once; meanwhile the pair says `checking`.
+async fn with_adds(st: &AppState, db: &UserDb, pairs: Vec<Value>) -> ApiResult<Vec<Value>> {
+    let known = |k: &str| {
+        PAIRS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(k)
+            .cloned()
+    };
+    let mut out = Vec::new();
+    for mut p in pairs {
+        let (main, page) = (
+            p["id"].as_str().unwrap_or("").to_string(),
+            p["page_id"].as_str().unwrap_or("").to_string(),
+        );
+        let key = format!("{}/{main}/{page}", db.vault_id());
+        let answer = known(&key);
+        let same = answer.clone().flatten().unwrap_or_default();
+        let (m, g, s) = (main.clone(), page.clone(), same.clone());
+        let adds = db
+            .with(move |v| Ok(bill_page::adds(&v.main, &m, &g, &s)?))
+            .await?;
+        let ask = &adds["ask"];
+        let can = !db.demo && !st.cfg().reader.is_empty();
+        if !ask.is_null() && can && answer.is_none() {
+            PAIRS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(key.clone(), None);
+            let (st, db, ask) = (st.clone(), db.clone(), ask.clone());
+            tokio::spawn(async move {
+                let Ok(_turn) = st.inner.readers.acquire().await else {
+                    return;
+                };
+                let names = same_names(&st, &db, &page, ask).await;
+                PAIRS
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(key, Some(names));
+                db.changed().await;
+            });
+        }
+        p["checking"] = json!(!ask.is_null() && can && answer.flatten().is_none());
+        p["what"] = adds["what"].clone();
+        p["items"] = adds["items"].clone();
+        p["same"] = json!(same);
+        out.push(p);
+    }
+    Ok(out)
 }
 
 /// Run the reader on one request line. Its answer is the line of kind `want`.

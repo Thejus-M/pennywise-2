@@ -45,7 +45,7 @@ struct Content {
     details: Map<String, Value>,
 }
 
-fn load(tx: &Transaction, id: &str) -> R<Content> {
+fn load(tx: &Connection, id: &str) -> R<Content> {
     let (columns, details): (String, Option<String>) = tx.query_row(
         "SELECT json_object('merchant', merchant, 'bill_on', bill_on, 'total_minor', total_minor, \
          'tax_minor', tax_minor), details FROM bill WHERE id = ?1",
@@ -110,8 +110,52 @@ fn is_from(line: &Value, page_id: &str) -> bool {
     line["from"].as_str() == Some(page_id)
 }
 
+/// The bill's own lines add up to what it says was paid: no line is missing.
+fn adds_up(c: &Content) -> bool {
+    let sum = |key: &str| -> i64 {
+        c.details
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|l| minor(&l["amount"]))
+            .sum()
+    };
+    let (items, fees) = (sum("items"), sum("fees"));
+    let total = c.columns.get("total_minor").and_then(Value::as_i64);
+    let sub = c.details.get("subtotal").and_then(minor);
+    items > 0
+        && [total, total.map(|t| t - fees), sub]
+            .into_iter()
+            .flatten()
+            .any(|t| (t - items).abs() <= 100)
+}
+
+/// The names of the page's lines that the local model found on that main bill.
+fn same_lines(page: &Content, main_id: &str) -> Vec<String> {
+    let s = page.details.get("same_lines").unwrap_or(&Value::Null);
+    if s["main"].as_str() != Some(main_id) {
+        return Vec::new();
+    }
+    s["names"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n.as_str().map(core::key))
+        .collect()
+}
+
+fn item_lines(c: &Content) -> Vec<Line> {
+    c.details
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|v| v.iter().map(LISTS[0].1).collect())
+        .unwrap_or_default()
+}
+
 /// Lay one page over the main bill. Returns the fields it filled.
-fn lay(main: &mut Content, page: &Content, page_id: &str, view: bool) -> Value {
+fn lay(main: &mut Content, main_id: &str, page: &Content, page_id: &str, view: bool) -> Value {
+    let (same, full) = (same_lines(page, main_id), adds_up(main));
     let mut filled = Map::new();
     let mut fill = |to: &mut Map<String, Value>, from: &Map<String, Value>, keys: &[&str]| {
         for k in keys {
@@ -138,7 +182,7 @@ fn lay(main: &mut Content, page: &Content, page_id: &str, view: bool) -> Value {
             };
             let (mut have, new) = (own(main), own(page));
             let lines = |v: &[Value]| v.iter().map(line).collect::<Vec<_>>();
-            let add = core::missing(&lines(&have), &lines(&new));
+            let add = core::missing(&lines(&have), &lines(&new), &same, full);
             if add.is_empty() {
                 continue;
             }
@@ -175,7 +219,7 @@ fn lift(main: &mut Content, page_id: &str, filled: &Value) {
 }
 
 /// The page's own content, as far as the reader has read it.
-fn page_content(tx: &Transaction, id: &str) -> R<Option<Content>> {
+fn page_content(tx: &Connection, id: &str) -> R<Option<Content>> {
     let read: bool = tx.query_row("SELECT state = 'read' FROM bill WHERE id = ?1", [id], |r| {
         r.get(0)
     })?;
@@ -297,6 +341,10 @@ pub struct Join {
     /// `page` carries on the bill; `view` shows the same order another way.
     #[serde(default)]
     pub kind: Option<String>,
+    /// Lines of the page (by name) that the local model found on the bill
+    /// already: they are not added again.
+    #[serde(default)]
+    pub same: Vec<String>,
 }
 
 /// `bill.join`: these two photos are one bill.
@@ -339,6 +387,18 @@ pub fn join(tx: &Transaction, a: &Join) -> R<Value> {
         // Its picks go by its own line numbers, and it leaves the screens.
         return Err(rejected("the other bill is split; remove that split first"));
     }
+    // This join's answer, not one from an earlier join.
+    let mut c = load(tx, &page)?;
+    let had = c.details.remove("same_lines").is_some();
+    if had || !a.same.is_empty() {
+        if !a.same.is_empty() {
+            c.details.insert(
+                "same_lines".into(),
+                json!({ "main": main, "names": a.same }),
+            );
+        }
+        save(tx, &page, &c)?;
+    }
     // The page's own pages come along.
     let own = pages(tx, &page)?;
     for p in &own {
@@ -369,7 +429,7 @@ fn put_in(tx: &Transaction, main_id: &str, page_id: &str, view: bool) -> R<()> {
     let filled = match page_content(tx, page_id)? {
         Some(p) => {
             let mut m = load(tx, main_id)?;
-            let f = lay(&mut m, &p, page_id, view);
+            let f = lay(&mut m, main_id, &p, page_id, view);
             save(tx, main_id, &m)?;
             f
         }
@@ -415,7 +475,7 @@ fn lay_fields_again(tx: &Transaction, main_id: &str) -> R<()> {
             continue;
         };
         let mut m = load(tx, main_id)?;
-        let new = lay(&mut m, &c, &p.id, true);
+        let new = lay(&mut m, main_id, &c, &p.id, true);
         let new = new.as_object().cloned().unwrap_or_default();
         if new.is_empty() {
             continue;
@@ -515,7 +575,7 @@ pub(crate) fn on_read(tx: &Transaction, id: &str) -> R<bool> {
         } else {
             lift(&mut m, id, &p.filled);
         }
-        let filled = lay(&mut m, &c, id, p.view || keep);
+        let filled = lay(&mut m, &main, &c, id, p.view || keep);
         save(tx, &main, &m)?;
         set_filled(tx, &p.row, &filled)?;
         relink(tx, &main)?;
@@ -524,7 +584,7 @@ pub(crate) fn on_read(tx: &Transaction, id: &str) -> R<bool> {
     for p in pages(tx, id)? {
         if let Some(c) = page_content(tx, &p.id)? {
             let mut m = load(tx, id)?;
-            let mut filled = lay(&mut m, &c, &p.id, p.view);
+            let mut filled = lay(&mut m, id, &c, &p.id, p.view);
             // A field the new reading left as this page gave it is still the page's.
             for (k, v) in p.filled.as_object().into_iter().flatten() {
                 if m.columns.get(k).or_else(|| m.details.get(k)) == Some(v) {
@@ -577,6 +637,69 @@ pub fn of_mains(conn: &Connection) -> crate::Result<HashMap<String, Vec<Value>>>
     Ok(out)
 }
 
+/// What a second photo gives a bill, before (or while) it joins:
+/// `what` is `more` (new items), `same` (the same items again), `info` (only
+/// fields the bill lacks) or `picture`; `items` counts the new ones; `ask` holds
+/// both sides of the lines only the local model can tell apart.
+pub fn adds(
+    conn: &Connection,
+    main_id: &str,
+    page_id: &str,
+    same: &[String],
+) -> crate::Result<Value> {
+    let read = |id: &str| -> crate::Result<Content> {
+        load(conn, id).map_err(|_| crate::Error::Invalid("a bill could not be read".into()))
+    };
+    let (main, page) = (read(main_id)?, read(page_id)?);
+    Ok(gives(&main, main_id, &page, same))
+}
+
+/// Like [`adds`], for a reading that is not saved yet.
+pub fn adds_new(conn: &Connection, main_id: &str, details: &Value) -> crate::Result<Value> {
+    let main = load(conn, main_id)
+        .map_err(|_| crate::Error::Invalid("a bill could not be read".into()))?;
+    let page = Content {
+        columns: Map::new(),
+        details: details.as_object().cloned().unwrap_or_default(),
+    };
+    Ok(gives(&main, main_id, &page, &[]))
+}
+
+fn gives(main: &Content, main_id: &str, page: &Content, same: &[String]) -> Value {
+    let (have, new) = (item_lines(main), item_lines(page));
+    let mut known = same_lines(page, main_id);
+    known.extend(same.iter().map(|n| core::key(n)));
+    let full = adds_up(main);
+    let items = core::missing(&have, &new, &known, full).len();
+    let unsure: Vec<&Line> = core::compare(&have, &new)
+        .into_iter()
+        .zip(&new)
+        .filter(|(f, l)| *f == core::Fit::Unsure && !full && !known.contains(&l.name))
+        .map(|(_, l)| l)
+        .collect();
+    let lacks = |m: &Map<String, Value>, p: &Map<String, Value>, keys: &[&str]| {
+        keys.iter().any(|k| empty(m.get(*k)) && !empty(p.get(*k)))
+    };
+    let info = lacks(&main.columns, &page.columns, &COLUMNS)
+        || lacks(&main.details, &page.details, &DETAILS);
+    let what = match (items, new.is_empty()) {
+        (1.., _) => "more",
+        _ if info => "info",
+        (_, false) => "same",
+        _ if empty(page.columns.get("total_minor")) => "picture",
+        _ => "same",
+    };
+    let line =
+        |l: &Line| json!({ "name": l.name, "amount": l.amount_minor.map(|m| m as f64 / 100.0) });
+    let ask = (!unsure.is_empty()).then(|| {
+        json!({
+            "bill": have.iter().map(line).collect::<Vec<_>>(),
+            "photo": unsure.iter().map(|l| line(l)).collect::<Vec<_>>(),
+        })
+    });
+    json!({ "what": what, "items": items, "ask": ask })
+}
+
 /// Bills that look like one order, for the "Same order?" question.
 pub fn suggest(conn: &Connection) -> crate::Result<Vec<Value>> {
     let not: HashSet<(String, String)> = conn
@@ -586,7 +709,7 @@ pub fn suggest(conn: &Connection) -> crate::Result<Vec<Value>> {
     let seen: Vec<core::Seen> = conn
         .prepare(
             "SELECT b.id, b.bill_on, coalesce(nullif(json_extract(b.details, '$.platform'), ''), b.merchant, ''), \
-             CAST(json_extract(b.details, '$.order_id') AS TEXT), b.total_minor IS NOT NULL, \
+             CAST(json_extract(b.details, '$.order_id') AS TEXT), b.total_minor, \
              (SELECT count(*) FROM d_bill_item i WHERE i.bill_id = b.id), \
              CASE WHEN b.link_state = 'linked' THEN b.txn_id END, \
              coalesce(json_extract(b.details, '$.time'), ''), \
@@ -602,7 +725,8 @@ pub fn suggest(conn: &Connection) -> crate::Result<Vec<Value>> {
                 day: r.get(1)?,
                 shop: r.get(2)?,
                 order_id: r.get(3)?,
-                has_total: r.get(4)?,
+                has_total: r.get::<_, Option<i64>>(4)?.is_some(),
+                total_minor: r.get(4)?,
                 items: r.get::<_, i64>(5)? as usize,
                 txn_id: r.get(6)?,
                 time: r.get(7)?,
