@@ -230,7 +230,7 @@ fn snapshot(conn: &Connection) -> crate::Result<Vec<Vec<String>>> {
 /// Compare the derived tables with a full recompute (`pw vault check --derived`).
 /// The recompute is rolled back; nothing changes.
 pub fn derived(db: &mut crate::db::Db) -> crate::Result<Vec<String>> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let before = snapshot(&tx)?;
     crate::derive::rebuild_all(&tx)?;
     let after = snapshot(&tx)?;

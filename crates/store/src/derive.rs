@@ -329,7 +329,7 @@ pub fn refresh_txns(conn: &Connection, ids: &[String]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     refresh_txns_in(&tx, ids)?;
     tx.commit()?;
     Ok(())

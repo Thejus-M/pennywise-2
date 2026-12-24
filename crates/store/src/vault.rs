@@ -176,7 +176,9 @@ impl Vault {
             |r| r.get(0),
         )?;
         if !done {
-            let tx = v.main.transaction()?;
+            let tx = v
+                .main
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             crate::derive::refresh_balances(&tx)?;
             tx.execute(
                 "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('balances_v4', '1')",
