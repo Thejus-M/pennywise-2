@@ -238,6 +238,12 @@ export function work(d: Draft, lines: Line[], paid: number): any {
 export type Problem = { text: string; /** The line to open. */ line?: number | string; /** The person whose total to open. */ person?: string };
 export type SplitState = { ok: boolean; res: any; problem: Problem | null; /** What is wrong with a line, by line. */ lines: Record<string, string>; /** What is left of a line to give, in its own unit (₹ or %). */ left: Record<string, number> };
 
+/** 33% for each of three: whole numbers that mean "the same for everyone". */
+const evenPercents = (t: Tick): boolean => {
+	const each = Math.round(100 / t.people.length);
+	return t.people.length > 2 && t.people.every((n) => Number(t.values[n]) === each);
+};
+
 /** Does the split add up, and if not, where is it wrong? The page, the pop-up, Save and Share all ask here. */
 export function splitState(d: Draft, lines: Line[], paid: number): SplitState {
 	const res = work(d, lines, paid);
@@ -252,7 +258,7 @@ export function splitState(d: Draft, lines: Line[], paid: number): SplitState {
 		if (t.mode === 'amount' && gap) {
 			left[r.line] = gap;
 			bad[r.line] = gap > 0 ? `${money(gap)} not given to anyone` : `${money(-gap)} too much`;
-		} else if (t.mode === 'percent' && t.people.length > 1 && Math.abs(100 - sum) > 0.05 * t.people.length + 1e-6) {
+		} else if (t.mode === 'percent' && t.people.length > 1 && Math.abs(100 - sum) > 0.05 * t.people.length + 1e-6 && !evenPercents(t)) {
 			// 3 × 33.3 is rounding, 90 is not.
 			left[r.line] = r2(100 - sum);
 			bad[r.line] = sum < 100 ? `${left[r.line]}% still to give` : `${-left[r.line]}% too much`;
@@ -306,6 +312,10 @@ export function setBillPercent(d: Draft, paid: number, pct: Record<string, numbe
 		const v = Math.max(0, Number(pct[n]) || 0);
 		overrides[n] = r2((Math.abs(paid) * v) / 100);
 	}
+	// All of it given out: the last one takes the rounding, so the sum is the payment.
+	const last = d.people.filter((n) => overrides[n] > 0).pop();
+	const all = d.people.reduce((a, n) => a + Math.max(0, Number(pct[n]) || 0), 0);
+	if (last && Math.abs(all - 100) < 1e-6) overrides[last] = r2(Math.abs(paid) - d.people.reduce((a, n) => a + (n === last ? 0 : overrides[n]), 0));
 	return { ...d, overrides };
 }
 

@@ -39,7 +39,7 @@
 		{/each}
 	</ul>
 	{#snippet foot()}
-		{#if from && into}<p class="say">All of <b>{from.name}</b> goes to <b>{into.name}</b>. You can undo it.</p>{/if}
+		{#if from && into}<p class="say">All of <b>{from.name}</b> goes to <b>{into.name}</b>. You can undo it until you change one of their splits.</p>{/if}
 		<Button kind="quiet" onclick={onclose}>Cancel</Button>
 		<Button kind="main" disabled={!picked || store.offline} {busy} onclick={join}>Join</Button>
 	{/snippet}

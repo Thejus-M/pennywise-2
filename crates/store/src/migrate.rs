@@ -122,6 +122,8 @@ fn apply(conn: &mut Connection, kind: Kind, have: i64, upto: i64, check_keys: bo
     // It reads before it writes: without the write lock at the start, SQLite refuses it at once
     // ("database is locked") when another login writes in between.
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    // Read again behind the lock: another program can have done them meanwhile.
+    let have = version(&tx)?.max(have);
     let pending = (upto - have).max(0) as usize;
     for (i, sql) in steps(kind)
         .iter()

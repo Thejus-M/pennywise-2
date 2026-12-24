@@ -329,3 +329,232 @@ fn all_parts_count_and_are_paid_back_in_one_step() {
     assert_eq!(people(&v)[0].owes_minor, 210 * 300_00);
     v.healthy();
 }
+
+// ---- cases a bug hunt proved wrong once ----
+
+/// The first split makes the person; a second name is added; the split is undone.
+#[test]
+fn other_name_of_a_person_whose_split_was_undone() {
+    let (mut v, t) = with(2);
+    let shares = json!([{ "name": "Asha", "amount_minor": 300_00 }]);
+    let (cmd, _) = v
+        .run("split.set", json!({ "txn_id": t[0], "shares": shares }))
+        .unwrap();
+    let a = id(&v, "Asha");
+    v.run("person.name_add", json!({ "id": a, "name": "Asha K" }))
+        .unwrap();
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    v.run(
+        "split.set",
+        json!({ "txn_id": t[1], "shares": [{ "name": "Asha K", "amount_minor": 300_00 }] }),
+    )
+    .unwrap();
+    v.healthy();
+    assert_eq!(people(&v).iter().map(|p| p.owes_minor).sum::<i64>(), 300_00);
+}
+
+/// Take a name away, make a new person with it, undo the first step.
+#[test]
+fn one_name_for_two_people_after_undo() {
+    let (mut v, t) = with(2);
+    split(&mut v, &t[0], &["Asha"]);
+    let a = id(&v, "Asha");
+    v.run("person.name_add", json!({ "id": a, "name": "Asha K" }))
+        .unwrap();
+    let (rm, _) = v
+        .run("person.name_remove", json!({ "id": a, "name": "Asha K" }))
+        .unwrap();
+    split(&mut v, &t[1], &["Asha K"]);
+    // The name is taken: refused, not two owners.
+    assert!(v.run("undo", json!({ "target": rm })).is_err());
+    let two = people(&v)
+        .iter()
+        .filter(|p| p.name == "Asha K" || p.also.iter().any(|x| x == "Asha K"))
+        .count();
+    assert_eq!(two, 1, "one name is two people");
+}
+
+/// Undo of a merge after someone made a new person with the old name.
+#[test]
+fn undo_of_a_merge_after_a_rename_back() {
+    let (mut v, t) = with(2);
+    split(&mut v, &t[0], &["Asha"]);
+    split(&mut v, &t[1], &["Asha K"]);
+    let (a, k) = (id(&v, "Asha"), id(&v, "Asha K"));
+    let (m, _) = v
+        .run("person.merge", json!({ "from_id": k, "into_id": a }))
+        .unwrap();
+    v.run("person.name_remove", json!({ "id": a, "name": "Asha K" }))
+        .unwrap();
+    v.run("person.add", json!({ "name": "Asha K" })).unwrap();
+    // The name is taken: refused, not two owners.
+    assert!(v.run("undo", json!({ "target": m })).is_err());
+    let two = people(&v).iter().filter(|p| p.name == "Asha K").count();
+    assert_eq!(two, 1);
+}
+
+#[test]
+fn undo_of_a_rename_after_the_old_name_was_given_away() {
+    let (mut v, t) = with(2);
+    split(&mut v, &t[0], &["Asha"]);
+    let a = id(&v, "Asha");
+    let (rn, _) = v
+        .run("person.rename", json!({ "id": a, "name": "Asha N" }))
+        .unwrap();
+    v.run("person.rename", json!({ "id": a, "name": "Asha N" }))
+        .unwrap();
+    v.run("person.name_remove", json!({ "id": a, "name": "Asha" }))
+        .unwrap();
+    split(&mut v, &t[1], &["Asha"]);
+    // The name is taken: refused, not two owners.
+    assert!(v.run("undo", json!({ "target": rn })).is_err());
+    assert_eq!(people(&v).iter().filter(|p| p.name == "Asha").count(), 1);
+}
+
+#[test]
+fn capital_letters_outside_ascii() {
+    let (mut v, t) = with(2);
+    split(&mut v, &t[0], &["Élan"]);
+    split(&mut v, &t[1], &["élan"]);
+    assert_eq!(people(&v).len(), 1);
+}
+
+/// One credit pays two parts; one is taken back; the credit keeps its mark; then the other.
+#[test]
+fn unsettle_one_of_two() {
+    let (mut v, t) = with(2);
+    split(&mut v, &t[0], &["Asha"]);
+    split(&mut v, &t[1], &["Asha"]);
+    let credit: String =
+        v.v.main
+            .query_row("SELECT id FROM txn WHERE amount_minor > 0", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let flow = |v: &V| -> Option<String> {
+        v.v.main
+            .query_row(
+                "SELECT flow FROM txn_user WHERE txn_id = ?1",
+                [&credit],
+                |r| r.get(0),
+            )
+            .unwrap_or(None)
+    };
+    let ids: Vec<String> = people(&v)[0].shares.iter().map(|s| s.id.clone()).collect();
+    v.run("split.settle_many", json!({ "ids": ids, "txn_id": credit }))
+        .unwrap();
+    assert_eq!(flow(&v).as_deref(), Some("repaid"));
+    v.run("split.unsettle", json!({ "id": ids[0] })).unwrap();
+    assert_eq!(flow(&v).as_deref(), Some("repaid"));
+    assert_eq!(people(&v)[0].owes_minor, 300_00);
+    v.healthy();
+    v.run("split.unsettle", json!({ "id": ids[1] })).unwrap();
+    assert_eq!(flow(&v), None);
+    v.healthy();
+    assert_eq!(people(&v)[0].owes_minor, 600_00);
+}
+
+#[test]
+fn a_person_called_you() {
+    let (mut v, t) = with(2);
+    split(&mut v, &t[0], &["Asha"]);
+    let a = id(&v, "Asha");
+    let r = v.run("person.rename", json!({ "id": a, "name": "You" }));
+    assert!(r.is_err());
+}
+
+/// Another name that a group has together with the person: once in the group; undo brings both back.
+#[test]
+fn name_add_group_with_both() {
+    let (mut v, t) = with(1);
+    split(&mut v, &t[0], &["Asha"]);
+    v.run("setting.set", json!({ "key": "split.groups", "value": [{ "name": "Home", "members": ["Asha K", "Asha", "Ravi"] }] })).unwrap();
+    let before = all(&v);
+    let a = id(&v, "Asha");
+    let (c, _) = v
+        .run("person.name_add", json!({ "id": a, "name": "asha k" }))
+        .unwrap();
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(all(&v), before);
+    v.healthy();
+}
+
+/// The old split page, open since before the merge, saves with both names or the old one in the detail.
+#[test]
+fn detail_with_an_other_name() {
+    let (mut v, t) = with(2);
+    split(&mut v, &t[0], &["Asha K"]);
+    split(&mut v, &t[1], &["Asha"]);
+    let (a, k) = (id(&v, "Asha"), id(&v, "Asha K"));
+    v.run("person.merge", json!({ "from_id": k, "into_id": a }))
+        .unwrap();
+    split(&mut v, &t[0], &["Asha K"]);
+    let p = people(&v);
+    let d: Vec<String> = p[0]
+        .shares
+        .iter()
+        .map(|s| {
+            s.detail
+                .as_ref()
+                .map(|d| d["people"].to_string())
+                .unwrap_or_default()
+        })
+        .collect();
+    assert!(d.iter().all(|x| x == "[\"Asha\"]"), "{d:?}");
+}
+
+/// Taxes by percent: `detail.extras.pct` has names too.
+#[test]
+fn tax_percents_follow_a_new_name_and_a_merge() {
+    let (mut v, t) = with(2);
+    v.run("split.set", json!({ "txn_id": t[0], "shares": [{ "name": "Asha K", "amount_minor": 300_00 }],
+        "detail": { "people": ["Asha K"], "overrides": {}, "items": [{ "line": 1, "people": ["You", "Asha K"] }],
+                    "extras": { "mode": "percent", "pct": { "You": 20, "Asha K": 80 } } } })).unwrap();
+    let a = id(&v, "Asha K");
+    v.run("person.rename", json!({ "id": a, "name": "Asha" }))
+        .unwrap();
+    let d = people(&v)[0].shares[0].detail.clone().unwrap();
+    assert_eq!(d["people"], json!(["Asha"]));
+    assert_eq!(d["extras"]["pct"], json!({ "You": 20, "Asha": 80 }));
+}
+
+#[test]
+fn names_that_are_persons() {
+    let bad: Vec<&str> = ["Anne-Marie D", "कृष्ण", "Ola N"]
+        .into_iter()
+        .filter(|n| !pennywise_core::display::is_person("UPI/P2A/1/x", n))
+        .collect();
+    assert_eq!(bad, Vec::<&str>::new());
+}
+
+/// The same command order as a page left open: rename, then the split is saved with the old name.
+#[test]
+fn split_saved_with_the_old_name_after_a_rename() {
+    let (mut v, t) = with(1);
+    split(&mut v, &t[0], &["Asha"]);
+    let a = id(&v, "Asha");
+    v.run("person.rename", json!({ "id": a, "name": "Asha N" }))
+        .unwrap();
+    split(&mut v, &t[0], &["Asha"]);
+    let p = people(&v);
+    assert_eq!(
+        p[0].shares[0].detail.as_ref().unwrap()["people"],
+        json!(["Asha N"])
+    );
+}
+
+/// The way back that works: undo the join first, then the split.
+#[test]
+fn undo_join_then_undo_split_remove() {
+    let (mut v, t) = with(2);
+    split(&mut v, &t[0], &["Asha"]);
+    split(&mut v, &t[1], &["Asha K"]);
+    let (rm, _) = v.run("split.remove", json!({ "txn_id": t[1] })).unwrap();
+    let (a, k) = (id(&v, "Asha"), id(&v, "Asha K"));
+    let (m, _) = v
+        .run("person.merge", json!({ "from_id": k, "into_id": a }))
+        .unwrap();
+    v.run("undo", json!({ "target": m })).unwrap();
+    v.run("undo", json!({ "target": rm })).unwrap();
+    assert_eq!(people(&v).iter().map(|p| p.owes_minor).sum::<i64>(), 600_00);
+}

@@ -444,6 +444,12 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
         if undone == 0 {
             return Err(CmdError::Rejected("it is in use, so it stays".into()));
         }
+        if changes
+            .iter()
+            .any(|c| matches!(c.tbl.as_str(), "person" | "person_alias"))
+        {
+            crate::person::one_owner(tx)?;
+        }
         Ok(json!({ "undone": target, "rows": undone }))
     })
 }

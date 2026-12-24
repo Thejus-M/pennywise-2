@@ -341,3 +341,19 @@ fn teach_moves_every_payment_that_follows_and_undo_brings_all_back() {
     assert_eq!(counted(&v, RAVI2).0, Some("food_out.restaurants".into()));
     v.healthy();
 }
+
+// ---- cases a bug hunt proved wrong once ----
+
+#[test]
+fn more_than_500_ticked_payments_can_be_changed() {
+    let mut v = payee_vault();
+    let id = v.txn_id(RAVI1);
+    let food = cat(&v, "food_out.restaurants");
+    let ids = vec![id; 501];
+    let a = v.run("txn.review_many", json!({ "ids": ids, "reviewed": true }));
+    let b = v.run(
+        "txn.categorise_many",
+        json!({ "ids": ids, "category_id": food }),
+    );
+    assert!(a.is_ok() && b.is_ok());
+}

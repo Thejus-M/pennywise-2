@@ -26,11 +26,14 @@ function opt(args: string[], name: string): string {
 	const v = i === -1 ? '' : (args[i + 1] ?? '');
 	return v === '-' ? '' : v;
 }
+const FLAGS = new Set(['--only-this', '--unlock', '--undo']);
+const VALUED = new Set(['--detail', '--place', '--budget']);
 const positional = (args: string[]) => {
 	const out: string[] = [];
 	for (let i = 0; i < args.length; i++) {
-		if (args[i].startsWith('--')) {
-			if (args[i] !== '--only-this' && args[i] !== '--unlock' && args[i] !== '--undo') i++;
+		// Only our own options: a note or a name may start with two dashes.
+		if (FLAGS.has(args[i]) || VALUED.has(args[i])) {
+			if (VALUED.has(args[i])) i++;
 			continue;
 		}
 		out.push(args[i]);

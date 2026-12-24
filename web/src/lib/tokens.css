@@ -130,7 +130,7 @@
 	--z-sticky: 10;
 	--z-tabbar: 40;
 	--z-notice: 50;
-	--z-sheet: 60;
+	--z-sheet: 85; /* over the full-screen bill (80): it opens pop-ups too */
 	--z-toast: 100;
 
 	/* Motion: slow in / slow out, snappy durations, one spring. */

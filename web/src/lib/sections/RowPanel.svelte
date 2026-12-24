@@ -67,7 +67,9 @@
 	function merge(v: string, close: () => void) {
 		const to = payees.get(v.toLowerCase());
 		close();
-		if (to) void store.mergePayee(own.groupKey, to);
+		// The payee of now: a new name given in this panel changed it.
+		const from = store.transactions.find((x: any) => x.id === own.id)?.groupKey ?? own.groupKey;
+		if (to) void store.mergePayee(from, to);
 	}
 	/** Esc in the panel goes back to its row. */
 	function key(e: KeyboardEvent) {
