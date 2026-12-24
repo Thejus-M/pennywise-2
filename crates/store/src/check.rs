@@ -120,10 +120,7 @@ pub fn refs(tx: &Transaction, before: i64) -> Result<(), CmdError> {
                         |r| r.get(0),
                     )?;
                     if n > 0 {
-                        return Err(CmdError::Rejected(format!(
-                            "{n} {} row(s) still use this {tbl} row; change them first",
-                            fk.child
-                        )));
+                        return Err(CmdError::Rejected(in_use(&fk.child)));
                     }
                 }
             }
@@ -236,4 +233,19 @@ pub fn derived(db: &mut crate::db::Db) -> crate::Result<Vec<String>> {
         problems.push(format!("bill {id}: item rows differ from the bill's JSON"));
     }
     Ok(problems)
+}
+
+/// Why a row cannot go: what still uses it, in the user's words.
+fn in_use(child: &str) -> String {
+    let what = match child {
+        "txn_user" | "txn_alloc" => "a category, a note or a name",
+        "split" | "split_share" | "claim" => "a split",
+        "bill" | "bill_page" => "a bill",
+        "trip_member" | "trip" => "a trip",
+        "transfer_link" => "a transfer",
+        "refund_link" => "a refund",
+        "txn" | "observation" => "payments",
+        other => return format!("something else still uses this ({other}); remove that first"),
+    };
+    format!("{what} still uses this; remove that first")
 }

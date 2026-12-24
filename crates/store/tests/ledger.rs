@@ -127,7 +127,7 @@ fn seed_is_idempotent_and_cannot_be_undone() {
         pennywise_core::category::seed_in().version
     );
     let r = t.run("undo", json!({ "target": target }));
-    assert!(matches!(r, Err(CmdError::Rejected(m)) if m.contains("built-in")));
+    assert!(matches!(r, Err(CmdError::Rejected(m)) if m.contains("stay as they are")));
     t.healthy();
 }
 
@@ -304,7 +304,7 @@ fn stale_edits_conflict_and_dangling_undo_is_refused() {
     t.ok("txn.note", json!({"id": y, "note": "keep me"}));
     let r = t.run("undo", json!({"target": create2}));
     assert!(
-        matches!(&r, Err(CmdError::Rejected(m)) if m.contains("txn_user")),
+        matches!(&r, Err(CmdError::Rejected(m)) if m.contains("a note")),
         "{r:?}"
     );
     // Bank lines cannot be edited.

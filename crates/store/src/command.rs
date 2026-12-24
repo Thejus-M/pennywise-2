@@ -230,6 +230,13 @@ struct RowChange {
 }
 
 /// Undo command `target` as the new command `meta`.
+/// Commands that bring in what a bank or a photo says. The bank is the source
+/// of truth: taking such a command back would remove real payments, so nobody
+/// can. A copy is hidden with `txn.hide_duplicate` instead.
+pub fn is_source(name: &str) -> bool {
+    name == "import.commit" || name.starts_with("seed.")
+}
+
 pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdError> {
     execute(db, meta, |tx| {
         let status: Option<(String, String)> = tx
@@ -240,9 +247,11 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
             )
             .optional()?;
         if let Some((_, name)) = &status
-            && name.starts_with("seed.")
+            && is_source(name)
         {
-            return Err(CmdError::Rejected("built-in data cannot be undone".into()));
+            return Err(CmdError::Rejected(
+                "payments from the bank stay as they are; hide a copy instead".into(),
+            ));
         }
         match status.as_ref().map(|s| s.0.as_str()) {
             Some("ok") => {}

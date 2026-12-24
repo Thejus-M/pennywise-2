@@ -10,7 +10,7 @@ use pennywise_core::money::format_inr;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 type Hist = (String, String, Option<String>, Option<String>, String);
 type Row = Map<String, Value>;
@@ -77,12 +77,21 @@ pub struct Entry {
     pub more: usize,
     /// The payment it is about, when one.
     pub txn_id: Option<String>,
-    /// A later undo took this back.
+    /// A later undo took this back (and was not taken back itself).
     pub undone: bool,
+    /// When, if so.
+    pub undone_at: Option<String>,
     /// This entry is an undo.
     pub is_undo: bool,
-    /// Made by the person (web app or CLI), not by a fetch, an import or a scan.
+    /// An undo is possible at all: nobody takes back what the bank or a photo
+    /// said (`command::is_source`).
+    pub can_undo: bool,
+    /// Something it touched changed again later, so that comes first.
+    pub changed_later: bool,
+    /// Made by the person, not by a fetch, an import, the bill reader or a scan.
     pub manual: bool,
+    /// Who did it, in a word.
+    pub source: &'static str,
 }
 
 fn obj(s: Option<String>) -> Row {
@@ -108,46 +117,235 @@ fn short(s: &str) -> String {
     }
 }
 
+/// A command in words. `None`: it has none yet (a test keeps that from shipping).
+fn words(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "setting.set" => "Changed a setting",
+        "setting.remove" => "Reset a setting",
+        "account.create" => "Added an account",
+        "account.update" => "Edited an account",
+        "account.archive" => "Archived an account",
+        "txn.create" => "Added a payment",
+        "txn.categorise" => "Changed a category",
+        "txn.categorise_many" => "Changed categories",
+        "guess.accept" => "Approved the AI's categories",
+        "txn.note" => "Edited a note",
+        "txn.review" | "txn.review_many" => "Marked as reviewed",
+        "txn.update" => "Edited a payment",
+        "txn.void" => "Removed a payment",
+        "txn.restore" => "Brought back a payment",
+        "txn.merge_copies" => "Hid copies of payments",
+        "txn.hide_duplicate" => "Hid a copy of a payment",
+        "txn.not_duplicate" => "Said two payments are both real",
+        "alloc.set" => "Split into categories",
+        "split.set" | "split.detail" => "Split with people",
+        "split.remove" => "Removed a split",
+        "split.settle" => "Marked a share as paid back",
+        "split.unsettle" => "Marked a share as not paid back",
+        "split.category" => "Changed the category of a split",
+        "bill.add" => "Added a bill photo",
+        "bill.read" => "Read a bill photo",
+        "bill.assign" => "Split a bill by item",
+        "bill.edit" => "Edited a bill",
+        "bill.categories" => "Found the categories of a bill",
+        "bill.link" | "bill.confirm" => "Linked a bill",
+        "bill.kind" => "Said what a photo is",
+        "bill.unlink" => "Unlinked a bill",
+        "bill.remove" => "Removed a bill",
+        "bill.join" => "Joined two photos of one bill",
+        "bill.separate" => "Made a photo a bill of its own",
+        "bill.not_same" => "Said two bills are not one order",
+        "bill.plan" => "Kept a split for a bill",
+        "bill.drop_totals" => "Cleaned up the items of a bill",
+        "bill.guess_scan" => "Checked receipts against payments",
+        "delivery.set" => "Answered \u{201c}Received it?\u{201d}",
+        "transfer.scan" => "Looked for transfers between your accounts",
+        "transfer.link" | "transfer.confirm" => "Matched a transfer",
+        "transfer.reject" => "Said a payment is not a transfer",
+        "transfer.unlink" => "Took a transfer apart",
+        "refund.link" | "refund.confirm" => "Matched a refund",
+        "refund.unlink" => "Took a refund apart",
+        "refund.reject" => "Said it is not a refund",
+        "refund.expect" => "Waiting for a refund",
+        "payee.rename" => "Changed a name",
+        "payee.teach" => "Taught a name to later payments",
+        "payee.merge" => "Joined two names",
+        "category.create" => "Added a category",
+        "category.archive" => "Archived a category",
+        "category.update" => "Edited a category",
+        "rule.add" => "Added a rule",
+        "rule.update" => "Edited a rule",
+        "rule.remove" => "Removed a rule",
+        "trip.add" => "Added a trip",
+        "trip.member" => "Changed the payments of a trip",
+        "bank.add" => "Added a bank",
+        "bank.remove" => "Removed a bank",
+        "card.statement_set" => "Saved a card bill",
+        "card.mark_paid" => "Marked a card bill as paid",
+        "card.accept_bank" => "Took the bank's figure",
+        "envelope.seed" => "Set up budgets",
+        "import.commit" => "Checked the bank",
+        "undo" => "Took back a change",
+        "import.resolve" => "Matched a waiting bank line",
+        "import.resolve_new" => "Kept a waiting bank line",
+        "transfer.set_kind" => "Changed the kind of a transfer",
+        "account.reconcile" => "Checked a balance",
+        "account.unlock" => "Unlocked an account",
+        "card.statement_remove" => "Removed a card bill",
+        "goal.add" => "Added a goal",
+        "goal.update" => "Edited a goal",
+        "goal.remove" => "Removed a goal",
+        "holding.add" => "Added a holding",
+        "holding.update" => "Edited a holding",
+        "holding.remove" => "Removed a holding",
+        "recurring.add" => "Added a recurring payment",
+        "recurring.update" => "Edited a recurring payment",
+        "recurring.end" => "Ended a recurring payment",
+        "recurring.remove" => "Removed a recurring payment",
+        "recurring.dismiss" => "Said a payment is not recurring",
+        "person.add" => "Added a person",
+        "person.rename" => "Renamed a person",
+        "bill.failed" => "Could not read a bill photo",
+        "bill.item_photos" => "Cut out the photos of items",
+        "bill.file" => "Put a bill away",
+        "payee.scan" => "Looked for names",
+        "payee.set_category" => "Set the category of a name",
+        "refund.scan" => "Looked for refunds",
+        "refund.restore" => "Brought back a refund match",
+        "envelope.set" => "Changed a budget",
+        "envelope.remove" => "Removed a budget",
+        "envelope.assign" => "Put money in a budget",
+        "envelope.move" => "Moved money between budgets",
+        "trip.update" => "Edited a trip",
+        "trip.remove" => "Removed a trip",
+        "trip.never" => "Changed what never counts in trips",
+        "rule.enable" => "Turned a rule on or off",
+        "rule.move" => "Changed the order of rules",
+        _ => return None,
+    })
+}
+
 fn title_of(name: &str) -> String {
-    match name {
-        "txn.categorise" => "Changed a category".into(),
-        "txn.categorise_many" => "Changed categories".into(),
-        "guess.accept" => "Approved the AI's categories".into(),
-        "txn.note" => "Edited a note".into(),
-        "txn.review" | "txn.review_many" => "Marked as reviewed".into(),
-        "txn.update" => "Edited a payment".into(),
-        "txn.void" => "Removed a payment".into(),
-        "txn.restore" => "Brought back a payment".into(),
-        "split.set" | "split.detail" => "Split with people".into(),
-        "split.remove" => "Removed a split".into(),
-        "split.settle" => "Marked a share as paid back".into(),
-        "split.unsettle" => "Marked a share as not paid back".into(),
-        "split.category" => "Changed the category of a split".into(),
-        "bill.assign" => "Split a bill by item".into(),
-        "bill.edit" => "Edited a bill".into(),
-        "bill.categories" => "Found the categories of a bill".into(),
-        "bill.link" | "bill.confirm" => "Linked a bill".into(),
-        "bill.kind" => "Said what a photo is".into(),
-        "bill.unlink" => "Unlinked a bill".into(),
-        "bill.remove" => "Removed a bill".into(),
-        "bill.join" => "Joined two photos of one bill".into(),
-        "bill.separate" => "Made a photo a bill of its own".into(),
-        "bill.not_same" => "Said two bills are not one order".into(),
-        "delivery.set" => "Answered \u{201c}Received it?\u{201d}".into(),
-        "bill.guess_scan" => "Checked receipts against payments".into(),
-        "transfer.scan" => "Looked for transfers between your accounts".into(),
-        "transfer.link" | "transfer.confirm" => "Matched a transfer".into(),
-        "transfer.reject" => "Said a payment is not a transfer".into(),
-        "import.commit" => "Checked the bank".into(),
-        "undo" => "Undid an earlier change".into(),
-        other => {
-            let t = other.replace(['.', '_'], " ");
-            let mut c = t.chars();
-            c.next()
-                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                .unwrap_or_default()
+    words(name).unwrap_or("Changed something").into()
+}
+
+/// Who did it, in a word.
+fn source_of(name: &str, client: &str) -> &'static str {
+    match (name, client) {
+        ("bill.read" | "bill.categories", _) => "Bill reader",
+        ("transfer.scan" | "bill.guess_scan", _) => "Automatic",
+        (_, "fetcher") => "Fetch",
+        (_, "legacy") => "Pennywise 1",
+        (_, "web" | "cli") => "You",
+        _ => "Automatic",
+    }
+}
+
+/// A value to compare: a missing field, `null` and empty text are one thing.
+fn value<'v>(r: &'v Row, k: &str) -> Option<&'v Value> {
+    r.get(k).filter(|v| !v.is_null() && v.as_str() != Some(""))
+}
+
+/// "2026-11-09" as "09-Nov-2026", the way the other pages write a day.
+fn day_text(iso: &str) -> String {
+    const M: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut p = iso.split('-');
+    match (
+        p.next(),
+        p.next().and_then(|m| m.parse::<usize>().ok()),
+        p.next(),
+    ) {
+        (Some(y), Some(m), Some(d)) if (1..=12).contains(&m) => format!("{d}-{}-{y}", M[m - 1]),
+        _ => iso.into(),
+    }
+}
+
+fn flow_text(f: Option<String>) -> String {
+    match f.as_deref() {
+        None => "automatic",
+        Some("spend" | "expense") => "spending",
+        Some("transfer") => "own transfer",
+        Some("lent") => "money lent",
+        Some(other) => return other.replace('_', " "),
+    }
+    .into()
+}
+
+/// What each undo took back, leaving out an undo that was taken back itself:
+/// target -> when.
+fn taken_back(conn: &Connection) -> crate::Result<HashMap<String, String>> {
+    let mut out = HashMap::new();
+    let mut st = conn.prepare(
+        "SELECT cmd_id, json_extract(args, '$.target'), at FROM command_log \
+         WHERE name = 'undo' AND outcome = 'ok' ORDER BY seq_to DESC, rowid DESC",
+    )?;
+    let rows = st.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (id, target, at) = row?;
+        // Newest first: whatever took this undo back was seen already.
+        if let Some(t) = target.filter(|_| !out.contains_key(&id)) {
+            out.insert(t, at);
         }
     }
+    Ok(out)
+}
+
+/// The title of an undo: what it took back, or brought back.
+fn undo_title(conn: &Connection, cmd_id: &str) -> crate::Result<String> {
+    let mut st = conn.prepare_cached(
+        "SELECT t.cmd_id, t.name FROM command_log u JOIN command_log t \
+         ON t.cmd_id = json_extract(u.args, '$.target') WHERE u.cmd_id = ?1",
+    )?;
+    let mut id = cmd_id.to_string();
+    let mut back = false;
+    loop {
+        let row: Option<(String, String)> = st
+            .query_row([&id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        back = !back;
+        match row {
+            Some((next, name)) if name == "undo" => id = next,
+            Some((_, name)) => {
+                let what = title_of(&name);
+                return Ok(format!(
+                    "{}: {}",
+                    if back { "Took back" } else { "Put again" },
+                    what
+                ));
+            }
+            None => return Ok(title_of("undo")),
+        }
+    }
+}
+
+/// Did anything this command wrote change again after it? Then an undo is refused.
+fn changed_later(conn: &Connection, cmd_id: &str) -> crate::Result<bool> {
+    let last: Vec<(String, String, Option<String>)> = {
+        let mut st = conn.prepare_cached(
+            "SELECT tbl, row_key, new FROM history h WHERE cmd_id = ?1 AND seq = \
+             (SELECT max(seq) FROM history x WHERE x.cmd_id = ?1 AND x.tbl = h.tbl AND x.row_key = h.row_key)",
+        )?;
+        st.query_map([cmd_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    let mut now = conn.prepare_cached(
+        "SELECT new FROM history WHERE tbl = ?1 AND row_key = ?2 ORDER BY seq DESC LIMIT 1",
+    )?;
+    for (tbl, key, mine) in last {
+        let current: Option<String> = now.query_row(params![tbl, key], |r| r.get(0))?;
+        if obj(current) != obj(mine) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Names and payment facts, looked up once per call.
@@ -300,7 +498,7 @@ fn txn_of_split(conn: &Connection, split_id: &str) -> Option<String> {
     .ok()
 }
 
-/// Newest first. `before`: only entries older than this sequence number. `txn`: only
+/// Newest first. `find`: only entries with a payment whose name holds this text. `before`: only entries older than this sequence number. `txn`: only
 /// entries about this payment. `kind`: `"manual"`, `"auto"` or anything else for all.
 pub fn list(
     conn: &Connection,
@@ -308,13 +506,11 @@ pub fn list(
     limit: usize,
     txn: Option<&str>,
     kind: &str,
+    find: Option<&str>,
 ) -> crate::Result<Vec<Entry>> {
+    let find = find.map(|f| f.trim().to_lowercase()).filter(|f| !f.is_empty());
     let limit = limit.clamp(1, 200);
-    let undone: BTreeSet<String> = conn
-        .prepare("SELECT json_extract(args, '$.target') FROM command_log WHERE name = 'undo' AND outcome = 'ok'")?
-        .query_map([], |r| r.get::<_, Option<String>>(0))?
-        .filter_map(|r| r.ok().flatten())
-        .collect();
+    let undone = taken_back(conn)?;
     let mut lk = Lookup::new(conn);
     let mut out: Vec<Entry> = Vec::new();
     let mut cursor = before.unwrap_or(i64::MAX);
@@ -343,7 +539,8 @@ pub fn list(
         }
         for (cmd_id, name, client, at, from, to) in &batch {
             cursor = *to;
-            let manual = matches!(client.as_str(), "web" | "cli");
+            let source = source_of(name, client);
+            let manual = source == "You";
             if (kind == "manual" && !manual) || (kind == "auto" && manual) {
                 continue;
             }
@@ -360,7 +557,7 @@ pub fn list(
             let mut line_order: Vec<String> = Vec::new();
             for (tbl, op, old, new, _) in hist {
                 let (o, n) = (obj(old), obj(new));
-                let changed = |k: &str| o.get(k) != n.get(k);
+                let changed = |k: &str| value(&o, k) != value(&n, k);
                 let gone = n.get("deleted_at").is_some_and(|v| !v.is_null())
                     && o.get("deleted_at").is_none_or(Value::is_null);
                 match tbl.as_str() {
@@ -380,6 +577,16 @@ pub fn list(
                         else {
                             continue;
                         };
+                        // A removed row says nothing any more: its edits are gone.
+                        let live = |r: &Row| {
+                            if value(r, "deleted_at").is_some() {
+                                Row::new()
+                            } else {
+                                r.clone()
+                            }
+                        };
+                        let (o, n) = (live(&o), live(&n));
+                        let changed = |k: &str| value(&o, k) != value(&n, k);
                         if changed("category_id") {
                             let (a, b) = (
                                 lk.cat(o.get("category_id").and_then(Value::as_str)),
@@ -405,9 +612,16 @@ pub fn list(
                             );
                         }
                         if changed("note") {
-                            let c = match text_of(&n, "note").filter(|s| !s.is_empty()) {
-                                Some(s) => Change::text("Note", format!("“{}”", short(&s))),
-                                None => Change::text("Note", "Removed".into()),
+                            let said = |r: &Row| {
+                                value(r, "note")
+                                    .and_then(Value::as_str)
+                                    .map(|s| format!("“{}”", short(s)))
+                            };
+                            let c = match (said(&o), said(&n)) {
+                                (Some(a), Some(b)) => Change::pair("Note", a, b),
+                                (_, Some(b)) => Change::text("Note", b),
+                                (Some(a), None) => Change::text("Note", format!("Removed {a}")),
+                                (None, None) => continue,
                             };
                             t.add(&id, Some(c));
                         }
@@ -415,9 +629,9 @@ pub fn list(
                             t.add(
                                 &id,
                                 Some(Change::pair(
-                                    "Kind",
-                                    text_of(&o, "flow").unwrap_or_else(|| "automatic".into()),
-                                    text_of(&n, "flow").unwrap_or_else(|| "automatic".into()),
+                                    "Counts as",
+                                    flow_text(text_of(&o, "flow")),
+                                    flow_text(text_of(&n, "flow")),
                                 )),
                             );
                         }
@@ -429,9 +643,46 @@ pub fn list(
                                 Some(Change::text("Review", "Marked as reviewed".into())),
                             );
                         }
-                        if gone {
-                            t.add(&id, Some(Change::text("Your edits", "Cleared".into())));
-                        }
+                        t.add(&id, None);
+                    }
+                    "txn" => {
+                        let Some(id) = text_of(&n, "id") else {
+                            continue;
+                        };
+                        let shown = |r: &Row| {
+                            value(r, "deleted_at").is_none()
+                                && text_of(r, "status").as_deref() != Some("void")
+                        };
+                        let c = match (shown(&o), shown(&n)) {
+                            (true, false) => Change::text("Payment", "Hidden".into()),
+                            (false, true) => Change::text("Payment", "Shown again".into()),
+                            _ => continue,
+                        };
+                        t.add(&id, Some(c));
+                    }
+                    "trip_member" => {
+                        let Some(id) = text_of(&n, "txn_id").or_else(|| text_of(&o, "txn_id"))
+                        else {
+                            continue;
+                        };
+                        let trip = text_of(&n, "trip_id").or_else(|| text_of(&o, "trip_id"));
+                        let trip: String = trip
+                            .and_then(|t| {
+                                conn.query_row("SELECT name FROM trip WHERE id = ?1", [t], |r| {
+                                    r.get(0)
+                                })
+                                .ok()
+                            })
+                            .unwrap_or_else(|| "a trip".into());
+                        let out = gone
+                            || op == "delete"
+                            || text_of(&n, "mode").as_deref() == Some("remove");
+                        let c = if out {
+                            format!("Taken out of {trip}")
+                        } else {
+                            format!("Added to {trip}")
+                        };
+                        t.add(&id, Some(Change::text("Trip", c)));
                     }
                     "txn_alloc" => {
                         let Some(id) = text_of(&n, "txn_id").or_else(|| text_of(&o, "txn_id"))
@@ -529,7 +780,7 @@ pub fn list(
                                 s.push_str(&format!(" {}", format_inr(t)));
                             }
                             if let Some(d) = on {
-                                s.push_str(&format!(", {d}"));
+                                s.push_str(&format!(", {}", day_text(&d)));
                             }
                             s
                         };
@@ -628,9 +879,19 @@ pub fn list(
             {
                 continue;
             }
+            if let Some(f) = &find
+                && !t.order.iter().any(|i| lk.pay(i).0.to_lowercase().contains(f))
+            {
+                continue;
+            }
             let total = t.order.len();
-            let mut title = title_of(name);
-            if fetched > 0 {
+            let is_undo = name == "undo";
+            let mut title = if is_undo {
+                undo_title(conn, cmd_id)?
+            } else {
+                title_of(name)
+            };
+            if fetched > 0 && !is_undo {
                 title = format!(
                     "{fetched} new payment{} from {}",
                     if fetched == 1 { "" } else { "s" },
@@ -657,6 +918,9 @@ pub fn list(
                     }
                 })
                 .collect();
+            let can_undo = !undone.contains_key(cmd_id)
+                && !crate::command::is_source(name)
+                && !matches!(name.as_str(), "bill.add" | "bill.read");
             out.push(Entry {
                 cmd_id: cmd_id.clone(),
                 seq: *to,
@@ -667,9 +931,13 @@ pub fn list(
                 items,
                 more: total.saturating_sub(SHOWN),
                 txn_id: (total == 1).then(|| t.order[0].clone()),
-                undone: undone.contains(cmd_id),
-                is_undo: name == "undo",
+                undone: undone.contains_key(cmd_id),
+                undone_at: undone.get(cmd_id).cloned(),
+                is_undo,
+                can_undo,
+                changed_later: can_undo && changed_later(conn, cmd_id)?,
                 manual,
+                source,
             });
             if out.len() >= limit {
                 return Ok(out);
@@ -677,4 +945,35 @@ pub fn list(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every command a client can send has words, so no raw name can reach the page.
+    #[test]
+    fn every_command_has_words() {
+        let missing: Vec<&str> = include_str!("cmd.rs")
+            .split("#[serde(rename = \"")
+            .skip(1)
+            .filter_map(|s| s.split('"').next())
+            .filter(|n| words(n).is_none())
+            .collect();
+        assert_eq!(missing, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn who_did_it() {
+        assert_eq!(source_of("txn.note", "web"), "You");
+        assert_eq!(source_of("import.commit", "fetcher"), "Fetch");
+        assert_eq!(source_of("bill.read", "web"), "Bill reader");
+        assert_eq!(source_of("transfer.scan", "web"), "Automatic");
+    }
+
+    #[test]
+    fn days_read_like_the_other_pages() {
+        assert_eq!(day_text("2026-11-09"), "09-Nov-2026");
+        assert_eq!(day_text("soon"), "soon");
+    }
 }
