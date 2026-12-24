@@ -24,7 +24,7 @@ export type BillOp =
 	| { op: 'tax'; rate: number; key: TaxKey; value: number | null }
 	| { op: 'tax-add'; rate: number; cgst?: number; sgst?: number; igst?: number }
 	/** Fields of a kind's own block, as they are stored (receipts/kinds.ts). */
-	| { op: 'block'; block: 'upi' | 'salary' | 'ticket' | 'trip'; set: Record<string, unknown> }
+	| { op: 'block'; block: 'upi' | 'salary' | 'ticket' | 'trip' | 'fuel'; set: Record<string, unknown> }
 	| { op: 'recalc' }
 	| { op: 'use-computed' };
 

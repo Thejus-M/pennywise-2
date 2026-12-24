@@ -585,6 +585,7 @@ fn bill_args(id: &str, b: Value) -> Value {
         "ticket",
         "salary",
         "trip",
+        "fuel",
     ] {
         if let Some(v) = b.get(k).filter(|v| !v.is_null()) {
             details.insert(k.into(), v.clone());
