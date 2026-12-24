@@ -63,13 +63,18 @@ def card_lines(txns: list[dict], window_from: str | None) -> tuple[list[dict], l
     return out, warnings
 
 
-def card_balance(card: dict) -> int | None:
-    """What the card owes now, in paise: the amount due plus this cycle's
-    spend. None when the page showed neither."""
+def card_balance(card: dict) -> tuple[int | None, bool]:
+    """(What the card owes now in paise, is it worked out?). ICICI prints no
+    total, but the limit less what is left of it is one, below zero when the
+    card holds money. "Amount due" plus "spent this cycle" is only a guess: a
+    credit from the last cycle is in neither, so it is marked as worked out."""
+    limit, left = money(card.get("totalLimit")), money(card.get("availableLimit"))
+    if limit and left is not None:
+        return minor(limit) - minor(left), False
     due, spent = money(card.get("totalDue")), money(card.get("spentThisCycle"))
     if due is None and spent is None:
-        return None
-    return minor((due or 0.0) + (spent or 0.0))
+        return None, True
+    return minor((due or 0.0) + (spent or 0.0)), True
 
 
 def _open_card_page(ch: Channel, page) -> None:
@@ -136,11 +141,11 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
         v = money(card.get(key))
         return minor(v) if v is not None else None
 
-    owed = card_balance(card)
+    owed, guessed = card_balance(card)
     ch.send("card_state", ext_ref=ref, as_of=date.today().isoformat(), outstanding=owed,
             unbilled=fig("spentThisCycle"), unsettled=None, credits=None,
             available=fig("availableLimit"), limit=fig("totalLimit"), status_text=card.get("dueText", ""),
-            estimated=True)  # ICICI prints no total, so the payments are not checked against it
+            estimated=guessed)
     for i, ln in enumerate(lines):
         ch.send("line", ext_ref=ref, posted_on=ln["date"], text=ln["text"], amount_minor=minor(ln["amount"]),
                 status_hint="settled", ordinal=i, raw=ln["raw"])
