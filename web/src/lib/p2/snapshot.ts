@@ -161,6 +161,8 @@ export function cardOverview(c: Any, a: Any, bank: string): { overview: Any; mar
 				billFrom: bill?.from ?? '',
 				cycleFrom: c.cycle_from ?? '',
 				cycleTo: c.cycle_to ?? '',
+				cycleDue: c.cycle_due_on ?? '',
+				dueDay: c.due_day ?? null,
 				unreadBillOn: c.unread_bill_on ?? '',
 				unsettled: page?.unsettled_minor != null ? rupees(page.unsettled_minor) : null,
 				asOf: page?.as_of ?? a.reading_on ?? '',

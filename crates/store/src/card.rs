@@ -493,9 +493,30 @@ pub(crate) fn keep_read(
     }
     let day = |s: &Option<String>| s.as_deref().and_then(Date::parse);
     let (closes, due) = (day(&r.closes_on), day(&r.due_on));
-    let statement_day = r.statement_day.filter(|d| (1..=31).contains(d));
+    // A page that prints only the date of its last bill tells the day too. On the last
+    // day of a month a later day that is known stays: a short month closes early.
+    let known: Option<i64> = tx
+        .query_row(
+            "SELECT statement_day FROM card_terms WHERE account_id = ?1 AND deleted_at IS NULL",
+            [account_id],
+            |x| x.get(0),
+        )
+        .optional()?
+        .flatten();
+    let statement_day = r
+        .statement_day
+        .filter(|d| (1..=31).contains(d))
+        .or(closes.map(|d| {
+            let day = d.day() as i64;
+            let short = d.add_days(1).is_some_and(|n| n.day() == 1);
+            if short {
+                known.unwrap_or(day).max(day)
+            } else {
+                day
+            }
+        }));
     let limit = r.figures.limit.filter(|l| *l > 0);
-    if statement_day.is_some() || limit.is_some() {
+    if statement_day.is_some() || limit.is_some() || due.is_some() {
         tx.execute(
             &format!(
                 "INSERT INTO card_terms (account_id, limit_minor, statement_day, due_day, created_at, updated_at) \
@@ -612,6 +633,40 @@ pub struct AccountId {
     pub account_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetDays {
+    pub account_id: String,
+    pub statement_day: Option<i64>,
+    pub due_day: Option<i64>,
+}
+
+/// `card.set_days`: the day of the month a bill closes and the day it is due, for a bank
+/// whose page does not say them. A fetch that reads them later wins. The limit stays.
+pub fn set_days(tx: &Transaction, a: &SetDays) -> R<Value> {
+    card(tx, &a.account_id)?;
+    if [a.statement_day, a.due_day]
+        .iter()
+        .flatten()
+        .any(|d| !(1..=31).contains(d))
+    {
+        return Err(rejected("a day of the month is from 1 to 31"));
+    }
+    if a.due_day.is_some() && a.statement_day.is_none() {
+        return Err(rejected("the due day needs the bill day"));
+    }
+    tx.execute(
+        &format!(
+            "INSERT INTO card_terms (account_id, statement_day, due_day, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, {NOW_SQL}, {NOW_SQL}) \
+             ON CONFLICT (account_id) DO UPDATE SET statement_day = excluded.statement_day, \
+             due_day = excluded.due_day, updated_at = excluded.updated_at, deleted_at = NULL"
+        ),
+        params![a.account_id, a.statement_day, a.due_day],
+    )?;
+    Ok(json!({ "account_id": a.account_id }))
+}
+
 /// `card.accept_bank`: the user looked at the difference and takes the bank's
 /// figure. The opening balance moves by it; no payment changes.
 pub fn accept_bank(tx: &Transaction, a: &AccountId) -> R<Value> {
@@ -684,6 +739,8 @@ pub struct CardView {
     /// The cycle that runs now, first and last day.
     pub cycle_from: Option<String>,
     pub cycle_to: Option<String>,
+    /// The day the bill of this cycle will be due; only with a known due day.
+    pub cycle_due_on: Option<String>,
     /// A bill closed on this day and no fetch has read it yet.
     pub unread_bill_on: Option<String>,
     /// What the bank's page said last (`None` until a fetch reads it).
@@ -1021,6 +1078,10 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
     if let Some((from, to)) = c.statement_day.and_then(|d| rule::cycle_now(today, d)) {
         c.cycle_from = Some(from.to_string());
         c.cycle_to = Some(to.to_string());
+        c.cycle_due_on = c
+            .due_day
+            .and_then(|_| cycle(to, c.statement_day?, c.due_day))
+            .map(|(_, due)| due.to_string());
     }
     let Some(s) = state else { return Ok(()) };
     // Fetched before or on the last bill day: that bill is not in it. The figure's own

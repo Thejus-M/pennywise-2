@@ -4,6 +4,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { differenceText, unreadText } from '#lib/bills.ts';
 	import { filterToQuery } from '#lib/urlFilter.ts';
+	import CardDays from './CardDays.svelte';
 	import Money from '#lib/ui/Money.svelte';
 
 	let { card }: { card: any } = $props();
@@ -24,6 +25,12 @@
 			<a href={rows}>Check the payments</a>
 			<button onclick={accept}>Use {card.bank}'s figure</button>
 		</div>
+	</div>
+{/if}
+{#if !card.billingDay && !card.dueDate}
+	<div class="note" role="note">
+		<p>The bill days of this card are not known. The bank's page did not show them.</p>
+		<div class="acts"><CardDays {card} label="Set bill days" /></div>
 	</div>
 {/if}
 {#if unread}<p class="note" role="note">{unread}</p>{/if}
@@ -54,6 +61,7 @@
 		margin-top: 4px;
 	}
 	.acts a,
+	.acts :global(button.open),
 	.acts button {
 		display: inline-flex;
 		align-items: center;
