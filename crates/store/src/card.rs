@@ -163,6 +163,12 @@ pub struct State {
     /// not the first one: the first total ICICI prints, or a figure the user accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) opened_by: Option<(String, String)>,
+    /// The page did not print the closing day of its bill.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    closes_unprinted: bool,
+    /// That day came from the bill day alone, so a corrected bill day corrects it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    closes_worked_out: bool,
     /// Payments the opening may hold too; no figure told yet (`opening::hold`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unsure: Vec<Unsure>,
@@ -536,7 +542,27 @@ pub(crate) fn keep_read(
         .statement_day
         .filter(|d| (1..=31).contains(d))
         .or(closes.map(|d| of_month(d, known)));
-    let closes = bill_closes(tx, account_id, closes, due, statement_day.or(known), as_of)?;
+    let printed = closes;
+    let was_worked_out = before
+        .as_ref()
+        .filter(|b| b.closes_worked_out)
+        .and_then(|b| day(&b.read.closes_on));
+    // Some banks (SBI) date the figure by its last line: the fetch itself can be later.
+    let read_on: String = tx.query_row(
+        "SELECT max(?1, coalesce(date(?2, 'localtime'), ?1))",
+        [as_of, fetched_at],
+        |x| x.get(0),
+    )?;
+    let (closes, worked_out) = bill_closes(
+        tx,
+        account_id,
+        printed,
+        due,
+        statement_day.or(known),
+        &read_on,
+        was_worked_out,
+    )?;
+    let unprinted = closes.is_some() && closes != printed;
     let limit = r.figures.limit.filter(|l| *l > 0);
     if statement_day.is_some() || limit.is_some() || due.is_some() {
         tx.execute(
@@ -560,7 +586,7 @@ pub(crate) fn keep_read(
         && d >= c
         && amount > 0
     {
-        keep_statement(tx, account_id, c, d, amount, r.min_due)?;
+        keep_statement(tx, account_id, (c, d), amount, r.min_due, unprinted)?;
     }
     let mut s = State {
         as_of: as_of.into(),
@@ -577,6 +603,8 @@ pub(crate) fn keep_read(
             .map(|b| b.unsure.clone())
             .unwrap_or_default(),
         opened_by: before.as_ref().and_then(|b| b.opened_by.clone()),
+        closes_unprinted: unprinted,
+        closes_worked_out: worked_out,
     };
     // An unsettled spend gets its line within days. One that still waits after that must
     // not take the blame for a new difference.
@@ -633,19 +661,27 @@ const MAX_CREDIT_DAYS: i64 = 31;
 
 /// The day the bill on the page closed. A page may print only when it is due (ICICI), or a
 /// closing day from a list that is still one bill behind: then the known bill day tells.
+/// True: the day is worked out from the bill day alone. `was_worked_out`: such a day of the read before.
 fn bill_closes(
     tx: &Transaction,
     account_id: &str,
     closes: Option<Date>,
     due: Option<Date>,
     statement_day: Option<i64>,
-    as_of: &str,
-) -> R<Option<Date>> {
-    let Some(due) = due else { return Ok(closes) };
+    read_on: &str,
+    was_worked_out: Option<Date>,
+) -> R<(Option<Date>, bool)> {
+    let Some(due) = due else {
+        return Ok((closes, false));
+    };
     let fits = |c: &Date| (0..=MAX_CREDIT_DAYS).contains(&c.days_until(due));
     if closes.as_ref().is_some_and(fits) {
-        return Ok(closes);
+        return Ok((closes, false));
     }
+    let day_before = due.add_days(-1);
+    let worked_out = statement_day
+        .and_then(|d| rule::last_close(day_before?, d))
+        .filter(|c| fits(c) && c.to_string().as_str() <= read_on);
     let saved: Option<String> = tx
         .query_row(
             "SELECT closes_on FROM card_statement WHERE account_id = ?1 AND due_on = ?2 AND deleted_at IS NULL \
@@ -655,23 +691,66 @@ fn bill_closes(
         )
         .optional()?;
     if let Some(c) = saved.as_deref().and_then(Date::parse) {
-        return Ok(Some(c));
+        let again = was_worked_out == Some(c);
+        return Ok((worked_out.filter(|_| again).or(Some(c)), again));
     }
-    let day_before = due.add_days(-1);
-    let worked_out = statement_day.and_then(|d| rule::last_close(day_before?, d));
-    Ok(worked_out.filter(|c| fits(c) && c.to_string().as_str() <= as_of))
+    Ok((worked_out, worked_out.is_some()))
 }
 
 /// The bank's own bill, kept in the list of bills. A bill already there for
-/// the same day keeps the user's mark and a minimum the page does not show.
+/// the same day keeps the user's mark and a minimum the page does not show. Two bills of
+/// a card are never due on one day: another closing day for the same due day is the same bill.
+/// `asks_rest`: the page shows what it asks for now, which gets smaller with a part payment.
 fn keep_statement(
     tx: &Transaction,
     account_id: &str,
-    closes: Date,
-    due: Date,
+    (closes, due): (Date, Date),
     amount: i64,
     min_due: Option<i64>,
+    asks_rest: bool,
 ) -> R<()> {
+    let days = params![account_id, closes.to_string(), due.to_string()];
+    let live = "account_id = ?1 AND deleted_at IS NULL";
+    let twins = format!("{live} AND closes_on <> ?2 AND due_on = ?3");
+    let there: bool = tx.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM card_statement WHERE {live} AND closes_on = ?2 AND ?3 = ?3)"),
+        days,
+        |x| x.get(0),
+    )?;
+    if there {
+        tx.execute(
+            &format!(
+                "UPDATE card_statement SET paid_marked_at = (SELECT max(paid_marked_at) FROM card_statement WHERE {twins}), \
+                 updated_at = {NOW_SQL} WHERE {live} AND closes_on = ?2 AND paid_marked_at IS NULL \
+                 AND EXISTS (SELECT 1 FROM card_statement WHERE {twins} AND paid_marked_at IS NOT NULL)"
+            ),
+            days,
+        )?;
+    } else {
+        tx.execute(
+            &format!(
+                "UPDATE card_statement SET closes_on = ?2, updated_at = {NOW_SQL} WHERE id = \
+                 (SELECT id FROM card_statement WHERE {twins} ORDER BY paid_marked_at IS NULL, closes_on DESC LIMIT 1)"
+            ),
+            days,
+        )?;
+    }
+    tx.execute(
+        &format!(
+            "UPDATE card_statement SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE {twins}"
+        ),
+        days,
+    )?;
+    let saved: Option<i64> = tx
+        .query_row(
+            &format!("SELECT amount_minor FROM card_statement WHERE {live} AND closes_on = ?2 AND due_on = ?3"),
+            days,
+            |x| x.get(0),
+        )
+        .optional()?;
+    let amount = saved
+        .filter(|_| asks_rest)
+        .map_or(amount, |s| s.max(amount));
     let min_due = min_due.filter(|m| (0..=amount).contains(m));
     let n = tx.execute(
         &format!(
@@ -1017,6 +1096,8 @@ pub(crate) fn demo_page(
         gap_since: None,
         had_total: true,
         opened_by: None,
+        closes_unprinted: false,
+        closes_worked_out: false,
         unsure: Vec::new(),
     };
     conn.execute(
@@ -1138,6 +1219,7 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
             days_left: due.map(|d| today.days_until(d)),
             amount_minor: page
                 .and_then(|p| p.figures.statement)
+                .filter(|_| same.is_none() || !state.as_ref().is_some_and(|s| s.closes_unprinted))
                 .or_else(|| same.map(|b| b.amount_minor)),
             min_due_minor: page
                 .and_then(|p| p.min_due)

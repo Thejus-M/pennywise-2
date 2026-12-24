@@ -332,8 +332,8 @@ export class BridgeEvents {
 		};
 		this.inner.onmessage = (seq) => {
 			// The first number of a page is where the log stands now, not a change, unless the data loaded
-			// before it: a change in between was not heard. The same goes for another number after a reconnect.
-			if (lastSeq === -1 ? snap : seq !== lastSeq) {
+			// before it or loads now: a change in between was not heard. The same goes for another number after a reconnect.
+			if (lastSeq === -1 ? snap || building : seq !== lastSeq) {
 				invalidate();
 				this.fire('snapshot', {});
 			}
@@ -421,6 +421,7 @@ async function login(body: Any): Promise<Any> {
 		return { ok: true };
 	}
 	const r = await p2('/auth/login', { body: { username, password, ...(body?.totp ? { totp: body.totp } : {}) }, timeout: 15000 });
+	forgetViews(); // the old page may have read its data once more in the meantime
 	save(LOGOUT, null); // a new session; the old one is no longer this browser's
 	setCsrf(r.csrf);
 	invalidate();

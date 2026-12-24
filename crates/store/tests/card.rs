@@ -1627,3 +1627,205 @@ fn bill_days_set_by_hand_can_be_undone_and_survive_february() {
     v.fetch("2027-02-12", &[ic(&[l], 900_00, p)]);
     assert_eq!(days(&v), (Some(10), Some(30)));
 }
+
+type Listed = (String, String, i64, i64, String, bool);
+fn listed(v: &V, today: &str) -> Vec<Listed> {
+    let all = v.cards(today).remove(0).statements;
+    let one = |s: pennywise_store::card::StatementView| {
+        (
+            s.closes_on,
+            s.due_on,
+            s.amount_minor,
+            s.left_minor,
+            s.state,
+            s.paid_marked,
+        )
+    };
+    all.into_iter().map(one).collect()
+}
+fn set_days(v: &mut V, day: i64) -> String {
+    let id = v.cards("2026-12-05")[0].account_id.clone();
+    let args = json!({"account_id": id, "statement_day": day, "due_day": 20});
+    v.run("card.set_days", args).unwrap().0
+}
+fn row(closes: &str, due: &str, amount: i64, left: i64, state: &str, marked: bool) -> Listed {
+    (
+        closes.into(),
+        due.into(),
+        amount,
+        left,
+        state.into(),
+        marked,
+    )
+}
+
+/// The real closing day comes after one that was worked out: still one bill, with its mark.
+#[test]
+fn the_real_closing_day_moves_the_bill_and_makes_no_second_one() {
+    let lines: Lines = &[LAMP, PAID, SHOES];
+    for by_hand in [5, 1] {
+        let mut v = vault("icici");
+        let p = icp(700_00, 0, None, None);
+        v.fetch("2026-11-25", &[ic(lines, 700_00, p)]);
+        set_days(&mut v, by_hand);
+        let p = icp(700_00, 700_00, None, Some("2026-12-20"));
+        v.fetch("2026-12-06", &[ic(lines, 700_00, p)]);
+        let id = v.cards("2026-12-06")[0].statements[0].id.clone();
+        v.run("card.mark_paid", json!({"id": id, "paid": true}))
+            .unwrap();
+        let p = icp(700_00, 700_00, Some("2026-12-02"), Some("2026-12-20"));
+        v.fetch("2026-12-07", &[ic(lines, 700_00, p)]);
+        let all = listed(&v, "2026-12-22");
+        assert_eq!(all.len(), 1, "{by_hand}: {all:?}");
+        assert_eq!((all[0].0.as_str(), all[0].5), ("2026-12-02", true));
+        assert_eq!(v.cards("2026-12-22")[0].statements[0].id, id);
+    }
+    // A bill day learned in February.
+    let mut v = vault("icici");
+    let l = ("2027-02-10", -700_00, "LAMP");
+    let p = icp(700_00, 700_00, Some("2027-02-28"), Some("2027-03-18"));
+    v.fetch("2027-03-01", &[ic(&[l], 700_00, p)]);
+    let all = [
+        l,
+        ("2027-03-10", 700_00, "PAYMENT"),
+        ("2027-03-12", -300_00, "MAT"),
+    ];
+    for closes in [None, Some("2027-03-31"), None] {
+        let p = icp(300_00, 300_00, closes, Some("2027-04-18"));
+        v.fetch("2027-04-02", &[ic(&all, 300_00, p)]);
+    }
+    let days: Vec<_> = listed(&v, "2027-04-02").into_iter().map(|s| s.0).collect();
+    assert_eq!(days, ["2027-03-31", "2027-02-28"]);
+}
+
+/// A version of one afternoon saved the bill twice: the next read makes one of them.
+#[test]
+fn a_bill_that_was_saved_twice_becomes_one() {
+    let mut v = vault("icici");
+    let p = || icp(700_00, 700_00, Some("2026-12-02"), Some("2026-12-20"));
+    v.fetch("2026-12-05", &[ic(&[SHOES], 700_00, p())]);
+    let account = v.cards("2026-12-05")[0].account_id.clone();
+    let twin = json!({"account_id": account, "closes_on": "2026-12-05", "due_on": "2026-12-20", "amount_minor": 700_00});
+    let (_, made) = v.run("card.statement_set", twin).unwrap();
+    v.run("card.mark_paid", json!({"id": made["id"], "paid": true}))
+        .unwrap();
+    v.fetch("2026-12-07", &[ic(&[SHOES], 700_00, p())]);
+    let all = listed(&v, "2026-12-07");
+    assert_eq!(all.len(), 1);
+    assert_eq!((all[0].0.as_str(), all[0].5), ("2026-12-02", true));
+}
+
+#[test]
+fn a_corrected_bill_day_corrects_the_bill() {
+    let mut v = vault("icici");
+    let p = |bill| icp(700_00, bill, None, (bill > 0).then_some("2026-12-20"));
+    v.fetch("2026-11-25", &[ic(&[SHOES], 700_00, p(0))]);
+    for (day, on, closes) in [
+        (5, "2026-12-06", "2026-12-05"),
+        (2, "2026-12-07", "2026-12-02"),
+        (3, "2026-12-08", "2026-12-03"),
+    ] {
+        set_days(&mut v, day);
+        v.fetch(on, &[ic(&[SHOES], 700_00, p(700_00))]);
+        let all = listed(&v, on);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].0, closes);
+    }
+}
+
+/// A page without a closing day asks for the rest of the bill, not for the bill.
+#[test]
+fn a_part_payment_does_not_make_the_bill_smaller() {
+    let mut v = vault("icici");
+    let part = ("2026-12-08", 400_00, "PAYMENT");
+    let p = icp(700_00, 700_00, Some("2026-12-02"), Some("2026-12-20"));
+    v.fetch("2026-12-05", &[ic(&[SHOES], 700_00, p)]);
+    for on in ["2026-12-09", "2026-12-10"] {
+        let p = icp(300_00, 300_00, None, Some("2026-12-20"));
+        v.fetch(on, &[ic(&[SHOES, part], 300_00, p)]);
+        let want = row(
+            "2026-12-02",
+            "2026-12-20",
+            700_00,
+            300_00,
+            "part_paid",
+            false,
+        );
+        assert_eq!(listed(&v, on), [want]);
+        let c = v.cards(on).remove(0);
+        assert_eq!(c.parts.left_minor, 300_00);
+        let b = c.bill.unwrap();
+        assert_eq!((b.amount_minor, b.paid_minor), (Some(700_00), 400_00));
+    }
+}
+
+/// SBI dates its figure by the last payment, which can be older than the bill.
+#[test]
+fn a_bill_newer_than_the_last_payment_is_kept() {
+    for closes in [None, Some("2026-11-02")] {
+        let mut v = vault("icici");
+        let p = icp(1000_00, 1000_00, Some("2026-11-02"), Some("2026-11-20"));
+        v.fetch("2026-11-05", &[ic(&[LAMP], 1000_00, p)]);
+        let c = ic(
+            &[LAMP, PAID, SHOES],
+            700_00,
+            icp(700_00, 700_00, closes, Some("2026-12-20")),
+        );
+        let read = Read {
+            accounts: vec![ReadAccount {
+                ext_ref: IC.into(),
+                kind: "credit_card".into(),
+                last4: Some("9001".into()),
+                name: "Card".into(),
+                network: None,
+                quiet: true,
+            }],
+            lines: vec![],
+            balances: vec![ReadBalance {
+                ext_ref: IC.into(),
+                as_of: "2026-11-20".into(),
+                amount_minor: -c.owed,
+            }],
+            cards: c.page.into_iter().collect(),
+            notes: vec![],
+        };
+        let conn = v.conn.clone();
+        let args = json!({ "connector_id": conn });
+        let meta = CmdMeta {
+            cmd_id: "late",
+            name: "import.commit",
+            args: &args,
+            client: "fetcher",
+        };
+        bank::commit(&mut v.v.main, &meta, &conn, "2026-12-05T10:00:00Z", &read).unwrap();
+        let all = listed(&v, "2026-12-05");
+        assert_eq!(all[0].0, "2026-12-02", "{all:?}");
+        assert!(
+            v.cards("2026-12-05")[0]
+                .bill
+                .as_ref()
+                .unwrap()
+                .statement_id
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn bill_days_go_back_also_after_a_new_limit() {
+    for (first, then) in [(None, 1_00_000_00), (Some(1_00_000_00), 2_00_000_00)] {
+        let bare = |l| {
+            let mut p = icp(700_00, 0, None, None).unwrap();
+            p.figures.limit = l;
+            Some(p)
+        };
+        let mut v = vault("icici");
+        v.fetch("2026-12-05", &[ic(&[SHOES], 700_00, bare(first))]);
+        let cmd = set_days(&mut v, 10);
+        v.fetch("2026-12-06", &[ic(&[SHOES], 700_00, bare(Some(then)))]);
+        v.run("undo", json!({ "target": cmd })).unwrap();
+        let c = v.cards("2026-12-06").remove(0);
+        assert_eq!((c.statement_day, c.due_day), (None, None));
+        assert_eq!(c.limit_minor, Some(then), "the limit of the bank stays");
+    }
+}
