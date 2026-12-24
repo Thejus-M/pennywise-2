@@ -789,6 +789,15 @@ fn refresh_month(tx: &Transaction, month: &str) -> Result<()> {
     Ok(())
 }
 
+/// Work out every account's balance again (after its rule changed).
+pub fn refresh_balances(tx: &Transaction) -> Result<()> {
+    let ids: Vec<String> = tx
+        .prepare("SELECT id FROM account WHERE deleted_at IS NULL")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    ids.iter().try_for_each(|id| refresh_balance(tx, id))
+}
+
 fn refresh_balance(tx: &Transaction, account: &str) -> Result<()> {
     tx.execute("DELETE FROM d_balance WHERE account_id = ?1", [account])?;
     let acc: Option<(i64, String)> = tx
@@ -808,20 +817,23 @@ fn refresh_balance(tx: &Transaction, account: &str) -> Result<()> {
         params![account, opening_date],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let reading: Option<(i64, String)> = tx
+    let reading: Option<(i64, String, String)> = tx
         .query_row(
-            "SELECT amount_minor, as_of FROM balance_reading \
+            "SELECT amount_minor, as_of, created_at FROM balance_reading \
              WHERE account_id = ?1 AND deleted_at IS NULL ORDER BY as_of DESC, created_at DESC LIMIT 1",
             [account],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
     let gap = match &reading {
-        Some((value, on)) if on.as_str() >= opening_date.as_str() => {
+        Some((value, on, at)) if on.as_str() >= opening_date.as_str() => {
+            // A payment of the reading's own day that was saved after it was
+            // made after it: the bank's figure cannot hold it yet.
             let upto: i64 = tx.query_row(
-                "SELECT coalesce(sum(amount_minor), 0) FROM d_txn \
-                 WHERE account_id = ?1 AND booked_on > ?2 AND booked_on <= ?3",
-                params![account, opening_date, on],
+                "SELECT coalesce(sum(d.amount_minor), 0) FROM d_txn d JOIN txn t ON t.id = d.txn_id \
+                 WHERE d.account_id = ?1 AND d.booked_on > ?2 AND d.booked_on <= ?3 \
+                 AND NOT (d.booked_on = ?3 AND t.created_at > ?4)",
+                params![account, opening_date, on, at],
                 |r| r.get(0),
             )?;
             Some(opening + upto - value)

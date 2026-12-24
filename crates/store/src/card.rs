@@ -180,6 +180,17 @@ fn save_state(tx: &Transaction, account_id: &str, s: &State) -> R<()> {
     Ok(())
 }
 
+/// Is this an ICICI card? Its page prints no total, only the limit and what is
+/// left of it.
+fn prints_no_total(conn: &Connection, account_id: &str) -> crate::Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM connector_account WHERE account_id = ?1 AND deleted_at IS NULL \
+         AND ext_ref LIKE 'icici:card:%')",
+        [account_id],
+        |r| r.get(0),
+    )?)
+}
+
 /// The balance to show for a card (`rule::shown_balance`). `ledger` and `gap`
 /// come from `d_balance`. Every screen and total uses this, so a card has one
 /// figure everywhere.
@@ -190,21 +201,20 @@ pub fn balance(
     gap: Option<i64>,
 ) -> crate::Result<i64> {
     let st = state(conn, account_id)?;
-    let shown = rule::shown_balance(ledger, gap, st.as_ref().map(|s| &s.read.figures));
-    // ICICI prints no total and shows ₹0 for money the card holds. Until a
-    // fetch has kept its limit figures, the payments tell the credit.
-    if st.is_none() && shown == 0 && ledger > 0 {
-        let icici: bool = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM connector_account WHERE account_id = ?1 AND deleted_at IS NULL \
-             AND ext_ref LIKE 'icici:card:%')",
-            [account_id],
-            |r| r.get(0),
-        )?;
-        if icici {
-            return Ok(ledger);
-        }
+    // A total that is worked out is no figure of the bank: the payments know
+    // better. Older versions saved ICICI's that way and kept no page.
+    let worked_out = match &st {
+        Some(s) => s.read.estimated,
+        None => prints_no_total(conn, account_id)?,
+    };
+    if worked_out {
+        return Ok(ledger);
     }
-    Ok(shown)
+    Ok(rule::shown_balance(
+        ledger,
+        gap,
+        st.as_ref().map(|s| &s.read.figures),
+    ))
 }
 
 /// `balance` for any account: another kind than a card keeps its ledger.
@@ -232,7 +242,7 @@ fn difference(conn: &Connection, account_id: &str, s: &State) -> crate::Result<O
     Ok(rule::compare(ledger, &s.read.figures))
 }
 
-fn shift_opening(tx: &Transaction, account_id: &str, opening: i64) -> R<()> {
+pub(crate) fn shift_opening(tx: &Transaction, account_id: &str, opening: i64) -> R<()> {
     tx.execute(
         &format!("UPDATE account SET opening_minor = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
         params![account_id, opening],
@@ -335,6 +345,21 @@ pub(crate) fn keep_read(
             settle_opening(tx, account_id, &s)?;
         }
         s.opening_settled = true;
+    }
+    // The first total ICICI's page gives (limit less what is left of it) sets
+    // the opening: until then it came from a figure that was worked out.
+    if !r.estimated
+        && before.as_ref().is_none_or(|b| b.read.estimated)
+        && prints_no_total(tx, account_id)?
+        && let Some(owed) = r.figures.outstanding
+    {
+        let more = owed + crate::lock::balance_at(tx, account_id, as_of)?;
+        let opening: i64 = tx.query_row(
+            "SELECT opening_minor FROM account WHERE id = ?1",
+            [account_id],
+            |x| x.get(0),
+        )?;
+        shift_opening(tx, account_id, opening - more)?;
     }
     if difference(tx, account_id, &s)?.is_some() {
         s.gap_since = before

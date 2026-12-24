@@ -25,7 +25,10 @@ def test_card_figures_from_the_page_text():
     assert card["totalLimit"] == "₹50,000"
     assert card["spentThisCycle"] == "+₹250.50"
     assert card["dueText"] == "Due on 30 Nov 2026"
-    assert fetch.card_balance(card) == 125050
+    assert fetch.card_balance(card) == (125050, False)  # 50,000 less 48,749.50
+    assert fetch.card_balance({"totalLimit": "₹50,000", "availableLimit": "₹50,040"}) == (-4000, False)
+    assert fetch.card_balance({"totalDue": "₹1,000", "spentThisCycle": "+₹250.50"}) == (125050, True)
+    assert fetch.card_balance({}) == (None, True)
 
 
 def test_money():

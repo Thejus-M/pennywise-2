@@ -368,11 +368,22 @@ pub fn hide_duplicate(tx: &Transaction, a: &TxnId) -> R<Value> {
     if copies(tx, &a.id)?.is_empty() {
         return Err(rejected("only a possible copy can be hidden"));
     }
+    hide(tx, &a.id)?;
+    Ok(json!({ "id": a.id }))
+}
+
+/// Hide a copy. An old one was in the opening balance's sum, so that moves too.
+fn hide(tx: &Transaction, id: &str) -> R<()> {
+    let (account, booked_on, amount): (String, String, i64) = tx.query_row(
+        "SELECT account_id, booked_on, amount_minor FROM txn WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
     tx.execute(
         &format!("UPDATE txn SET status = 'void', updated_at = {NOW_SQL} WHERE id = ?1"),
-        [&a.id],
+        [id],
     )?;
-    Ok(json!({ "id": a.id }))
+    crate::bank::hold_balance(tx, &account, &booked_on, amount, false)
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -569,11 +580,7 @@ fn merge(tx: &Transaction, a: &MergeCopies, mut o: Opts) -> R<Value> {
         if o.dry {
             return Ok(());
         }
-        tx.execute(
-            &format!("UPDATE txn SET status = 'void', updated_at = {NOW_SQL} WHERE id = ?1"),
-            [id],
-        )?;
-        Ok(())
+        hide(tx, id)
     };
     // The user's pick for one pair.
     if let (Some(keep), Some(drop)) = (&a.keep, &a.drop) {
