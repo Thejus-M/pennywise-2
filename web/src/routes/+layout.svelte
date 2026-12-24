@@ -7,6 +7,7 @@
 	import { store } from '#lib/store.svelte.ts';
 	import { api, setUnauthorizedHandler } from '#lib/api.ts';
 	import * as device from '#lib/device.ts';
+	import { loggedOutHere } from '#lib/p2/bridge.ts';
 	import { install } from '#lib/install.svelte.ts';
 	import { applyPrefs, toggleAmounts } from '#lib/prefs.ts';
 	import Toasts from '#lib/ui/Toasts.svelte';
@@ -140,7 +141,11 @@
 			if (!document.hidden) checkBuild();
 		});
 		// Data saved on this device: draw it at once, and check the session in parallel.
-		const saved = await device.openDevice();
+		let saved = await device.openDevice();
+		if (saved && loggedOutHere()) {
+			await device.lock();
+			saved = null;
+		}
 		if (saved) start();
 		try {
 			const s = await api.get<{ loggedIn: boolean; username: string }>('/session');

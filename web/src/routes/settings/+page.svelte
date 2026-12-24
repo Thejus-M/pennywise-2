@@ -83,8 +83,10 @@
 		}
 	}
 	async function logout() {
-		await api.post('/logout').catch(() => null);
+		// The device locks at once: a server that hangs, or a closed tab, must not leave it open.
+		const told = api.post('/logout').catch(() => null);
 		await device.lock();
+		await told;
 		location.href = '/';
 	}
 </script>

@@ -1528,3 +1528,102 @@ fn bill_days_by_hand_and_from_the_page() {
         assert_eq!(v.cards("2027-03-01")[0].statement_day, Some(want));
     }
 }
+
+/// A page like ICICI's.
+fn icp(owed: i64, bill: i64, closes: Option<&str>, due: Option<&str>) -> Option<ReadCard> {
+    Some(ReadCard {
+        ext_ref: IC.into(),
+        figures: BankFigures {
+            outstanding: Some(owed),
+            statement: Some(bill),
+            limit: Some(1_00_000_00),
+            available: Some(1_00_000_00 - owed),
+            ..Default::default()
+        },
+        closes_on: closes.map(Into::into),
+        due_on: due.map(Into::into),
+        ..Default::default()
+    })
+}
+
+const LAMP: (&str, i64, &str) = ("2026-10-20", -1000_00, "LAMP");
+const PAID: (&str, i64, &str) = ("2026-11-15", 1000_00, "PAYMENT");
+const SHOES: (&str, i64, &str) = ("2026-11-20", -700_00, "SHOES");
+
+fn ic<'a>(lines: Lines<'a>, owed: i64, page: Option<ReadCard>) -> Card<'a> {
+    Card {
+        ext_ref: IC,
+        lines,
+        owed,
+        page,
+    }
+}
+
+/// The first read gives the closing day, a normal one does not; or it gives the one of the bill before.
+#[test]
+fn a_new_bill_is_due_when_the_page_does_not_say_when_it_closed() {
+    for (first, then) in [
+        (Some("2026-11-02"), None),
+        (Some("2026-11-02"), Some("2026-11-02")),
+        (None, None),
+    ] {
+        let mut v = vault("icici");
+        let p = icp(1000_00, 1000_00, first, Some("2026-11-20"));
+        v.fetch("2026-11-05", &[ic(&[LAMP], 1000_00, p)]);
+        let p = icp(700_00, 700_00, then, Some("2026-12-20"));
+        v.fetch("2026-12-05", &[ic(&[LAMP, PAID, SHOES], 700_00, p)]);
+        let c = v.cards("2026-12-05").remove(0);
+        assert_eq!(c.parts.left_minor, 700_00, "{first:?} {then:?}");
+        assert_eq!(c.bill.unwrap().due_on.as_deref(), Some("2026-12-20"));
+        let saved: Vec<_> = c
+            .statements
+            .iter()
+            .map(|s| (s.closes_on.as_str(), s.due_on.as_str(), s.amount_minor))
+            .collect();
+        if first.is_some() {
+            let want = [
+                ("2026-12-02", "2026-12-20", 700_00),
+                ("2026-11-02", "2026-11-20", 1000_00),
+            ];
+            assert_eq!(saved, want, "each bill keeps its own days");
+        }
+    }
+}
+
+#[test]
+fn bill_days_set_by_hand_can_be_undone_and_survive_february() {
+    let mut v = vault("icici");
+    let l = ("2026-12-01", -900_00, "LAMP");
+    let bare = |limit: bool| {
+        let mut p = icp(900_00, 0, None, None).unwrap();
+        if !limit {
+            p.figures.limit = None;
+        }
+        Some(p)
+    };
+    let days = |v: &V| {
+        let c = v.cards("2027-03-01").remove(0);
+        (c.statement_day, c.due_day)
+    };
+    for limit_before in [true, false] {
+        let mut v = vault("icici");
+        v.fetch("2026-12-05", &[ic(&[l], 900_00, bare(limit_before))]);
+        let id = v.cards("2026-12-05")[0].account_id.clone();
+        let set = json!({"account_id": id, "statement_day": 10, "due_day": 30});
+        let (cmd, _) = v.run("card.set_days", set).unwrap();
+        if limit_before {
+            // A fetch that says nothing new does not stand in the way of the undo.
+            v.fetch("2026-12-06", &[ic(&[l], 900_00, bare(true))]);
+        }
+        v.run("undo", json!({ "target": cmd })).unwrap();
+        v.fetch("2026-12-07", &[ic(&[l], 900_00, bare(true))]);
+        assert_eq!(days(&v), (None, None), "days taken back stay away");
+    }
+    v.fetch("2026-12-05", &[ic(&[l], 900_00, bare(true))]);
+    let id = v.cards("2026-12-05")[0].account_id.clone();
+    let set = json!({"account_id": id, "statement_day": 10, "due_day": 30});
+    v.run("card.set_days", set).unwrap();
+    let p = icp(900_00, 900_00, None, Some("2027-02-28"));
+    v.fetch("2027-02-12", &[ic(&[l], 900_00, p)]);
+    assert_eq!(days(&v), (Some(10), Some(30)));
+}

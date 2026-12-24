@@ -58,6 +58,9 @@ export function forgetViews() {
 	turn++;
 }
 
+/** Is the page showing the data of somebody else? */
+export const otherThanShown = (user: string) => !!lastUser && user !== lastUser;
+
 /** The data on the page, and the data saved on this device, belong to one user. An answer for
  *  another one (a login in another tab, or a log out that never reached the server) is refused. */
 export function sameUser(user: string, first = '') {
