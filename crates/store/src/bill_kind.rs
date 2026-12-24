@@ -26,7 +26,8 @@ pub struct SetKind {
 }
 
 /// `bill.kind`: the user says what the photo is. The server reads it again as
-/// that. A payment the app found by itself goes: it was found by another rule.
+/// that. A linked payment stays, whoever linked it; only an open suggestion goes,
+/// since another rule looks for the payment of the new kind.
 pub fn set(tx: &Transaction, a: &SetKind) -> R<Value> {
     if !Kind::ALL.contains(&a.kind.as_str()) {
         return Err(rejected("no such kind of bill"));
@@ -44,14 +45,39 @@ pub fn set(tx: &Transaction, a: &SetKind) -> R<Value> {
     tx.execute(
         &format!(
             "UPDATE bill SET details = json_set(coalesce(details, '{{}}'), '$.kind', ?2, '$.kind_set', ?2, '$.kind_sure', json('true')), \
-             link_state = CASE WHEN source = 'auto' THEN 'none' ELSE link_state END, \
-             txn_id = CASE WHEN source = 'auto' THEN NULL ELSE txn_id END, \
-             certainty = CASE WHEN source = 'auto' THEN NULL ELSE certainty END, \
-             source = CASE WHEN source = 'auto' THEN NULL ELSE source END, updated_at = {NOW_SQL} WHERE id = ?1"
+             link_state = CASE WHEN link_state = 'suggested' THEN 'none' ELSE link_state END, \
+             txn_id = CASE WHEN link_state = 'suggested' THEN NULL ELSE txn_id END, \
+             certainty = CASE WHEN link_state = 'suggested' THEN NULL ELSE certainty END, \
+             source = CASE WHEN link_state = 'suggested' THEN NULL ELSE source END, updated_at = {NOW_SQL} WHERE id = ?1"
         ),
         params![a.id, a.kind],
     )?;
     Ok(json!({ "id": a.id, "kind": a.kind }))
+}
+
+/// `bill.relink` (once, at unlock): until 2026-12-24 a new kind dropped a link
+/// the app had made. Each of those bills that still waits gets its payment back,
+/// unless a newer bill took the payment.
+pub fn relink(tx: &Transaction) -> R<Value> {
+    let lost: Vec<(String, String)> = tx
+        .prepare(
+            "SELECT b.id, json_extract(h.old, '$.txn_id') FROM bill b \
+             JOIN history h ON h.seq = (SELECT max(x.seq) FROM history x JOIN command_log c ON c.cmd_id = x.cmd_id \
+               WHERE x.tbl = 'bill' AND x.row_key = json_array(b.id) AND c.name = 'bill.kind' \
+               AND json_extract(x.old, '$.link_state') = 'linked' AND json_extract(x.new, '$.link_state') = 'none') \
+             WHERE b.deleted_at IS NULL AND b.filed_as IS NULL AND b.link_state IN ('none', 'suggested') \
+             AND coalesce(b.source, 'auto') = 'auto' \
+             AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = b.id AND p.deleted_at IS NULL) \
+             AND EXISTS (SELECT 1 FROM txn t WHERE t.id = json_extract(h.old, '$.txn_id') AND t.deleted_at IS NULL) \
+             AND NOT EXISTS (SELECT 1 FROM bill o WHERE o.txn_id = json_extract(h.old, '$.txn_id') AND o.id <> b.id \
+               AND o.link_state = 'linked' AND o.deleted_at IS NULL AND o.created_at > h.at)",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, txn) in &lost {
+        crate::bill::put_link(tx, id, "linked", Some((txn, 3)))?;
+    }
+    Ok(json!({ "linked": lost.len() }))
 }
 
 /// The kind the user picked, for the reader.

@@ -288,7 +288,7 @@ fn refunds_of(tx: &Transaction, purchase: &str) -> Result<Vec<String>> {
 pub(crate) fn bill_category(tx: &Connection, txn_id: &str) -> Result<Option<String>> {
     let details: Vec<String> = tx
         .prepare_cached(
-            "SELECT details FROM bill WHERE txn_id = ?1 AND link_state = 'linked' AND state = 'read' \
+            "SELECT details FROM bill WHERE txn_id = ?1 AND link_state = 'linked' AND state IN ('read', 'reading') \
              AND deleted_at IS NULL AND details IS NOT NULL ORDER BY created_at, id",
         )?
         .query_map([txn_id], |r| r.get(0))?

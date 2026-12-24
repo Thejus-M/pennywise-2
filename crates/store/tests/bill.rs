@@ -2369,14 +2369,15 @@ fn a_ticket_is_paid_weeks_before_and_a_kind_can_be_changed() {
     let (c, _) = v
         .run("bill.kind", json!({ "id": id, "kind": "bill" }))
         .unwrap();
-    assert_eq!(bill_state(&v, &id), ("none".into(), None));
+    // The app's own link stays too.
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(irctc.clone())));
     assert_eq!(
         pennywise_store::bill_kind::chosen(&v.v.main, &id)
             .unwrap()
             .as_deref(),
         Some("bill")
     );
-    // The pick stays when the photo is read again; Undo brings the link back.
+    // The pick stays when the photo is read again.
     v.run(
         "bill.read",
         json!({ "id": id, "date": "2026-12-09", "total": 450.0, "details": { "kind": "bill" } }),
@@ -2864,4 +2865,205 @@ fn a_whole_split_that_does_not_add_up_is_refused() {
             "{mode} {values}"
         );
     }
+}
+
+// ------------------------------------------ nothing changes by itself
+
+/// Everything the user can see or has set on a payment and its bill.
+fn all_of(v: &V, bill: &str, txn: &str) -> Value {
+    let one = |sql: &str, id: &str| -> Value {
+        let s: Option<String> = v.v.main.query_row(sql, [id], |r| r.get(0)).unwrap();
+        s.map_or(Value::Null, |s| serde_json::from_str(&s).unwrap())
+    };
+    json!({
+        "link": one("SELECT json_array(link_state, txn_id, source, filed_as) FROM bill WHERE id = ?1", bill),
+        "total": one("SELECT json_array(total_minor) FROM bill WHERE id = ?1", bill),
+        "set": one("SELECT json_array(json_extract(details, '$.assign'), json_extract(details, '$.assign_whole'), \
+            json_extract(details, '$.plan'), json_extract(details, '$.edited')) FROM bill WHERE id = ?1", bill),
+        "payment": one("SELECT json_group_array(json_array(line_no, category_id, flow, amount_minor, expense_minor, income_minor)) FROM \
+            (SELECT * FROM d_txn WHERE txn_id = ?1 ORDER BY line_no)", txn),
+        "note": one("SELECT json_group_array(note) FROM txn_user WHERE txn_id = ?1", txn),
+        "shares": one("SELECT json_group_array(json_array(person_id, amount_minor)) FROM (SELECT x.* FROM split_share x \
+            JOIN split s ON s.id = x.split_id WHERE s.txn_id = ?1 AND s.deleted_at IS NULL AND x.deleted_at IS NULL ORDER BY person_id)", txn),
+    })
+}
+
+fn two_items() -> Value {
+    json!([{ "description": "Milk", "amount": 300.0, "category": { "category": "Groceries", "subcategory": "" } },
+           { "description": "Rice", "amount": 102.0, "category": { "category": "Groceries", "subcategory": "" } }])
+}
+
+/// Whatever the app does by itself with a linked bill, what the user set stays:
+/// the link, the picks, the split, the plan, the note and the payment's category.
+#[test]
+fn nothing_the_app_does_changes_what_the_user_set() {
+    let blob = "a".repeat(64);
+    let read = |id: &str, details: Value| json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0, "details": details });
+    for setup in ["auto", "user", "categories", "split", "whole"] {
+        let mut v = bill_vault();
+        let txn = v.txn_id(KIRANA);
+        let id = add_bill(&mut v, (setup != "auto").then_some(txn.as_str()));
+        v.run("bill.read", read(&id, json!({ "items": two_items(), "category": { "category": "Groceries", "subcategory": "" } })))
+            .unwrap();
+        assert_eq!(bill_state(&v, &id).0, "linked", "{setup}");
+        let food = cat_id(&v, "groceries");
+        let person = v.run("person.add", json!({ "name": "Asha" })).unwrap().1["id"].clone();
+        match setup {
+            "categories" => {
+                v.run(
+                    "bill.assign",
+                    json!({ "id": id, "items": [{ "line": 1, "category_id": food }] }),
+                )
+                .unwrap();
+            }
+            "split" => {
+                v.run(
+                    "bill.assign",
+                    json!({ "id": id, "items": [{ "line": 1, "people": ["Asha"], "me": false }] }),
+                )
+                .unwrap();
+            }
+            "whole" => {
+                v.run("bill.assign", json!({ "id": id, "items": [], "whole": { "mode": "percent", "people": ["Asha"], "values": { "Asha": 40 } } })).unwrap();
+            }
+            _ => {}
+        }
+        let _ = person;
+        let was = all_of(&v, &id, &txn);
+        // The same items in another order, other items, no items, nothing at all.
+        let mut turned = two_items();
+        turned.as_array_mut().unwrap().reverse();
+        let mut steps: Vec<(&str, Value)> = vec![
+            (
+                "bill.failed",
+                json!({ "id": id, "error": "the reader stopped" }),
+            ),
+            ("bill.read", json!({ "id": id })),
+            ("bill.read", json!({ "id": id, "details": { "items": [] } })),
+            (
+                "bill.item_photos",
+                json!({ "id": id, "photos": [{ "line": 1, "blob_id": blob }] }),
+            ),
+            ("bill.item_photos", json!({ "id": id, "photos": [] })),
+            ("bill.guess_scan", json!({})),
+            ("bill.drop_totals", json!({})),
+            ("bill.relink", json!({})),
+            ("transfer.scan", json!({})),
+            ("bill.read", read(&id, json!({ "items": turned }))),
+        ];
+        if !matches!(setup, "split" | "whole") {
+            steps.insert(0, ("bill.kind", json!({ "id": id, "kind": "movie" })));
+            steps.insert(0, ("bill.kind", json!({ "id": id, "kind": "upi" })));
+        }
+        if !matches!(setup, "auto" | "user") {
+            let other = json!([{ "description": "Something else", "amount": 9.0 }]);
+            steps.push((
+                "bill.read",
+                json!({ "id": id, "total": 9.0, "details": { "items": other } }),
+            ));
+        }
+        for (name, args) in steps {
+            v.run(name, args.clone())
+                .unwrap_or_else(|e| panic!("{setup}: {name}: {e:?}"));
+            assert_eq!(all_of(&v, &id, &txn), was, "{setup}: {name} {args}");
+        }
+        v.healthy();
+    }
+}
+
+#[test]
+fn a_read_that_fails_keeps_the_bill_and_a_new_bill_still_fails() {
+    let mut v = bill_vault();
+    let state = |v: &V, id: &str| -> (String, Option<String>) {
+        v.v.main
+            .query_row("SELECT state, error FROM bill WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap()
+    };
+    let new = add_bill(&mut v, None);
+    v.run("bill.failed", json!({ "id": new, "error": "no" }))
+        .unwrap();
+    assert_eq!(state(&v, &new).0, "failed");
+    v.run(
+        "bill.read",
+        json!({ "id": new, "merchant": "Demo", "total": 5.0, "details": { "items": two_items() } }),
+    )
+    .unwrap();
+    v.run("bill.failed", json!({ "id": new, "error": "no" }))
+        .unwrap();
+    assert_eq!(state(&v, &new), ("read".into(), Some("no".into())));
+    assert_eq!(total(&v, &new), Some(500));
+    assert_eq!(names(&v, &new).len(), 2);
+}
+
+/// Until 2026-12-24 a new kind dropped the app's link. The old write is made
+/// here by hand, as that version made it.
+#[test]
+fn a_link_that_a_new_kind_dropped_comes_back_once() {
+    let mut v = bill_vault();
+    let txn = v.txn_id(KIRANA);
+    let lost = |v: &mut V| -> String {
+        let id = add_bill(v, None);
+        v.run("bill.read", json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0, "details": { "items": two_items() } })).unwrap();
+        assert_eq!(bill_state(v, &id).0, "linked");
+        id
+    };
+    let id = lost(&mut v);
+    let (cmd, _) = v
+        .run("bill.kind", json!({ "id": id, "kind": "movie" }))
+        .unwrap();
+    // What the old version left in the bill and in the history.
+    v.v.main.execute("UPDATE bill SET link_state = 'none', txn_id = NULL, certainty = NULL, source = NULL WHERE id = ?1", [&id]).unwrap();
+    v.v.main.execute(
+        "UPDATE history SET new = json_set(new, '$.link_state', 'none', '$.txn_id', NULL) WHERE cmd_id = ?1 AND tbl = 'bill'",
+        [&cmd],
+    ).unwrap();
+    let n = v.run("bill.relink", json!({})).unwrap().1["linked"].clone();
+    assert_eq!(n, json!(1));
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(txn)));
+    // One the user took off since stays off.
+    v.run("bill.unlink", json!({ "id": id })).unwrap();
+    assert_eq!(
+        v.run("bill.relink", json!({})).unwrap().1["linked"],
+        json!(0)
+    );
+    assert!(Command::parse_client("bill.relink", &json!({})).is_err());
+    v.healthy();
+}
+
+#[test]
+fn cut_pictures_stay_with_their_items() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    let read = |items: Value| json!({ "id": id, "total": 402.0, "details": { "items": items } });
+    v.run("bill.read", read(two_items())).unwrap();
+    assert_eq!(
+        pennywise_store::bill::uncropped(&v.v.main).unwrap(),
+        vec![id.clone()]
+    );
+    let blob = "b".repeat(64);
+    let photos = json!({ "id": id, "photos": [{ "line": 0, "blob_id": blob }, { "line": 1, "blob_id": blob }] });
+    v.run("bill.item_photos", photos).unwrap();
+    assert!(
+        pennywise_store::bill::uncropped(&v.v.main)
+            .unwrap()
+            .is_empty()
+    );
+    let has = |v: &V| -> Vec<i64> {
+        v.v.main
+            .prepare("SELECT line FROM d_bill_item_photo WHERE bill_id = ?1 ORDER BY line")
+            .unwrap()
+            .query_map([&id], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    v.run("bill.item_photos", json!({ "id": id, "photos": [] }))
+        .unwrap();
+    assert_eq!(has(&v), [0, 1], "a run that finds none keeps them");
+    let mut other = two_items();
+    other[1]["description"] = json!("Sugar");
+    v.run("bill.read", read(other)).unwrap();
+    assert_eq!(has(&v), [0], "the line that is another item now has none");
 }

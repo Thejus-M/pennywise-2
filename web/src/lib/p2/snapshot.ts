@@ -788,7 +788,9 @@ export function billRows(b: Any, d: Any, rupees: (m: number) => number): Any {
 			original: d.items?.[x.line]?.original,
 			category: x.category ?? '',
 			subcategory: x.subcategory ?? '',
-			photo: !!x.photo,
+			photo: !!x.photo || !!x.page_photo,
+			// Cut from another photo of this bill: that photo's id and line.
+			...(!x.photo && x.page_photo && d.items?.[x.line]?.photo_line == null ? { photoId: x.page_photo.id, photoLine: x.page_photo.line + 1 } : {}),
 			...itemMore(d.items?.[x.line])
 		})),
 		fees: ch.filter((x) => x.kind === 'fee').map((x, i) => ({ label: x.label, amount: rupees(x.amount_minor), waived: !!x.waived, line: i, ...feeMore(feesShown(d)[i]) })),

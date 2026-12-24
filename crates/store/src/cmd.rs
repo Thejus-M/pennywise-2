@@ -80,6 +80,8 @@ pub enum Command {
     BillGuessScan(transfer::Scan),
     #[serde(rename = "bill.drop_totals")]
     BillDropTotals(transfer::Scan),
+    #[serde(rename = "bill.relink")]
+    BillRelink(transfer::Scan),
     #[serde(rename = "transfer.link")]
     TransferLink(transfer::Link),
     #[serde(rename = "transfer.confirm")]
@@ -437,6 +439,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::TransferScan(a) => command::execute(db, meta, |tx| transfer::find(tx, &a)),
         Command::BillGuessScan(_) => command::execute(db, meta, bill::guess_scan),
         Command::BillDropTotals(_) => command::execute(db, meta, bill::drop_totals),
+        Command::BillRelink(_) => command::execute(db, meta, crate::bill_kind::relink),
         Command::TransferLink(a) => command::execute(db, meta, |tx| transfer::link(tx, &a)),
         Command::TransferConfirm(a) => command::execute(db, meta, |tx| transfer::confirm(tx, &a)),
         Command::TransferReject(a) => command::execute(db, meta, |tx| transfer::reject(tx, &a)),

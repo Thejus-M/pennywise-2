@@ -1360,11 +1360,7 @@ class Store {
 		this.cropping = true;
 		try {
 			const r = await cropBill(id);
-			// New photos are cut for the lines as they are now: forget the older line numbers (bill-patch.ts).
-			const d = this.receipts.find((x: Any) => x.id === id)?.details;
-			if ((d?.items ?? []).some((x: Any) => x.photo_line !== undefined))
-				await this.write(['receipt-patch', id, JSON.stringify({ details: { items: d.items.map(({ photo_line: _, ...x }: Any) => x) } })]);
-			this.toast(r.found ? `Made ${r.found} product photo${r.found === 1 ? '' : 's'} (of ${r.lines} items).` : 'No product photos found on this bill.', r.found ? 'credit' : undefined);
+			this.toast(r.found ? `Made ${r.found} product photo${r.found === 1 ? '' : 's'} (of ${r.lines} items).` : 'No product photos found on this bill. The ones it had stay.', r.found ? 'credit' : undefined);
 		} catch (e) {
 			this.toast((e as Error).message, 'debit');
 		} finally {
@@ -1412,8 +1408,9 @@ class Store {
 				if (r?.scanning && Date.now() - started < 50 * 60_000) return;
 				clearInterval(tick);
 				this.scanning = false;
-				const ok = r?.readState === 'read';
-				this.toast(ok ? 'Bill read again.' : 'Reading it again failed.', ok ? 'credit' : 'debit');
+				// A bill that was read before stays as it was when a new read fails.
+				const ok = r?.readState === 'read' && !r.error;
+				this.toast(ok ? 'Bill read again.' : `Reading it again failed.${r?.readState === 'read' ? ' The bill stays as it was.' : ''}`, ok ? 'credit' : 'debit');
 			}, 10_000);
 		} catch (e) {
 			if ((e as { status?: number }).status === 0) this.offline = true;

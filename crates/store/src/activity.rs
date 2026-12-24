@@ -157,6 +157,7 @@ fn words(name: &str) -> Option<&'static str> {
         "bill.not_same" => "Said two bills are not one order",
         "bill.plan" => "Kept a split for a bill",
         "bill.drop_totals" => "Cleaned up the items of a bill",
+        "bill.relink" => "Linked bills to their payments again",
         "bill.guess_scan" => "Checked receipts against payments",
         "delivery.set" => "Answered \u{201c}Received it?\u{201d}",
         "transfer.scan" => "Looked for transfers between your accounts",
