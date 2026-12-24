@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// A run of the local model ended with answers the user has not seen: one line
 	// above the page, which moves down for it (nothing is covered). Review opens the payments with only those; Later puts the
 	// card away until there are newer ones.
@@ -29,8 +30,8 @@
 	<div class="aicard" role="status" transition:collapse>
 		<span class="text"><Icon name="sparkle" size={18} /><span>{text}</span></span>
 		<span class="acts">
-			<button type="button" class="btn go" onclick={review}>Review</button>
-			<button type="button" class="btn" onclick={() => store.aiSeen()}>Later</button>
+			<Button kind="tonal" onclick={review}>Review</Button>
+			<Button onclick={() => store.aiSeen()}>Later</Button>
 		</span>
 	</div>
 {/if}
@@ -55,7 +56,4 @@
 	.text { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
 	.text :global(svg) { flex: none; color: var(--accent-text); }
 	.acts { display: flex; gap: 6px; margin-left: auto; }
-	.btn { min-height: var(--ctl); padding: 0 14px; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font-size: 14px; font-weight: 700; }
-	.btn:hover { background: var(--chip-hover); }
-	.btn.go { background: var(--accent); color: var(--on-accent); }
 </style>

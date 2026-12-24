@@ -1,9 +1,10 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// One online order: when it comes, and from that day "Received it?". Used on
 	// the bill, on the payment's panel and on Home (there the line names the order).
 	import { store, M } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
-	import BillMenu, { type MenuItem } from './BillMenu.svelte';
+	import Menu, { type MenuItem } from '#lib/ui/Menu.svelte';
 	import { targetOf, type Answer, type Delivery } from './delivery.ts';
 
 	let { d, named = false, onopen }: { d: Delivery; named?: boolean; onopen?: () => void } = $props();
@@ -28,7 +29,7 @@
 	{#if dating}
 		<form onsubmit={(e) => { e.preventDefault(); if (day) say('date', day); dating = false; }}>
 			<label>Arrives by <!-- svelte-ignore a11y_autofocus --><input type="date" bind:value={day} required autofocus onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); dating = false; } }} /></label>
-			<span class="acts"><button type="submit" class="btn yes">Save</button><button type="button" class="btn" onclick={() => (dating = false)}>Cancel</button></span>
+			<span class="acts"><Button kind="tonal" type="submit">Save</Button><Button onclick={() => (dating = false)}>Cancel</Button></span>
 		</form>
 	{:else}
 		<Icon name={d.state === 'received' ? 'check' : 'truck'} size={18} />
@@ -37,10 +38,10 @@
 		{:else}<span class="say">{text}</span>{/if}
 		<span class="acts">
 			{#if d.ask}
-				<button type="button" class="btn yes" aria-label={named ? `Yes, ${d.name} came` : undefined} onclick={() => say('received')}><Icon name="check" size={15} /> Yes</button>
-				<button type="button" class="btn" aria-label={named ? `Not yet, ${d.name}` : undefined} onclick={() => say('not_yet')}>Not yet</button>
+				<Button kind="tonal" label={named ? `Yes, ${d.name} came` : undefined} onclick={() => say('received')}><Icon name="check" size={15} /> Yes</Button>
+				<Button label={named ? `Not yet, ${d.name}` : undefined} onclick={() => say('not_yet')}>Not yet</Button>
 			{/if}
-			<BillMenu {items} label={named ? `More for ${d.name}` : 'More about the delivery'} />
+			<Menu {items} label={named ? `More for ${d.name}` : 'More about the delivery'} />
 		</span>
 	{/if}
 </div>
@@ -64,9 +65,6 @@
 	form { flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 4px 4px 4px 0; }
 	label { display: inline-flex; align-items: center; gap: 8px; }
 	input { min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: var(--raised); color: var(--fg); font: inherit; }
-	.btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 13px; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font-size: 13.5px; font-weight: 700; white-space: nowrap; }
-	.btn:hover { background: var(--chip-hover); }
-	.btn.yes { background: var(--credit-container); color: var(--credit); }
-	@media (pointer: coarse) { .btn, input { min-height: 44px; } }
-	@container (max-width: 340px) { .btn { padding: 0 10px; } .btn.yes :global(svg) { display: none; } }
+	@media (pointer: coarse) { input { min-height: 44px; } }
+	@container (max-width: 340px) { }
 </style>

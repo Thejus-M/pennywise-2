@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// Edit the lines of a bill from the payment's edit panel: shop, date, total,
 	// and each item's name, quantity and price. Same save as the receipt page.
 	import { store } from '#lib/store.svelte.ts';
@@ -39,7 +40,7 @@
 		<BillEditor bind:rows target={parseAmount(head.total)} saveLabel="Save items" onsave={save} ondone={() => (open = false)} oncancel={() => (open = false)} />
 	</div>
 {:else}
-	<button class="btn small" onclick={start}>Edit items, prices and quantities</button>
+	<Button small onclick={start}>Edit items, prices and quantities</Button>
 {/if}
 
 <style>

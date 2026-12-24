@@ -2,6 +2,7 @@
 	// Reconcile and lock (AN2): lock a savings account up to the day of the
 	// bank's last balance, when the payments add up to it. A fetch then leaves those rows alone.
 	import { store, M } from '#lib/store.svelte.ts';
+	import Ask from './Ask.svelte';
 
 	let { accountId }: { accountId: string } = $props();
 	const through = $derived(store.locks[accountId] ?? '');
@@ -12,16 +13,15 @@
 		store.toast('Checking against the bank’s balance…');
 	}
 	function unlock() {
-		if (!confirm(`Unlock this account? A fetch can then change or remove rows up to ${M.formatDate(through)}.`)) return;
 		store.write(['account-lock', accountId, '--unlock']);
 	}
 </script>
 
 {#if through}
-	<button class="lock on" title="Rows up to {M.formatDate(through)} are locked. Click to unlock." onclick={unlock}>
+	<Ask text="Unlock this account? A fetch can then change or remove payments up to {M.formatDate(through)}." yes="Unlock" onyes={unlock}>{#snippet children(ask)}<button class="lock on" title="Rows up to {M.formatDate(through)} are locked. Click to unlock." onclick={ask}>
 		<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3" /></svg>
 		<span>locked to {M.formatDate(through)}</span>
-	</button>
+	</button>{/snippet}</Ask>
 {:else}
 	<button class="lock" title={problems ? 'The payments do not add up to the bank’s balance yet, so this account cannot be locked' : 'Check the payments against the bank’s last balance, then lock them'} onclick={lock}>
 		<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0" /></svg>

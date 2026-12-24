@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// Share a split: everyone or one person, as text or an image (made in the browser).
 	import { untrack } from 'svelte';
 	import Sheet from './Sheet.svelte';
@@ -78,10 +79,10 @@
 	{/if}
 	{#if note}<p class="note" role="status">{note}</p>{/if}
 	{#snippet foot()}
-		<button class="btn" onclick={copy}>Copy</button>
-		<button class="btn" onclick={download}>Save</button>
+		<Button onclick={copy}>Copy</Button>
+		<Button onclick={download}>Save</Button>
 		<span class="grow"></span>
-		{#if canShare}<button class="btn primary" onclick={send}>Share…</button>{/if}
+		{#if canShare}<Button kind="main" onclick={send}>Share…</Button>{/if}
 	{/snippet}
 </Sheet>
 
@@ -101,9 +102,6 @@
 	.txt { margin: 0; padding: 12px 14px; border-radius: var(--r-lg); background: var(--sunken); font-family: var(--mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
 	.hint { color: var(--dim-2); font-size: 12px; }
 	.note { margin: 8px 0 0; color: var(--accent-text); font-size: 12px; }
-	.btn { height: 40px; padding: 0 16px; border: 0; border-radius: var(--r-lg); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
-	.btn:hover { background: var(--chip-hover); }
-	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
 	.grow { flex: 1; }
-	@media (max-width: 899px) { .btn { height: 44px; } }
+	@media (max-width: 899px) { }
 </style>

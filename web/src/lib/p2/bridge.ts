@@ -11,7 +11,7 @@
 import { askOf } from '#lib/shell/ask.ts';
 import { load, save } from '../local.ts';
 import { p2, P2Error, setCsrf, newId } from './client.ts';
-import { buildSnapshot, OtherUser, failedParts, forgetViews, loadViews, sameUser, type Views } from './snapshot.ts';
+import { buildSnapshot, OtherUser, failedParts, forgetViews, loadViews, otherThanShown, sameUser, type Views } from './snapshot.ts';
 import { runWrite, NotYet } from './writes.ts';
 
 type Any = any;
@@ -33,6 +33,9 @@ let snapText = '';
 let snapTag = '';
 let building: Promise<void> | null = null;
 let dirty = true;
+/** Goes up with every change; `builtAt` is where it stood when the shown snapshot began to load. */
+let changes = 0;
+let builtAt = -1;
 
 function hash(s: string): string {
 	let h = 2166136261;
@@ -41,15 +44,29 @@ function hash(s: string): string {
 }
 
 async function rebuild() {
-	views = await loadViews();
+	const at = changes;
+	dirty = false; // a change that comes during the load makes it true again
+	try {
+		views = await loadViews();
+	} catch (e) {
+		dirty = true;
+		throw e;
+	}
+	builtAt = at;
 	snap = buildSnapshot(views);
 	snapText = JSON.stringify(snap);
 	snapTag = `"${hash(snapText)}"`;
-	dirty = failedParts.length > 0; // ask for the missing parts again next time
+	if (failedParts.length > 0) dirty = true; // ask for the missing parts again next time
 	aiSay(views.guesses);
 }
 
 async function fresh() {
+	const want = changes;
+	// A load that began before the last change does not show it: wait for it, then load again.
+	if (building) {
+		await building;
+		if (builtAt >= want) return;
+	}
 	if (!dirty && snap) return;
 	if (!building) building = rebuild().finally(() => (building = null));
 	await building;
@@ -57,6 +74,7 @@ async function fresh() {
 
 /** Marks the snapshot out of date (a write or a change on the server). */
 export function invalidate() {
+	changes++;
 	dirty = true;
 }
 
@@ -313,9 +331,9 @@ export class BridgeEvents {
 			this.onerror?.();
 		};
 		this.inner.onmessage = (seq) => {
-			// The first number of a page is where the log stands now, not a change. After a
-			// reconnect another number is a change that nobody heard.
-			if (lastSeq !== -1 && seq !== lastSeq) {
+			// The first number of a page is where the log stands now, not a change, unless the data loaded
+			// before it: a change in between was not heard. The same goes for another number after a reconnect.
+			if (lastSeq === -1 ? snap : seq !== lastSeq) {
 				invalidate();
 				this.fire('snapshot', {});
 			}
@@ -357,6 +375,8 @@ async function endSession(): Promise<boolean> {
 async function session(): Promise<Any> {
 	try {
 		const s = await p2('/auth/session', { timeout: 6000 });
+		// The page still shows another user's data: its writes must not get this user's token.
+		if (otherThanShown(String(s.username ?? ''))) return { loggedIn: false };
 		setCsrf(s.csrf);
 		if (load(LOGOUT)) {
 			if (!(await endSession())) throw new Error('The log out did not reach the server.');
@@ -364,9 +384,29 @@ async function session(): Promise<Any> {
 		}
 		return { loggedIn: !!s.unlocked, username: s.username, demo: false };
 	} catch (e) {
-		if (e instanceof P2Error && (e.status === 401 || e.status === 423)) return { loggedIn: false };
+		if (e instanceof P2Error && (e.status === 401 || e.status === 423)) {
+			if (e.status === 401) save(LOGOUT, null); // the server has no session: nothing is left to end
+			return { loggedIn: false };
+		}
 		throw e;
 	}
+}
+
+/** A new password with the recovery code: it opens a new session. */
+export async function recover(body: Any): Promise<{ recovery: string }> {
+	forgetViews();
+	const r = await p2('/auth/recover', { body });
+	save(LOGOUT, null);
+	setCsrf(r.csrf);
+	invalidate();
+	return r;
+}
+
+/** The user logged out, and the server did not hear it: nothing may open by itself. */
+export const loggedOutHere = () => load(LOGOUT) === '1';
+/** The password opened the saved data after that: only the server's old session is left to end. */
+export function openedOffline() {
+	if (load(LOGOUT)) save(LOGOUT, 'server');
 }
 
 async function login(body: Any): Promise<Any> {

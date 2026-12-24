@@ -109,6 +109,7 @@ class Store {
 	jobLines = $state.raw<Record<string, string[]>>({});
 
 	private pendingWrites = 0;
+	private lastWriteAt = 0;
 	private stale = false;
 	private writeNo = 0;
 	private toastNo = 0;
@@ -332,7 +333,8 @@ class Store {
 	private again = false;
 	private againForce = false;
 	async refresh(force = false) {
-		if (this.pendingWrites > 0) {
+		// A write that hangs must not keep old data on the page for minutes.
+		if (this.pendingWrites > 0 && Date.now() - this.lastWriteAt < 20_000) {
 			this.stale = true;
 			return;
 		}
@@ -705,6 +707,7 @@ class Store {
 		}
 		if (patch && this.snap) this.snap = patch(this.snap);
 		this.pendingWrites++;
+		this.lastWriteAt = Date.now();
 		const writeNo = ++this.writeNo;
 		let failed = false;
 		const seen = this.snapSeen;
