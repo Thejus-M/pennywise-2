@@ -581,7 +581,7 @@ def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None =
     _, model = LLM_METHODS[method]
     page = prepare(path)
     text = text_of(page, "tess-psm6", "gray")
-    sure = kind in kinds.KINDS
+    asked = sure = kind in kinds.KINDS
     if not sure:
         with llm.timing(path.name):
             kind, sure = kinds.find(text, page.color, model, on_chunk)
@@ -592,7 +592,10 @@ def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None =
         if kind == kinds.MOVIE:
             raw = llm.extract_json(parse.llm_json or "")
             parse.ticket = kinds.movie(raw["ticket"]) if isinstance(raw.get("ticket"), dict) else None
-        return parse, seconds
+        # The user's own word for the photo is never changed.
+        if asked or kind != kinds.BILL or not kinds.is_train_bill(parse.merchant):
+            return parse, seconds
+        kind = kinds.TRAIN
     out = kinds.read(kind, page.color, text, model, path.name, on_chunk)
     out["kind_sure"] = sure
     meta = meta or {}

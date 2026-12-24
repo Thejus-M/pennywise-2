@@ -71,7 +71,7 @@ KIND_PROMPT = """What is this photo? Choose one:
 "petrol": the instrument panel of a scooter, motorcycle or car (speed, km, fuel bars, clock)
 "upi": a phone screen of one UPI payment (paid to a name or UPI ID, a transaction ID)
 "salary": a salary slip (earnings, deductions, net pay)
-"train": a train ticket
+"train": a train ticket (a printed slip that says INDIAN RAILWAYS or HAPPY JOURNEY, or an IRCTC ticket)
 "movie": a cinema ticket or its booking
 "bill": a shop, restaurant or online order bill, or anything else
 Reply with only JSON: {"kind": "..."}"""
@@ -86,6 +86,11 @@ def ask_kind(image, model: str, on_chunk=None) -> tuple[str, bool]:
                               retries=0, kind="kind", think=False)
     kind = str(reply.get("kind") or "").strip().lower()
     return (kind, True) if kind in KINDS else (BILL, False)
+
+
+def is_train_bill(merchant: str | None) -> bool:
+    """A faint ticket can pass for a shop bill until its seller is read."""
+    return bool(re.search(r"\bindian\s+railways?\b", merchant or "", re.I))
 
 
 def find(text: str, image, model: str, on_chunk=None) -> tuple[str, bool]:
@@ -221,11 +226,17 @@ def _lines(rows) -> list[dict]:
 
 def salary(d: dict, text: str) -> dict:
     month = re.match(r"^(20\d\d)-(0[1-9]|1[0-2])", str(d.get("month") or ""))
+    deductions = _lines(d.get("deductions"))
+    gross, net, off = _paise(d.get("gross")), _paise(d.get("net")), _paise(d.get("total_deductions"))
+    # The model likes to add this one up itself. When its lines explain gross
+    # less net to the paisa, their sum is what the slip prints.
+    taken = sum(x["amount"] for x in deductions)
+    if gross and net and taken and gross - taken == net:
+        off = taken
     return {"employee": _text(d.get("employee")), "employer": _text(d.get("employer")),
             "month": month.group(0) if month else None, "pay_date": _date(d.get("pay_date")),
-            "earnings": _lines(d.get("earnings")), "deductions": _lines(d.get("deductions")),
-            "gross": _paise(d.get("gross")), "total_deductions": _paise(d.get("total_deductions")),
-            "net": _paise(d.get("net")), "days_paid": _count(d.get("days_paid"), 31)}
+            "earnings": _lines(d.get("earnings")), "deductions": deductions,
+            "gross": gross, "total_deductions": off, "net": net, "days_paid": _count(d.get("days_paid"), 31)}
 
 
 def train(d: dict, text: str) -> dict:
