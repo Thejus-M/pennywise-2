@@ -75,7 +75,7 @@
 									<button
 										class="go hit"
 										class:spin={store.running === b.id}
-										disabled={!!store.running || !b.installed}
+										disabled={!!store.running || !b.installed || store.offline}
 										aria-label="Fetch {b.label}"
 										title="Fetch {b.label}"
 										use:press

@@ -337,7 +337,7 @@ export class BridgeEvents {
 
 async function session(): Promise<Any> {
 	try {
-		const s = await p2('/auth/session');
+		const s = await p2('/auth/session', { timeout: 6000 });
 		setCsrf(s.csrf);
 		return { loggedIn: !!s.unlocked, username: s.username, demo: false };
 	} catch (e) {
@@ -357,7 +357,7 @@ async function login(body: Any): Promise<Any> {
 		invalidate();
 		return { ok: true };
 	}
-	const r = await p2('/auth/login', { body: { username, password, ...(body?.totp ? { totp: body.totp } : {}) } });
+	const r = await p2('/auth/login', { body: { username, password, ...(body?.totp ? { totp: body.totp } : {}) }, timeout: 15000 });
 	setCsrf(r.csrf);
 	invalidate();
 	return { ok: true };
@@ -410,7 +410,7 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	}
 	if (path === '/about') {
 		const s = await p2('/auth/session').catch(() => null);
-		return { developer: false, modules: {}, reader: true, server: 'pennywise-2', version: s?.version ? `2 · v${s.version}` : '2' };
+		return { developer: false, modules: {}, reader: true, server: 'pennywise-2', safeOrigin: s?.safe_origin ?? null, version: s?.version ? `2 · v${s.version}` : '2' };
 	}
 	if (path === '/developer') return { developer: false, modules: {} };
 	if (path === '/txdb') return write(body);

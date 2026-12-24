@@ -30,7 +30,7 @@
 			try {
 				var reload = sessionStorage.getItem('pw.opened') === '1';
 				sessionStorage.setItem('pw.opened', '1');
-				if (reload && localStorage.getItem('pw.cachedAt')) {
+				if (reload && localStorage.getItem('pw.saved')) {
 					var sp = document.getElementById('splash');
 					var t = localStorage.getItem('pw.theme') || 'system';
 					var light = t === 'light' || (t === 'system' && matchMedia('(prefers-color-scheme: light)').matches);

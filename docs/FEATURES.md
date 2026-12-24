@@ -130,7 +130,7 @@ against it) · **Later** · **Next**.
 | Dark / light theme | Part |
 | Hide amounts (H key, eye button) | Done: Settings → Hide amounts, H key; every amount shows ₹••• (charts keep their shape) |
 | Push notifications (fetch result, bill due, sync failed) | Missing |
-| PWA install, share target for receipt photos, deep links | Missing |
+| PWA install, deep links; the last data and bill photos open with no server, encrypted per user (`web/src/lib/device.ts`) | Done, except the share target for receipt photos |
 | Keyboard map, `?` help, Esc order, command palette | Part |
 | Export the filtered list as CSV | Done (Payments → More filters) |
 | "What leaves this PC" privacy page | Missing |
@@ -188,7 +188,7 @@ Each step builds on the one before it. Other banks go last.
 | 10 | Search and filter parity: amount forms, `1.5l`/`cr`, period calendar, transfers never split, filters in URL, selection mode, virtual list | Daily use — **done** (a filter that would split a transfer is not handled yet) |
 | 11 | Reconcile and lock an account | Accuracy principle — **done** |
 | 12 | HTTPS on duckdns + passkeys | The owner asked for it early; needed for the internet and the PWA |
-| 13 | PWA install, hide amounts, notifications (fetch result, bill due), calendar feed, export CSV | Phone app feel |
+| 13 | PWA install (done), hide amounts, notifications (fetch result, bill due), calendar feed, export CSV | Phone app feel |
 | 14 | Recurring payments UI | The owner asked for it; better after rules — **done** |
 | 15 | Receipts: photos, local OCR, bill viewer, link to payment, share target — **done except the share target** (`readers/`, `/bills`; the share target needs the PWA, step 13) | Principle 6 |
 | 16 | AI category guess (local model) | After rules (principle 5) |

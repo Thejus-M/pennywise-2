@@ -2,13 +2,14 @@
 	import { api } from '#lib/api.ts';
 	import { replay } from '#lib/motion.ts';
 	import { demoAvailable, demoLogin } from '#lib/p2/bridge.ts';
+	import * as device from '#lib/device.ts';
 	import { p2, setCsrf } from '#lib/p2/client.ts';
 	import { invalidate } from '#lib/p2/bridge.ts';
 	import { onMount } from 'svelte';
 	import RecoveryCode from '#lib/auth/RecoveryCode.svelte';
 	import { codeFrom } from '#lib/shell/ask.ts';
 	let formEl = $state<HTMLFormElement>();
-	let { onlogin }: { onlogin: () => void } = $props();
+	let { onlogin, note = '' }: { onlogin: (offline?: boolean) => void; note?: string } = $props();
 	let username = $state('');
 	let password = $state('');
 	let demo = $state(false);
@@ -29,11 +30,17 @@
 		demo = await demoAvailable();
 	});
 
+	/** Open the data saved on this device for the user the server just accepted. */
+	async function signedIn(pw: string) {
+		const s = await api.get<{ username: string }>('/session').catch(() => null);
+		if (s?.username) await (pw ? device.enter(s.username, pw) : device.claim(s.username));
+		onlogin();
+	}
 	async function tryDemo() {
 		busy = true;
 		error = '';
 		try {
-			if (await demoLogin()) onlogin();
+			if (await demoLogin()) await signedIn('');
 		} catch (err) {
 			error = (err as Error).message;
 		} finally {
@@ -52,10 +59,9 @@
 	/** The recovery code is kept. After a sign-up, log in with the password that was just made. */
 	async function kept() {
 		recovery = '';
-		if (renewed) return onlogin();
 		try {
-			await api.post('/login', { username, password });
-			onlogin();
+			if (!renewed) await api.post('/login', { username, password });
+			await signedIn(password);
 		} catch (err) {
 			go('login');
 			error = (err as Error).message;
@@ -85,8 +91,15 @@
 				return;
 			}
 			await api.post('/login', { username, password, ...(totp ? { totp } : {}) });
-			onlogin();
+			await signedIn(password);
 		} catch (err) {
+			if (mode === 'login' && (err as { status?: number }).status === 0) {
+				// The server does not answer: the data saved on this device opens with the same password.
+				const r = await device.enterOffline(username, password);
+				if (r === 'open') return onlogin(true);
+				error = `Pennywise does not answer at ${location.host}. ${r === 'wrong' ? 'The password does not open the data saved on this device.' : 'No data of this user is saved on this device.'}`;
+				return replay(formEl, 'shake');
+			}
 			error = (err as Error).message;
 			if (/authenticator/.test(error)) {
 				needCode = true;
@@ -109,6 +122,7 @@
 	{:else}
 	<form onsubmit={submit} bind:this={formEl} class="col enter">
 
+			{#if note && mode === 'login'}<p class="cap dim2" role="status">{note}</p>{/if}
 			{#if mode === 'signup'}<p class="cap dim2">Make your account. Your payments stay in your own locked vault.</p>{/if}
 			{#if mode === 'recover'}<p class="cap dim2">You need the recovery code that you got when you made the account. Without it nobody can open this vault, also not the admin.</p>{/if}
 			<label>

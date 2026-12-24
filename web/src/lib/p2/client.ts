@@ -26,7 +26,7 @@ export function setTransport(t: typeof transport) {
 	transport = t;
 }
 
-export async function p2<T = any>(path: string, opts: { method?: string; body?: unknown; raw?: Blob } = {}): Promise<T> {
+export async function p2<T = any>(path: string, opts: { method?: string; body?: unknown; raw?: Blob; timeout?: number } = {}): Promise<T> {
 	const method = opts.method ?? (opts.body !== undefined || opts.raw ? 'POST' : 'GET');
 	const headers: Record<string, string> = {};
 	if (opts.body !== undefined) headers['content-type'] = 'application/json';
@@ -36,6 +36,8 @@ export async function p2<T = any>(path: string, opts: { method?: string; body?: 
 		method,
 		headers,
 		credentials: 'same-origin',
+		// A PC out of reach often hangs and does not fail.
+		...(opts.timeout ? { signal: AbortSignal.timeout(opts.timeout) } : {}),
 		body: opts.raw ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined)
 	});
 	const data = await res.json().catch(() => ({}));

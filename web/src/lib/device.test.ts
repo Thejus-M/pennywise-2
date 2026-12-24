@@ -1,0 +1,107 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, expect, test } from 'vitest';
+import * as d from './device.ts';
+
+const dump = () =>
+	new Promise<string>((ok) => {
+		const r = indexedDB.open('pennywise-device', 1);
+		r.onsuccess = () => {
+			const t = r.result.transaction(['users', 'boxes', 'meta', 'now']);
+			const parts: string[] = [];
+			for (const s of ['users', 'boxes', 'meta', 'now']) {
+				t.objectStore(s).getAll().onsuccess = (e) => {
+					for (const v of (e.target as IDBRequest).result) {
+						const walk = (x: unknown): string =>
+							x instanceof ArrayBuffer || ArrayBuffer.isView(x) ? Buffer.from(x as ArrayBuffer).toString('latin1') : x && typeof x === 'object' && !(x instanceof CryptoKey) ? Object.values(x).map(walk).join('|') : String(x);
+						parts.push(walk(v));
+					}
+				};
+			}
+			t.oncomplete = () => (r.result.close(), ok(parts.join('\n')));
+		};
+	});
+
+beforeEach(async () => {
+	await d.openDevice(); // makes the stores
+	await d.lock();
+	const r = indexedDB.open('pennywise-device', 1);
+	await new Promise<void>((ok) => {
+		r.onsuccess = () => {
+			const t = r.result.transaction(['users', 'boxes', 'meta', 'now'], 'readwrite');
+			for (const s of ['users', 'boxes', 'meta', 'now']) t.objectStore(s).clear();
+			t.oncomplete = () => (r.result.close(), ok());
+		};
+	});
+});
+
+test('a log out keeps the data closed, and the password opens it with no server', async () => {
+	await d.enter('asha', 'a long password');
+	await d.setSaved('snap', 'CHAIR 900');
+	expect(await dump()).not.toContain('CHAIR');
+	await d.lock();
+	expect(await d.openDevice()).toBeNull();
+	expect(await d.getSaved('snap')).toBeNull();
+	expect(await d.enterOffline('asha', 'not the password')).toBe('wrong');
+	expect(await d.getSaved('snap')).toBeNull();
+	expect(await d.enterOffline(' Asha', 'a long password')).toBe('open');
+	expect(await d.getSaved('snap')).toBe('CHAIR 900');
+});
+test('while logged in, a new page opens the data at once', async () => {
+	await d.enter('asha', 'a long password');
+	await d.setSaved('snap', 'x');
+	expect(await d.openDevice()).toBe('asha');
+	expect(await d.getSaved('snap')).toBe('x');
+});
+test('another user sees nothing, and both keep their own data', async () => {
+	await d.enter('asha', 'a long password');
+	await d.setSaved('snap', 'of asha');
+	await d.setPhoto('/p/1', new Uint8Array([1, 2]).buffer, 'image/png');
+	await d.lock();
+	await d.enter('ravi', 'another password');
+	expect(await d.getSaved('snap')).toBeNull();
+	expect(await d.photos()).toEqual([]);
+	expect(await d.getPhoto('/p/1')).toBeNull();
+	await d.setSaved('snap', 'of ravi');
+	await d.lock();
+	await d.enter('asha', 'a long password');
+	expect(await d.getSaved('snap')).toBe('of asha');
+	expect((await d.getPhoto('/p/1'))?.type).toBe('image/png');
+});
+test('a password changed here keeps the data; one changed elsewhere drops it', async () => {
+	await d.enter('asha', 'a long password');
+	await d.setSaved('snap', 'x');
+	await d.changePassword('asha', 'a long password', 'the second password');
+	expect(await d.getSaved('snap')).toBe('x');
+	await d.lock();
+	expect(await d.enterOffline('asha', 'a long password')).toBe('wrong');
+	expect(await d.enterOffline('asha', 'the second password')).toBe('open');
+	expect(await d.getSaved('snap')).toBe('x');
+	await d.lock();
+	await d.enter('asha', 'the third password');
+	expect(await d.getSaved('snap')).toBeNull();
+});
+test('a session with no password here: a log out removes what nothing could open', async () => {
+	await d.claim('demo');
+	await d.setSaved('snap', 'x');
+	expect(await d.openDevice()).toBe('demo');
+	await d.lock();
+	await d.claim('demo');
+	expect(await d.getSaved('snap')).toBeNull();
+});
+test('a session does not open data that only the password opens', async () => {
+	await d.enter('asha', 'a long password');
+	await d.setSaved('snap', 'x');
+	await d.lock();
+	await d.claim('asha');
+	expect(d.ready()).toBe(false);
+	expect(await d.enterOffline('asha', 'a long password')).toBe('open');
+	expect(await d.getSaved('snap')).toBe('x');
+});
+test('photos stay below the limit, the oldest go first', async () => {
+	await d.enter('asha', 'a long password');
+	for (const n of [1, 2, 3]) {
+		await d.setPhoto(`/p/${n}`, new ArrayBuffer(40), 'image/jpeg', 100);
+		await new Promise((r) => setTimeout(r, 3));
+	}
+	expect((await d.photos()).map((p) => p.path).sort()).toEqual(['/p/2', '/p/3']);
+});

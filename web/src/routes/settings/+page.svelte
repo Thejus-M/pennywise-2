@@ -7,6 +7,8 @@
 	import CopiesCard from '#lib/shell/CopiesCard.svelte';
 	import RulesCard from '#lib/shell/RulesCard.svelte';
 	import { api } from '#lib/api.ts';
+	import * as device from '#lib/device.ts';
+	import InstallCard from '#lib/shell/InstallCard.svelte';
 	import { getPref, setPref, setThemeAnimated } from '#lib/prefs.ts';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
@@ -80,6 +82,7 @@
 	}
 	async function logout() {
 		await api.post('/logout').catch(() => null);
+		await device.lock();
 		location.href = '/';
 	}
 </script>
@@ -125,6 +128,8 @@
 	</section>
 
 	<BanksCard i={1} />
+
+	<InstallCard safeOrigin={about?.safeOrigin} />
 
 	<section class="card stagger-in" style="--i: 2">
 		<CopiesCard transfers />
@@ -219,6 +224,10 @@
 	}
 	.page.wide .cards {
 		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+	}
+	/* A phone shows the app card first. */
+	.page:not(.wide) .cards > :global(#app) {
+		order: -1;
 	}
 	/* Banks fills the left column; Appearance, Developer and About stack
 	   on the right. */
