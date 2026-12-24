@@ -166,6 +166,6 @@
 		width: min(560px, 92vw);
 		margin: 6px auto 0;
 		border-radius: 10px;
-		border: 1px solid var(--line, #333);
+		border: 1px solid var(--sep);
 	}
 </style>

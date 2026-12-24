@@ -64,6 +64,8 @@ class Store {
 	infoId = $state<string | null>(null);
 	/** App layout (≥ 900px): navigation rail, dashboard, side panels. */
 	wide = $state(false);
+	/** A page of the app was open before this one, so Back stays in the app. */
+	navigated = $state(false);
 	/** Category filter (Transactions page, Home category links). */
 	picks = $state.raw<Pick[]>([]);
 	/** The first pick (callers that set one category use these two). */
@@ -882,6 +884,10 @@ class Store {
 			...s,
 			tripNever: on ? [...(s.tripNever ?? []), category] : (s.tripNever ?? []).filter((c: string) => c !== category)
 		}));
+	}
+	/** Rent and subscriptions paid in a trip's dates: part of the trip or not. */
+	setTripRecurring(on: boolean) {
+		return this.write(['trip-recurring', on ? '1' : '0'], (s) => ({ ...s, tripCountsRecurring: on }));
 	}
 	setTripBudget(id: string, category: string, amount: number | null) {
 		return this.write(['trip-budget', String(id), category, amount != null ? String(amount) : '-']);

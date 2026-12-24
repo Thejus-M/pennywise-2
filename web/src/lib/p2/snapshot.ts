@@ -498,6 +498,7 @@ export function buildSnapshot(v: Views): Any {
 			note: t.note ?? '',
 			total: rupees(t.spent_minor),
 			spent: rupees(t.spent_minor),
+			friends: rupees(t.friends_minor ?? 0),
 			count: kept.length,
 			status: p.status ?? 'planned',
 			days: p.days ?? 1,
@@ -514,7 +515,8 @@ export function buildSnapshot(v: Views): Any {
 			txnIds: kept.map((x: Any) => x.id)
 		};
 	});
-	const tripNever = (v.trips.never ?? []).map((id: string) => catNames(L, id).category).filter(Boolean);
+	const tripNever = [...new Set<string>((v.trips.never ?? []).map((id: string) => catNames(L, id).category).filter(Boolean))];
+	const tripCountsRecurring = v.settings.settings?.['trip.count_recurring'] === true;
 
 	// Pennywise 1's recurring rows: title, account, next, every/unit, state, paidOn, inDays, lastPaid.
 	const EVERY: Record<string, [number, string]> = { weekly: [1, 'week'], monthly: [1, 'month'], quarterly: [3, 'month'], yearly: [1, 'year'] };
@@ -578,6 +580,7 @@ export function buildSnapshot(v: Views): Any {
 		groups,
 		trips,
 		tripNever,
+		tripCountsRecurring,
 		recurring,
 		dupes
 	};

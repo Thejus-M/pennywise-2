@@ -170,7 +170,8 @@ pub fn member(tx: &Transaction, a: &Member) -> R<Value> {
 pub fn never(tx: &Transaction, a: &Never) -> R<Value> {
     if a.never {
         tx.execute(
-            "INSERT OR IGNORE INTO trip_never (category_id) VALUES (?1)",
+            "INSERT INTO trip_never (category_id) VALUES (?1) \
+             ON CONFLICT (category_id) DO UPDATE SET deleted_at = NULL",
             [&a.category_id],
         )?;
     } else {
@@ -187,6 +188,8 @@ pub struct TripTxn {
     pub id: String,
     pub booked_on: String,
     pub amount_minor: i64,
+    /// What it cost the user (positive): their part of a split, less refunds.
+    pub my_minor: i64,
     pub text: String,
     pub category_id: Option<String>,
     /// date (joined by its date), add (added by hand), remove (taken out).
@@ -202,8 +205,10 @@ pub struct TripView {
     pub end_on: String,
     pub budget_minor: Option<i64>,
     pub note: Option<String>,
-    /// Money out on the trip (positive).
+    /// What the trip cost the user (positive): their part of each split, less refunds.
     pub spent_minor: i64,
+    /// What they paid for others on top.
+    pub friends_minor: i64,
     /// Spending by category id ("" when none).
     pub by_category: Vec<(String, i64)>,
     pub txns: Vec<TripTxn>,
@@ -213,6 +218,51 @@ pub struct TripView {
     /// Where the trip stands on the day asked for; only from [`list_on`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<pennywise_core::trip::Progress>,
+}
+
+/// What one payment cost the user, by category, and what they paid for others.
+#[derive(Default)]
+struct Cost {
+    by_category: Vec<(String, i64)>,
+    others: i64,
+}
+
+impl Cost {
+    fn mine(&self) -> i64 {
+        self.by_category.iter().map(|c| c.1).sum()
+    }
+}
+
+/// The one rule for what a payment costs on a trip: the spending lines of the ledger
+/// (a friend's part is lent, not spent), less every refund linked to it.
+fn cost_of(conn: &Connection, txn: &str) -> crate::Result<Cost> {
+    let mut st = conn.prepare_cached(
+        "SELECT coalesce(d.category_id, ''), d.amount_minor, d.expense_minor, coalesce(d.flow, '') \
+         FROM d_txn d WHERE d.txn_id = ?1 \
+         UNION ALL \
+         SELECT coalesce(d.category_id, ''), 0, d.expense_minor, 'refund' FROM refund_link f \
+         JOIN d_txn d ON d.txn_id = f.refund_txn_id \
+         WHERE f.purchase_txn_id = ?1 AND f.state = 'linked' AND f.deleted_at IS NULL",
+    )?;
+    let rows: Vec<(String, i64, i64, String)> = st
+        .query_map([txn], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut c = Cost::default();
+    for (cat, amount, expense, flow) in rows {
+        if flow == "lent" {
+            c.others -= amount;
+            continue;
+        }
+        // Own money moved elsewhere is no spending, but a person who puts it in the
+        // trip by hand says that it is (cash taken out for the trip).
+        let cost = if flow == "transfer" && expense == 0 {
+            -amount
+        } else {
+            expense
+        };
+        c.by_category.push((cat, cost));
+    }
+    Ok(c)
 }
 
 type TripRow = (
@@ -247,6 +297,24 @@ pub fn list_on(
         .prepare("SELECT category_id FROM trip_never WHERE deleted_at IS NULL")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    let parent: std::collections::HashMap<String, String> = conn
+        .prepare("SELECT id, parent_id FROM category WHERE parent_id IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    // A category stands for its subcategories too.
+    let is_never =
+        |c: &String| never.contains(c) || parent.get(c).is_some_and(|p| never.contains(p));
+    // Rent and subscriptions go on without the trip, unless the user counts them.
+    let count_recurring: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM setting WHERE key = 'trip.count_recurring' AND value = 'true')",
+        [],
+        |r| r.get(0),
+    )?;
+    let recurring = if count_recurring {
+        Default::default()
+    } else {
+        crate::recurring::paid(conn)?
+    };
     let trips: Vec<TripRow> = conn
         .prepare(
             "SELECT id, name, place, start_on, end_on, budget_minor, note FROM trip \
@@ -291,30 +359,41 @@ pub fn list_on(
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut txns = Vec::new();
-        let mut spent = 0;
+        let (mut spent, mut friends) = (0, 0);
         let mut cats: std::collections::BTreeMap<String, i64> = Default::default();
         for (tid, day, amt, text, cat, mode, transfer) in rows {
             let how = match mode.as_deref() {
                 Some("add") => "add",
                 Some("rule") => "rule",
                 Some("remove") => "remove",
-                _ if transfer || cat.as_ref().is_some_and(|c| never.contains(c)) => continue,
+                _ if transfer
+                    || recurring.contains(&tid)
+                    || cat.as_ref().is_some_and(&is_never) =>
+                {
+                    continue;
+                }
                 _ => "date",
             };
+            let cost = cost_of(conn, &tid)?;
+            let mine = cost.mine();
             if how != "remove" {
-                spent += -amt;
-                *cats.entry(cat.clone().unwrap_or_default()).or_default() += -amt;
+                spent += mine;
+                friends += cost.others;
+                for (c, m) in cost.by_category {
+                    *cats.entry(c).or_default() += m;
+                }
             }
             txns.push(TripTxn {
                 id: tid,
                 booked_on: day,
                 amount_minor: amt,
+                my_minor: mine,
                 text,
                 category_id: cat,
                 how: how.into(),
             });
         }
-        let mut by_category: Vec<(String, i64)> = cats.into_iter().collect();
+        let mut by_category: Vec<(String, i64)> = cats.into_iter().filter(|c| c.1 != 0).collect();
         by_category.sort_by_key(|c| std::cmp::Reverse(c.1));
         let cost_categories = by_category
             .iter()
@@ -343,6 +422,7 @@ pub fn list_on(
             budget_minor,
             note,
             spent_minor: spent,
+            friends_minor: friends,
             by_category,
             txns,
             cost_categories,
@@ -362,7 +442,7 @@ pub fn month_spent(conn: &Connection, month: &str) -> crate::Result<Vec<(String,
                 .txns
                 .iter()
                 .filter(|x| x.how != "remove" && x.booked_on.starts_with(month))
-                .map(|x| -x.amount_minor)
+                .map(|x| x.my_minor)
                 .sum();
             (s > 0).then_some((t.name, s))
         })

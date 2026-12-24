@@ -537,7 +537,7 @@
 		display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
 		text-transform: capitalize; border-radius: var(--r-sm);
 	}
-	.name:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
+	.name:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 	.strong { color: var(--fg); font-weight: 600; }
 	.unset { color: var(--dim-4); }
 	.cell { display: flex; align-items: baseline; gap: 6px; max-width: 230px; }
@@ -595,7 +595,7 @@
 	.hint.good { color: var(--credit); }
 	.bill { color: var(--accent-text, var(--accent)); font-weight: 600; text-decoration: none; font-size: 12px; }
 	.bill:hover { text-decoration: underline; text-underline-offset: 3px; }
-	.bill:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; border-radius: var(--r-xs); }
+	.bill:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-xs); }
 	.trend { width: 100%; max-width: 460px; height: auto; display: block; }
 	.trend .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 	.trend .area { fill: var(--accent); opacity: 0.12; }
@@ -608,7 +608,7 @@
 		background: var(--raised); color: var(--fg); cursor: pointer;
 	}
 	.field select:hover { background: var(--fill-hover); }
-	.field select:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
+	.field select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 	.merge input { height: 36px; padding: 0 12px; border-radius: var(--r-md); border: 1px solid transparent; background: var(--raised); color: var(--fg); }
 	.merge input:focus { border-color: var(--accent); outline: none; }
 	.merge .row { display: flex; gap: 8px; margin-top: 6px; }
