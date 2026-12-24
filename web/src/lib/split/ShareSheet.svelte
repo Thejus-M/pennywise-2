@@ -7,12 +7,13 @@
 	import { personInitials, splitColor } from './maths';
 	import { money, personPart, shareImage, shareText, type ShareModel } from './share';
 
-	let { m, onclose, person = '' }: { m: ShareModel; onclose: () => void; person?: string } = $props();
-	let who = $state(untrack(() => (person === 'You' ? '' : person)));
+	let { m, onclose, person = '', onsave }: { m: ShareModel; onclose: () => void; person?: string; /** The split on the page is not saved yet. */ onsave?: () => void } = $props();
+	let who = $state(untrack(() => (person === 'You' ? '' : person || (m.people.length > 8 ? (m.people.find((p) => !p.you)?.name ?? '') : ''))));
 	let as = $state<'image' | 'text'>('image');
 	let url = $state('');
 	let blob: Blob | null = null;
 	let note = $state('');
+	let failed = $state(false);
 	const text = $derived(shareText(m, who || undefined));
 	const file = $derived(`split-${m.merchant.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}${who ? '-' + who.split(' ')[0].toLowerCase() : ''}.png`);
 
@@ -24,7 +25,8 @@
 			blob = b;
 			if (url) URL.revokeObjectURL(url);
 			url = URL.createObjectURL(b);
-		});
+			failed = false;
+		}).catch(() => !gone && (failed = true));
 		return () => { gone = true; };
 	});
 	$effect(() => () => { if (url) URL.revokeObjectURL(url); });
@@ -61,6 +63,7 @@
 </script>
 
 <Sheet title="Share split" sub={who ? `${who}'s part · ${money(personPart(m, who).total)}` : `Everyone · ${money(m.paid)}`} {onclose}>
+	{#if onsave}<div class="un"><span>This split is not saved yet.</span><Button small onclick={onsave}>Save first</Button></div>{/if}
 	<div class="who" role="group" aria-label="Whose part">
 		<button class="w" class:on={!who} onclick={() => (who = '')}><span class="av all">All</span><span>Everyone</span></button>
 		{#each m.people.filter((p) => !p.you) as p (p.name)}
@@ -71,20 +74,21 @@
 	</div>
 	<div class="how"><Segment full label="Share as" value={as} onpick={(v) => (as = v)} options={[{ id: 'image', label: 'Image' }, { id: 'text', label: 'Text' }]} /></div>
 	{#if as === 'image'}
-		<div class="prev">{#if url}<img src={url} alt="The split, ready to share" />{:else}<span class="hint">Drawing…</span>{/if}</div>
+		<div class="prev">{#if url}<img src={url} alt="The split, ready to share" />{:else}<span class="hint" role="status">{failed ? 'Could not draw the picture. Share the text.' : 'Drawing…'}</span>{/if}</div>
 	{:else}
 		<pre class="txt">{text}</pre>
 	{/if}
 	{#if note}<p class="note" role="status">{note}</p>{/if}
 	{#snippet foot()}
 		<Button onclick={copy}>Copy</Button>
-		<Button onclick={download}>Save</Button>
+		<Button onclick={download}>Download</Button>
 		<span class="grow"></span>
 		{#if canShare}<Button kind="main" onclick={send}>Share…</Button>{/if}
 	{/snippet}
 </Sheet>
 
 <style>
+	.un { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 4px 4px 4px 12px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13px; }
 	.who { display: flex; gap: 4px; overflow-x: auto; margin: 0 -4px 10px; padding: 2px 4px 4px; scrollbar-width: none; }
 	.w { flex: none; display: grid; justify-items: center; gap: 4px; width: 60px; padding: 6px 0; border: 0; border-radius: var(--r-md); background: none; color: var(--dim-1); font: inherit; font-size: 11px; cursor: pointer; touch-action: manipulation; }
 	.w span:last-child { max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -99,5 +103,4 @@
 	.hint { color: var(--dim-2); font-size: 12px; }
 	.note { margin: 8px 0 0; color: var(--accent-text); font-size: 12px; }
 	.grow { flex: 1; }
-	@media (max-width: 899px) { }
 </style>
