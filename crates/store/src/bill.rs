@@ -548,6 +548,9 @@ pub fn categories(tx: &Transaction, a: &Categories) -> R<Value> {
 #[serde(deny_unknown_fields)]
 pub struct ItemPhoto {
     pub line: i64,
+    /// The item it was cut for.
+    #[serde(default)]
+    pub name: Option<String>,
     pub blob_id: String,
     #[serde(default)]
     pub x: Option<i64>,
@@ -568,46 +571,62 @@ pub struct ItemPhotos {
     pub photos: Vec<ItemPhoto>,
 }
 
-/// `bill.item_photos` (the server): the product photos of a bill, replacing
-/// the ones made before. A run that found none keeps those. The pictures are in
+/// `bill.item_photos` (the server): the product photos of a bill. Each replaces
+/// the one its item had; an item with none found keeps its old one. The bill
+/// itself is never written, so an edit can still be undone. The pictures are in
 /// blobs.db already.
 pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
     if a.photos.len() > 200 {
         return Err(rejected("too many photos"));
     }
-    let live: bool = tx.query_row(
-        "SELECT count(*) > 0 FROM bill WHERE id = ?1 AND deleted_at IS NULL",
-        [&a.id],
-        |r| r.get(0),
-    )?;
-    if !live {
-        return Err(rejected("no such bill"));
-    }
-    if a.photos.is_empty() {
-        return Ok(json!({ "id": a.id, "n": 0 }));
-    }
-    tx.execute("DELETE FROM d_bill_item_photo WHERE bill_id = ?1", [&a.id])?;
-    // Cut for the lines as they are now: an edit's older line numbers go.
-    tx.execute(
-        "UPDATE bill SET details = json_set(details, '$.items', (SELECT json_group_array(json_remove(i.value, '$.photo_line')) \
-          FROM json_each(details, '$.items') i)) \
-         WHERE id = ?1 AND EXISTS (SELECT 1 FROM json_each(details, '$.items') i \
-          WHERE json_extract(i.value, '$.photo_line') IS NOT NULL)",
-        [&a.id],
-    )?;
+    live_bill(tx, &a.id)?;
+    let d = bill_details(tx, &a.id)?;
+    let items = d["items"].as_array().cloned().unwrap_or_default();
+    let mut n = 0;
     for p in &a.photos {
         if p.blob_id.len() != 64 || !p.blob_id.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(rejected("bad photo id"));
+        }
+        // The bill may have changed while the pictures were cut.
+        let at = usize::try_from(p.line).unwrap_or(usize::MAX);
+        let is = |i: usize| match &p.name {
+            Some(n) => items.get(i).is_some_and(|x| item_name(x) == n),
+            None => i < items.len(),
+        };
+        let mut found = (0..items.len()).filter(|i| is(*i));
+        let line = match (is(at), found.next(), found.next()) {
+            (true, ..) => at,
+            (false, Some(only), None) if p.name.is_some() => only,
+            _ => continue,
+        };
+        // After an edit moved the lines, an item's picture has its own number.
+        let key = items[line]["photo_line"].as_i64().unwrap_or(line as i64);
+        if key < 0 {
+            continue;
         }
         tx.execute(
             &format!(
                 "INSERT OR REPLACE INTO d_bill_item_photo (id, bill_id, line, blob_id, x, y, w, h, confidence, made_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, {NOW_SQL})"
             ),
-            params![format!("{}:{}", a.id, p.line), a.id, p.line, p.blob_id, p.x, p.y, p.w, p.h, p.confidence],
+            params![format!("{}:{key}", a.id), a.id, key, p.blob_id, p.x, p.y, p.w, p.h, p.confidence],
         )?;
+        n += 1;
     }
-    Ok(json!({ "id": a.id, "n": a.photos.len() }))
+    Ok(json!({ "id": a.id, "n": n }))
+}
+
+/// `bill.repair_items` (once, at unlock): for some hours on 2026-12-24 cutting
+/// the pictures of an edited bill wrote its items as one text. The text is whole.
+pub fn repair_items(tx: &Transaction) -> R<Value> {
+    let n = tx.execute(
+        &format!(
+            "UPDATE bill SET details = json_set(details, '$.items', json(json_extract(details, '$.items'))), updated_at = {NOW_SQL} \
+             WHERE json_type(details, '$.items') = 'text' AND json_valid(json_extract(details, '$.items'))"
+        ),
+        [],
+    )?;
+    Ok(json!({ "fixed": n }))
 }
 
 /// One item for the cropper: line, name, quantity, amount in rupees.

@@ -486,7 +486,7 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
                 .collect()
         })
         .unwrap_or_default();
-    let lines: Vec<i64> = items.iter().map(|x| x.0).collect();
+    let lines: Vec<(i64, String)> = items.iter().map(|x| (x.0, x.1.clone())).collect();
     let id3 = id.clone();
     let photos = db
         .with(move |v| {
@@ -495,7 +495,7 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
                 let blob = bill::put_photo(&v.blobs, &png, "image/png")?;
                 let crop = c.get("crop").cloned().unwrap_or(Value::Null);
                 out.push(json!({
-                    "line": lines[i], "blob_id": blob,
+                    "line": lines[i].0, "name": lines[i].1, "blob_id": blob,
                     "x": crop.get("x"), "y": crop.get("y"), "w": crop.get("w"), "h": crop.get("h"),
                     "confidence": c.get("confidence"),
                 }));
@@ -503,12 +503,12 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
             Ok(out)
         })
         .await?;
-    let n = photos.len();
     let args = json!({ "id": id3, "photos": photos });
-    db.with(move |v| UserDb::server_cmd(v, "bill.item_photos", &args))
+    let saved = db
+        .with(move |v| UserDb::server_cmd(v, "bill.item_photos", &args))
         .await?;
     db.changed().await;
-    Ok(json!({ "id": id, "found": n, "lines": items.len() }))
+    Ok(json!({ "id": id, "found": saved["n"], "lines": items.len() }))
 }
 
 /// `GET /api/v1/views/bills`.

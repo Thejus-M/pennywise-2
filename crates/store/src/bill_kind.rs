@@ -57,7 +57,7 @@ pub fn set(tx: &Transaction, a: &SetKind) -> R<Value> {
 
 /// `bill.relink` (once, at unlock): until 2026-12-24 a new kind dropped a link
 /// the app had made. Each of those bills that still waits gets its payment back,
-/// unless a newer bill took the payment.
+/// unless the user settled the bill since or another bill has the payment.
 pub fn relink(tx: &Transaction) -> R<Value> {
     let lost: Vec<(String, String)> = tx
         .prepare(
@@ -68,9 +68,15 @@ pub fn relink(tx: &Transaction) -> R<Value> {
              WHERE b.deleted_at IS NULL AND b.filed_as IS NULL AND b.link_state IN ('none', 'suggested') \
              AND coalesce(b.source, 'auto') = 'auto' \
              AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = b.id AND p.deleted_at IS NULL) \
-             AND EXISTS (SELECT 1 FROM txn t WHERE t.id = json_extract(h.old, '$.txn_id') AND t.deleted_at IS NULL) \
+             AND b.rejected_txn_id IS NOT json_extract(h.old, '$.txn_id') \
+             AND NOT EXISTS (SELECT 1 FROM history u WHERE u.tbl = 'bill' AND u.row_key = h.row_key AND u.seq > h.seq \
+               AND (json_extract(u.new, '$.source') = 'user' OR json_extract(u.new, '$.filed_as') IS NOT NULL)) \
+             AND EXISTS (SELECT 1 FROM txn t WHERE t.id = json_extract(h.old, '$.txn_id') AND t.deleted_at IS NULL \
+               AND t.merged_into IS NULL AND t.status <> 'void') \
              AND NOT EXISTS (SELECT 1 FROM bill o WHERE o.txn_id = json_extract(h.old, '$.txn_id') AND o.id <> b.id \
-               AND o.link_state = 'linked' AND o.deleted_at IS NULL AND o.created_at > h.at)",
+               AND o.link_state = 'linked' AND o.deleted_at IS NULL \
+               AND (coalesce(json_extract(o.details, '$.kind'), 'bill') IN ('upi', 'petrol')) \
+                 = (coalesce(json_extract(b.details, '$.kind'), 'bill') IN ('upi', 'petrol')))",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;

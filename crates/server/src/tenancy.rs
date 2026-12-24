@@ -216,7 +216,7 @@ pub(crate) fn after_unlock(st: &AppState, vault_id: String) {
         });
         // Once each, so an undo of one stays: totals that were read as items, and
         // links that a new kind of bill dropped.
-        for name in ["bill.drop_totals", "bill.relink"] {
+        for name in ["bill.repair_items", "bill.drop_totals", "bill.relink"] {
             run(name, &mut |v| {
                 let done = v.main.query_row(
                     "SELECT count(*) > 0 FROM command_log WHERE name = ?1 AND outcome = 'ok'",
