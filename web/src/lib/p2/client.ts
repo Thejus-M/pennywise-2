@@ -43,7 +43,12 @@ export async function p2<T = any>(path: string, opts: { method?: string; body?: 
 		...(wait ? { signal: AbortSignal.timeout(wait) } : {}),
 		body: opts.raw ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined)
 	});
-	const data = await res.json().catch(() => ({}));
+	// A read whose answer was cut on the way is no answer: an empty one would look like lost data, and a
+	// write sends whole maps back. A write whose answer was cut may be saved: that is no error here.
+	const data = await res.json().catch((e) => {
+		if (res.ok && method === 'GET') throw e;
+		return {};
+	});
 	if (!res.ok) {
 		const text = res.status === 423 ? 'Unlock the vault first.' : (data.message ?? res.statusText);
 		throw new P2Error(res.status, data.error ?? 'error', text);
