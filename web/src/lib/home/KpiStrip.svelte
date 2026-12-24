@@ -2,96 +2,29 @@
 	// The month in eight figures (Miller: one glance, no more than 7 ± 2),
 	// with the month switcher at the left. Numbers count to new values.
 	import { store, M } from '#lib/store.svelte.ts';
-	import { creditTone, fyOf, inPeriod, isFy, isMonth, isRange, rangeOf, periodName, periodRange, periodSummary, shiftPeriod, shiftYm, spentToDay, transfersOut } from '#lib/insights.ts';
-	import { goto } from '$app/navigation';
-	import { countUp, press, glide, firstTime, rise, popIn } from '#lib/motion.ts';
-	import Icon from '#lib/ui/Icon.svelte';
-	import RangeCalendar from '#lib/ui/RangeCalendar.svelte';
-	import Sheet from '#lib/ui/Sheet.svelte';
-	import { portal } from '#lib/portal.ts';
+	import { creditTone, isMonth, periodIsNow, periodSummary, shiftYm, spentToDay } from '#lib/insights.ts';
+	import { countUp, firstTime } from '#lib/motion.ts';
+	import PeriodSwitch from './PeriodSwitch.svelte';
+
+	/** `now` off: only the four figures of the period (the page has its own switch). */
+	let { now = true }: { now?: boolean } = $props();
 
 	const ym = $derived(store.homeMonth);
-	// Motion: tiles rise in one by one the first time; stepping months
-	// slides the month name the way you moved (secondary action: every
-	// figure counts to its new value).
+	// Motion: tiles rise in one by one the first time; a new period counts every figure to its new value.
 	const intro = firstTime('kpi-strip');
-	let dir = $state(0);
-	let lastYm = '';
-	$effect(() => {
-		const now = ym;
-		if (lastYm) dir = now > lastYm ? 1 : now < lastYm ? -1 : 0;
-		lastYm = now;
-	});
-	const fy = $derived(isFy(ym));
-	const range = $derived(isRange(ym));
-	const isNow = $derived(range ? periodRange(ym)[1] >= store.today : ym === (fy ? fyOf(store.today) : store.today.slice(0, 7)));
+	const isNow = $derived(periodIsNow(ym, store.today));
 	const ms = $derived(periodSummary(store.transactions, ym));
 	const day = $derived(isNow ? Number(store.today.slice(8, 10)) : 31);
 	const prev = $derived(!isMonth(ym) ? 0 : spentToDay(store.transactions, shiftYm(ym, -1), day));
 	const pace = $derived(prev > 0 ? (ms.spent - prev) / prev : null);
-	// Month ⇄ FY: the FY that holds the month; back to this month, or the
-	// FY's last month when it is a past year.
-	function toFy() {
-		if (!fy) store.homeMonth = fyOf(periodRange(ym)[0]);
-		calOpen = false;
-	}
-	function toMonth() {
-		calOpen = false;
-		if (isMonth(ym)) return;
-		store.homeMonth = inPeriod(store.today, ym) ? store.today.slice(0, 7) : periodRange(ym)[1].slice(0, 7);
-	}
-	// Range: any first and last day (the same calendar as the filters)
-	let calOpen = $state(false);
-	let dFrom = $state('');
-	let dTo = $state('');
-	let rangeBtn = $state<HTMLElement>();
-	let popAt = $state({ x: 0, y: 0 });
-	function openRange() {
-		[dFrom, dTo] = range ? periodRange(ym) : ['', ''];
-		const b = rangeBtn?.getBoundingClientRect();
-		if (b) popAt = { x: Math.max(8, Math.min(b.left - 120, innerWidth - 340)), y: b.bottom + 8 };
-		calOpen = !calOpen;
-	}
-	function setRange(f: string, t: string) {
-		dFrom = f;
-		dTo = t;
-		if (f && t) store.homeMonth = rangeOf(f, t);
-	}
-	const navWord = $derived(fy ? 'year' : range ? 'period' : 'month');
 	const cash = $derived(store.balances.filter((b: any) => b.accountType !== 'credit').reduce((s: number, b: any) => s + (b.balance || 0), 0));
 	const used = $derived(store.creditTotal?.percent ?? 0);
 	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(n));
 	const pct = (n: number) => Math.round(n) + '%';
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && calOpen) calOpen = false; }} />
-
-<header class="strip">
-	<div class="month">
-		<button class="nav hit" aria-label={'Previous ' + navWord} use:press onclick={() => (store.homeMonth = shiftPeriod(ym, -1))}><Icon name="left" /></button>
-		<div class="mname">
-			<span class="seg" role="group" aria-label="Period" use:glide={{ active: 'button.on', radius: '8px' }}>
-				<button class="hit" class:on={isMonth(ym)} aria-pressed={isMonth(ym)} onclick={toMonth}>Month</button>
-				<button class="hit" class:on={fy} aria-pressed={fy} title="Financial year, April to March" onclick={toFy}>FY</button>
-				<button class="hit" class:on={range} aria-pressed={range} aria-expanded={calOpen} title="Any first and last day" bind:this={rangeBtn} onclick={openRange}>Range</button>
-			</span>
-			<span class="title-wrap">{#key ym}<span class="title" in:rise={{ x: dir * 18, y: 0, duration: 300 }}>{periodName(ym)}</span>{/key}</span>
-		</div>
-		<button class="nav hit" aria-label={'Next ' + navWord} disabled={isNow} use:press onclick={() => (store.homeMonth = shiftPeriod(ym, 1))}><Icon name="right" /></button>
-	</div>
-	{#if calOpen}
-		{#if store.wide}
-			<button class="calscrim" aria-label="Close" use:portal={true} onclick={() => (calOpen = false)}></button>
-			<div class="calpop" role="dialog" aria-label="Pick a period" use:portal={true} transition:popIn={{ duration: 180, scale: 0.96 }} style="left:{popAt.x}px; top:{popAt.y}px">
-				<RangeCalendar from={dFrom} to={dTo} today={store.today} onchange={setRange} ondone={() => (calOpen = false)} />
-			</div>
-		{:else}
-			<Sheet title="Pick a period" sub="The first day, then the last" onclose={() => (calOpen = false)}>
-				<RangeCalendar from={dFrom} to={dTo} today={store.today} onchange={setRange} ondone={() => (calOpen = false)} />
-			</Sheet>
-		{/if}
-	{/if}
-
+<header class="strip" class:four={!now}>
+	{#if now}<div class="month"><PeriodSwitch /></div>{/if}
 	<div style="--i: 0" class:stagger-in={intro} class="kpi main">
 		<span class="label">Spent</span>
 		<span class="v" use:countUp={{ value: ms.spent, format: r }}></span>
@@ -111,6 +44,7 @@
 		<span class="v" use:countUp={{ value: ms.refunded, format: r }}></span>
 		<span class="sub" title="A refund is neither money in nor spending: it and the refunded part of its purchase are left out">not counted</span>
 	</div>
+	{#if now}
 	<a style="--i: 4" class:stagger-in={intro} class="kpi link lift-on-hover" href="/bills">
 		<span class="label">To pay</span>
 		<span class="v" class:debit={store.billsDue > 0} use:countUp={{ value: store.billsDue, format: (n) => (store.billsUnknown ? '–' : r(n)) }}></span>
@@ -130,11 +64,10 @@
 		<span class="v not-money" class:accent={store.toReview > 0}>{store.toReview}</span>
 		<span class="sub">{store.dupes.length ? `${store.dupes.length} possible cop${store.dupes.length > 1 ? 'ies' : 'y'}` : store.toReview ? 'rows to check' : 'all done'}</span>
 	</a>
+	{/if}
 </header>
 
 <style>
-	:global(.calscrim) { position: fixed; inset: 0; z-index: var(--z-sheet); border: 0; background: transparent; }
-	:global(.calpop) { position: fixed; z-index: calc(var(--z-sheet) + 1); padding: 14px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / 0.3); width: 320px; }
 	.strip {
 		position: relative;
 		display: grid;
@@ -150,62 +83,9 @@
 		min-width: 0;
 	}
 	.month {
-		display: flex;
-		align-items: center;
-		gap: 4px;
+		display: grid;
+		align-content: center;
 		padding: 6px 8px;
-	}
-	.mname {
-		display: grid;
-		min-width: 120px;
-		text-align: center;
-	}
-	.title-wrap {
-		display: grid;
-		overflow: hidden;
-	}
-	.title-wrap > .title {
-		grid-area: 1 / 1;
-	}
-	.title {
-		font-size: 15px;
-		font-weight: 700;
-	}
-	.seg {
-		display: inline-flex;
-		justify-content: center;
-		gap: 2px;
-	}
-	.seg button {
-		padding: 1px 8px;
-		border-radius: var(--r-sm);
-		font-size: 11px;
-		font-weight: 600;
-		color: var(--dim-3);
-	}
-	.seg button.on {
-		color: var(--accent-text);
-		transition: color var(--t-mid) var(--ease-out);
-	}
-	@media (max-width: 899px) {
-		.seg button {
-			padding: 6px 12px;
-			font-size: 13px;
-		}
-	}
-	.nav {
-		width: 28px;
-		height: 28px;
-		border-radius: var(--r-sm);
-		display: grid;
-		place-items: center;
-		color: var(--dim-1);
-	}
-	@media (hover: hover) { .nav:hover:not(:disabled) {
-		background: var(--fill-hover);
-	} }
-	.nav:disabled {
-		opacity: 0.3;
 	}
 	.kpi {
 		display: grid;
@@ -272,7 +152,6 @@
 		}
 		.month {
 			grid-column: span 2;
-			justify-content: center;
 		}
 	}
 	/* Phones (Insights page): two figures a row, the month switcher on top. */
@@ -282,14 +161,12 @@
 		}
 		.month {
 			grid-column: span 2;
-			justify-content: space-between;
-		}
-		.nav {
-			width: 44px;
-			height: 44px;
 		}
 		.strip > * {
 			padding: 12px 14px;
 		}
 	}
+	@media (max-width: 359px) { .v, .main .v { font-size: 16px; } }
+	.strip.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	@media (min-width: 700px) { .strip.four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 </style>
