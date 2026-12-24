@@ -46,6 +46,7 @@ pub mod lock;
 pub mod migrate;
 pub mod opening;
 pub mod payee;
+pub mod person;
 pub mod plan;
 pub mod recurring;
 pub mod refund;

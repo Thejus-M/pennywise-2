@@ -829,6 +829,8 @@ pub struct Contact {
     pub out_minor: i64,
     pub in_minor: i64,
     pub last_on: String,
+    /// The person of my splits who has this name.
+    pub person_id: Option<String>,
     /// Only paid, and mostly for what shops sell: it can be a shop without a shop's name.
     pub maybe_shop: bool,
 }
@@ -839,7 +841,8 @@ pub fn contacts(conn: &Connection) -> Result<Vec<Contact>> {
     let mut st = conn.prepare(
         "SELECT t.text, coalesce(a.institution, a.name), t.amount_minor, t.booked_on, \
          coalesce((SELECT substr(c.key, 1, instr(c.key, '.') - 1) IN ('food_out','groceries','shopping','transport','health','entertainment','personal','utilities') \
-          FROM d_txn d JOIN category c ON c.id = d.category_id WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1), 0) \
+          FROM d_txn d JOIN category c ON c.id = d.category_id WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1), 0), \
+         (SELECT p.name FROM d_txn d JOIN payee p ON p.id = d.payee_id WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1) \
          FROM txn t JOIN account a ON a.id = t.account_id \
          WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' AND a.kind <> 'credit_card' \
          AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
@@ -852,14 +855,16 @@ pub fn contacts(conn: &Connection) -> Result<Vec<Contact>> {
             r.get::<_, i64>(2)?,
             r.get::<_, String>(3)?,
             r.get::<_, bool>(4)?,
+            r.get::<_, Option<String>>(5)?,
         ))
     })?;
     let mut by: std::collections::HashMap<String, (Contact, i64)> = Default::default();
     for row in rows {
-        let (text, inst, amount, on, sold) = row?;
+        let (text, inst, amount, on, sold, payee) = row?;
         let bank = pennywise_core::display::bank_code(&inst);
-        let Some(name) = pennywise_core::display::shown(bank, &text)
-            .name
+        // The name the row shows, also after the user changed it.
+        let Some(name) = shown_name(bank, &text, payee.as_deref())
+            .0
             .filter(|n| pennywise_core::display::is_person(&text, n))
         else {
             continue;
@@ -871,6 +876,7 @@ pub fn contacts(conn: &Connection) -> Result<Vec<Contact>> {
                 out_minor: 0,
                 in_minor: 0,
                 last_on: String::new(),
+                person_id: None,
                 maybe_shop: false,
             };
             (c, 0)
@@ -884,9 +890,19 @@ pub fn contacts(conn: &Connection) -> Result<Vec<Contact>> {
         }
         c.last_on = on;
     }
+    let known: std::collections::HashMap<String, String> = conn
+        .prepare(
+            "SELECT name, person_id FROM person_alias WHERE deleted_at IS NULL \
+             UNION ALL SELECT name, id FROM person WHERE deleted_at IS NULL",
+        )?
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?.to_lowercase(), r.get(1)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
     let mut v: Vec<Contact> = by
         .into_values()
         .map(|(mut c, shop)| {
+            c.person_id = known.get(&c.name.to_lowercase()).cloned();
             c.maybe_shop = c.in_minor == 0 && shop * 2 > c.payments;
             c
         })

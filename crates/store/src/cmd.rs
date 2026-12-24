@@ -18,6 +18,7 @@ use crate::held;
 use crate::ledger::{self as l};
 use crate::lock;
 use crate::payee;
+use crate::person;
 use crate::recurring;
 use crate::refund;
 use crate::rule;
@@ -132,7 +133,15 @@ pub enum Command {
     #[serde(rename = "person.add")]
     PersonAdd(split::PersonAdd),
     #[serde(rename = "person.rename")]
-    PersonRename(split::PersonRename),
+    PersonRename(person::Rename),
+    #[serde(rename = "person.merge")]
+    PersonMerge(person::Merge),
+    #[serde(rename = "person.name_add")]
+    PersonNameAdd(person::Named),
+    #[serde(rename = "person.name_remove")]
+    PersonNameRemove(person::Named),
+    #[serde(rename = "split.settle_many")]
+    SplitSettleMany(person::SettleMany),
     #[serde(rename = "split.set")]
     SplitSet(split::SplitSet),
     #[serde(rename = "split.detail")]
@@ -303,6 +312,10 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "recurring.dismiss",
     "person.add",
     "person.rename",
+    "person.merge",
+    "person.name_add",
+    "person.name_remove",
+    "split.settle_many",
     "split.set",
     "split.detail",
     "split.remove",
@@ -469,7 +482,13 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::RecurringRemove(a) => command::execute(db, meta, |tx| recurring::remove(tx, &a)),
         Command::RecurringDismiss(a) => command::execute(db, meta, |tx| recurring::dismiss(tx, &a)),
         Command::PersonAdd(a) => command::execute(db, meta, |tx| split::person_add(tx, &a)),
-        Command::PersonRename(a) => command::execute(db, meta, |tx| split::person_rename(tx, &a)),
+        Command::PersonRename(a) => command::execute(db, meta, |tx| person::rename(tx, &a)),
+        Command::PersonMerge(a) => command::execute(db, meta, |tx| person::merge(tx, &a)),
+        Command::PersonNameAdd(a) => command::execute(db, meta, |tx| person::name_add(tx, &a)),
+        Command::PersonNameRemove(a) => {
+            command::execute(db, meta, |tx| person::name_remove(tx, &a))
+        }
+        Command::SplitSettleMany(a) => command::execute(db, meta, |tx| person::settle_many(tx, &a)),
         Command::SplitDetail(a) => command::execute(db, meta, |tx| split::set_detail(tx, &a)),
         Command::SplitSet(a) => command::execute(db, meta, |tx| split::set(tx, &a)),
         Command::SplitRemove(a) => command::execute(db, meta, |tx| split::remove(tx, &a)),

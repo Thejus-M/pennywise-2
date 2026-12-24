@@ -18,7 +18,7 @@ fn rejected(msg: impl Into<String>) -> CmdError {
     CmdError::Rejected(msg.into())
 }
 
-fn clean_name(s: &str) -> R<String> {
+pub(crate) fn clean_name(s: &str) -> R<String> {
     let n = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if n.is_empty() || n.chars().count() > 60 {
         return Err(rejected("a name has 1 to 60 letters"));
@@ -32,14 +32,7 @@ fn clean_name(s: &str) -> R<String> {
 /// The id of a person by name, made when new.
 fn person_id(tx: &Transaction, name: &str) -> R<String> {
     let n = clean_name(name)?;
-    if let Some(id) = tx
-        .query_row(
-            "SELECT id FROM person WHERE lower(name) = lower(?1) AND deleted_at IS NULL",
-            [&n],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = crate::person::find(tx, &n)? {
         return Ok(id);
     }
     let id = new_id();
@@ -59,32 +52,6 @@ pub struct PersonAdd {
 /// `person.add`: a person to split with (the same name gives the same person).
 pub fn person_add(tx: &Transaction, a: &PersonAdd) -> R<Value> {
     Ok(json!({ "id": person_id(tx, &a.name)? }))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PersonRename {
-    pub id: String,
-    pub name: String,
-}
-
-/// `person.rename`.
-pub fn person_rename(tx: &Transaction, a: &PersonRename) -> R<Value> {
-    let n = clean_name(&a.name)?;
-    let n2 = tx.execute(
-        &format!("UPDATE person SET name = ?2, updated_at = {NOW_SQL} WHERE id = ?1 AND deleted_at IS NULL"),
-        params![a.id, n],
-    );
-    match n2 {
-        Ok(0) => Err(rejected("no such person")),
-        Ok(_) => Ok(json!({ "id": a.id })),
-        Err(rusqlite::Error::SqliteFailure(e, _))
-            if e.code == rusqlite::ErrorCode::ConstraintViolation =>
-        {
-            Err(rejected("someone already has that name"))
-        }
-        Err(e) => Err(e.into()),
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -546,6 +513,8 @@ pub struct OpenShare {
     pub paid_minor: i64,
     pub amount_minor: i64,
     pub settled_at: Option<String>,
+    /// The money in that paid it, when it came by bank.
+    pub settled_txn_id: Option<String>,
     /// The splitter's state of the whole payment: who had which item.
     pub detail: Option<Value>,
 }
@@ -554,6 +523,8 @@ pub struct OpenShare {
 pub struct PersonView {
     pub id: String,
     pub name: String,
+    /// Their other names, in the bank's text or before a merge.
+    pub also: Vec<String>,
     /// What they still owe me.
     pub owes_minor: i64,
     pub shares: Vec<OpenShare>,
@@ -568,13 +539,16 @@ pub fn people(conn: &Connection) -> crate::Result<Vec<PersonView>> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<std::result::Result<_, _>>()?;
     let mut sh = conn.prepare(
-        "SELECT s.id, t.id, t.booked_on, coalesce(p.name, t.text), -t.amount_minor, s.amount_minor, s.settled_at, x.detail \
+        "SELECT s.id, t.id, t.booked_on, coalesce(p.name, t.text), -t.amount_minor, s.amount_minor, s.settled_at, x.detail, s.settled_txn_id \
          FROM split_share s JOIN split x ON x.id = s.split_id AND x.deleted_at IS NULL \
          JOIN txn t ON t.id = x.txn_id \
          LEFT JOIN d_txn d ON d.txn_id = t.id AND d.line_no = (SELECT min(line_no) FROM d_txn WHERE txn_id = t.id) \
          LEFT JOIN payee p ON p.id = d.payee_id \
          WHERE s.person_id = ?1 AND s.deleted_at IS NULL \
          ORDER BY s.settled_at IS NOT NULL, t.booked_on DESC",
+    )?;
+    let mut also = conn.prepare(
+        "SELECT name FROM person_alias WHERE person_id = ?1 AND deleted_at IS NULL ORDER BY name COLLATE NOCASE",
     )?;
     let mut out = Vec::with_capacity(ps.len());
     for (id, name) in ps {
@@ -588,6 +562,7 @@ pub fn people(conn: &Connection) -> crate::Result<Vec<PersonView>> {
                     paid_minor: r.get(4)?,
                     amount_minor: r.get(5)?,
                     settled_at: r.get(6)?,
+                    settled_txn_id: r.get(8)?,
                     detail: r
                         .get::<_, Option<String>>(7)?
                         .and_then(|d| serde_json::from_str(&d).ok()),
@@ -599,8 +574,12 @@ pub fn people(conn: &Connection) -> crate::Result<Vec<PersonView>> {
             .filter(|s| s.settled_at.is_none())
             .map(|s| s.amount_minor)
             .sum();
+        let also = also
+            .query_map([&id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         out.push(PersonView {
             id,
+            also,
             name,
             owes_minor,
             shares,

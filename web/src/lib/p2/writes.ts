@@ -204,18 +204,24 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 		case 'split-unsettle': {
 			const s = shareOf(ctx, pos[0], pos[1]);
 			if (!s) throw new P2Error(400, 'invalid', `${pos[1]} has no share in this payment.`);
-			if (name === 'split-settle') await command('split.settle', pos[2] ? { id: s.id, txn_id: pos[2] } : { id: s.id });
-			else await command('split.unsettle', { id: s.id });
-			return;
+			if (name === 'split-settle') return commandDone('split.settle', pos[2] ? { id: s.id, txn_id: pos[2] } : { id: s.id });
+			return commandDone('split.unsettle', { id: s.id });
 		}
+		case 'parts-settle':
+			return commandDone('split.settle_many', { ids: pos.slice(1), txn_id: pos[0] || null });
+		case 'part-unsettle':
+			return commandDone('split.unsettle', { id: pos[0] });
+		case 'person-merge':
+			return commandDone('person.merge', { from_id: pos[0], into_id: pos[1] });
+		case 'person-name-add':
+			return commandDone('person.name_add', { id: pos[0], name: pos[1] });
+		case 'person-name-remove':
+			return commandDone('person.name_remove', { id: pos[0], name: pos[1] });
 		case 'person-add':
 			await command('person.add', { name: pos[0] });
 			return;
 		case 'person-rename': {
-			const p = (ctx.views.people.people ?? []).find((x: Any) => x.name === pos[0]);
-			if (!p) throw new P2Error(400, 'invalid', `No person called ${pos[0]}.`);
-			await command('person.rename', { id: p.id, name: pos[1] });
-			return;
+			return commandDone('person.rename', { id: pos[0], name: pos[1] });
 		}
 		case 'group-save':
 		case 'group-delete': {
