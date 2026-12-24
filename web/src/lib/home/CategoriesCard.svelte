@@ -1,10 +1,12 @@
 <script lang="ts">
+	import Icon from '#lib/ui/Icon.svelte';
+	import Segment from '#lib/ui/Segment.svelte';
 	// Where the month's money went, by category, against the usual month
 	// (median of the 3 months before). Click a row to see its transactions.
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { categoryChanges, categorySpend, categoryUsual, tripsInPeriod } from '#lib/insights.ts';
-	import { press, glide } from '#lib/motion.ts';
+	import { press } from '#lib/motion.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 
 	let { limit = 9 }: { limit?: number } = $props();
@@ -26,10 +28,7 @@
 
 <section class="card" aria-labelledby="cat-title">
 	<h2 class="card-title" id="cat-title">
-		<span class="tabs" role="tablist" use:glide={{ active: 'button.on', bg: 'var(--fill-selected)', radius: '8px' }}>
-			<button role="tab" aria-selected={tab === 'share'} class:on={tab === 'share'} use:press onclick={() => (tab = 'share')}>Categories</button>
-			<button role="tab" aria-selected={tab === 'changed'} class:on={tab === 'changed'} use:press onclick={() => (tab = 'changed')}>Changed</button>
-		</span>
+		<Segment title tabs label="Categories or what changed" value={tab} onpick={(v) => (tab = v)} options={[{ id: 'share', label: 'Categories' }, { id: 'changed', label: 'Changed' }]} />
 		<span class="sub">vs {store.homeMonth.startsWith('FY-') ? 'usual year' : store.homeMonth.startsWith('R:') ? 'the days before' : 'usual month'}</span>
 	</h2>
 	{#if tab === 'changed'}
@@ -44,7 +43,7 @@
 							<td class="grow"><span class="cat"><CatAvatar category={c.name === 'Uncategorized' ? '' : c.name} amount={-1} size={20} /><span class="nm">{c.name}</span></span></td>
 							<td class="r num">{r(c.amount)}</td>
 							<td class="r num sub">{r(c.usual)}</td>
-							<td class="r num chg" class:debit={c.change > 0} class:credit={c.change < 0}>{c.change > 0 ? '▲' : '▼'} {r(Math.abs(c.change))}</td>
+							<td class="r num chg" class:debit={c.change > 0} class:credit={c.change < 0}><Icon name={c.change > 0 ? 'up' : 'down'} size={13} /> {c.change > 0 ? '+' : '-'}{r(Math.abs(c.change))}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -80,7 +79,7 @@
 		<div class="trips">
 			{#each trips as t (t.id)}
 				<a class="trip" href="/trips/{t.id}" use:press>
-					<span class="nm">✈ Trip to {t.name}</span>
+					<span class="nm"><Icon name="plane" size={14} /> Trip to {t.name}</span>
 					<span class="sub">{t.count} {t.count === 1 ? 'payment' : 'payments'}{t.amount !== t.total ? ' · ' + r(t.total) + ' in all' : ''}</span>
 					<span class="num">{r(t.amount)}</span>
 				</a>

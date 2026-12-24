@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	// The bill as the payment's main view: every item with the category of my
 	// part, and (eye button) who shares it. People sit as badges on top; tap a
@@ -19,7 +20,7 @@
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import ClubBrace from './ClubBrace.svelte';
 	import CheckDraw from '#lib/ui/CheckDraw.svelte';
-	import { buzz, popIn, glide } from '#lib/motion.ts';
+	import { buzz, popIn } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
 	import { untrack } from 'svelte';
 	import { lineShares } from '#lib/split/maths.ts';
@@ -571,10 +572,7 @@
 
 	{#if splitOn && dd && dd.people.length}
 		<div class="whole" role="group" aria-label="Split the whole bill">
-			<div class="modes" role="radiogroup" aria-label="Split all" use:glide={{ active: 'button.on', bg: 'var(--accent-container)', radius: 'var(--r-md)' }}>
-				<button role="radio" aria-checked={allMode === 'equal'} class:on={allMode === 'equal'} title="Equal all" onclick={() => chooseAll('equal')}><Icon name="equals" size={16} /> Equal all</button>
-				<button role="radio" aria-checked={allMode === 'percent'} class:on={allMode === 'percent'} title="Percentage" onclick={() => chooseAll('percent')}><Icon name="percent" size={16} /> Percentage</button>
-			</div>
+			<Segment label="Split all" value={allMode} onpick={(m) => chooseAll(m)} options={[{ id: 'equal', label: 'Equal all', icon: 'equals' }, { id: 'percent', label: 'Percentage', icon: 'percent' }]} />
 			{#if askAll}
 				<div class="askall" role="group" aria-label="Replace the splits of single items?">
 					<span>Some items have their own split. Replace them?</span>
@@ -584,8 +582,8 @@
 			{/if}
 			<div class="xmode" role="group" aria-label="Split the tax and charges">
 				<span class="dim2">Tax and charges</span>
-				<button class:on={(sd ?? dd)?.extras?.mode !== 'percent'} aria-pressed={(sd ?? dd)?.extras?.mode !== 'percent'} onclick={() => { sd = S.setExtras(ensure(), 'equal'); buzz('tap'); }}><Icon name="equals" size={14} /> Equal</button>
-				<button class:on={(sd ?? dd)?.extras?.mode === 'percent'} aria-pressed={(sd ?? dd)?.extras?.mode === 'percent'} title="Each person pays the tax in the same share as their items" onclick={() => { sd = S.setExtras(ensure(), 'percent'); buzz('tap'); }}><Icon name="percent" size={14} /> By percentage</button>
+				<Segment label="Split the tax and charges" value={(sd ?? dd)?.extras?.mode === 'percent' ? 'percent' : 'equal'} onpick={(m) => { sd = S.setExtras(ensure(), m); buzz('tap'); }}
+					options={[{ id: 'equal', label: 'Equal', icon: 'equals' }, { id: 'percent', label: 'By percentage', icon: 'percent', title: 'Each person pays the tax in the same share as their items' }]} />
 			</div>
 			<label class="incl"><input type="checkbox" checked={S.includesMe(sd ?? dd!)} disabled={!(sd ?? dd)?.people.length} onchange={(e) => { const d = ensure(); sd = S.setIncludeMe(d, e.currentTarget.checked); buzz('tap'); }} /> <span>Include me in this split</span></label>
 			{#if allMode === 'percent' && sd}
@@ -1154,29 +1152,6 @@
 		gap: 8px;
 		margin-top: 8px;
 	}
-	.whole .modes {
-		display: inline-flex;
-		justify-self: start;
-		gap: 2px;
-		padding: 3px;
-		border-radius: var(--r-md);
-		background: var(--chip);
-	}
-	.whole .modes button {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		min-height: 40px;
-		padding: 0 14px;
-		border-radius: var(--r-sm);
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--dim-1);
-	}
-	.whole .modes button.on {
-		background: transparent;
-		color: var(--accent-text);
-	}
 	.pcts {
 		list-style: none;
 		margin: 0;
@@ -1515,21 +1490,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px;
-	}
-	.xmode button {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		min-height: 44px;
-		padding: 0 12px;
-		border-radius: var(--r-md);
-		background: var(--chip);
-		font-size: 13px;
-		color: var(--dim-1);
-	}
-	.xmode button.on {
-		background: var(--accent-container);
-		color: var(--accent-text, var(--fg));
 	}
 	/* Narrow: Price goes first (it is Amount / Qty); Qty stays. */
 	@container (max-width: 330px) {

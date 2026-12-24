@@ -1,6 +1,7 @@
 // Custom rules: the draft the editor edits, the JSON the server takes, and the sentence that
 // reads a rule back to the person. Matching itself runs on the server (crates/core/src/rule.rs).
 
+import { rupees } from '../format.ts';
 export type Cond = {
 	account_ids: string[];
 	direction: 'in' | 'out' | null;
@@ -38,7 +39,7 @@ export const toPaise = (s: string): number | null => {
 	return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
 };
 
-const rs = (p: number) => '₹' + (p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const rs = (p: number) => rupees(p / 100);
 const list = (a: string[]) => (a.length <= 2 ? a.join(' or ') : `${a.slice(0, -1).join(', ')} or ${a[a.length - 1]}`);
 
 /** "When SBI ••4999 · money in · from Ravi · between ₹100 and ₹500" */

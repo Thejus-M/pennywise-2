@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { rupees as rs, grouped } from '#lib/format.ts';
 	// The scooter's dashboard at a fill, drawn as the instrument it is: the trip
 	// meter in large digits, the fuel blocks and the clock. Beside it, what was
 	// paid and what each km cost since the fill before (worked out by the server).
@@ -13,7 +14,6 @@
 	const has = $derived(p.trip_tenths != null);
 	const since = $derived(receipt.facts?.since ?? null);
 	const most = $derived(p.fuel_max ?? 0);
-	const rs = (n: number) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 	const setKm = (v: string | number | null) => save({ trip_tenths: v == null ? null : Math.round(Number(v) * 10), trip_sure: v != null }, 'Trip');
 </script>
 
@@ -31,7 +31,7 @@
 				<span class="bars">{#each { length: most } as _, i (i)}<i class:on={i < p.fuel_bars}></i>{/each}</span>
 			</div>
 		{/if}
-		{#if p.odometer_km != null}<p class="odo num">{p.odometer_km.toLocaleString('en-IN')} km in all</p>{/if}
+		{#if p.odometer_km != null}<p class="odo num">{grouped(p.odometer_km, 0)} km in all</p>{/if}
 	</div>
 
 	{#if has && !p.trip_sure && !receipt.scanning}

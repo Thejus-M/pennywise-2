@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { portal } from '#lib/portal.ts';
+	import { modal } from '#lib/modal.ts';
 	import { fyOf, periodRange } from '#lib/insights.ts';
 	import { popIn, quintOut } from '#lib/motion.ts';
 	import { flip } from 'svelte/animate';
@@ -136,7 +137,7 @@
 {#if panelOpen}
 	<div class="fwrap" class:phone={!store.wide} use:portal={!store.wide}>
 	<button class="scrim" aria-label="Close filters" onclick={() => (panelOpen = false)}></button>
-	<div class="panel" role="group" aria-label="Filters">
+	<div class="panel" role={store.wide ? 'group' : 'dialog'} aria-modal={store.wide ? undefined : true} aria-label="Filters" tabindex="-1" use:modal={{ onclose: () => (panelOpen = false), back: false, on: !store.wide }}>
 		<div class="sheet-head">
 			<b>Filters</b>{#if active}<span class="cnt">{active}</span>{/if}
 			<span class="sp"></span>
@@ -423,7 +424,7 @@
 		display: block;
 		position: fixed;
 		inset: 0;
-		z-index: 90;
+		z-index: var(--z-sheet);
 		background: var(--scrim);
 		animation: fade 180ms var(--ease);
 	}
@@ -451,7 +452,7 @@
 		left: 0;
 		right: 0;
 		bottom: var(--tabbar-h, 72px);
-		z-index: 91;
+		z-index: calc(var(--z-sheet) + 1);
 		max-height: calc(100dvh - var(--tabbar-h, 72px) - 56px);
 		overflow: auto;
 		overscroll-behavior: contain;

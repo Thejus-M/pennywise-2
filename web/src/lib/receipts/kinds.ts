@@ -3,6 +3,7 @@
 // money and linking are in the server (`crates/core/src/bill_kind.rs`).
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { grouped } from '../format.ts';
 type Any = any;
 
 import type { IconName } from '#lib/ui/Icon.svelte';
@@ -90,7 +91,7 @@ export function kindLine(r: Any): string {
 }
 
 /** Tenths of a km as "157.7". */
-export const km = (tenths: number): string => (tenths / 10).toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+export const km = (tenths: number): string => grouped(tenths / 10, 1);
 
 /** "000011112222" as "0000 1111 2222". */
 export const spaced = (d: string | null | undefined): string => (d ?? '').replace(/(\d{4})(?=\d)/g, '$1 ');

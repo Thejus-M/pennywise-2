@@ -4,7 +4,9 @@
 	// category. Says how many payments the dates take in, and warns about an overlap in words.
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { untrack } from 'svelte';
-	import Sheet from '#lib/split/Sheet.svelte';
+	import { tick } from 'svelte';
+	import { settled } from '#lib/modal.ts';
+	import Sheet from '#lib/ui/Sheet.svelte';
 	import RangeCalendar from '#lib/ui/RangeCalendar.svelte';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { overlapOf, paymentsIn, quickRanges, rangeLabel } from './trips';
@@ -55,6 +57,8 @@
 		}
 		saving = false;
 		onclose();
+		await tick();
+		await settled();
 		if (id != null) onsaved?.(id);
 	}
 </script>

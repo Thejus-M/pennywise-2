@@ -73,7 +73,7 @@
 
 <style>
 	.host { position: relative; flex: none; }
-	.chip { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 9px; border-radius: var(--r-pill); background: var(--chip); font-size: 12.5px; font-weight: 700; color: var(--dim-1); white-space: nowrap; }
+	.chip { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 9px; border-radius: var(--r-pill); background: var(--chip); font-size: 13px; font-weight: 700; color: var(--dim-1); white-space: nowrap; }
 	button.chip::after { content: ''; position: absolute; inset: -8px 0; }
 	button.chip:hover { background: var(--chip-hover); color: var(--fg); }
 	.plain { background: none; padding: 0 2px; }

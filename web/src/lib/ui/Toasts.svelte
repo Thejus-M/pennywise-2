@@ -28,7 +28,7 @@
 		bottom: calc(16px + var(--toast-lift, 0px) + var(--toast-base, 0px) + env(safe-area-inset-bottom));
 		transform: translateX(-50%);
 		display: grid;
-		z-index: 100;
+		z-index: var(--z-toast);
 		pointer-events: none;
 		width: min(calc(100vw - 32px), var(--col));
 	}

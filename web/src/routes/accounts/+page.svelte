@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dayWords } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import { springOut } from '#lib/motion.ts';
 	import { flip } from 'svelte/animate';
@@ -52,7 +53,7 @@
 
 {#snippet since(b: any, id: string)}
 	{@const s = b.since?.[id]}
-	{#if s}<span class="since" title={s.start ? 'This is the first payment of the account' : 'The oldest payment in Pennywise'}>from {new Date(s.on + 'T00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}{s.start ? ' · complete' : ''}</span>{/if}
+	{#if s}<span class="since" title={s.start ? 'This is the first payment of the account' : 'The oldest payment in Pennywise'}>from {dayWords(s.on, true)}{s.start ? ' · complete' : ''}</span>{/if}
 {/snippet}
 
 {#snippet arrows(b: any)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	// One bill, over the whole screen. Laptop and tablet: the photo on the left (zoom, turn,
 	// resize, fold) and the text bill on the right. Phone: the bill first, the
@@ -474,10 +475,7 @@
 			</header>
 
 			{#if !wide && hasPhoto}
-				<div class="tabs" role="tablist" aria-label="Bill or photo">
-					<button role="tab" aria-selected={tab === 'bill'} onclick={() => (tab = 'bill')}><Icon name={kind.icon} size={16} /> {kind.tab}</button>
-					<button role="tab" aria-selected={tab === 'photo'} onclick={() => sure(() => (tab = 'photo'))}><Icon name="image" size={16} /> Photo</button>
-				</div>
+				<div class="which"><Segment full tabs label="Bill or photo" value={tab} options={[{ id: 'bill', label: kind.tab, icon: kind.icon }, { id: 'photo', label: 'Photo', icon: 'image' }]} onpick={(v) => (v === 'photo' ? sure(() => (tab = 'photo')) : (tab = 'bill'))} /></div>
 			{/if}
 
 			<div class="panes fold-{hasPhoto ? folded : 'photo'}" class:nophoto={!hasPhoto} style="--pw: {paneW}px">
@@ -653,9 +651,7 @@
 	nav { display: flex; align-items: center; gap: 2px; }
 	.pos { padding: 0 6px; font-size: 13px; color: var(--dim-2); white-space: nowrap; }
 
-	.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 0 12px 8px; padding: 3px; border-radius: var(--r-md); background: var(--raised); }
-	.tabs button { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 9px; font-size: 14px; font-weight: 650; color: var(--dim-2); transition: background-color var(--t-fast) var(--ease-out); }
-	.tabs button[aria-selected='true'] { background: var(--fill-selected); color: var(--fg); }
+	.which { margin: 0 12px 8px; }
 
 	.panes { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-row: -2 / -1; }
 	.viewer:not(.wide) .panes { grid-row: 3; }
@@ -679,24 +675,24 @@
 	.hint span { flex: 1; }
 	.hint button { min-height: 32px; padding: 0 11px; border-radius: var(--r-sm); font-weight: 750; background: rgb(var(--fg-rgb) / 0.09); }
 
-	.also { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 14px; border-radius: var(--r-md); background: var(--surface); font-size: 13.5px; text-align: left; }
+	.also { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 14px; border-radius: var(--r-md); background: var(--surface); font-size: 14px; text-align: left; }
 	.also span { flex: 1; }
 	.also:hover { background: var(--chip-hover); }
 	.file { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-	.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; max-width: 100%; padding: 0 13px 0 8px; border-radius: var(--r-pill); background: var(--chip); font-size: 13.5px; font-weight: 600; text-align: left; }
+	.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; max-width: 100%; padding: 0 13px 0 8px; border-radius: var(--r-pill); background: var(--chip); font-size: 14px; font-weight: 600; text-align: left; }
 	label.chip { padding-left: 13px; }
 	.chip:hover { background: var(--chip-hover); }
 	.chip small { font-size: 12px; font-weight: 500; color: var(--dim-2); }
 	.chip :global(svg) { flex: none; }
 	.chip.unset { color: var(--dim-2); }
-	.chip select, .chip input { min-width: 0; border: 0; padding: 0; background: none; color: inherit; font-weight: 600; font-size: 13.5px; }
+	.chip select, .chip input { min-width: 0; border: 0; padding: 0; background: none; color: inherit; font-weight: 600; font-size: 14px; }
 	.chip select option { background: var(--raised); color: var(--fg); }
 	.chip.note { flex: 1 1 12em; }
 	.chip.note input { width: 100%; outline: none; }
 	.chip:focus-within { box-shadow: 0 0 0 2px var(--focus); }
 	.pick { display: grid; gap: 10px; justify-items: start; }
 	.pick > :global(.picker) { width: 100%; }
-	.later { margin: -2px 4px 0; font-size: 12.5px; color: var(--dim-2); }
+	.later { margin: -2px 4px 0; font-size: 13px; color: var(--dim-2); }
 	.facts { margin: 0; padding: 10px 14px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 18px; font-size: 13px; background: var(--surface); border-radius: var(--r-md); }
 	.photo-pane .facts { margin: 0 8px 8px; }
 	.facts dt { color: var(--dim-2); }
@@ -723,8 +719,7 @@
 	@media (max-height: 480px) {
 		.top { padding-top: max(2px, env(safe-area-inset-top)); padding-bottom: 2px; }
 		.tools { padding-top: 2px; padding-bottom: 2px; }
-		.tabs { margin-bottom: 4px; }
-		.tabs button { min-height: 32px; }
+		.which { margin-bottom: 4px; }
 		.bottom { padding-top: 3px; padding-bottom: calc(3px + env(safe-area-inset-bottom)); }
 	}
 	.bottom :global(.b) { min-height: 44px; }

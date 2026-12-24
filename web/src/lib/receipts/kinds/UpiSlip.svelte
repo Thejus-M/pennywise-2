@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { rupees as money } from '#lib/format.ts';
 	// The "Paid" screen of a UPI app. The remark is the point of it: a note for
 	// the payment, or the one thing that was bought.
 	import { store, M } from '#lib/store.svelte.ts';
@@ -15,7 +16,6 @@
 	/** The bank's own text holds the same number: this is certainly the payment. */
 	const same = $derived(!!u.ref && !!txn && [txn.merchant, txn.refNo, txn.raw].some((x) => String(x ?? '').includes(u.ref)));
 	const failed = $derived(/^(fail|declin)/i.test(u.status ?? ''));
-	const money = (n: number) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 	let badRef = $state(false);
 	function saveRef(v: string | number | null) {
 		const d = String(v ?? '').replace(/\D/g, '');

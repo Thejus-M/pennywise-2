@@ -216,7 +216,7 @@
 <style>
 	.pane { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; height: 100%; }
 	.bar { display: flex; align-items: center; gap: 2px; padding: 6px 8px; }
-	.pct { min-width: 52px; min-height: 36px; border-radius: var(--r-md); font-size: 12.5px; color: var(--dim-1); }
+	.pct { min-width: 52px; min-height: 36px; border-radius: var(--r-md); font-size: 13px; color: var(--dim-1); }
 	.pct:hover { background: var(--fill-hover); }
 	.sp { flex: 1; }
 	.stage { position: relative; overflow: hidden; margin: 0 8px 8px; border-radius: var(--r-md); background: var(--sunken); touch-action: none; user-select: none; }
