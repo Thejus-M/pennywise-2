@@ -8,6 +8,7 @@
 
 use crate::command::{self, CmdError, CmdMeta, Outcome};
 use crate::db::Db;
+use crate::opening;
 use crate::{NOW_SQL, new_id};
 use pennywise_core::account::Kind;
 use pennywise_core::calendar::Date;
@@ -355,15 +356,17 @@ fn day(s: &str) -> R<Date> {
     Date::parse(s).ok_or_else(|| rejected("the bank sent a date that is not YYYY-MM-DD"))
 }
 
+struct Found {
+    id: String,
+    is_new: bool,
+    /// The opening balance was worked out from this very read.
+    opening_set: bool,
+}
+
 /// The account an ext_ref is tied to, made on first sight. Its opening
 /// balance is set so that opening + every line read = the bank's balance (for
 /// a card: its settled part).
-fn account_for(
-    tx: &Transaction,
-    connector_id: &str,
-    a: &ReadAccount,
-    read: &Read,
-) -> R<(String, bool)> {
+fn account_for(tx: &Transaction, connector_id: &str, a: &ReadAccount, read: &Read) -> R<Found> {
     let known: Option<String> = tx
         .query_row(
             "SELECT account_id FROM connector_account WHERE connector_id = ?1 AND ext_ref = ?2 AND deleted_at IS NULL",
@@ -384,7 +387,11 @@ fn account_for(
     if let Some(id) = &known
         && !(listed_only && read.lines.iter().any(|l| l.ext_ref == a.ext_ref))
     {
-        return Ok((id.clone(), false));
+        return Ok(Found {
+            id: id.clone(),
+            is_new: false,
+            opening_set: false,
+        });
     }
     let kind: Kind = a
         .kind
@@ -421,6 +428,18 @@ fn account_for(
         (None, None) => (0, None),
     };
     let opening_date = match opening_date {
+        // A card's spend can settle days after its own day: leave room for it. (An older
+        // statement of an Axis card moves the opening back itself, `rewind_opening`.)
+        Some(d) if kind == Kind::CreditCard && !is_read_card(&a.ext_ref) => {
+            let room = read
+                .balances
+                .iter()
+                .find(|b| b.ext_ref == a.ext_ref)
+                .and_then(|b| Date::parse(&b.as_of))
+                .and_then(|b| b.add_days(-opening::UNSETTLED_DAYS - 1))
+                .map(|b| b.to_string());
+            room.filter(|r| *r < d).unwrap_or(d)
+        }
         Some(d) => d,
         None => tx.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?,
     };
@@ -431,7 +450,11 @@ fn account_for(
             ),
             params![id, opening, opening_date],
         )?;
-        return Ok((id, false));
+        return Ok(Found {
+            id,
+            is_new: false,
+            opening_set: true,
+        });
     }
     let last4 = a
         .last4
@@ -465,7 +488,11 @@ fn account_for(
         ),
         params![new_id(), connector_id, a.ext_ref, id],
     )?;
-    Ok((id, true))
+    Ok(Found {
+        id,
+        is_new: true,
+        opening_set: true,
+    })
 }
 
 /// A card whose payments come from the owner's own read of the card page
@@ -501,50 +528,6 @@ fn rewind_opening(tx: &Transaction, account_id: &str) -> R<()> {
         )?;
     }
     Ok(())
-}
-
-/// Days before the first bank balance in which a card's payment can still have
-/// been unsettled, so not in the opening (`account_for`).
-const UNSETTLED_DAYS: i64 = 10;
-
-/// The first bank balance of an account already held every payment before its
-/// day, and the opening balance was worked out from it. So when such an old
-/// payment turns up later (`added`) or proves to be a copy (`!added`), the
-/// opening moves the other way and the balance stays the bank's. Without this,
-/// history copied in later counts twice.
-pub(crate) fn hold_balance(
-    tx: &Transaction,
-    account_id: &str,
-    booked_on: &str,
-    amount_minor: i64,
-    added: bool,
-) -> R<()> {
-    let first: Option<(String, String, i64, String)> = tx
-        .query_row(
-            "SELECT b.as_of, a.kind, a.opening_minor, a.opening_date FROM balance_reading b \
-             JOIN account a ON a.id = b.account_id WHERE b.account_id = ?1 AND b.deleted_at IS NULL \
-             AND b.source = 'import' ORDER BY b.as_of, b.created_at LIMIT 1",
-            [account_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .optional()?;
-    let Some((as_of, kind, opening, opening_date)) = first else {
-        return Ok(());
-    };
-    let margin = if kind == "credit_card" {
-        UNSETTLED_DAYS
-    } else {
-        0
-    };
-    let Some(held_before) = day(&as_of)?.add_days(-margin) else {
-        return Ok(());
-    };
-    // On or before the opening day a payment is not in the balance at all.
-    if day(booked_on)? >= held_before || booked_on <= opening_date.as_str() {
-        return Ok(());
-    }
-    let by = if added { -amount_minor } else { amount_minor };
-    crate::card::shift_opening(tx, account_id, opening + by)
 }
 
 /// The hidden (void) bank lines from a day on: id, day, amount, text.
@@ -623,7 +606,11 @@ pub fn import_commit(
     // For the fetch log: what happened to each account's lines.
     let mut account_stats: Vec<Value> = Vec::new();
     for a in &read.accounts {
-        let (account_id, is_new) = account_for(tx, connector_id, a, read)?;
+        let Found {
+            id: account_id,
+            is_new,
+            opening_set,
+        } = account_for(tx, connector_id, a, read)?;
         keep_network(tx, &account_id, a)?;
         let mut lines: Vec<&ReadLine> = read
             .lines
@@ -699,6 +686,7 @@ pub fn import_commit(
             }
         }
 
+        let mut fresh: Vec<opening::Moved> = Vec::new();
         let (mut a_new, mut a_linked, mut a_held) = (0i64, 0i64, 0i64);
         let mut hidden = hidden_lines(tx, &account_id, from)?;
         for (l, decision) in lines.iter().zip(matcher::plan(&existing, &parsed)) {
@@ -732,7 +720,11 @@ pub fn import_commit(
                         ),
                         params![id, account_id, l.posted_on, l.amount_minor, l.text],
                     )?;
-                    hold_balance(tx, &account_id, &l.posted_on, l.amount_minor, true)?;
+                    fresh.push(opening::Moved {
+                        txn_id: id.clone(),
+                        booked_on: l.posted_on.clone(),
+                        amount_minor: l.amount_minor,
+                    });
                     (Some(id), None)
                 }
                 Decision::Hold(ids) => {
@@ -769,6 +761,8 @@ pub fn import_commit(
         if is_read_card(&a.ext_ref) && !lines.is_empty() {
             rewind_opening(tx, &account_id)?;
         }
+        // The opening came from an earlier read, not from this one.
+        let older_figure = !opening_set && opening::has_figure(tx, &account_id)?;
         if let Some(b) = read.balances.iter().find(|b| b.ext_ref == a.ext_ref) {
             tx.execute(
                 &format!(
@@ -780,6 +774,11 @@ pub fn import_commit(
             if let Some(c) = read.cards.iter().find(|c| c.ext_ref == a.ext_ref) {
                 crate::card::keep_read(tx, &account_id, is_new, started_at, &b.as_of, c)?;
             }
+        }
+        // After the figures of this read: they help to tell which payments the
+        // opening already holds.
+        if older_figure {
+            opening::hold(tx, &account_id, &fresh, true)?;
         }
     }
 

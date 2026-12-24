@@ -1211,7 +1211,11 @@ fn activity_says_what_can_be_taken_back() {
         .collect();
     assert_eq!(labels, ["Note"]);
 
-    let found = |f: &str| list(&v.v.main, None, 50, None, "all", Some(f)).unwrap().len();
+    let found = |f: &str| {
+        list(&v.v.main, None, 50, None, "all", Some(f))
+            .unwrap()
+            .len()
+    };
     assert!(found("tea") >= 2 && found("zebra") == 0);
 
     // A later change comes first.

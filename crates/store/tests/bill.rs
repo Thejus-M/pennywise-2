@@ -1273,7 +1273,8 @@ fn the_activity_log_tells_each_saved_change_and_keeps_undone_ones() {
             .any(|e| text(e).iter().any(|l| l.starts_with("Note")))
     );
     let other = v.txn_id(OTHER);
-    let theirs = pennywise_store::activity::list(&v.v.main, None, 50, Some(&other), "all", None).unwrap();
+    let theirs =
+        pennywise_store::activity::list(&v.v.main, None, 50, Some(&other), "all", None).unwrap();
     assert!(
         theirs
             .iter()

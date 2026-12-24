@@ -53,12 +53,21 @@ impl BankFigures {
     /// the next bill. `None` when the page does not split the total.
     fn bill_left(&self) -> Option<i64> {
         self.statement?;
-        Some(self.outstanding? - self.purchases? - self.unsettled.unwrap_or(0))
+        Some(self.outstanding? - self.purchases? - self.not_billed_yet())
     }
 
     /// The same from "unbilled amount" alone, for a card with no known bill.
     fn billed(&self) -> Option<i64> {
-        Some(self.outstanding? - self.unbilled? - self.unsettled.unwrap_or(0))
+        Some(self.outstanding? - self.unbilled? - self.not_billed_yet())
+    }
+
+    /// Unsettled spends belong to the next bill. A payment in process (negative) is
+    /// off the total already, so it is not added back; some paise are rounding.
+    fn not_billed_yet(&self) -> i64 {
+        match self.unsettled.unwrap_or(0) {
+            u if u <= -GAP_FROM_MINOR => 0,
+            u => u,
+        }
     }
 }
 
@@ -80,7 +89,12 @@ pub fn shown_balance(ledger: i64, gap: Option<i64>, bank: Option<&BankFigures>) 
 /// (negative: less). `None` when they agree.
 pub fn compare(ledger_balance: i64, bank: &BankFigures) -> Option<i64> {
     let more = bank.settled_owed()? + ledger_balance;
-    (more.abs() >= GAP_FROM_MINOR).then_some(more)
+    // "₹0" on a page that holds the user's money: the payments may know that already.
+    let held = bank
+        .held()
+        .map(|h| h - bank.unsettled.unwrap_or(0) + ledger_balance);
+    let agree = |d: i64| d.abs() < GAP_FROM_MINOR;
+    (!agree(more) && !held.is_some_and(agree)).then_some(more)
 }
 
 /// The bill as the app knows it, when the bank's page does not split its total.

@@ -827,16 +827,10 @@ fn refresh_balance(tx: &Transaction, account: &str) -> Result<()> {
         .optional()?;
     let gap = match &reading {
         Some((value, on, at)) if on.as_str() >= opening_date.as_str() => {
-            // A payment of the reading's own day that was saved after it was
-            // made after it: the bank's figure cannot hold it yet.
-            let upto: i64 = tx.query_row(
-                "SELECT coalesce(sum(d.amount_minor), 0) FROM d_txn d JOIN txn t ON t.id = d.txn_id \
-                 WHERE d.account_id = ?1 AND d.booked_on > ?2 AND d.booked_on <= ?3 \
-                 AND NOT (d.booked_on = ?3 AND t.created_at > ?4)",
-                params![account, opening_date, on, at],
-                |r| r.get(0),
-            )?;
-            Some(opening + upto - value)
+            // One rule for what the bank's figure can hold (`opening::balance_when`),
+            // so this gap and a card's difference always agree.
+            let ours = crate::opening::balance_when(tx, account, on, at)?;
+            Some(ours - value)
         }
         _ => None,
     };
