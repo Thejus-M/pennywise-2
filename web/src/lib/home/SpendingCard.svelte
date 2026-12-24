@@ -5,9 +5,10 @@
 	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import { drawPath, firstTime, lerpArrays, quintOut, reduced } from '#lib/motion.ts';
+	import SpendMonths from './SpendMonths.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { periodRange, transfersOut, cumulative, dailySpend, daysInMonth, heatDays, isMonth, clipToMonth, periodSummary, monthName, periodMonths, periodWords, shiftYm, usualPace, paceWords } from '#lib/insights.ts';
+	import { periodRange, transfersOut, cumulative, dailySpend, daysInMonth, heatDays, isMonth, axisSteps, shortRupees, periodSummary, periodWords, shiftYm, usualPace, paceWords } from '#lib/insights.ts';
 
 	// What the sum leaves out, with the way to see it.
 	const ms = $derived(periodSummary(store.transactions, store.homeMonth));
@@ -24,10 +25,6 @@
 	// FY mode: one bar per month of the financial year; a click opens that month.
 	// a custom period shows the same bars, each month's part of the period
 	const fy = $derived(!isMonth(store.homeMonth));
-	const fyMonths = $derived(
-		fy ? periodMonths(store.homeMonth).map((m) => ({ m, v: periodSummary(store.transactions, clipToMonth(store.homeMonth, m)).spent, future: m > store.today.slice(0, 7) })) : []
-	);
-	const fyMax = $derived(Math.max(1, ...fyMonths.map((x) => x.v)));
 	const ym = $derived(fy ? store.today.slice(0, 7) : store.homeMonth);
 	const isNow = $derived(ym === store.today.slice(0, 7));
 	const lastDay = $derived(isNow ? Number(store.today.slice(8, 10)) : daysInMonth(ym));
@@ -117,6 +114,18 @@
 		armed = null;
 		open(i);
 	}
+	// The strip is one Tab stop: the arrows move inside it, Enter opens the day.
+	let strip = $state<HTMLElement>();
+	let stop = $state<number | null>(null);
+	const tabDay = $derived(Math.min(stop ?? lastDay - 1, n - 1));
+	function stripKey(e: KeyboardEvent, i: number) {
+		const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: lastDay - 1 }[e.key];
+		if (to === undefined) return;
+		e.preventDefault();
+		(strip?.children[Math.max(0, Math.min(lastDay - 1, to))] as HTMLElement | undefined)?.focus();
+	}
+	const anyDue = $derived(heat.some((d) => d.due));
+	const steps = $derived(axisSteps(max));
 	const avg = $derived(run.length ? run[run.length - 1] / run.length : 0);
 </script>
 
@@ -125,19 +134,11 @@
 		<span>Spending</span>
 		{#if fy}<span class="legend">spend per month · pick a month to open it</span>{:else}<span class="legend" title={ideal.length ? `Usual month: ${rupees(ideal[n - 1])} (middle of the ${usual.months === 1 ? 'month' : usual.months + ' months'} before)` : ''}>
 			<span class="sub">avg <span class="num">{rupees(avg)}</span>/day</span>
-			<span class="key"><i class="inc"></i>money in</span> <span class="key"><i class="now"></i>this month</span> <button class="key" aria-pressed={withLast} onclick={toggleLast}><i class="last"></i>last month</button>{#if ideal.length} <span class="key"><i class="ideal"></i>usual{usual.months < 3 ? ` (from ${usual.months} ${usual.months === 1 ? 'month' : 'months'})` : ''}</span>{/if}
+			<span class="key"><i class="inc"></i>money in</span> {#if anyDue}<span class="key"><i class="duem"></i>bill due</span> {/if}<span class="key"><i class="now"></i>this month</span> <button class="key" aria-pressed={withLast} onclick={toggleLast}><i class="last"></i>last month</button>{#if ideal.length} <span class="key"><i class="ideal"></i>usual{usual.months < 3 ? ` (from ${usual.months} ${usual.months === 1 ? 'month' : 'months'})` : ''}</span>{/if}
 		</span>{/if}
 	</h2>
 	{#if fy}
-		<div class="months" class:intro role="group" aria-label="Spend per month">
-			{#each fyMonths as x, i (x.m)}
-				<button style="--i: {i}" class="mbar" class:future={x.future} disabled={x.future} title="{monthName(x.m)}: {rupees(x.v)}" onclick={() => (store.homeMonth = x.m)}>
-					<span class="amt num">{x.v > 0 ? '₹' + (x.v >= 1000 ? (x.v / 1000).toFixed(1) + 'k' : Math.round(x.v)) : ''}</span>
-					<span class="col"><span style="transform: scaleY({x.v / fyMax})"></span></span>
-					<span class="mn">{monthName(x.m, false).slice(0, 3)}</span>
-				</button>
-			{/each}
-		</div>
+		<SpendMonths {intro} />
 	{:else}
 	{#if verdict}<p class="verdict">{verdict}{isNow ? ` for ${M.formatDate(store.today)}` : ' for the month'}</p>{/if}
 	<div class="chart" class:intro>
@@ -154,6 +155,7 @@
 			onpointerleave={(e) => e.pointerType !== 'touch' && ((hover = null), (picked = false))}
 			onclick={() => !picked && hover !== null && hover < lastDay && open(hover)}
 		>
+			{#each steps as v (v)}<line x1="0" x2={W} y1={y(v)} y2={y(v)} class="grid" />{/each}
 			{#if withLast}<path d={line(sPrev)} class="prev" />{/if}
 			{#if sIdeal.length}<path d={line(sIdeal)} class="ideal" />{/if}
 			<path d={area} class="area" />
@@ -162,6 +164,7 @@
 				<line x1={x(hover)} x2={x(hover)} y1="0" y2={H} class="cursor" />
 			{/if}
 		</svg>
+		{#each steps as v (v)}<span class="yl num" aria-hidden="true" style="top: {(y(v) / H) * 100}%">{shortRupees(v)}</span>{/each}
 		{#if hover !== null && hover < run.length}
 			<!-- Arcs: the dot rides the curve as the pointer moves. -->
 			<span class="dot" style="left: {(hover / Math.max(1, n - 1)) * 100}%; top: {(y(sRun[hover] ?? run[hover]) / H) * 100}%"></span>
@@ -179,7 +182,8 @@
 			</div>
 		{/if}
 	</div>
-	<div class="heat" class:intro role="group" aria-label="Spend per day">
+	<div class="xl" aria-hidden="true">{#each [0, 7, 14, 21, 28].filter((i) => i < n) as i (i)}<span style="left: {(i / Math.max(1, n - 1)) * 100}%">{i + 1}</span>{/each}</div>
+	<div class="heat" class:intro role="group" aria-label="Spend per day; the arrow keys go from day to day" bind:this={strip}>
 		{#each heat as d (d.day)}
 			<button
 				style="--i: {d.day}"
@@ -189,6 +193,10 @@
 				class:future={isNow && d.day > lastDay}
 				title="{M.formatDate(d.date)}: {rupees(d.spend)}{d.income > 0 ? ' · in +' + rupees(d.income) : ''}{d.due ? ' · bill due' : ''}"
 				aria-label="{M.formatDate(d.date)}, spent {rupees(d.spend)}{d.income > 0 ? ', money in ' + rupees(d.income) : ''}{d.due ? ', a card bill is due' : ''}"
+				tabindex={d.day - 1 === tabDay ? 0 : -1}
+				onkeydown={(e) => stripKey(e, d.day - 1)}
+				onfocus={(e) => { stop = d.day - 1; if (e.currentTarget.matches(':focus-visible')) hover = stop; }}
+				onblur={() => !picked && (hover = null)}
 				data-armed={armed === d.day - 1 ? '' : undefined}
 				onpointerenter={(e) => e.pointerType !== 'touch' && (hover = d.day - 1)}
 				onpointerleave={(e) => e.pointerType !== 'touch' && (hover = null)}
@@ -248,6 +256,13 @@
 		border-radius: 50%;
 		background: var(--credit);
 	}
+	.legend .duem {
+		width: 6px;
+		height: 6px;
+		border-radius: 1px;
+		rotate: 45deg;
+		background: var(--pending);
+	}
 	.legend .ideal {
 		height: 0;
 		border-top: 2px dotted var(--dim-3);
@@ -259,11 +274,6 @@
 	/* Hero: the first time the chart is seen, the bars grow up from the
 	   axis left to right, the running line draws itself (drawPath), and
 	   the area and the reference lines fade in behind it. */
-	@keyframes grow-y {
-		from {
-			transform: scaleY(0);
-		}
-	}
 	@keyframes fade-late {
 		from {
 			opacity: 0;
@@ -279,54 +289,6 @@
 	.heat.intro .cell {
 		animation: pw-rise 320ms var(--ease-out) both;
 		animation-delay: calc(var(--i) * 12ms);
-	}
-	.months.intro .col span {
-		animation: grow-y 560ms var(--ease-spring) both;
-		animation-delay: calc(var(--i) * 40ms);
-	}
-	.months {
-		display: grid;
-		grid-template-columns: repeat(12, minmax(0, 1fr));
-		gap: 4px;
-		height: 170px;
-	}
-	.mbar {
-		display: grid;
-		grid-template-rows: auto 1fr auto;
-		gap: 4px;
-		min-width: 0;
-		padding: 0;
-		background: none;
-		border: 0;
-		color: var(--dim-2);
-		font-size: 11px;
-	}
-	.mbar .amt {
-		font-size: 10px;
-		white-space: nowrap;
-		overflow: hidden;
-	}
-	.mbar .col {
-		display: flex;
-		align-items: flex-end;
-		border-radius: var(--r-xs);
-		background: var(--track);
-		overflow: hidden;
-	}
-	.mbar .col span {
-		display: block;
-		width: 100%;
-		height: 100%;
-		background: var(--accent);
-		border-radius: 4px 4px 0 0;
-		transform-origin: 50% 100%;
-		transition: transform var(--t-xslow) var(--ease-spring);
-	}
-	@media (hover: hover) { .mbar:hover:not(:disabled) .col span {
-		background: var(--accent-text);
-	} }
-	.mbar.future {
-		opacity: 0.35;
 	}
 	.ideal {
 		fill: none;
@@ -358,6 +320,36 @@
 		stroke: var(--dim-4);
 		stroke-width: 1.5;
 		vector-effect: non-scaling-stroke;
+	}
+	.grid {
+		stroke: var(--sep);
+		stroke-width: 1;
+		vector-effect: non-scaling-stroke;
+	}
+	/* The amount sits on its line, at the left where the month is still low. */
+	.yl {
+		position: absolute;
+		left: 0;
+		transform: translateY(-100%);
+		font-size: 11px;
+		line-height: 14px;
+		color: var(--dim-3);
+		pointer-events: none;
+	}
+	.xl {
+		position: relative;
+		height: 16px;
+		margin-top: 4px;
+		font-size: 11px;
+		line-height: 16px;
+		color: var(--dim-3);
+	}
+	.xl span {
+		position: absolute;
+		transform: translateX(-50%);
+	}
+	.xl span:first-child {
+		transform: none;
 	}
 	.cursor {
 		stroke: rgb(var(--fg-rgb) / 0.3);
@@ -469,12 +461,13 @@
 		content: '';
 		position: absolute;
 		left: 50%;
-		bottom: -6px;
-		width: 4px;
-		height: 4px;
-		margin-left: -2px;
-		border-radius: 50%;
-		background: var(--debit);
+		bottom: -7px;
+		width: 5px;
+		height: 5px;
+		margin-left: -2.5px;
+		border-radius: 1px;
+		rotate: 45deg;
+		background: var(--pending);
 	}
 	@media (pointer: coarse) {
 		/* After the rules above, so the dots sit next to the drawn cell. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tripsInPeriod, owedToMe, categorySpend, cumulative, dailySpend, daysInMonth, freshness, shiftYm, spentToDay, dailyIncome, fyOf, fyLabel, inPeriod, periodMonths, periodSummary, transfersOut, categoryChanges, topSources, balanceSeries } from './insights';
+import { tripsInPeriod, owedToMe, categorySpend, cumulative, dailySpend, daysInMonth, freshness, shiftYm, spentToDay, dailyIncome, fyOf, fyLabel, inPeriod, periodMonths, periodSummary, transfersOut, categoryChanges, topSources, balanceSeries, axisSteps, shortRupees, monthBars, periodIsNow } from './insights';
 import * as M from './model/widget.js';
 
 const rows = [
@@ -309,4 +309,27 @@ it('the age of the figures is the oldest bank, by name when it is too old', () =
 	expect(dataAge([{ label: 'SBI', at: at(2) }, { label: 'HDFC', at: at(5) }, { label: 'ICICI' }], now)).toEqual({ text: 'Fetched 5h ago', old: false });
 	expect(dataAge([{ label: 'SBI', at: at(2) }, { label: 'HDFC', at: at(240) }], now)).toEqual({ text: 'HDFC fetched 10d ago', old: true });
 	expect([creditTone(22), creditTone(30), creditTone(50)]).toEqual(['var(--accent)', 'var(--pending)', 'var(--debit)']);
+});
+
+describe('chart amounts and month bars', () => {
+	it('two or three round lines, never above the top', () => {
+		for (const max of [3, 95, 940, 12_345, 51_497, 60_000, 149_999, 2_300_000]) {
+			const s = axisSteps(max);
+			expect(s.length).toBeGreaterThan(0);
+			expect(s.length).toBeLessThanOrEqual(3);
+			expect(s.at(-1)!).toBeLessThanOrEqual(max);
+		}
+		expect(axisSteps(60_000)).toEqual([20_000, 40_000, 60_000]);
+		expect(axisSteps(0)).toEqual([]);
+	});
+	it('short amounts in thousands, lakh and crore', () => {
+		expect([940, 1500, 41_200, 99_700, 120_000, 9_990_000].map(shortRupees)).toEqual(['₹940', '₹1.5k', '₹41k', '₹1L', '₹1.2L', '₹1Cr']);
+	});
+	it('a part of a month says which days; a coming month is marked', () => {
+		const b = monthBars([], 'R:2026-11-10:2027-01-31', '2026-12-25');
+		expect(b.map((x) => [x.ym, x.days, x.future])).toEqual([['2026-11', '10–30', false], ['2026-12', '', false], ['2027-01', '', true]]);
+	});
+	it('the period that goes on today', () => {
+		expect(['2026-12', '2026-11', 'FY-2026', 'R:2026-12-01:2026-12-24', 'R:2026-12-01:2026-12-25'].map((p) => periodIsNow(p, '2026-12-25'))).toEqual([true, false, fyOf('2026-12-25') === 'FY-2026', false, true]);
+	});
 });
