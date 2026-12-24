@@ -3067,3 +3067,73 @@ fn cut_pictures_stay_with_their_items() {
     v.run("bill.read", read(other)).unwrap();
     assert_eq!(has(&v), [0], "the line that is another item now has none");
 }
+
+/// A second photo of a bill never adds a line twice because a letter was read
+/// in another way, and says before the join what it adds.
+#[test]
+fn a_second_photo_says_what_it_adds() {
+    use pennywise_store::bill_page::adds;
+    let mut v = vault();
+    let shot = |v: &mut V, total: Option<f64>, items: Value| -> String {
+        let id = add_bill(v, None);
+        v.run("bill.read", json!({ "id": id, "merchant": "Demo Mart", "date": "2026-12-09", "total": total, "details": { "items": items } })).unwrap();
+        id
+    };
+    let i = |n: &str, a: f64| json!({ "description": n, "amount": a });
+    let main = shot(
+        &mut v,
+        Some(100.0),
+        json!([i("Demo Toned Milk", 40.0), i("Demo Chips Red", 20.0)]),
+    );
+    let what = |v: &V, page: &str, same: &[String]| {
+        let a = adds(&v.v.main, &main, page, same).unwrap();
+        (
+            a["what"].as_str().unwrap().to_string(),
+            a["items"].as_i64().unwrap(),
+            !a["ask"].is_null(),
+        )
+    };
+    let same = shot(&mut v, Some(100.0), json!([i("DEMO TONNED MILK", 40.0)]));
+    assert_eq!(what(&v, &same, &[]), ("same".into(), 0, false));
+    let more = shot(
+        &mut v,
+        None,
+        json!([i("Demo Toned Milk", 40.0), i("Demo Tea", 40.0)]),
+    );
+    assert_eq!(what(&v, &more, &[]), ("more".into(), 1, false));
+    let picture = shot(&mut v, None, json!([]));
+    assert_eq!(what(&v, &picture, &[]), ("picture".into(), 0, false));
+    // The same price and half the name: only the model can say.
+    let unsure = shot(&mut v, None, json!([i("Demo Chips Green", 20.0)]));
+    assert_eq!(what(&v, &unsure, &[]), ("more".into(), 1, true));
+    let yes = ["Demo Chips Green".to_string()];
+    assert_eq!(what(&v, &unsure, &yes), ("same".into(), 0, false));
+    let (join, _) = v
+        .run(
+            "bill.join",
+            json!({ "id": main, "page_id": unsure, "same": yes }),
+        )
+        .unwrap();
+    assert_eq!(names(&v, &main).len(), 2);
+    // Read again, the main bill still knows the answer.
+    v.run(
+        "bill.read",
+        json!({ "id": main, "merchant": "Demo Mart", "date": "2026-12-09", "total": 100.0,
+        "details": { "items": [i("Demo Toned Milk", 40.0), i("Demo Chips Red", 20.0)] } }),
+    )
+    .unwrap();
+    assert_eq!(names(&v, &main).len(), 2);
+    let _ = join;
+    v.run("bill.join", json!({ "id": main, "page_id": more }))
+        .unwrap();
+    assert_eq!(
+        names(&v, &main),
+        ["Demo Toned Milk", "Demo Chips Red", "Demo Tea"]
+    );
+    // The bill adds up now, so a line that may be on it is not added again.
+    v.run("bill.separate", json!({ "id": unsure })).unwrap();
+    v.run("bill.join", json!({ "id": main, "page_id": unsure }))
+        .unwrap();
+    assert_eq!(names(&v, &main).len(), 3);
+    v.healthy();
+}

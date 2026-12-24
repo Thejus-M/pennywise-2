@@ -13,6 +13,13 @@
 	const main = $derived(p ? byId.get(p.id) : null);
 	const page = $derived(p ? byId.get(p.page_id) : null);
 	const shop = $derived(main?.merchant || page?.merchant || 'Two bills');
+	const adds = $derived(
+		!p ? '' : p.checking ? 'Checking what the second photo adds…'
+		: p.what === 'more' ? `The second photo adds ${p.items} item${p.items === 1 ? '' : 's'}.`
+		: p.what === 'info' ? 'The second photo adds details, no new items.'
+		: p.what === 'picture' ? 'The second photo is only a picture.'
+		: p.what === 'same' ? 'The second photo shows the same items again.' : ''
+	);
 	const rs = (n: any) => (n == null ? 'no total' : '₹' + M.formatGrouped(Math.abs(Number(n))));
 </script>
 
@@ -27,7 +34,8 @@
 		</div>
 		<div class="say">
 			<b>Same order?</b>
-			<span>{shop} · {rs(main.total)} and {rs(page.total)}, {p.same_id ? 'same order number' : 'same day'}{pairs.length > 1 ? ` · ${pairs.length - 1} more to check` : ''}</span>
+			<span>{shop} · {rs(main.total)} and {rs(page.total)}, {p.same_id ? 'same order number' : main.date === page.date && p.what !== 'picture' ? 'same day' : 'added together'}{pairs.length > 1 ? ` · ${pairs.length - 1} more to check` : ''}</span>
+			{#if adds}<span aria-live="polite">{adds}</span>{/if}
 		</div>
 		<div class="acts">
 			<Button kind="tonal" onclick={() => void store.joinBills(p.id, p.page_id)}><Icon name="join" size={16} /> Join</Button>

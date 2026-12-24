@@ -1,4 +1,6 @@
 // The times of the local model, in words.
+import { dayWords, time } from '#lib/format.ts';
+
 export type Row = { at: string; job: string; model: string; seconds: number; load_s: number | null; prompt_s: number | null; answer_s: number | null; prompt_tokens: number | null; answer_tokens: number | null; ok: boolean; bill_id: string | null; merchant: string | null };
 export type Job = { job: string; model: string; n: number; usual_s: number; longest_s: number; all_s: number; failed: number };
 export type Times = { rows: Row[]; jobs: Job[]; total: number };
@@ -28,10 +30,9 @@ export function took(s: number): string {
 export function byDay(rows: Row[]): { day: string; rows: { r: Row; i: number; time: string }[] }[] {
 	const out: { day: string; rows: { r: Row; i: number; time: string }[] }[] = [];
 	rows.forEach((r, i) => {
-		const at = new Date(r.at);
-		const day = at.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+		const day = dayWords(r.at, true);
 		if (out.at(-1)?.day !== day) out.push({ day, rows: [] });
-		out.at(-1)!.rows.push({ r, i, time: at.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }) });
+		out.at(-1)!.rows.push({ r, i, time: time(r.at) });
 	});
 	return out;
 }

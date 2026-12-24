@@ -3,7 +3,8 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
-	import { api } from '#lib/api.ts';
+	import { p2 } from '#lib/p2/client.ts';
+	import { grouped } from '#lib/format.ts';
 	import { byDay, jobName, took, type Times } from './ai.ts';
 
 	let data = $state<Times | null>(null);
@@ -12,7 +13,7 @@
 	async function load() {
 		failed = false;
 		try {
-			data = await api.get('/views/model_times');
+			data = (await p2('/views/model_times')) as Times;
 		} catch {
 			failed = true;
 		}
@@ -58,8 +59,8 @@
 						{#if open === i}
 							<dl>
 								{#if r.load_s != null && r.load_s >= 0.5}<div><dt>Loading the model</dt><dd>{took(r.load_s)}</dd></div>{/if}
-								{#if r.prompt_s != null}<div><dt>Reading the question</dt><dd>{took(r.prompt_s)}{r.prompt_tokens ? `, ${r.prompt_tokens.toLocaleString('en-IN')} tokens` : ''}</dd></div>{/if}
-								{#if r.answer_s != null}<div><dt>Writing the answer</dt><dd>{took(r.answer_s)}{r.answer_tokens ? `, ${r.answer_tokens.toLocaleString('en-IN')} tokens` : ''}</dd></div>{/if}
+								{#if r.prompt_s != null}<div><dt>Reading the question</dt><dd>{took(r.prompt_s)}{r.prompt_tokens ? `, ${grouped(r.prompt_tokens, 0)} tokens` : ''}</dd></div>{/if}
+								{#if r.answer_s != null}<div><dt>Writing the answer</dt><dd>{took(r.answer_s)}{r.answer_tokens ? `, ${grouped(r.answer_tokens, 0)} tokens` : ''}</dd></div>{/if}
 								<div><dt>Model</dt><dd>{r.model}</dd></div>
 								{#if r.bill_id}<a href="/receipts?bill={r.bill_id}">Open the bill</a>{/if}
 							</dl>
@@ -68,30 +69,31 @@
 				{/each}
 			</ul>
 		{/each}
-		{#if data.total > data.rows.length}<p class="help">The newest {data.rows.length} of {data.total.toLocaleString('en-IN')} answers. The usual times count all of them.</p>{/if}
+		{#if data.total > data.rows.length}<p class="help">The newest {data.rows.length} of {grouped(data.total, 0)} answers. The usual times count all of them.</p>{/if}
 	</section>
 {/if}
 
 <style>
 	section + section { margin-top: 16px; }
 	h3 { margin: 0 0 8px; }
-	h4 { margin: 16px 0 4px; font-size: var(--fs-sm); color: var(--muted); font-weight: 600; }
+	h4 { margin: 16px 0 4px; font-size: var(--t-sm); color: var(--muted); font-weight: 600; }
 	table { width: 100%; border-collapse: collapse; }
-	th { font-size: var(--fs-sm); color: var(--muted); font-weight: 500; text-align: left; }
+	th { font-size: var(--t-sm); color: var(--muted); font-weight: 500; text-align: left; }
 	th, td { padding: 8px 0; vertical-align: top; }
-	tbody tr { border-top: 1px solid var(--line); }
+	tbody tr { border-top: 1px solid var(--sep); }
 	.n { text-align: right; padding-left: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-	small { display: block; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+	small { display: block; color: var(--muted); font-size: var(--t-sm); overflow-wrap: anywhere; }
 	small.bad { color: var(--debit); }
 	ul { list-style: none; margin: 0; padding: 0; }
-	li { border-top: 1px solid var(--line); }
+	li { border-top: 1px solid var(--sep); }
 	li button { display: flex; align-items: baseline; gap: 12px; width: 100%; min-height: 44px; padding: 10px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-	.t { color: var(--muted); font-size: var(--fs-sm); min-width: 5.5ch; }
+	.t { color: var(--muted); font-size: var(--t-sm); min-width: 5.5ch; }
 	.w { flex: 1; min-width: 0; }
 	b { white-space: nowrap; }
-	dl { margin: 0 0 12px; padding-left: calc(5.5ch + 6px); display: grid; gap: 6px; font-size: var(--fs-sm); }
+	dl { margin: 0 0 12px; padding-left: calc(5.5ch + 6px); display: grid; gap: 6px; font-size: var(--t-sm); }
 	dl div { display: flex; justify-content: space-between; gap: 12px; }
 	dt { color: var(--muted); }
 	dd { margin: 0; text-align: right; }
 	dl a { justify-self: start; min-height: 32px; display: inline-flex; align-items: center; }
+	@media (max-width: 379px) { td.n { white-space: normal; } .n { padding-left: 8px; } }
 </style>
