@@ -9,7 +9,8 @@ export const reduced = () =>
 export type Buzz = 'tap' | 'pick' | 'press' | 'success' | 'warn';
 const BUZZ: Record<Buzz, number | number[]> = { pick: 12, tap: 16, press: 24, success: [16, 60, 28], warn: [32, 60, 32, 60, 32] };
 const RESULT = (k: Buzz) => k === 'success' || k === 'warn';
-export const canVibrate = () => typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+/** Firefox on Android has the function and says yes, but never vibrates (bug 1653318). */
+export const canVibrate = () => typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function' && !/firefox/i.test(navigator.userAgent);
 export const hapticsOn = () => {
 	try {
 		return localStorage.getItem('pw.haptics') !== '0';
