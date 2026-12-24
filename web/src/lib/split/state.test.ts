@@ -269,4 +269,16 @@ describe('does it add up', () => {
 		const q = (description: string, qty: number) => S.qtyText({ line: 1, description, amount: 1, qty });
 		expect([q('Naan x4', 4), q('Paneer 200g', 200), q('Naan', 4), q('Coke 1.4 l', 4), q('Fish', 0.5)]).toEqual(['', '', ' × 4', ' × 4', '']);
 	});
+	it('an older split of one line opens as it was saved', () => {
+		const one = [{ line: 1, description: 'Whole bill', amount: 300 }];
+		const open = (item: object) => S.splitState(S.load({ paid: 300, people: [], detail: { people: ['Asha'], items: [{ line: 1, ...item }], overrides: {} } } as any, one), one, 300);
+		for (const [item, asha] of [
+			[{ people: ['Asha'], mode: 'percent', values: { Asha: 50 } }, 300],
+			[{ people: ['You', 'Asha'], mode: 'amount', values: { You: 149.95, Asha: 150 } }, 150],
+			[{ people: ['You', 'Asha'], mode: 'percent', values: { You: 60, Asha: 40 } }, 120]
+		] as [object, number][]) {
+			const now = open(item);
+			expect([now.ok, now.res.shares.Asha]).toEqual([true, asha]);
+		}
+	});
 });

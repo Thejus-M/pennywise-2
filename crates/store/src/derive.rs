@@ -297,27 +297,39 @@ pub(crate) fn bill_category(tx: &Connection, txn_id: &str) -> Result<Option<Stri
         let Ok(d) = serde_json::from_str::<serde_json::Value>(&d) else {
             continue;
         };
-        let s = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or("").to_string();
-        let items: Vec<pennywise_core::bill::ItemCategory> = d["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|i| pennywise_core::bill::ItemCategory {
-                description: s(i, "description"),
-                amount: i["amount"].as_f64().unwrap_or(0.0),
-                category: s(&i["category"], "category"),
-                subcategory: s(&i["category"], "subcategory"),
-            })
-            .collect();
-        let (cat, sub) = (
-            s(&d["category"], "category"),
-            s(&d["category"], "subcategory"),
-        );
-        for (c, s) in pennywise_core::bill::category_order(&items, Some((&cat, &sub))) {
-            // A name this vault does not have: the next one may be known.
-            if let Some(id) = crate::guess::resolve(tx, txn_id, &c, &s)? {
-                return Ok(Some(id));
-            }
+        if let Some((id, ..)) = category_named(tx, txn_id, &d)? {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// The category these bill details give a payment: (id, name, subcategory name).
+pub(crate) fn category_named(
+    tx: &Connection,
+    txn_id: &str,
+    d: &serde_json::Value,
+) -> Result<Option<(String, String, String)>> {
+    let s = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+    let items: Vec<pennywise_core::bill::ItemCategory> = d["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|i| pennywise_core::bill::ItemCategory {
+            description: s(i, "description"),
+            amount: i["amount"].as_f64().unwrap_or(0.0),
+            category: s(&i["category"], "category"),
+            subcategory: s(&i["category"], "subcategory"),
+        })
+        .collect();
+    let (cat, sub) = (
+        s(&d["category"], "category"),
+        s(&d["category"], "subcategory"),
+    );
+    for (c, s) in pennywise_core::bill::category_order(&items, Some((&cat, &sub))) {
+        // A name this vault does not have: the next one may be known.
+        if let Some(id) = crate::guess::resolve(tx, txn_id, &c, &s)? {
+            return Ok(Some((id, c, s)));
         }
     }
     Ok(None)

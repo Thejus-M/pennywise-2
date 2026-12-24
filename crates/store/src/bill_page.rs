@@ -86,6 +86,15 @@ fn empty(v: Option<&Value>) -> bool {
     }
 }
 
+/// The fields among them that a split goes by.
+const MONEY: [&str; 5] = [
+    "total_minor",
+    "tax_minor",
+    "subtotal",
+    "discount",
+    "round_off",
+];
+
 type ToLine = fn(&Value) -> Line;
 
 /// The key of a list in `details` and how two of its lines are compared.
@@ -110,7 +119,8 @@ fn is_from(line: &Value, page_id: &str) -> bool {
     line["from"].as_str() == Some(page_id)
 }
 
-/// The bill's own lines add up to what it says was paid: no line is missing.
+/// The bill's own items add up to what it says was paid: none is missing. A
+/// discount can hide a missing item, so such a bill never says so.
 fn adds_up(c: &Content) -> bool {
     let sum = |key: &str| -> i64 {
         c.details
@@ -121,14 +131,21 @@ fn adds_up(c: &Content) -> bool {
             .filter_map(|l| minor(&l["amount"]))
             .sum()
     };
-    let (items, fees) = (sum("items"), sum("fees"));
-    let total = c.columns.get("total_minor").and_then(Value::as_i64);
-    let sub = c.details.get("subtotal").and_then(minor);
-    items > 0
-        && [total, total.map(|t| t - fees), sub]
-            .into_iter()
-            .flatten()
-            .any(|t| (t - items).abs() <= 100)
+    let own = |k: &str| c.details.get(k).and_then(minor);
+    let column = |k: &str| c.columns.get(k).and_then(Value::as_i64);
+    let items = sum("items");
+    if items <= 0 || own("discount").is_some_and(|d| d != 0) {
+        return false;
+    }
+    let rest = column("total_minor").map(|t| t - sum("fees") - own("round_off").unwrap_or(0));
+    [
+        rest,
+        rest.zip(column("tax_minor")).map(|(r, tax)| r - tax),
+        own("subtotal"),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|t| (t - items).abs() <= 100)
 }
 
 /// The names of the page's lines that the local model found on that main bill.
@@ -182,7 +199,7 @@ fn lay(main: &mut Content, main_id: &str, page: &Content, page_id: &str, view: b
             };
             let (mut have, new) = (own(main), own(page));
             let lines = |v: &[Value]| v.iter().map(line).collect::<Vec<_>>();
-            let add = core::missing(&lines(&have), &lines(&new), &same, full);
+            let add = core::missing(&lines(&have), &lines(&new), &same, full && key == "items");
             if add.is_empty() {
                 continue;
             }
@@ -220,10 +237,8 @@ fn lift(main: &mut Content, page_id: &str, filled: &Value) {
 
 /// The page's own content, as far as the reader has read it.
 fn page_content(tx: &Connection, id: &str) -> R<Option<Content>> {
-    let read: bool = tx.query_row("SELECT state = 'read' FROM bill WHERE id = ?1", [id], |r| {
-        r.get(0)
-    })?;
-    if read {
+    // While it is read again, what it said before still counts.
+    if bill::was_read(tx, id)? {
         Ok(Some(load(tx, id)?))
     } else {
         Ok(None)
@@ -328,7 +343,23 @@ fn link_of(tx: &Transaction, id: &str) -> R<(String, Option<String>, String)> {
 
 pub(crate) fn has_picks(tx: &Transaction, id: &str) -> R<bool> {
     let c = load(tx, id)?;
-    picked_from(tx, id, &c.details, 0)
+    Ok(c.details.get("assign_whole").is_some_and(Value::is_object)
+        || picked_from(tx, id, &c.details, 0)?)
+}
+
+/// What a new reading of a page may not change on its bill: (its lines, its
+/// money). The user changed the lines, or a split goes by them and the total.
+fn settled(tx: &Transaction, main_id: &str, c: &Content) -> R<(bool, bool)> {
+    let split = has_picks(tx, main_id)? || bill::in_locked_period(tx, main_id)?;
+    let edited = c
+        .details
+        .get("edited")
+        .and_then(Value::as_array)
+        .is_some_and(|a| {
+            a.iter()
+                .any(|k| LISTS.iter().any(|(l, _)| k.as_str() == Some(l)))
+        });
+    Ok((split || edited, split))
 }
 
 #[derive(Debug, Deserialize)]
@@ -383,9 +414,23 @@ pub fn join(tx: &Transaction, a: &Join) -> R<Value> {
         std::mem::swap(&mut main, &mut page);
         std::mem::swap(&mut lm, &mut lp);
     }
+    let mut moved_plan = false;
     if has_picks(tx, &page)? {
         // Its picks go by its own line numbers, and it leaves the screens.
         return Err(rejected("the other bill is split; remove that split first"));
+    }
+    // A note, category or trip that waits on the page waits on the bill now.
+    let plan = |c: &Content| c.details.get("plan").filter(|p| p.is_object()).cloned();
+    if let Some(p) = plan(&load(tx, &page)?) {
+        let mut m = load(tx, &main)?;
+        if plan(&m).is_some_and(|q| q != p) {
+            return Err(rejected(
+                "both bills have a note, category or trip of their own; clear one first",
+            ));
+        }
+        m.details.insert("plan".into(), p);
+        save(tx, &main, &m)?;
+        moved_plan = true;
     }
     // This join's answer, not one from an earlier join.
     let mut c = load(tx, &page)?;
@@ -417,6 +462,9 @@ pub fn join(tx: &Transaction, a: &Join) -> R<Value> {
         put_in(tx, &main, &id, view)?;
     }
     relink(tx, &main)?;
+    if moved_plan {
+        bill::after_link(tx, &main)?;
+    }
     Ok(json!({ "id": main, "page_id": page }))
 }
 
@@ -433,7 +481,8 @@ fn put_in(tx: &Transaction, main_id: &str, page_id: &str, view: bool) -> R<()> {
             save(tx, main_id, &m)?;
             f
         }
-        None => json!({}),
+        // Not laid yet: its lines come with its first reading.
+        None => Value::Null,
     };
     tx.execute(
         &format!(
@@ -500,8 +549,9 @@ pub fn separate(tx: &Transaction, a: &bill::BillId) -> R<Value> {
     let main =
         main_of(tx, &a.id)?.ok_or_else(|| rejected("this photo is not part of another bill"))?;
     let m = load(tx, &main)?;
+    let whole = m.details.get("assign_whole").is_some_and(Value::is_object);
     if let Some(n) = first_line(&m, &a.id)
-        && picked_from(tx, &main, &m.details, n)?
+        && (whole || picked_from(tx, &main, &m.details, n)?)
     {
         return Err(rejected(
             "this bill is split and the split uses lines of this photo; change the split first",
@@ -565,26 +615,35 @@ pub(crate) fn on_read(tx: &Transaction, id: &str) -> R<bool> {
             return Ok(true);
         };
         let mut m = load(tx, &main)?;
-        // Lines that a split goes by stay as they are; only fields follow.
-        let keep = match first_line(&m, id) {
-            Some(n) => picked_from(tx, &main, &m.details, n)?,
-            None => false,
-        };
-        if keep {
-            lift(&mut m, "", &p.filled);
-        } else {
-            lift(&mut m, id, &p.filled);
+        // A page that was never laid gives its lines; later ones may not touch
+        // what the user changed or split.
+        let (lines, money) = settled(tx, &main, &m)?;
+        let lines = lines && !p.filled.is_null();
+        let mut kept = Map::new();
+        let mut old = p.filled.as_object().cloned().unwrap_or_default();
+        if money && lines {
+            for k in MONEY {
+                if let Some(v) = old.remove(k) {
+                    kept.insert(k.into(), v);
+                }
+            }
         }
-        let filled = lay(&mut m, &main, &c, id, p.view || keep);
+        lift(&mut m, if lines { "" } else { id }, &Value::Object(old));
+        let mut filled = lay(&mut m, &main, &c, id, p.view || lines);
+        for (k, v) in kept {
+            filled[&k] = v;
+        }
         save(tx, &main, &m)?;
         set_filled(tx, &p.row, &filled)?;
         relink(tx, &main)?;
         return Ok(true);
     }
+    let (lines, _) = settled(tx, id, &load(tx, id)?)?;
     for p in pages(tx, id)? {
         if let Some(c) = page_content(tx, &p.id)? {
             let mut m = load(tx, id)?;
-            let mut filled = lay(&mut m, id, &c, &p.id, p.view);
+            let view = p.view || (lines && !p.filled.is_null());
+            let mut filled = lay(&mut m, id, &c, &p.id, view);
             // A field the new reading left as this page gave it is still the page's.
             for (k, v) in p.filled.as_object().into_iter().flatten() {
                 if m.columns.get(k).or_else(|| m.details.get(k)) == Some(v) {
@@ -655,9 +714,16 @@ pub fn adds(
 }
 
 /// Like [`adds`], for a reading that is not saved yet.
-pub fn adds_new(conn: &Connection, main_id: &str, details: &Value) -> crate::Result<Value> {
-    let main = load(conn, main_id)
+pub fn adds_new(
+    conn: &Connection,
+    main_id: &str,
+    page_id: &str,
+    details: &Value,
+) -> crate::Result<Value> {
+    let mut main = load(conn, main_id)
         .map_err(|_| crate::Error::Invalid("a bill could not be read".into()))?;
+    // Its own older lines leave first: they are no answer to the question.
+    lift(&mut main, page_id, &Value::Null);
     let page = Content {
         columns: Map::new(),
         details: details.as_object().cloned().unwrap_or_default(),

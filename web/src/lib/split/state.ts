@@ -181,7 +181,13 @@ export function load(split: any, lines: Line[]): Draft {
 	// One line that is all of the payment: its own split is the split of the payment.
 	const one = draft.items[0];
 	if (lines.length === 1 && people.length && one.mode !== 'even' && !Object.keys(draft.overrides).length && Math.abs(lines[0].amount - Math.abs(Number(split?.paid) || 0)) < 0.01)
-		return setWhole({ ...draft, items: [{ ...one, people: all, mode: 'even', values: {} }] }, { mode: one.mode, values: Object.fromEntries(all.map((n) => [n, one.people.includes(n) ? Number(one.values[n]) || 0 : 0])) });
+	{
+		const whole: Whole = { mode: one.mode, values: Object.fromEntries(all.map((n) => [n, one.people.includes(n) ? Number(one.values[n]) || 0 : 0])) };
+		// Only when it says the same: an older split that is a little off opens as it was saved.
+		const now = wholeParts(whole, people, Number(split?.paid) || 0);
+		const was = work(draft, lines, Number(split?.paid) || 0);
+		if (!now.problem && people.every((n) => Math.abs(now.amounts[n] - (was.shares[n] ?? 0)) < 0.005)) return setWhole({ ...draft, items: [{ ...one, people: all, mode: 'even', values: {} }] }, whole);
+	}
 	// Split by amount only: start from the amounts that are saved.
 	if (!saved && split?.people?.length) draft.overrides = fixedTotals(draft, split.people, lines, split.paid);
 	if (lines.length === 1 && Object.keys(draft.overrides).length && Math.abs(lines[0].amount - Math.abs(Number(split?.paid) || 0)) < 0.01) return setWhole(draft, { mode: 'amount', values: draft.overrides });

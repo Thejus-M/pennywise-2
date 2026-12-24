@@ -159,16 +159,25 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     // Picks and a split go by line number and by these amounts: they stay.
-    if had_content(&old)
-        && (old["assign_whole"].is_object() || crate::bill_page::has_picks(tx, &a.id)?)
-    {
+    // A checked and locked month keeps its amounts and categories as well.
+    let locked = in_locked_period(tx, &a.id)?;
+    if had_content(&old) && (locked || crate::bill_page::has_picks(tx, &a.id)?) {
         typed.extend(MONEY);
+    }
+    if locked {
+        typed.push("category");
     }
     // A read that found no total keeps the one the bill had (another kind of
     // photo may have none); one that found no item either says nothing at all.
     let new = |k: &str| filled(a.details.as_ref().and_then(|d| d.get(k)));
     let no_total = total.is_none() && !BLOCKS.iter().any(|k| new(k));
     let poor = no_total && !new("items");
+    // The items go (it is another kind of photo): the category they gave stays.
+    let of_items = if new("items") || !filled(old.get("items")) {
+        None
+    } else {
+        category_of_items(tx, &a.id, &old)?
+    };
     let details = a
         .details
         .clone()
@@ -193,6 +202,16 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
                     {
                         m.insert(k.to_string(), v.clone());
                     }
+                }
+                if let Some(c) = &of_items
+                    && !filled(m.get("items"))
+                {
+                    m.insert("category".into(), c.clone());
+                }
+                // The kind the user chose, also when the reader did not know it.
+                if let Some(k) = m.get("kind_set").filter(|k| k.is_string()).cloned() {
+                    m.insert("kind".into(), k);
+                    m.insert("kind_sure".into(), json!(true));
                 }
             }
             d
@@ -231,7 +250,65 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
     Ok(json!({ "id": a.id, "link": state }))
 }
 
-/// Look for the payment of one read bill, unless the user settled that already.
+/// The bill's payment is in a month the user checked and locked.
+pub(crate) fn in_locked_period(tx: &Transaction, id: &str) -> R<bool> {
+    Ok(tx.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM bill b JOIN txn t ON t.id = b.txn_id \
+             WHERE b.id = ?1 AND b.link_state = 'linked' AND NOT ({}))",
+            crate::lock::NOT_LOCKED
+        ),
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
+/// The reader said something about this photo already (it may be read again now).
+pub(crate) fn was_read(conn: &Connection, id: &str) -> R<bool> {
+    let b: Option<(String, Option<String>, bool)> = conn
+        .query_row(
+            "SELECT state, details, coalesce(merchant, bill_on, total_minor) IS NOT NULL FROM bill \
+             WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    Ok(b.is_some_and(|(state, d, columns)| {
+        state == "read"
+            || columns
+            || d.and_then(|d| serde_json::from_str(&d).ok())
+                .is_some_and(|d| had_content(&d))
+    }))
+}
+
+/// The category a linked bill's items give its payment, as the reader writes one.
+fn category_of_items(tx: &Transaction, id: &str, d: &Value) -> R<Option<Value>> {
+    let txn: Option<String> = tx.query_row(
+        "SELECT CASE WHEN link_state = 'linked' THEN txn_id END FROM bill WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    Ok(match txn {
+        Some(t) => crate::derive::category_named(tx, &t, d)?
+            .map(|(_, c, s)| json!({ "category": c, "subcategory": s })),
+        None => None,
+    })
+}
+
+/// `bill.reading` (the server): the photo is about to be read again.
+pub fn reading(tx: &Transaction, a: &BillId) -> R<Value> {
+    live_bill(tx, &a.id)?;
+    tx.execute(
+        &format!(
+            "UPDATE bill SET state = 'reading', error = NULL, updated_at = {NOW_SQL} WHERE id = ?1"
+        ),
+        [&a.id],
+    )?;
+    Ok(json!({ "id": a.id }))
+}
+
+/// Look for the payment of one read bill, unless the user settled that already
+/// (a "not this payment" is an answer too: the user links it from then on).
 /// Each kind of photo has its own rule ([`crate::bill_kind`]).
 pub(crate) fn find_payment(tx: &Transaction, id: &str) -> R<&'static str> {
     type Found = (
@@ -245,7 +322,8 @@ pub(crate) fn find_payment(tx: &Transaction, id: &str) -> R<&'static str> {
         .query_row(
             "SELECT total_minor, bill_on, merchant, rejected_txn_id, json_extract(details, '$.kind') FROM bill \
              WHERE id = ?1 AND deleted_at IS NULL AND state = 'read' \
-             AND link_state <> 'linked' AND filed_as IS NULL",
+             AND link_state <> 'linked' AND filed_as IS NULL \
+             AND NOT (link_state = 'rejected' AND source IS 'user')",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
@@ -453,19 +531,7 @@ pub struct Failed {
 /// read before keeps that reading, and the error says why there is no new one.
 pub fn failed(tx: &Transaction, a: &Failed) -> R<Value> {
     let msg: String = a.error.chars().take(200).collect();
-    let was: Option<(Option<String>, bool)> = tx
-        .query_row(
-            "SELECT details, coalesce(merchant, bill_on, total_minor) IS NOT NULL FROM bill \
-             WHERE id = ?1 AND deleted_at IS NULL",
-            [&a.id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let read = was.is_some_and(|(d, columns)| {
-        columns
-            || d.and_then(|d| serde_json::from_str(&d).ok())
-                .is_some_and(|d| had_content(&d))
-    });
+    let read = was_read(tx, &a.id)?;
     tx.execute(
         &format!("UPDATE bill SET state = ?3, error = ?2, updated_at = {NOW_SQL} WHERE id = ?1 AND deleted_at IS NULL"),
         params![a.id, msg, if read { "read" } else { "failed" }],
@@ -522,6 +588,9 @@ pub struct Categories {
 /// since the question was asked keeps what it had.
 pub fn categories(tx: &Transaction, a: &Categories) -> R<Value> {
     live_bill(tx, &a.id)?;
+    if in_locked_period(tx, &a.id)? {
+        return Err(rejected("this bill's payment is in a locked period"));
+    }
     let mut d = bill_details(tx, &a.id)?;
     if let Some(c) = a.category.as_ref().filter(|c| c["category"].is_string()) {
         d["category"] = c.clone();
@@ -649,6 +718,15 @@ pub fn items_for_crop(conn: &Connection, bill_id: &str) -> crate::Result<Vec<Cro
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+/// Only a shop bill has pictures of its items.
+pub fn is_shop_bill(conn: &Connection, id: &str) -> crate::Result<bool> {
+    Ok(conn.query_row(
+        "SELECT coalesce(json_extract(details, '$.kind'), 'bill') = 'bill' FROM bill WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?)
 }
 
 /// Bills whose items were never looked for on their photo, newest first.
@@ -1061,7 +1139,7 @@ fn put_plan(tx: &Transaction, bill_id: &str, txn_id: &str, fresh: bool) -> R<()>
 /// before the payment came (split and category by item, category, trip,
 /// note) goes onto it. A pick the payment cannot take (a locked month, money
 /// in, someone already paid back) waits on the bill, and the link stands.
-fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
+pub(crate) fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
     let txn_id: Option<String> = tx
         .query_row(
             "SELECT txn_id FROM bill WHERE id = ?1 AND link_state = 'linked'",
