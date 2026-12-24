@@ -6,7 +6,9 @@
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { press } from '#lib/motion.ts';
-	import Header from '#lib/sections/Header.svelte';
+	import Button from '#lib/ui/Button.svelte';
+	import EmptyState from '#lib/ui/EmptyState.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import PlanSheet from '#lib/trips/PlanSheet.svelte';
 	import { budgetBar, rangeLabel, whenLabel } from '#lib/trips/trips.ts';
 
@@ -20,19 +22,16 @@
 	const open = (id: string) => goto(`/trips/${id}`);
 </script>
 
-<svelte:head><title>Trips · pennywise</title></svelte:head>
-
 <main class="page" class:wide={store.wide}>
-	{#if !store.wide}<Header back />{/if}
-	<header class="top">
-		<div>
-			<h1>Trips</h1>
-			<p class="lead">Payments in a trip's dates join it by themselves. Trips stay out of everyday spending.</p>
-		</div>
-		{#if all.length}<button class="btn primary" use:press onclick={() => (planning = true)}>Plan a trip</button>{/if}
-	</header>
+	<PageHeader title="Trips" lead="Payments in a trip's dates join it by themselves. Trips stay out of everyday spending.">
+		{#snippet actions()}{#if all.length}<button class="btn primary" use:press onclick={() => (planning = true)}>Plan a trip</button>{/if}{/snippet}
+	</PageHeader>
 
-	{#if all.length === 0}
+	{#if all.length === 0 && store.failed.includes('trips')}
+		<EmptyState error title="Your trips did not load" text="They are safe on the server.">
+			<Button onclick={() => store.refresh()}>Try again</Button>
+		</EmptyState>
+	{:else if store.snap && all.length === 0}
 		<section class="card empty">
 			<div class="plane" aria-hidden="true">✈</div>
 			<h2>Keep a trip's spending together</h2>
@@ -100,9 +99,6 @@
 <style>
 	.page.wide { padding-right: 28px; box-sizing: border-box; max-width: 900px; }
 	.page:not(.wide) { padding: 0 12px 24px; box-sizing: border-box; }
-	.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding-top: 16px; }
-	h1 { margin: 0; font-size: 24px; }
-	.lead { margin: 4px 0 0; color: var(--dim-2); font-size: 13px; max-width: 52ch; }
 	.card { padding: 16px; margin-top: 16px; }
 	.empty { display: grid; justify-items: start; gap: 12px; padding: 24px; }
 	.plane { font-size: 28px; width: 52px; height: 52px; display: grid; place-items: center; border-radius: var(--r-lg); background: var(--accent-container); color: var(--accent-text); }
@@ -139,8 +135,6 @@
 	.btn.primary { background: var(--accent-container); color: var(--accent-text); }
 	.btn.big { height: 46px; padding: 0 24px; font-size: 14px; }
 	@media (max-width: 899px) {
-		.top { flex-direction: column; align-items: stretch; gap: 12px; }
-		.top .btn { width: 100%; height: 46px; }
 		.hname { font-size: 18px; }
 		.spent b { font-size: 28px; }
 		.row { min-height: 64px; padding: 8px 12px; }

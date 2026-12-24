@@ -124,14 +124,19 @@
 		align-self: stretch;
 		display: grid;
 	}
-	@media (max-width: 1180px) {
+	@media (max-width: 1360px) {
 		.grid {
 			grid-template-areas:
 				'spend spend spend spend spend spend spend spend spend spend spend spend'
-				'bills bills bills bills bills bills side side side side side side'
+				'bills bills bills bills bills bills bills bills bills bills bills bills'
+				'side side side side side side side side side side side side'
 				'recent recent recent recent recent recent recent recent recent recent recent recent'
 				'payees payees payees payees payees payees payees payees payees payees payees payees';
 		}
+	}
+	/* Two tables beside each other only when each has room for its columns. */
+	@media (min-width: 1040px) and (max-width: 1360px) {
+		.side { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 	}
 	.sk-grid {
 		display: grid;
@@ -147,6 +152,7 @@
 		margin: 0 auto;
 		padding: max(12px, env(safe-area-inset-top)) 12px calc(48px + env(safe-area-inset-bottom));
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 14px;
 	}
 	.tb:not(:empty) { margin-top: 12px; }

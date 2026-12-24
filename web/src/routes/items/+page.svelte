@@ -7,7 +7,7 @@
 	import { goto } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { store, M } from '#lib/store.svelte.ts';
-	import Header from '#lib/sections/Header.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
@@ -191,7 +191,6 @@
 </script>
 
 <svelte:window onkeydown={keys} />
-<svelte:head><title>Items · pennywise</title></svelte:head>
 
 {#snippet filters()}
 	<div class="filters" role="group" aria-label="Filter items">
@@ -374,22 +373,20 @@
 {/snippet}
 
 <main class="page" class:wide={store.wide}>
-	{#if !store.wide && !selected}<Header back />{/if}
 
 	{#if !store.snap}
 		<p class="muted">Loading items…</p>
-	{:else if !all.length}
-		<header class="top"><h1>Items</h1></header>
+	{:else if !all.length && !store.failed.includes('goods')}
+		<PageHeader title="Items" />
 		<EmptyState title="No items yet" text="The items of every bill you add show here, with what each shop charged.">
 			<Button kind="main" href="/receipts">Add a bill</Button>
 		</EmptyState>
 	{:else if store.wide}
-		<header class="top">
-			<h1>Items</h1>
+		<PageHeader title="Items">{#snippet beside()}
 			<span class="sub" aria-live="polite">
 				{rows.length} of {all.length}{#if shown.known && shown.spend}{' · '}<span class="num">{rupees(shown.spend)}</span> spent{/if}
 			</span>
-		</header>
+		{/snippet}</PageHeader>
 		{@render filters()}
 		<section class="card list" aria-label="Items">
 			{#if !rows.length}
@@ -444,10 +441,7 @@
 			{@render breakdown(selected)}
 		</div>
 	{:else}
-		<header class="top">
-			<h1>Items</h1>
-			<span class="sub" aria-live="polite">{rows.length} of {all.length}</span>
-		</header>
+		<PageHeader title="Items">{#snippet beside()}<span class="sub" aria-live="polite">{rows.length} of {all.length}</span>{/snippet}</PageHeader>
 		{@render filters()}
 		{#if !rows.length}
 			{@render nothing()}
@@ -484,8 +478,6 @@
 
 <style>
 	.page { max-width: var(--page-max); padding: 16px var(--page-pad) 96px; margin: 0 auto; box-sizing: border-box; }
-	.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 4px 0 12px; }
-	h1 { margin: 0; font-size: 24px; letter-spacing: -0.01em; }
 	.muted, .sub { color: var(--dim-2); }
 	.note { margin: 10px; font-size: 13px; }
 	.good { color: var(--credit); }
