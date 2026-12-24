@@ -64,7 +64,9 @@
 	}
 	onMount(load);
 
+	/** Another rule while this one has changes: the first tap only says so. */
 	function open(v?: View) {
+		if (dirty && !letGo()) return;
 		editing = v ? v.id : 'new';
 		name = v?.name ?? '';
 		draft = v ? (JSON.parse(JSON.stringify(v.rule)) as Rule) : emptyRule();
@@ -74,7 +76,7 @@
 		maxText = draft.cond.amount_max != null ? String(draft.cond.amount_max / 100) : '';
 		preview = null;
 		scope = v?.rule.cond.added_after ? 'new' : 'all';
-		opened = JSON.stringify([name, current]);
+		opened = JSON.stringify([name, current, scope]);
 		tick().then(() => {
 			form?.scrollIntoView({ block: 'nearest' });
 			form?.querySelector('input')?.focus();
@@ -86,15 +88,21 @@
 		act: draft.act
 	});
 	let form = $state<HTMLFormElement>();
-	const dirty = $derived(editing !== null && JSON.stringify([name, current]) !== opened);
+	const dirty = $derived(editing !== null && JSON.stringify([name, current, scope]) !== opened);
 	// Leaving throws the draft away: the first try only says so.
 	let warned = 0;
-	beforeNavigate((nav) => {
-		if (!dirty || Date.now() - warned < 6000) return;
-		nav.cancel();
+	function letGo() {
+		if (Date.now() - warned < 6000) {
+			warned = 0;
+			return true;
+		}
 		warned = Date.now();
-		if (!nav.willUnload) store.toast('This rule is not saved. Go again to leave without it.', 'debit', undefined, 'rule');
-	});
+		store.toast('This rule is not saved. Do it again to go on without it.', 'debit', undefined, 'rule');
+		return false;
+	}
+	beforeNavigate((nav) => {
+		if (dirty && (nav.willUnload || !letGo())) nav.cancel();
+	}); // leaving the app: the browser asks
 	const why = $derived(problem(current, name));
 
 	// The preview follows the draft after a short pause.
