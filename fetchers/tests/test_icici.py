@@ -175,3 +175,22 @@ def test_only_days_before_the_saved_ones_are_sent():
     rows = [{"date": "2025-01-05"}, {"date": "2025-03-01"}, {"date": "2025-06-01"}]
     assert [r["date"] for r in before_saved(rows, "2025-06-01", "2025-03-01")] == ["2025-01-05"]
     assert len(before_saved(rows, None, None)) == 3
+
+
+def test_the_bill_the_page_asks_for():
+    card = {"dueText": "Due on 30 Nov 2026", "totalDue": "₹1,000", "minimumDue": "₹100"}
+    assert fetch.card_bill(card) == {"due_on": "2026-11-30", "statement_minor": 100000, "min_due_minor": 10000}
+    # Nothing to pay: no bill is made up.
+    assert fetch.card_bill({"totalDue": "₹0"}) == {"due_on": None, "statement_minor": None, "min_due_minor": None}
+
+
+def test_the_newest_statement_tells_when_the_bill_closes():
+    from pwfetch.banks.icici import statements
+    today = date(2026, 12, 24)
+    for periods in ([("3-9-2026-2-10-2026", "a"), ("3-10-2026-2-11-2026", "b")],
+                    [("1", "03/09/2026 - 02/10/2026"), ("2", "03/10/2026 - 02/11/2026")],
+                    [("1", "3 Oct 2026 to 2 Nov 2026")]):
+        assert statements.last_bill_day(periods, today) == "2026-11-02", periods
+    # One date alone can be the first day; a day to come is no past bill.
+    assert statements.last_bill_day([("x", "02/11/2026")], today) is None
+    assert statements.last_bill_day([("x", "Oct 2026"), ("y", "3-12-2026-2-1-2027")], today) is None

@@ -24,7 +24,7 @@ import io
 import re
 import time
 from contextlib import suppress
-from datetime import datetime
+from datetime import date, datetime
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -173,7 +173,30 @@ def _open_estatements(page, status) -> bool:
     return False
 
 
-def read_all(page, cards: list[str], status) -> dict[str, list[dict]]:
+_PERIOD_DAY = re.compile(r"(?<!\d)(\d{1,2})[-/. ]+(\d{1,2}|[A-Za-z]{3,9})[-/. ,]+(\d{4})(?!\d)")
+
+
+def last_bill_day(periods: list[tuple[str, str]], today: date) -> str | None:
+    """The day the newest past statement closed: the last date its option names ("3-9-2026-2-10-2026",
+    "03/09/2026 - 02/10/2026", "3 Sep 2026 to 2 Oct 2026"). None when no option names one."""
+    ends = []
+    for value, text in periods:
+        for shown in (text, value):
+            days = []
+            for d, m, y in _PERIOD_DAY.findall(shown):
+                for form in ("%d %m %Y", "%d %b %Y", "%d %B %Y"):
+                    with suppress(ValueError):
+                        days.append(datetime.strptime(f"{d} {m} {y}", form).date())
+                        break
+            # A single date can be the first day of a period: only a pair is sure.
+            if len(days) >= 2:
+                ends.append(max(days))
+                break
+    ends = [e for e in ends if e <= today]
+    return max(ends).isoformat() if ends else None
+
+
+def read_all(page, cards: list[str], status, closed: dict[str, str] | None = None) -> dict[str, list[dict]]:
     """card last4 -> every statement row (oldest first). Never raises: a card
     or a period that fails is skipped with a message."""
     out: dict[str, list[dict]] = {}
@@ -192,6 +215,9 @@ def read_all(page, cards: list[str], status) -> dict[str, list[dict]]:
                 if periods:
                     break
                 page.wait_for_timeout(500)
+            day = last_bill_day(periods, date.today())
+            if closed is not None and day:
+                closed[last4] = day
             got = []
             for n, (value, _text) in enumerate(periods, 1):
                 _log(status, f"Reading ICICI card ••{last4} statement {n} of {len(periods)}…")

@@ -117,6 +117,11 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			await command('card.mark_paid', { id: sid, paid: flag(pos[1]) });
 			return;
 		}
+		case 'card-days': {
+			const day = (s: string) => (s && s !== '-' ? Number(s) : null);
+			await command('card.set_days', { account_id: pos[0], statement_day: day(pos[1]), due_day: day(pos[2]) });
+			return;
+		}
 		case 'transfer-split': {
 			const t = txnOf(ctx, pos[0]);
 			const link = t?.p2?.transferLink;

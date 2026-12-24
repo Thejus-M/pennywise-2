@@ -9,6 +9,7 @@
 	// limit pools. FEATURES §5.
 	import { store, M } from '#lib/store.svelte.ts';
 	import { billDays, billDetails, tidy, billView, canMarkPaid } from '#lib/bills.ts';
+	import CardDays from '#lib/bills/CardDays.svelte';
 	import CardNotes from '#lib/bills/CardNotes.svelte';
 	import { ago } from '#lib/insights.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
@@ -33,7 +34,7 @@
 	);
 	// Fields already shown in the State, Bill and New spend rows.
 	const SAME = new Set(['Status', 'New spend this cycle', 'Left to pay']);
-	const noted = $derived(store.cardList.filter((c: any) => c.p2?.difference || c.p2?.unreadBillOn));
+	const noted = $derived(store.cardList.filter((c: any) => c.p2?.difference || c.p2?.unreadBillOn || (!c.billingDay && !c.dueDate)));
 	const fields = $derived.by(() => {
 		const order: string[] = [];
 		for (const col of cols) for (const k of col.map.keys()) if (!order.includes(k) && !SAME.has(k)) order.push(k);
@@ -99,6 +100,10 @@
 								{#each cols as col (col.c.last4)}<td class="r wrap"><Money text={col.map.get(k) ?? '–'} /></td>{/each}
 							</tr>
 						{/each}
+						<tr>
+							<td>Bill days</td>
+							{#each cols as col (col.c.last4)}<td class="r"><CardDays card={col.c} label={col.c.billingDay ? 'Change' : 'Set'} /></td>{/each}
+						</tr>
 						<tr>
 							<td></td>
 							{#each cols as col (col.c.last4)}
@@ -172,6 +177,7 @@
 							<dd><Money text={r.v} /></dd>
 						{/each}
 						{#if c.p2?.fetchedAt}<dt>Last fetched</dt><dd>{ago(c.p2.fetchedAt, store.now)}</dd>{/if}
+						<dt>Bill days</dt><dd><CardDays card={c} label="Change" /></dd>
 					</dl>
 				{/if}
 				{#if canMarkPaid(c, store.bills[c.last4])}

@@ -108,6 +108,11 @@ def _card(ch: Channel, context, page, full: bool = False) -> int:
     ch.send("card_state", ext_ref=ref, as_of=None, outstanding=fig("total_outstanding"),
             unbilled=None, unsettled=None, credits=None, available=fig("available_limit"),
             limit=fig("credit_limit_total"), status_text=read.overview.get("payment_status", ""))
+    closes, due = read.overview.get("billed_on"), card.parse_date(
+        (read.overview.get("due_text") or "").removeprefix("Due on "))
+    if closes or due:
+        ch.send("card_cycle", ext_ref=ref, period_from=None, period_to=closes, due_on=due,
+                statement_minor=fig("last_statement_amount"), min_due_minor=fig("minimum_due") or None)
     rows = sorted(read.billed + read.unbilled, key=lambda r: r.iso)
     for i, r in enumerate(rows):
         ch.send("line", ext_ref=ref, posted_on=r.iso, text=r.description, amount_minor=minor(r.amount),

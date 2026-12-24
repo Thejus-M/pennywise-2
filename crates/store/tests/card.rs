@@ -1466,3 +1466,65 @@ fn words_of_a_split_put_again() {
     let e = entry(&v, &u2);
     assert!(!e.items[0].changes.is_empty(), "{}: no words", e.title);
 }
+
+#[test]
+fn bill_days_by_hand_and_from_the_page() {
+    let mut v = vault("icici");
+    let e = "icici:card:9001";
+    // A page with the total only, as Axis and ICICI print it.
+    let bare = || ReadCard {
+        ext_ref: e.into(),
+        figures: BankFigures {
+            outstanding: Some(900_00),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let read = |p| Card {
+        ext_ref: e,
+        lines: &[("2026-12-01", -900_00, "LAMP")],
+        owed: 900_00,
+        page: Some(p),
+    };
+    v.fetch("2026-12-05", &[read(bare())]);
+    let c = v.cards("2026-12-05").remove(0);
+    assert_eq!((c.statement_day, c.cycle_to), (None, None));
+    let id = c.account_id;
+    // By hand: this cycle, and the day its bill is due.
+    let set = json!({ "account_id": id, "statement_day": 12, "due_day": 1 });
+    let (cmd, _) = v.run("card.set_days", set).unwrap();
+    let c = v.cards("2026-12-05").remove(0);
+    assert_eq!(
+        (
+            c.cycle_from.as_deref(),
+            c.cycle_to.as_deref(),
+            c.cycle_due_on.as_deref()
+        ),
+        (Some("2026-11-13"), Some("2026-12-12"), Some("2027-01-01"))
+    );
+    // Undo takes them back; wrong days are refused.
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(v.cards("2026-12-05")[0].statement_day, None);
+    for bad in [
+        json!({ "account_id": id, "statement_day": 32 }),
+        json!({ "account_id": id, "due_day": 3 }),
+    ] {
+        assert!(v.run("card.set_days", bad).is_err());
+    }
+    // A page that prints only its last bill's dates tells the days too.
+    let mut p = bare();
+    p.closes_on = Some("2026-12-02".into());
+    p.due_on = Some("2026-12-20".into());
+    v.fetch("2026-12-06", &[read(p)]);
+    let c = v.cards("2026-12-06").remove(0);
+    assert_eq!((c.statement_day, c.due_day), (Some(2), Some(20)));
+    // A day that was wrong by hand is put right by the page; the end of a short month is not.
+    let set = |day| json!({ "account_id": id, "statement_day": day, "due_day": 20 });
+    for (by_hand, closes, want) in [(5, "2027-02-02", 2), (31, "2027-02-28", 31)] {
+        v.run("card.set_days", set(by_hand)).unwrap();
+        let mut p = bare();
+        p.closes_on = Some(closes.into());
+        v.fetch("2027-03-01", &[read(p)]);
+        assert_eq!(v.cards("2027-03-01")[0].statement_day, Some(want));
+    }
+}

@@ -291,3 +291,24 @@ class OverlapStop(unittest.TestCase):
     def test_iso(self):
         from pwfetch.banks.sbi.transactions import iso
         self.assertEqual(iso("05/11/2025"), "2025-11-05")
+
+
+def test_the_card_message_carries_the_bill_dates(monkeypatch):
+    """The page's own bill dates reach the server (they were read and then dropped)."""
+    from types import SimpleNamespace
+
+    from pwfetch import run
+    from pwfetch.banks.sbi import card_yono
+
+    row = SimpleNamespace(iso="2026-11-20", description="TEST SHOP", amount=-10.0, raw_amount="10.00")
+    overview = {"total_outstanding": "₹ 500.00", "last_statement_amount": "₹ 400.00", "minimum_due": "₹ 100.00",
+                "due_text": "Due on 21 Nov 2026", "billed_on": "2026-11-01", "payment_status": "AMOUNT DUE"}
+    monkeypatch.setattr(card_yono, "open_card", lambda _c, page, _s: page)
+    monkeypatch.setattr(card, "read_card", lambda *_a, **_k: SimpleNamespace(
+        last4="1234", network="", billed=[row], unbilled=[], overview=overview))
+    sent = []
+    ch = SimpleNamespace(send=lambda t, **k: sent.append((t, k)))
+    run._card(ch, None, object())
+    assert dict(sent)["card_cycle"] == {
+        "ext_ref": "sbi:card:1234", "period_from": None, "period_to": "2026-11-01", "due_on": "2026-11-21",
+        "statement_minor": 40000, "min_due_minor": 10000}

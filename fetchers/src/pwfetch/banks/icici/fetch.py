@@ -11,7 +11,7 @@ from ... import screen
 import os
 import re
 from contextlib import suppress
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from playwright.sync_api import Error as PlaywrightError
@@ -77,6 +77,17 @@ def card_balance(card: dict) -> tuple[int | None, bool]:
     return minor((due or 0.0) + (spent or 0.0)), True
 
 
+def card_bill(card: dict) -> dict:
+    """The bill the page asks to pay: {due_on, statement_minor, min_due_minor}; each None when not shown."""
+    due = None
+    if card.get("dueText"):
+        with suppress(ValueError):
+            due = datetime.strptime(card["dueText"], "Due on %d %b %Y").date().isoformat()
+    amount, least = money(card.get("totalDue")), money(card.get("minimumDue"))
+    return {"due_on": due, "statement_minor": minor(amount) if due and amount else None,
+            "min_due_minor": minor(least) if due and least else None}
+
+
 def _open_card_page(ch: Channel, page) -> None:
     ch.send("progress", stage="card", msg="Opening your ICICI credit cards…")
     popups.dismiss(page)
@@ -112,7 +123,7 @@ def _pills(page) -> int:
 
 
 def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
-              first_day: dict[str, str] | None = None) -> tuple[int, list[str]]:
+              first_day: dict[str, str] | None = None, bills: dict[str, dict] | None = None) -> tuple[int, list[str]]:
     card = reader.card_details(reader._text(page))
     last4 = card.get("last4")
     if not last4:
@@ -146,6 +157,12 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
             unbilled=fig("spentThisCycle"), unsettled=None, credits=None,
             available=fig("availableLimit"), limit=fig("totalLimit"), status_text=card.get("dueText", ""),
             estimated=guessed)
+    bill = card_bill(card)
+    if bill["due_on"]:
+        # The page prints when the bill is due and never when it closed (see `_older_statements`).
+        ch.send("card_cycle", ext_ref=ref, period_from=None, period_to=None, **bill)
+    if bills is not None:
+        bills[last4] = bill
     for i, ln in enumerate(lines):
         ch.send("line", ext_ref=ref, posted_on=ln["date"], text=ln["text"], amount_minor=minor(ln["amount"]),
                 status_hint="settled", ordinal=i, raw=ln["raw"])
@@ -171,11 +188,16 @@ def before_saved(rows: list[dict], *days: str | None) -> list[dict]:
 
 
 def _older_statements(ch: Channel, page, cards: list[str], first_day: dict[str, str],
-                      warnings: list[str], history: dict | None = None) -> int:
+                      warnings: list[str], history: dict | None = None, bills: dict[str, dict] | None = None) -> int:
     """Lines from past statements, only for days before the card page's
     first line and before the first saved day. Returns lines sent."""
     history = history or {}
-    rows = statements.read_all(page, cards, lambda s, m: ch.send("progress", stage=s, msg=m))
+    closed: dict[str, str] = {}
+    rows = statements.read_all(page, cards, lambda s, m: ch.send("progress", stage=s, msg=m), closed)
+    # The statement list is the only place that says when a card's bill closes.
+    for last4, day in closed.items():
+        bill = (bills or {}).get(last4) or {"due_on": None, "statement_minor": None, "min_due_minor": None}
+        ch.send("card_cycle", ext_ref=f"icici:card:{last4}", period_from=None, period_to=day, **bill)
     sent = 0
     for last4 in cards:
         older = before_saved(rows.get(last4, []), first_day.get(last4), history.get(last4))
@@ -236,12 +258,13 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
             _open_card_page(ch, page)
             seen: set[str] = set()
             first_day: dict[str, str] = {}
+            bills: dict[str, dict] = {}
             n = _pills(page)
             for i in range(max(n, 1)):
                 try:
                     if n > 1:
                         _show_card(page, i)
-                    got, notes = _read_one(ch, page, window_from, seen, first_day)
+                    got, notes = _read_one(ch, page, window_from, seen, first_day, bills)
                     counts["cards"] += got
                     warnings.extend(notes)
                 except FetchError as exc:
@@ -254,7 +277,7 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
             if needs_statements(window_from):
                 # Full read only: the card page lists only recent months;
                 # older ones come from the past statements.
-                counts["cards"] += _older_statements(ch, page, sorted(seen), first_day, warnings, history)
+                counts["cards"] += _older_statements(ch, page, sorted(seen), first_day, warnings, history, bills)
         finally:
             if logged_in:
                 ch.send("progress", stage="logout", msg="Logging out of ICICI…")
