@@ -282,7 +282,7 @@ fn link_of(tx: &Transaction, id: &str) -> R<(String, Option<String>, String)> {
     .ok_or_else(|| rejected("that bill no longer exists"))
 }
 
-fn has_picks(tx: &Transaction, id: &str) -> R<bool> {
+pub(crate) fn has_picks(tx: &Transaction, id: &str) -> R<bool> {
     let c = load(tx, id)?;
     picked_from(tx, id, &c.details, 0)
 }
@@ -524,7 +524,13 @@ pub(crate) fn on_read(tx: &Transaction, id: &str) -> R<bool> {
     for p in pages(tx, id)? {
         if let Some(c) = page_content(tx, &p.id)? {
             let mut m = load(tx, id)?;
-            let filled = lay(&mut m, &c, &p.id, p.view);
+            let mut filled = lay(&mut m, &c, &p.id, p.view);
+            // A field the new reading left as this page gave it is still the page's.
+            for (k, v) in p.filled.as_object().into_iter().flatten() {
+                if m.columns.get(k).or_else(|| m.details.get(k)) == Some(v) {
+                    filled[k] = v.clone();
+                }
+            }
             save(tx, id, &m)?;
             set_filled(tx, &p.row, &filled)?;
         }
