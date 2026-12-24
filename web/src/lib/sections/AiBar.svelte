@@ -3,7 +3,7 @@
 	// Above the payments list: with the "AI suggested" filter, how many answers
 	// wait and one yes for all shown; with only payments that have no category,
 	// a way to ask the model about them.
-	import { rise, press } from '#lib/motion.ts';
+	import { rise } from '#lib/motion.ts';
 	import { NO_CATEGORY, UNCATEGORIZED } from '#lib/categories.ts';
 	import { store } from '#lib/store.svelte.ts';
 

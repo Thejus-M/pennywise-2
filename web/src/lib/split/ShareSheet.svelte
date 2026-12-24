@@ -1,8 +1,9 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	// Share a split: everyone or one person, as text or an image (made in the browser).
 	import { untrack } from 'svelte';
-	import Sheet from './Sheet.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
 	import { personInitials, splitColor } from './maths';
 	import { money, personPart, shareImage, shareText, type ShareModel } from './share';
 
@@ -68,10 +69,7 @@
 			</button>
 		{/each}
 	</div>
-	<div class="seg" role="group" aria-label="Share as">
-		<button class:on={as === 'image'} onclick={() => (as = 'image')}>Image</button>
-		<button class:on={as === 'text'} onclick={() => (as = 'text')}>Text</button>
-	</div>
+	<div class="how"><Segment full label="Share as" value={as} onpick={(v) => (as = v)} options={[{ id: 'image', label: 'Image' }, { id: 'text', label: 'Text' }]} /></div>
 	{#if as === 'image'}
 		<div class="prev">{#if url}<img src={url} alt="The split, ready to share" />{:else}<span class="hint">Drawing…</span>{/if}</div>
 	{:else}
@@ -94,9 +92,7 @@
 	.av { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--c); color: #111; font-size: 11px; font-weight: 800; }
 	.av.all { background: var(--chip-hover); color: var(--fg); }
 	.w.on .av { box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px var(--c, var(--accent)); }
-	.seg { display: flex; padding: 2px; margin-bottom: 10px; border-radius: var(--r-md); background: var(--chip); }
-	.seg button { flex: 1; height: 32px; border: 0; border-radius: var(--r-sm); background: none; color: var(--dim-1); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-	.seg button.on { background: var(--surface); color: var(--fg); }
+	.how { margin-bottom: 10px; }
 	.prev { display: grid; place-items: center; min-height: 160px; border-radius: var(--r-lg); background: var(--sunken); overflow: hidden; }
 	.prev img { display: block; width: 100%; height: auto; }
 	.txt { margin: 0; padding: 12px 14px; border-radius: var(--r-lg); background: var(--sunken); font-family: var(--mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; }

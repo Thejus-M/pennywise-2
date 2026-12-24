@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	// One bill, over the whole screen. Laptop and tablet: the photo on the left (zoom, turn,
 	// resize, fold) and the text bill on the right. Phone: the bill first, the
@@ -474,10 +475,7 @@
 			</header>
 
 			{#if !wide && hasPhoto}
-				<div class="tabs" role="tablist" aria-label="Bill or photo">
-					<button role="tab" aria-selected={tab === 'bill'} onclick={() => (tab = 'bill')}><Icon name={kind.icon} size={16} /> {kind.tab}</button>
-					<button role="tab" aria-selected={tab === 'photo'} onclick={() => sure(() => (tab = 'photo'))}><Icon name="image" size={16} /> Photo</button>
-				</div>
+				<div class="which"><Segment full tabs label="Bill or photo" value={tab} options={[{ id: 'bill', label: kind.tab, icon: kind.icon }, { id: 'photo', label: 'Photo', icon: 'image' }]} onpick={(v) => (v === 'photo' ? sure(() => (tab = 'photo')) : (tab = 'bill'))} /></div>
 			{/if}
 
 			<div class="panes fold-{hasPhoto ? folded : 'photo'}" class:nophoto={!hasPhoto} style="--pw: {paneW}px">
@@ -653,9 +651,7 @@
 	nav { display: flex; align-items: center; gap: 2px; }
 	.pos { padding: 0 6px; font-size: 13px; color: var(--dim-2); white-space: nowrap; }
 
-	.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 0 12px 8px; padding: 3px; border-radius: var(--r-md); background: var(--raised); }
-	.tabs button { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 9px; font-size: 14px; font-weight: 650; color: var(--dim-2); transition: background-color var(--t-fast) var(--ease-out); }
-	.tabs button[aria-selected='true'] { background: var(--fill-selected); color: var(--fg); }
+	.which { margin: 0 12px 8px; }
 
 	.panes { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-row: -2 / -1; }
 	.viewer:not(.wide) .panes { grid-row: 3; }
@@ -723,8 +719,7 @@
 	@media (max-height: 480px) {
 		.top { padding-top: max(2px, env(safe-area-inset-top)); padding-bottom: 2px; }
 		.tools { padding-top: 2px; padding-bottom: 2px; }
-		.tabs { margin-bottom: 4px; }
-		.tabs button { min-height: 32px; }
+		.which { margin-bottom: 4px; }
 		.bottom { padding-top: 3px; padding-bottom: calc(3px + env(safe-area-inset-bottom)); }
 	}
 	.bottom :global(.b) { min-height: 44px; }

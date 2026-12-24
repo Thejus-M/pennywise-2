@@ -11,8 +11,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
-	import Sheet from '#lib/split/Sheet.svelte';
-	import { press } from '#lib/motion.ts';
+	import Sheet from '#lib/ui/Sheet.svelte';
 	import {
 		SORTS,
 		UNCATEGORIZED,

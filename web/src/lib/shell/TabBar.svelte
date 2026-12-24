@@ -2,6 +2,8 @@
 	// Bottom tab bar for phones (< 900px): Home, Insights, Transactions,
 	// Bills, and More (a sheet with the other pages and the look settings).
 	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { modal } from '#lib/modal.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import { glide, press, fadeQuick, sheet as sheetIn } from '#lib/motion.ts';
 	import { install } from '#lib/install.svelte.ts';
@@ -25,17 +27,16 @@
 	const moreOn = $derived(more.some((m) => current(m.href)));
 
 	let open = $state(false);
-	// The sheet takes focus when it opens and gives it back to More when it
-	// closes (QA R2-13).
-	let moreBtn = $state<HTMLButtonElement>();
-	let sheet = $state<HTMLElement>();
 	function toggle() {
 		open = !open;
-		if (open) queueMicrotask(() => sheet?.querySelector<HTMLElement>('a, button')?.focus());
 	}
-	function close() {
-		open = false;
-		moreBtn?.focus();
+	const close = () => (open = false);
+	// The open sheet is one step in the history: the page that comes takes its place, so Back does not stop at it.
+	function leave(e: MouseEvent, href: string) {
+		if (!open || e.metaKey || e.ctrlKey || e.button) return;
+		e.preventDefault();
+		if (page.url.pathname === href) return close();
+		goto(href, { replaceState: true });
 	}
 	let theme = $state(getPref('theme'));
 	let hidden = $state(amountsHidden());
@@ -58,13 +59,11 @@
 	}
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && open) close(); }} />
-
 {#if open}
 	<button class="scrim" aria-label="Close menu" onclick={close} transition:fadeQuick></button>
-	<div class="sheet" role="dialog" aria-modal="true" aria-label="More" bind:this={sheet} transition:sheetIn>
+	<div class="sheet" role="dialog" aria-modal="true" aria-label="More" tabindex="-1" use:modal={{ onclose: close }} transition:sheetIn>
 		{#each more as m, i (m.href)}
-			<a href={m.href} class:on={current(m.href)} class="stagger-in" style="--i: {i}" use:press>
+			<a href={m.href} onclick={(e) => leave(e, m.href)} class:on={current(m.href)} class="stagger-in" style="--i: {i}" use:press>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d={m.icon} /></svg>
 				<span>{m.label}</span>
 				{#if m.href === '/receipts' && store.toLink > 0}<span class="badge">{store.toLink}</span>{/if}
@@ -94,7 +93,7 @@
 
 <nav class="tabbar" aria-label="Main" use:glide={{ active: '.on .pill', radius: '15px' }} use:publishHeight>
 	{#each tabs as t (t.href)}
-		<a href={t.href} class:on={current(t.href)} aria-current={current(t.href) ? 'page' : undefined} use:press>
+		<a href={t.href} onclick={(e) => leave(e, t.href)} class:on={current(t.href)} aria-current={current(t.href) ? 'page' : undefined} use:press>
 			<span class="pill">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d={t.icon} /></svg>
 				{#if t.href === '/transactions' && store.toReview > 0 && !store.cashewTracks}<span class="badge">{store.toReview > 99 ? '99+' : store.toReview}</span>{/if}
@@ -104,7 +103,7 @@
 			<span class="label">{t.label}</span>
 		</a>
 	{/each}
-	<button class:on={open || moreOn} aria-expanded={open} use:press bind:this={moreBtn} onclick={toggle}>
+	<button class:on={open || moreOn} aria-expanded={open} use:press onclick={toggle}>
 		<span class="pill">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
 			{#if store.toLink > 0}<span class="dot accent"></span>{/if}
@@ -207,7 +206,7 @@
 		position: fixed;
 		inset: 0;
 		z-index: 38;
-		background: rgb(0 0 0 / 0.35);
+		background: var(--scrim);
 		border: 0;
 	}
 	.sheet {

@@ -30,8 +30,6 @@
 	},
 	"dependencies": {
 		"@number-flow/svelte": "^0.4.2",
-		"bits-ui": "^2.24.1",
-		"svelte-sonner": "^1.2.3",
-		"vaul-svelte": "^0.3.2"
+		"bits-ui": "^2.24.1"
 	}
 }

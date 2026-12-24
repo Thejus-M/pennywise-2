@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	// The scan panel: a till printer. The machine bar shows which photo is
 	// being read and how far the reading has got; the bill prints out of its
 	// slot line by line as the model reads it. Raw switches to the same bill
@@ -43,10 +44,7 @@
 			<b>{status}</b>
 			{#if shown}<span class="file">{shown.name}</span>{/if}
 		</span>
-		<div class="seg" role="group" aria-label="View">
-			<button class:on={!raw} use:press onclick={() => (raw = false)}>Bill</button>
-			<button class:on={raw} use:press onclick={() => (raw = true)}>Raw</button>
-		</div>
+		<Segment label="View" value={raw ? 'raw' : 'bill'} onpick={(v) => (raw = v === 'raw')} options={[{ id: 'bill', label: 'Bill' }, { id: 'raw', label: 'Raw' }]} />
 		{#if !scanning && onclose}
 			<button class="x" use:press aria-label="Hide" onclick={onclose}>×</button>
 		{/if}
@@ -135,14 +133,6 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.seg {
-		flex: none;
-		display: flex;
-		padding: 2px;
-		border-radius: var(--r-pill);
-		background: var(--fill-normal, var(--chip));
-	}
-	.seg button,
 	.x {
 		border: 0;
 		background: transparent;
@@ -152,11 +142,6 @@
 		padding: 4px 10px;
 		border-radius: var(--r-pill);
 		cursor: pointer;
-	}
-	.seg button.on {
-		background: var(--raised);
-		color: var(--fg);
-		font-weight: 600;
 	}
 	.x {
 		font-size: 18px;

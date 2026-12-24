@@ -11,6 +11,7 @@
 		icon = undefined,
 		href = undefined,
 		type = 'button',
+		form = undefined,
 		disabled = false,
 		busy = false,
 		label = undefined,
@@ -25,6 +26,8 @@
 		icon?: IconName;
 		href?: string;
 		type?: 'button' | 'submit';
+		/** The id of the form it sends, when it stands outside of it. */
+		form?: string;
 		disabled?: boolean;
 		/** Works now: a turning circle, and a second press does nothing. */
 		busy?: boolean;
@@ -53,7 +56,7 @@
 {#if href}
 	<a class="b {kind}" class:small {href} aria-label={label} {title} use:press {onclick}>{@render inner()}</a>
 {:else}
-	<button bind:this={el} class="b {kind}" class:small class:on={pressed} aria-pressed={pressed} {type} {disabled} aria-disabled={busy || undefined} aria-busy={busy || undefined} aria-label={label} {title} use:press onclick={(e) => (busy ? e.preventDefault() : onclick?.(e))}>{@render inner()}</button>
+	<button bind:this={el} class="b {kind}" class:small class:on={pressed} aria-pressed={pressed} {type} {form} {disabled} aria-disabled={busy || undefined} aria-busy={busy || undefined} aria-label={label} {title} use:press onclick={(e) => (busy ? e.preventDefault() : onclick?.(e))}>{@render inner()}</button>
 {/if}
 
 <style>

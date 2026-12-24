@@ -8,11 +8,11 @@
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { api } from '#lib/api.ts';
-	import { press, swipeRow, collapse, fadeQuick } from '#lib/motion.ts';
+	import { swipeRow, collapse, fadeQuick } from '#lib/motion.ts';
 	import { portal } from '#lib/portal.ts';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
-	import Sheet from '#lib/split/Sheet.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
 	import BillMachine from '#lib/receipts/BillMachine.svelte';
 	import ReceiptRow from '#lib/receipts/ReceiptRow.svelte';
 	import ReceiptPeek from '#lib/receipts/ReceiptPeek.svelte';

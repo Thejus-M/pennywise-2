@@ -18,3 +18,12 @@ it('only PageHeader and the login write an h1', () => {
 	const own = ['PageHeader.svelte', 'Login.svelte', 'routes/transactions/+page.svelte']; // the last is for screen readers only
 	expect(having(/<h1\b/).filter((f) => !own.some((o) => f.endsWith(o)))).toEqual([]);
 });
+it('one of a few: use Segment', () => {
+	const own = ['Segment.svelte', 'sections/FilterBar.svelte', 'sections/ShowFilters.svelte']; // the groups of the filter sheet
+	expect(having(/role="(tablist|radiogroup)"/).filter((f) => !own.some((o) => f.endsWith(o)))).toEqual([]);
+});
+it('a pop-up: use Sheet', () => {
+	const own = ['CommandPalette.svelte', 'LoginDialog.svelte']; // stands at the top; asks before it closes
+	expect(having(/showModal\(/).filter((f) => !own.some((o) => f.endsWith(o)))).toEqual([]);
+	expect(having(/svelte-sonner|vaul-svelte/)).toEqual([]);
+});
