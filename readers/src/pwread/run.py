@@ -99,6 +99,9 @@ def find_categories(req: dict) -> int:
 
 
 def main() -> int:
+    from . import llm
+
+    llm.ON_TIMING = lambda t: out(t="timing", **t)
     line = sys.stdin.readline()
     try:
         req = json.loads(line)
@@ -108,6 +111,10 @@ def main() -> int:
             return guess(req)
         if isinstance(req, dict) and req.get("t") == "classify":
             return find_categories(req)
+        if isinstance(req, dict) and req.get("t") == "same":
+            from .same import run as same
+
+            return same(req)
         data = base64.b64decode(req["image_b64"], validate=True)
     except (ValueError, KeyError, TypeError, binascii.Error):
         out(t="error", msg="the request could not be read")

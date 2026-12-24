@@ -246,7 +246,7 @@ class Store {
 		return m;
 	});
 	/** Pairs of bills that look like one order, and the orders on their way. */
-	sameOrder: { id: string; page_id: string; same_id: boolean }[] = $derived(this.snap?.sameOrder ?? []);
+	sameOrder: { id: string; page_id: string; same_id: boolean; checking?: boolean; what?: 'more' | 'same' | 'info' | 'picture'; items?: number; same?: string[] }[] = $derived(this.snap?.sameOrder ?? []);
 	deliveries: Delivery[] = $derived(this.snap?.deliveries ?? []);
 	/** Payments whose category the local model picked, or wants to change. */
 	aiWaiting: Any[] = $derived(this.transactions.filter((t: Any) => t.ai));
@@ -1306,7 +1306,8 @@ class Store {
 	}
 	/** `pageId` becomes one more photo of the bill `id`. */
 	joinBills(id: string, pageId: string) {
-		return this.billWrite('Joined into one bill.', ['bill-join', id, pageId], this.withoutPair(id, pageId));
+		const p = this.sameOrder.find((x) => x.id === id && x.page_id === pageId);
+		return this.billWrite('Joined into one bill.', ['bill-join', id, pageId, JSON.stringify(p?.same ?? [])], this.withoutPair(id, pageId));
 	}
 	notSameOrder(a: string, b: string) {
 		return this.billWrite('Kept as two bills.', ['bill-not-same', a, b], this.withoutPair(a, b));
