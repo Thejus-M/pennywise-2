@@ -44,6 +44,7 @@ pub mod items;
 pub mod ledger;
 pub mod lock;
 pub mod migrate;
+pub mod opening;
 pub mod payee;
 pub mod plan;
 pub mod recurring;

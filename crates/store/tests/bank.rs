@@ -693,7 +693,7 @@ fn a_legacy_copy_and_a_fetched_line_worded_differently_become_one_payment() {
         .execute_batch(&format!(
             "INSERT INTO import_run (id, connector_id, started_at, lines, added, matched, held, created_at, updated_at) \
              SELECT 'run2', connector_id, started_at, 1, 1, 0, 0, created_at, updated_at FROM import_run LIMIT 1; \
-             UPDATE observation SET run_id = 'run2', balance_minor = NULL WHERE txn_id = '{long}';"
+             UPDATE observation SET run_id = 'run2', balance_minor = NULL, created_at = '2030-01-01T00:00:00Z' WHERE txn_id = '{long}';"
         ))
         .unwrap();
     let (before, plan) = {

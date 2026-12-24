@@ -536,3 +536,613 @@ fn an_icici_card_shows_its_payments_until_the_page_gives_a_total() {
     v.fetch("2026-12-20", &[card(b, 192_00, Some(false))]);
     assert_eq!(v.first("2026-12-20"), (192_00, Some(30_00)));
 }
+
+// ---- the opening balance: which payments it already holds (store/src/opening.rs)
+
+impl V {
+    /// A savings (or any) read with full control.
+    fn raw(
+        &mut self,
+        day: &str,
+        kind: &str,
+        ext: &str,
+        lines: &[(&str, i64, &str, Option<i64>)],
+        bal: Option<(&str, i64)>,
+        legacy: bool,
+    ) -> (String, Value) {
+        let read = Read {
+            accounts: vec![ReadAccount {
+                ext_ref: ext.into(),
+                kind: kind.into(),
+                last4: Some("9001".into()),
+                name: "A".into(),
+                network: None,
+                quiet: true,
+            }],
+            lines: lines
+                .iter()
+                .enumerate()
+                .map(|(i, (d, a, t, b))| ReadLine {
+                    ext_ref: ext.into(),
+                    posted_on: (*d).into(),
+                    text: (*t).into(),
+                    amount_minor: *a,
+                    balance_minor: *b,
+                    ordinal: i as i64,
+                })
+                .collect(),
+            balances: bal
+                .iter()
+                .map(|(d, b)| ReadBalance {
+                    ext_ref: ext.into(),
+                    as_of: (*d).into(),
+                    amount_minor: *b,
+                })
+                .collect(),
+            cards: vec![],
+            notes: vec![],
+        };
+        let id = format!("k{}", N.fetch_add(1, Ordering::SeqCst));
+        let conn = self.conn.clone();
+        let args = json!({});
+        let meta = CmdMeta {
+            cmd_id: &id,
+            name: "import.commit",
+            args: &args,
+            client: "fetcher",
+        };
+        let at = format!("{day}T10:00:00Z");
+        let o = if legacy {
+            bank::legacy_commit(&mut self.v.main, &meta, &conn, &at, &read)
+        } else {
+            bank::commit(&mut self.v.main, &meta, &conn, &at, &read)
+        }
+        .unwrap();
+        (id, o.result)
+    }
+    /// (balance shown, gap)
+    fn acc(&self) -> (i64, Option<i64>) {
+        let a = &views::accounts(&self.v.main).unwrap()[0];
+        (a.balance_minor, a.gap_minor)
+    }
+    fn id(&self, sql: &str) -> String {
+        self.v.main.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+}
+const SAV: &str = "hdfc:savings:9001";
+
+// Axis: listed first, lines later.
+#[test]
+fn axis_listed_then_lines() {
+    let mut v = vault("axis");
+    let card = |lines, owed| Card {
+        ext_ref: "axis:card:9001",
+        lines,
+        owed,
+        page: Some(ReadCard {
+            ext_ref: "axis:card:9001".into(),
+            figures: BankFigures {
+                outstanding: Some(owed),
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    };
+    v.fetch("2026-12-01", &[card(&[], 1000_00)]);
+    let l: Lines = &[
+        ("2026-11-05", -700_00, "LAMP"),
+        ("2026-12-05", -300_00, "TEA"),
+    ];
+    v.fetch("2026-12-20", &[card(l, 1000_00)]);
+    assert_eq!(v.first("2026-12-20"), (1000_00, None));
+}
+// First fetch with no settled line, only unsettled.
+#[test]
+fn new_card_unsettled_only() {
+    let mut v = vault("hdfc");
+    v.fetch("2026-12-05", &[one(&[], 300_00, 300_00)]);
+    assert_eq!(v.first("2026-12-05"), (300_00, None));
+    v.fetch(
+        "2026-12-08",
+        &[one(&[("2026-12-04", -300_00, "SHOES")], 300_00, 0)],
+    );
+    assert_eq!(v.first("2026-12-08"), (300_00, None));
+}
+#[test]
+fn late_line_older_than_oldest() {
+    let mut v = vault("hdfc");
+    let a = ("2026-12-04", -100_00, "TEA");
+    v.fetch("2026-12-05", &[one(&[a], 400_00, 300_00)]);
+    v.fetch(
+        "2026-12-08",
+        &[one(&[("2026-12-03", -300_00, "SHOES"), a], 400_00, 0)],
+    );
+    assert_eq!(v.first("2026-12-08"), (400_00, None));
+}
+// Legacy first (opening 0), then a fetch, then missing old line: savings.
+#[test]
+fn legacy_then_fetch_then_old_line() {
+    let mut v = vault("hdfc");
+    v.raw(
+        "2026-12-01",
+        "savings",
+        SAV,
+        &[
+            ("2026-10-01", 500_00, "PAY", None),
+            ("2026-12-01", -100_00, "TEA", None),
+        ],
+        None,
+        true,
+    );
+    v.raw(
+        "2026-12-10",
+        "savings",
+        SAV,
+        &[("2026-12-09", -50_00, "BUS", None)],
+        Some(("2026-12-09", 1350_00)),
+        false,
+    );
+    assert_eq!(v.acc(), (350_00, Some(-1000_00)), "1000 is missing");
+    v.raw(
+        "2026-12-12",
+        "savings",
+        SAV,
+        &[
+            ("2026-11-01", 1000_00, "SALARY", None),
+            ("2026-12-01", -100_00, "TEA", None),
+            ("2026-12-09", -50_00, "BUS", None),
+        ],
+        Some(("2026-12-09", 1350_00)),
+        false,
+    );
+    assert_eq!(v.acc(), (1350_00, Some(0)));
+}
+#[test]
+fn hiding_a_copy_of_the_first_read_keeps_the_balance() {
+    let mut v = vault("hdfc");
+    v.raw(
+        "2026-12-10",
+        "savings",
+        SAV,
+        &[
+            ("2026-11-01", -100_00, "TEA", Some(900_00)),
+            ("2026-11-02", -100_00, "TEA", Some(900_00)),
+            ("2026-12-09", -50_00, "BUS", Some(850_00)),
+        ],
+        Some(("2026-12-09", 850_00)),
+        false,
+    );
+    assert_eq!(v.acc(), (850_00, Some(0)));
+    let id = v.id("SELECT id FROM txn WHERE booked_on = '2026-11-02'");
+    v.run("txn.hide_duplicate", json!({"id": id})).unwrap();
+    assert_eq!(v.acc(), (850_00, Some(0)), "hidden");
+}
+// held line resolved as new, old.
+#[test]
+fn held_resolved_new_old() {
+    let mut v = vault("hdfc");
+    let a = ("2026-10-01", -100_00, "TEA", None);
+    let b = ("2026-10-05", -100_00, "TEA", None);
+    let z = ("2026-12-09", -50_00, "BUS", None);
+    v.raw(
+        "2026-12-10",
+        "savings",
+        SAV,
+        &[("2026-09-01", 10_00, "X", None), a, b, z],
+        Some(("2026-12-09", 850_00)),
+        false,
+    );
+    let (_, r) = v.raw(
+        "2026-12-11",
+        "savings",
+        SAV,
+        &[
+            ("2026-09-01", 10_00, "X", None),
+            ("2026-10-03", -100_00, "TEA", None),
+            z,
+        ],
+        Some(("2026-12-09", 850_00)),
+        false,
+    );
+    assert_eq!(r["held"], 1);
+    let o = v.id("SELECT id FROM observation WHERE txn_id IS NULL");
+    v.run("import.resolve_new", json!({"observation_id": o}))
+        .unwrap();
+    assert_eq!(v.acc(), (850_00, Some(0)));
+}
+// held line on the reading's own day resolved as new.
+#[test]
+fn held_same_day() {
+    for card in [true, false] {
+        let mut v = vault("hdfc");
+        let a = ("2026-12-08", -100_00, "TEA", None);
+        let b = ("2026-12-07", -100_00, "TEA", None);
+        let (k, e) = if card {
+            ("credit_card", ONE)
+        } else {
+            ("savings", SAV)
+        };
+        v.raw(
+            "2026-12-08",
+            k,
+            e,
+            &[("2026-12-07", -1_00, "Z", None), b, a],
+            Some(("2026-12-08", -201_00)),
+            false,
+        );
+        // both saved ones are read again with one more on the 10th
+        let (_, r) = v.raw(
+            "2026-12-10",
+            k,
+            e,
+            &[
+                ("2026-12-07", -1_00, "Z", None),
+                ("2026-12-10", -100_00, "TEA", None),
+            ],
+            Some(("2026-12-10", -301_00)),
+            false,
+        );
+        assert_eq!(r["held"], 1, "{r}");
+        let o = v.id("SELECT id FROM observation WHERE txn_id IS NULL");
+        v.run("import.resolve_new", json!({"observation_id": o}))
+            .unwrap();
+        assert_eq!(v.acc(), (-301_00, Some(0)), "card {card}");
+    }
+}
+// page shows zero for money it holds, the payments know it.
+#[test]
+fn credit_balance_page_zero() {
+    let mut v = vault("hdfc");
+    let a = ("2026-12-01", -100_00, "TEA");
+    v.fetch("2026-12-05", &[one(&[a], 100_00, 0)]);
+    let l = [a, ("2026-12-06", 140_00, "PAYMENT")];
+    let mut c = one(&l, 0, 0);
+    let p = c.page.as_mut().unwrap();
+    p.figures.available = Some(1_00_000_00 + 40_00);
+    v.fetch("2026-12-08", &[c]);
+    assert_eq!(v.first("2026-12-08"), (-40_00, None));
+}
+// icici: estimated again, then real: hides a difference.
+#[test]
+fn icici_estimated_blip() {
+    let mut v = vault("icici");
+    let card = |lines, owed, estimated| Card {
+        ext_ref: "icici:card:9001",
+        lines,
+        owed,
+        page: Some(ReadCard {
+            ext_ref: "icici:card:9001".into(),
+            figures: BankFigures {
+                outstanding: Some(owed),
+                ..Default::default()
+            },
+            estimated,
+            ..Default::default()
+        }),
+    };
+    let a: Lines = &[("2026-12-10", -100_00, "LAMP")];
+    v.fetch("2026-12-12", &[card(a, 100_00, false)]);
+    v.fetch("2026-12-14", &[card(a, 130_00, false)]);
+    assert_eq!(v.first("2026-12-14"), (130_00, Some(30_00)));
+    v.fetch("2026-12-15", &[card(a, 130_00, true)]);
+    v.fetch("2026-12-16", &[card(a, 130_00, false)]);
+    assert_eq!(v.first("2026-12-16"), (130_00, Some(30_00)));
+}
+// icici: unsettled in the first total.
+#[test]
+fn icici_unsettled_first() {
+    let mut v = vault("icici");
+    let card = |lines, owed| Card {
+        ext_ref: "icici:card:9001",
+        lines,
+        owed,
+        page: Some(ReadCard {
+            ext_ref: "icici:card:9001".into(),
+            figures: BankFigures {
+                outstanding: Some(owed),
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    };
+    v.fetch(
+        "2026-12-12",
+        &[card(&[("2026-12-08", -100_00, "LAMP")], 150_00)],
+    );
+    v.fetch(
+        "2026-12-16",
+        &[card(
+            &[
+                ("2026-12-08", -100_00, "LAMP"),
+                ("2026-12-11", -50_00, "TEA"),
+            ],
+            150_00,
+        )],
+    );
+    assert_eq!(v.first("2026-12-16"), (150_00, None));
+}
+// unread bill when the page was read on the bill day itself.
+#[test]
+fn unread_on_bill_day() {
+    let mut v = vault("hdfc");
+    let mut c = one(&[("2026-12-01", -1200_00, "F")], 1200_00, 0);
+    c.page = page(ONE, 1200_00, 0, 0, 1200_00);
+    v.fetch("2027-01-12", &[c]);
+    assert_eq!(
+        v.cards("2027-01-14")[0].unread_bill_on.as_deref(),
+        Some("2027-01-12")
+    );
+}
+// SBI: as_of is the last payment's day.
+#[test]
+fn sbi_unread_false() {
+    let mut v = vault("sbi");
+    let e = "sbi:card:9001";
+    let c = Card {
+        ext_ref: e,
+        lines: &[("2026-12-08", -100_00, "TEA")],
+        owed: 100_00,
+        page: Some(ReadCard {
+            ext_ref: e.into(),
+            figures: BankFigures {
+                outstanding: Some(100_00),
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    };
+    v.fetch("2026-12-08", &[c]); // as run.py: as_of = the last row's day, the fetch ran on the 23rd
+    let id = views::accounts(&v.v.main).unwrap()[0].id.clone();
+    v.run(
+        "account.update",
+        json!({"id": id, "card": {"statement_day": 12}}),
+    )
+    .unwrap();
+    v.v.main.execute_batch("UPDATE setting SET value = replace(value, '2026-12-08T10:00:00Z', '2026-12-23T10:00:00Z')").unwrap();
+    assert_eq!(v.cards("2026-12-23")[0].unread_bill_on, None);
+}
+// the calendar feed against the bill.
+#[test]
+fn feed_paid_bill() {
+    let mut v = vault("hdfc");
+    let mut c = one(&[("2026-12-01", -1200_00, "F")], 0, -1200_00);
+    c.page = page(ONE, 0, -1200_00, 0, 1200_00);
+    c.page.as_mut().unwrap().status = "PAID".into();
+    v.fetch("2026-12-20", &[c]);
+    let c = v.cards("2026-12-23").remove(0);
+    assert_eq!(c.parts.left_minor, 0);
+    let f = pennywise_store::feed::ics(&[c], true, "20261223T000000Z");
+    assert!(!f.contains("card bill due"), "{f}");
+}
+// a payment in process and new spends.
+#[test]
+fn payment_in_process_split() {
+    let mut v = vault("hdfc");
+    let mut c = one(
+        &[("2026-12-01", -1000_00, "F"), ("2026-12-15", -500_00, "G")],
+        500_00,
+        -1000_00,
+    );
+    c.page = page(ONE, 500_00, -1000_00, 500_00, 1000_00);
+    c.page.as_mut().unwrap().status = "UNPAID".into();
+    v.fetch("2026-12-20", &[c]);
+    let p = v.cards("2026-12-23").remove(0).parts;
+    assert_eq!((p.left_minor, p.cycle_minor), (0, 500_00));
+}
+// a copy on the first reading's day (savings), in the first read.
+#[test]
+fn hide_copy_on_reading_day() {
+    let mut v = vault("hdfc");
+    v.raw(
+        "2026-12-10",
+        "savings",
+        SAV,
+        &[
+            ("2026-12-01", -10_00, "A", Some(900_00)),
+            ("2026-12-09", -50_00, "BUS", Some(850_00)),
+            ("2026-12-09", -50_00, "BUS", Some(850_00)),
+        ],
+        Some(("2026-12-09", 850_00)),
+        false,
+    );
+    let b = v.id("SELECT max(id) FROM txn WHERE text = 'BUS'");
+    v.run("txn.hide_duplicate", json!({"id": b})).unwrap();
+    assert_eq!(v.acc(), (850_00, Some(0)));
+}
+// a copy an older version added (no hold), hidden now.
+#[test]
+fn old_version_copy_hidden() {
+    let mut v = vault("hdfc");
+    v.raw(
+        "2026-12-10",
+        "savings",
+        SAV,
+        &[
+            ("2026-10-01", -10_00, "A", Some(900_00)),
+            ("2026-12-09", -50_00, "BUS", Some(850_00)),
+        ],
+        Some(("2026-12-09", 850_00)),
+        false,
+    );
+    v.raw(
+        "2026-12-11",
+        "savings",
+        SAV,
+        &[
+            ("2026-10-02", -5_00, "Q", None),
+            ("2026-10-03", -10_00, "A", Some(900_01)),
+            ("2026-12-09", -50_00, "BUS", Some(850_00)),
+        ],
+        None,
+        false,
+    );
+    // what the version before did: the line came in and the opening stayed
+    v.v.main.execute_batch("UPDATE account SET opening_minor = opening_minor - 1500; UPDATE observation SET balance_minor = 90000 WHERE balance_minor = 90001").unwrap();
+    let o0: i64 =
+        v.v.main
+            .query_row("SELECT opening_minor FROM account", [], |r| r.get(0))
+            .unwrap();
+    let b = v.id("SELECT id FROM txn WHERE booked_on = '2026-10-03'");
+    v.run("txn.hide_duplicate", json!({"id": b})).unwrap();
+    let o1: i64 =
+        v.v.main
+            .query_row("SELECT opening_minor FROM account", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(o1, o0, "the opening never held this copy");
+}
+// legacy across the opening day, twice, out of order, with undo.
+#[test]
+fn two_old_copies_keep_the_balance() {
+    let mut v = vault("hdfc");
+    let r: &[(&str, i64, &str, Option<i64>)] = &[
+        ("2026-10-10", -10_00, "A", None),
+        ("2026-12-09", -50_00, "BUS", None),
+    ];
+    v.raw(
+        "2026-12-10",
+        "savings",
+        SAV,
+        r,
+        Some(("2026-12-09", 850_00)),
+        false,
+    );
+    let l: &[(&str, i64, &str, Option<i64>)] = &[
+        ("2026-08-01", 70_00, "P", None),
+        ("2026-10-09", 5_00, "Q", None),
+        ("2026-11-01", -30_00, "R", None),
+    ];
+    v.raw("2026-12-11", "savings", SAV, l, None, true);
+    assert_eq!(v.acc(), (850_00, Some(0)));
+    v.raw(
+        "2026-12-13",
+        "savings",
+        SAV,
+        &[
+            ("2026-07-01", 9_00, "S", None),
+            ("2026-09-01", 4_00, "T", None),
+        ],
+        None,
+        true,
+    );
+    assert_eq!(v.acc(), (850_00, Some(0)));
+}
+// a normal later fetch with a line on or before the opening day.
+#[test]
+fn line_before_opening_normal_fetch() {
+    let mut v = vault("hdfc");
+    v.fetch(
+        "2026-12-11",
+        &[one(&[("2026-10-01", -900_00, "C")], 900_00, 0)],
+    );
+    v.fetch(
+        "2026-12-12",
+        &[one(
+            &[("2026-08-01", -40_00, "O"), ("2026-10-01", -900_00, "C")],
+            900_00,
+            0,
+        )],
+    );
+    assert_eq!(v.first("2026-12-12"), (900_00, None));
+}
+// a copy inside a card's 10 days, both in the first read, the user's pick.
+#[test]
+fn card_copy_in_margin() {
+    let mut v = vault("hdfc");
+    v.fetch(
+        "2026-12-05",
+        &[one(
+            &[
+                ("2026-12-01", -100_00, "SHOP ONE"),
+                ("2026-12-01", -100_00, "SHOP ONE BLR"),
+            ],
+            100_00,
+            0,
+        )],
+    );
+    let (k, d) = (
+        v.id("SELECT min(id) FROM txn"),
+        v.id("SELECT max(id) FROM txn"),
+    );
+    v.run("txn.merge_copies", json!({"keep": k, "drop": d}))
+        .unwrap();
+    assert_eq!(v.first("2026-12-05"), (100_00, None));
+}
+
+#[test]
+fn the_same_old_copy_twice() {
+    let mut v = vault("hdfc");
+    v.raw(
+        "2026-12-10",
+        "savings",
+        SAV,
+        &[
+            ("2026-10-10", -10_00, "A", None),
+            ("2026-12-09", -50_00, "BUS", None),
+        ],
+        Some(("2026-12-09", 850_00)),
+        false,
+    );
+    let l: &[(&str, i64, &str, Option<i64>)] = &[
+        ("2026-08-01", 70_00, "P", None),
+        ("2026-10-09", 5_00, "Q", None),
+        ("2026-11-01", -30_00, "R", None),
+    ];
+    for n in [3, 0] {
+        let (_, r) = v.raw("2026-12-11", "savings", SAV, l, None, true);
+        assert_eq!(r["added"], n);
+        assert_eq!(v.acc(), (850_00, Some(0)));
+    }
+}
+
+/// Whatever part of the old history a fetch leaves out, and in whatever order it
+/// turns up later (a fetch or an old copy, one line or many), the account agrees with
+/// the bank in the end, and at every step on the way.
+#[test]
+fn late_history_in_any_order_keeps_the_balance() {
+    let mut seed = 0x9e37_79b9_u64;
+    let mut rnd = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for round in 0..12 {
+        for (kind, ext) in [("savings", SAV), ("credit_card", ONE)] {
+            let mut v = vault("hdfc");
+            // Old payments (some fetch may miss them) and new ones (always there).
+            let old: Vec<(String, i64, String)> = (0..12)
+                .map(|i| {
+                    let day = format!("2026-{:02}-{:02}", 9 + rnd(2), 1 + rnd(28));
+                    let amount = (1 + rnd(900) as i64) * if rnd(4) == 0 { 100 } else { -100 };
+                    (day, amount, format!("SHOP NUMBER {i} {round}"))
+                })
+                .collect();
+            let new = [
+                ("2026-12-08", -70_00, "NEW ONE"),
+                ("2026-12-09", -5_00, "NEW TWO"),
+            ];
+            let bank = -7_500_00;
+            let mut waiting: Vec<usize> = (0..old.len()).filter(|_| rnd(2) == 0).collect();
+            let send = |v: &mut V, picks: &[usize], legacy: bool| {
+                let mut l: Vec<(&str, i64, &str, Option<i64>)> = picks
+                    .iter()
+                    .map(|i| (old[*i].0.as_str(), old[*i].1, old[*i].2.as_str(), None))
+                    .collect();
+                l.sort();
+                if !legacy {
+                    l.extend(new.iter().map(|n| (n.0, n.1, n.2, None)));
+                }
+                let bal = (!legacy).then_some(("2026-12-09", bank));
+                v.raw("2026-12-10", kind, ext, &l, bal, legacy);
+                assert_eq!(v.acc(), (bank, Some(0)), "round {round}, {kind}");
+            };
+            let first: Vec<usize> = (0..old.len()).filter(|i| !waiting.contains(i)).collect();
+            send(&mut v, &first, false);
+            while !waiting.is_empty() {
+                let n = 1 + rnd(waiting.len() as u64) as usize;
+                let part: Vec<usize> = waiting.drain(..n).collect();
+                send(&mut v, &part, rnd(2) == 0);
+            }
+        }
+    }
+}

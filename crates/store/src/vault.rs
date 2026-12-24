@@ -171,7 +171,7 @@ impl Vault {
         // The rule for a balance changed (a payment made after the bank's figure is
         // not compared with it): work the saved ones out again, once.
         let done: bool = v.main.query_row(
-            "SELECT EXISTS (SELECT 1 FROM vault_meta WHERE key = 'balances_v2')",
+            "SELECT EXISTS (SELECT 1 FROM vault_meta WHERE key = 'balances_v3')",
             [],
             |r| r.get(0),
         )?;
@@ -179,7 +179,7 @@ impl Vault {
             let tx = v.main.transaction()?;
             crate::derive::refresh_balances(&tx)?;
             tx.execute(
-                "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('balances_v2', '1')",
+                "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('balances_v3', '1')",
                 [],
             )?;
             tx.commit()?;

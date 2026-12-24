@@ -508,7 +508,9 @@ pub fn list(
     kind: &str,
     find: Option<&str>,
 ) -> crate::Result<Vec<Entry>> {
-    let find = find.map(|f| f.trim().to_lowercase()).filter(|f| !f.is_empty());
+    let find = find
+        .map(|f| f.trim().to_lowercase())
+        .filter(|f| !f.is_empty());
     let limit = limit.clamp(1, 200);
     let undone = taken_back(conn)?;
     let mut lk = Lookup::new(conn);
@@ -880,7 +882,10 @@ pub fn list(
                 continue;
             }
             if let Some(f) = &find
-                && !t.order.iter().any(|i| lk.pay(i).0.to_lowercase().contains(f))
+                && !t
+                    .order
+                    .iter()
+                    .any(|i| lk.pay(i).0.to_lowercase().contains(f))
             {
                 continue;
             }
