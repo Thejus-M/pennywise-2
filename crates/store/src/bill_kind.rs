@@ -60,9 +60,10 @@ pub fn set(tx: &Transaction, a: &SetKind) -> R<Value> {
 /// the app had made. Each of those bills that still waits gets its payment back,
 /// unless the user settled the bill since or another bill has the payment.
 pub fn relink(tx: &Transaction) -> R<Value> {
-    let lost: Vec<(String, String)> = tx
+    let lost: Vec<(String, String, bool)> = tx
         .prepare(
-            "SELECT b.id, json_extract(h.old, '$.txn_id') FROM bill b \
+            "SELECT b.id, json_extract(h.old, '$.txn_id'), \
+              coalesce(json_extract(b.details, '$.kind'), 'bill') IN ('upi', 'petrol') FROM bill b \
              JOIN history h ON h.seq = (SELECT max(x.seq) FROM history x JOIN command_log c ON c.cmd_id = x.cmd_id \
                WHERE x.tbl = 'bill' AND x.row_key = json_array(b.id) AND c.name = 'bill.kind' \
                AND json_extract(x.old, '$.link_state') = 'linked' AND json_extract(x.new, '$.link_state') = 'none') \
@@ -77,14 +78,19 @@ pub fn relink(tx: &Transaction) -> R<Value> {
              AND NOT EXISTS (SELECT 1 FROM bill o WHERE o.txn_id = json_extract(h.old, '$.txn_id') AND o.id <> b.id \
                AND o.link_state = 'linked' AND o.deleted_at IS NULL \
                AND (coalesce(json_extract(o.details, '$.kind'), 'bill') IN ('upi', 'petrol')) \
-                 = (coalesce(json_extract(b.details, '$.kind'), 'bill') IN ('upi', 'petrol')))",
+                 = (coalesce(json_extract(b.details, '$.kind'), 'bill') IN ('upi', 'petrol'))) \
+             ORDER BY h.seq DESC",
         )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    for (id, txn) in &lost {
-        crate::bill::put_link(tx, id, "linked", Some((txn, 3)))?;
+    // Two bills can have lost one payment: the last one that had it gets it.
+    let mut given = std::collections::HashSet::new();
+    for (id, txn, beside) in &lost {
+        if given.insert((txn, beside)) {
+            crate::bill::put_link(tx, id, "linked", Some((txn, 3)))?;
+        }
     }
-    Ok(json!({ "linked": lost.len() }))
+    Ok(json!({ "linked": given.len() }))
 }
 
 /// The kind the user picked, for the reader.

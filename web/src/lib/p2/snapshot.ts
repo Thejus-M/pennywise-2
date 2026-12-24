@@ -742,6 +742,14 @@ function itemMore(x: Any): Any {
 	return out;
 }
 
+/** The picture of an item that is not under its own line: cut after the item moved
+ *  (`photo_no`), or cut from another photo of this bill (that photo's id and line). */
+function itemPhoto(x: Any, photoLine: number | null): Any {
+	if (x.photo_no != null) return { photo: true, photoLine: x.photo_no + 1 };
+	if (x.page_photo && (photoLine == null ? !x.photo : photoLine < 0)) return { photo: true, photoId: x.page_photo.id, photoLine: x.page_photo.line + 1 };
+	return {};
+}
+
 /** The fields of a bill that is not a shop's: one block for each kind (receipts/kinds.ts). */
 export const kindBlocks = (d: Any) => ({ kind: d.kind ?? 'bill', upi: d.upi ?? null, salary: d.salary ?? null, ticket: d.ticket ?? null, trip: d.trip ?? null, fuel: d.fuel ?? null });
 /** A salary slip has no total; what it paid is its net. */
@@ -789,9 +797,8 @@ export function billRows(b: Any, d: Any, rupees: (m: number) => number): Any {
 			category: x.category ?? '',
 			subcategory: x.subcategory ?? '',
 			photo: !!x.photo || !!x.page_photo,
-			// Cut from another photo of this bill: that photo's id and line.
-			...(!x.photo && x.page_photo && d.items?.[x.line]?.photo_line == null ? { photoId: x.page_photo.id, photoLine: x.page_photo.line + 1 } : {}),
-			...itemMore(d.items?.[x.line])
+			...itemMore(d.items?.[x.line]),
+			...itemPhoto(x, d.items?.[x.line]?.photo_line ?? null)
 		})),
 		fees: ch.filter((x) => x.kind === 'fee').map((x, i) => ({ label: x.label, amount: rupees(x.amount_minor), waived: !!x.waived, line: i, ...feeMore(feesShown(d)[i]) })),
 		taxes,
