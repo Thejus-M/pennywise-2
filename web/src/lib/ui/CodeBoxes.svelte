@@ -7,6 +7,9 @@
 	let { length, onfull, disabled = false, bad = false, label }: { length: number; onfull: (code: string) => void; disabled?: boolean; bad?: boolean; label: string } = $props();
 	// svelte-ignore state_referenced_locally
 	let digits = $state<string[]>(Array(length).fill(''));
+	// Digits typed since the last send. A full set sends by itself once; typing over it waits until
+	// every digit is new (or Enter), so a half-changed code never reaches the bank.
+	let typed = new Set<number>();
 	let boxes: HTMLInputElement[] = $state([]);
 	onMount(() => void tick().then(() => boxes[0]?.focus()));
 
@@ -15,11 +18,14 @@
 		if (!code) return;
 		const at = code.length > 1 ? 0 : from;
 		digits = digits.map((d, i) => (i >= at && i < at + code.length ? code[i - at] : code.length > 1 ? '' : d));
+		for (let i = at; i < Math.min(length, at + code.length); i++) typed.add(i);
 		boxes[Math.min(at + code.length, length - 1)]?.focus();
-		done();
+		if (typed.size === length) done();
 	}
 	function done() {
-		if (digits.every(Boolean) && !disabled) onfull(digits.join(''));
+		if (!digits.every(Boolean) || disabled) return;
+		typed.clear();
+		onfull(digits.join(''));
 	}
 	function input(i: number, el: HTMLInputElement) {
 		const v = el.value.replace(/\D/g, '');

@@ -50,6 +50,21 @@ struct Anchor {
 /// The bank figure the opening was worked out from. A card the bank only listed
 /// at first gets its opening with its first lines, so its earlier figures do not count.
 fn anchor(tx: &Transaction, account_id: &str) -> R<Option<Anchor>> {
+    // A later figure set the opening anew: that one counts.
+    if let Some((day, at)) = card::state(tx, account_id)?.and_then(|s| s.opened_by) {
+        let a = tx
+            .query_row(
+                "SELECT b.as_of, b.created_at, b.amount_minor, a.kind = 'credit_card', a.opening_date \
+                 FROM balance_reading b JOIN account a ON a.id = b.account_id \
+                 WHERE b.account_id = ?1 AND b.as_of = ?2 AND b.created_at = ?3 AND b.deleted_at IS NULL",
+                params![account_id, day, at],
+                anchor_row,
+            )
+            .optional()?;
+        if a.is_some() {
+            return Ok(a);
+        }
+    }
     Ok(tx
         .query_row(
             "SELECT b.as_of, b.created_at, b.amount_minor, a.kind = 'credit_card', a.opening_date \
@@ -60,17 +75,19 @@ fn anchor(tx: &Transaction, account_id: &str) -> R<Option<Anchor>> {
                   OR b.created_at >= (SELECT min(o.created_at) FROM observation o WHERE o.account_id = ?1)) \
              ORDER BY b.as_of, b.created_at LIMIT 1",
             [account_id],
-            |r| {
-                Ok(Anchor {
-                    as_of: r.get(0)?,
-                    at: r.get(1)?,
-                    bank: r.get(2)?,
-                    is_card: r.get(3)?,
-                    opening_date: r.get(4)?,
-                })
-            },
+            anchor_row,
         )
         .optional()?)
+}
+
+fn anchor_row(r: &rusqlite::Row) -> rusqlite::Result<Anchor> {
+    Ok(Anchor {
+        as_of: r.get(0)?,
+        at: r.get(1)?,
+        bank: r.get(2)?,
+        is_card: r.get(3)?,
+        opening_date: r.get(4)?,
+    })
 }
 
 /// The balance by the payments at the moment the bank gave a figure: everything up
@@ -181,6 +198,15 @@ pub fn hold(tx: &Transaction, account_id: &str, moved: &[Moved], added: bool) ->
         }
     }
     if a.is_card {
+        // An old copy came first, and no figure set the opening since: it holds nothing.
+        // Late payments fill what is missing, unless the card agreed without them.
+        let from_a_figure = from_figure(tx, account_id, &a)?
+            || card::state(tx, account_id)?
+                .is_some_and(|s| s.opening_settled || s.opened_by.is_some());
+        let now = balance_when(tx, account_id, &a.as_of, &a.at)? - a.bank;
+        if !from_a_figure && now != inside {
+            return card::explain(tx, account_id, None, Vec::new(), added);
+        }
         shift(tx, account_id, -inside)?;
         let gap = balance_when(tx, account_id, &a.as_of, &a.at)? - a.bank;
         // Only a card that agrees better with its FIRST figure without the move can

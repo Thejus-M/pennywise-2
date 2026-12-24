@@ -7,7 +7,6 @@
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { press, rise, glide } from '#lib/motion.ts';
-	import Header from '#lib/sections/Header.svelte';
 	import Sheet from '#lib/split/Sheet.svelte';
 	import PlanSheet from '#lib/trips/PlanSheet.svelte';
 	import PickRow from '#lib/trips/PickRow.svelte';
@@ -46,7 +45,7 @@
 		return [...m.entries()];
 	});
 	const leftIds = $derived(new Set<string>((t?.leftOut ?? []).map((o: any) => o.id)));
-	const takenOut = $derived<any[]>(t ? paymentsIn(store.transactions, t.start, t.end).filter((x: any) => x.tripId == null && !leftIds.has(x.id)) : []);
+	const notCounted = $derived<any[]>(t ? paymentsIn(store.transactions, t.start, t.end).filter((x: any) => x.tripId == null && !leftIds.has(x.id)) : []);
 	const leftOut = $derived<any[]>((t?.leftOut ?? []).map((o: any) => ({ ...store.transactions.find((x: any) => x.id === o.id), reason: o.reason })).filter((x: any) => x.id));
 	let showOut = $state(false);
 	let showLeft = $state(false);
@@ -155,13 +154,12 @@
 <svelte:window onpointerdown={away} onkeydown={esc} />
 
 <main class="page" class:wide={store.wide}>
-	{#if !store.wide}<Header back />{/if}
 	{#if !t}
-		<p class="empty">{store.snap ? 'This trip is not there any more.' : 'Loading…'} <a href="/trips">All trips</a></p>
+		<p class="empty">{!store.snap ? 'Loading…' : store.failed.includes('trips') ? 'Your trips did not load.' : 'This trip is not there any more.'} <a href="/trips">All trips</a></p>
 	{:else}
 		<div class="sticky">
 			<header class="top">
-				{#if store.wide}<a class="icon-btn" href="/trips" aria-label="All trips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></a>{/if}
+				<a class="icon-btn" href="/trips" aria-label="All trips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></a>
 				<div class="ttl">
 					<h1>✈ {t.name}</h1>
 					<p class="meta">{#if t.place}{t.place}&nbsp;· {/if}{rangeLabel(t.start, t.end, year)} · {whenLabel(t)}</p>
@@ -275,10 +273,11 @@
 								</div>
 							{/each}
 						{/each}
-						{#if takenOut.length}
-							<button class="link quiet" onclick={() => (showOut = !showOut)}>{showOut ? 'Hide' : 'Show'} the {takenOut.length} you took out</button>
+						{#if notCounted.length}
+							<button class="link quiet" onclick={() => (showOut = !showOut)}>{showOut ? 'Hide' : 'Show'} {notCounted.length} more in these dates</button>
 							{#if showOut}
-								{#each takenOut as x (x.id)}<PickRow t={x} checked={false} onchange={(on) => on && store.addToTrip(t.id, x.id)} />{/each}
+								<p class="outnote">Not counted: recurring payments, transfers, categories that stay out of trips, and what you took out. Tick one to add it.</p>
+								{#each notCounted as x (x.id)}<PickRow t={x} checked={false} onchange={(on) => on && store.addToTrip(t.id, x.id)} />{/each}
 							{/if}
 						{/if}
 					</section>
@@ -324,6 +323,7 @@
 {/if}
 
 <style>
+	.outnote { margin: 0 0 8px; color: var(--dim-2); font-size: 13px; }
 	.page.wide { padding: 8px var(--page-pad) 96px; box-sizing: border-box; max-width: 1240px; }
 	.page:not(.wide) { padding: 0 12px 96px; box-sizing: border-box; }
 	svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

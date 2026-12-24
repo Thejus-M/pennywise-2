@@ -10,7 +10,7 @@
 
 import { askOf } from '#lib/shell/ask.ts';
 import { p2, P2Error, setCsrf, newId } from './client.ts';
-import { buildSnapshot, loadViews, type Views } from './snapshot.ts';
+import { buildSnapshot, failedParts, forgetViews, loadViews, type Views } from './snapshot.ts';
 import { runWrite, NotYet } from './writes.ts';
 
 type Any = any;
@@ -44,7 +44,7 @@ async function rebuild() {
 	snap = buildSnapshot(views);
 	snapText = JSON.stringify(snap);
 	snapTag = `"${hash(snapText)}"`;
-	dirty = false;
+	dirty = failedParts.length > 0; // ask for the missing parts again next time
 	aiSay(views.guesses);
 }
 
@@ -73,7 +73,10 @@ export async function snapshotText(etag: string | null): Promise<{ text: string;
 function asBridge(e: unknown): BridgeError {
 	if (e instanceof BridgeError) return e;
 	if (e instanceof P2Error) {
-		if (e.status === 401 || e.status === 423) onLoggedOut?.();
+		if (e.status === 401 || e.status === 423) {
+			forgetViews();
+			onLoggedOut?.();
+		}
 		return new BridgeError(e.status === 423 ? 401 : e.status, e.message);
 	}
 	return new BridgeError(0, (e as Error)?.message || 'network error');
@@ -216,7 +219,7 @@ function pollJob(bank: string) {
 		}
 		const st = toStatus(job);
 		status[bank] = st;
-		const key = `${st.stage}|${st.message}|${st.updated}|${st.screen}`;
+		const key = `${st.stage}|${st.message}|${JSON.stringify(st.ask ?? null)}|${st.qr ?? ''}|${st.screen}`;
 		if (finished(job.status)) {
 			following = null;
 			invalidate();
@@ -396,6 +399,7 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	if (path === '/logout') {
 		await p2('/auth/logout', { body: {} }).catch(() => null);
 		views = snap = null;
+		forgetViews();
 		invalidate();
 		return { ok: true };
 	}
