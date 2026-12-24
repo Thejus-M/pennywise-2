@@ -3,10 +3,11 @@
 	// Who got the most money this month.
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { topPayees, topSources } from '#lib/insights.ts';
+	import { topPayees, topSources, inPeriod, periodWords } from '#lib/insights.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 
 	let { limit = 8 }: { limit?: number } = $props();
+	const words = $derived(periodWords(store.homeMonth, store.today));
 	let tab = $state<'out' | 'in'>('out');
 	const nameOf = (t: any) => M.transactionDisplayName(t, store.merchantNames);
 	const list = $derived(
@@ -29,9 +30,9 @@
 
 <section class="card" aria-labelledby="pay-title">
 	<h2 class="card-title" id="pay-title">
-		<Segment title tabs label="Payees or money in" value={tab} onpick={(v) => (tab = v)} options={[{ id: 'out', label: 'Top payees' }, { id: 'in', label: 'Money in' }]} /><span class="sub">{store.homeMonth.startsWith('FY-') ? 'this year' : store.homeMonth.startsWith('R:') ? 'in this period' : 'this month'}</span></h2>
+		<Segment title tabs label="Payees or money in" value={tab} onpick={(v) => (tab = v)} options={[{ id: 'out', label: 'Top payees' }, { id: 'in', label: 'Money in' }]} /><span class="sub">{words}</span></h2>
 	{#if list.length === 0}
-		<p class="empty">{tab === 'out' ? 'No payments' : 'No money in'} {store.homeMonth.startsWith('FY-') ? 'this year' : store.homeMonth.startsWith('R:') ? 'in this period' : 'this month'} yet.</p>
+		<p class="empty">{tab === 'out' ? 'No payments' : 'No money in'} {words}{inPeriod(store.today, store.homeMonth) ? ' yet' : ''}.</p>
 	{:else}
 		<table class="tbl">
 			<thead><tr><th>Payee</th><th class="r">Times</th><th class="r">Total</th></tr></thead>
