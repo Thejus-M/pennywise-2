@@ -3,13 +3,13 @@
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { tidy, billView, differenceText } from '#lib/bills.ts';
+	import { creditTone } from '#lib/insights.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
 	const r = (n: number) => '₹' + M.formatGrouped(n);
 	const tone = (t: string) => (t === 'debit' ? 'var(--debit)' : t === 'credit' ? 'var(--credit)' : t === 'pending' ? 'var(--pending)' : 'var(--fg)');
 	const total = $derived(store.creditTotal);
-	const limitTone = (p: number) => (p >= 50 ? 'var(--debit)' : p >= 30 ? 'var(--pending)' : 'var(--credit)');
 	const differ = $derived(store.cardList.filter((c: any) => differenceText(c)));
 	const days = (iso: string) => (iso ? M.daysUntil(iso) : null);
 </script>
@@ -19,6 +19,9 @@
 		<span>Bills <span class="sub">· <span class="num">{store.billsUnknown ? '–' : r(store.billsDue)}</span> to pay</span></span>
 		<a class="hit" href="/bills">Details</a>
 	</h2>
+	{#if !store.cardList.length}
+		<p class="empty">{store.billsUnknown ? 'The cards did not load.' : 'No credit card yet. Bills show here after a bank with a card is added.'} {#if !store.billsUnknown}<a href="/settings/banks">Add a bank</a>{/if}</p>
+	{:else}
 	<table class="tbl">
 		<thead>
 			<tr><th>Card</th><th>Due</th><th class="r">Bill</th><th class="r">This cycle</th><th class="r">State</th></tr>
@@ -28,7 +31,7 @@
 				{@const v = billView(c, M.isBillPaid(c, store.bills[c.last4]), store.today)}
 				{@const d = days(c.dueDate)}
 				<tr class="click" onclick={() => goto('/bills')} title={tidy(v.line2)}>
-					<td><span class="card-cell">{#if c.network}<NetworkMark network={c.network} size={12} />{/if}<BankMark bank={c.bank} size={12} />{c.bank} <span class="sub">••{c.last4}</span></span></td>
+					<td><span class="card-cell">{#if c.network}<NetworkMark network={c.network} size={12} />{/if}<BankMark bank={c.bank} size={12} /><a class="name" href="/bills" onclick={(e) => e.stopPropagation()}>{c.bank} <span class="sub">••{c.last4}</span></a></span></td>
 					<td class:debit={d !== null && d <= 3 && v.pillTone === 'debit'}>{#if v.pillTone !== 'debit' && !v.partPaid && c.p2?.cycleTo}<span class="sub">next bill {M.formatDate(c.p2.cycleTo)}</span>{:else}{c.dueDate ? M.formatDate(c.dueDate) : '–'}{#if d !== null && d >= 0}<span class="sub gap">· {d}d</span>{/if}{/if}</td>
 					<td class="r num" style="color: {tone(v.bill.tone)}">{v.bill.text}</td>
 					<td class="r num sub">{v.soFar.text}</td>
@@ -37,14 +40,15 @@
 			{/each}
 		</tbody>
 	</table>
+	{/if}
 	{#each differ as c (c.last4)}
 		<p class="differs"><a href="/bills">{c.bank} ••{c.last4}: the payments do not add up to the bank's figure</a></p>
 	{/each}
 	{#if total.limit > 0}
 		<div class="limit">
 			<span>Credit used <span class="num">{r(total.used)}</span> of <span class="num">{r(total.limit)}</span></span>
-			<span class="bar-cell"><span style="width: max(2px, {Math.min(100, total.percent)}%); background: {limitTone(total.percent)}"></span></span>
-			<b style="color: {limitTone(total.percent)}">{Math.round(total.percent)}%</b>
+			<span class="bar-cell"><span style="width: max(2px, {Math.min(100, total.percent)}%); background: {creditTone(total.percent)}"></span></span>
+			<b>{Math.round(total.percent)}%</b>
 		</div>
 	{/if}
 </section>
@@ -63,6 +67,7 @@
 		color: var(--t);
 		background: color-mix(in srgb, var(--t) 15%, transparent);
 	}
+	.name { color: inherit; text-decoration: none; }
 	.limit {
 		display: grid;
 		grid-template-columns: auto 1fr auto;

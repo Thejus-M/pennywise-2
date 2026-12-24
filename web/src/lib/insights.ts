@@ -216,6 +216,18 @@ export function ago(iso: string | undefined, now = Date.now()): string {
 	return `${Math.floor(h / 24)}d ago`;
 }
 
+/** How old the figures are: the oldest fetch of the banks that are set up. `old`: older than the user's limit. */
+export function dataAge(banks: { label: string; at?: string }[], now = Date.now(), staleHours = 48): { text: string; old: boolean } | null {
+	const known = banks.filter((b) => hoursSince(b.at, now) !== null).sort((a, b) => a.at!.localeCompare(b.at!));
+	if (!known.length) return null;
+	const first = known[0];
+	const old = hoursSince(first.at, now)! >= staleHours;
+	return { text: old && known.length > 1 ? `${first.label} fetched ${ago(first.at, now)}` : `Fetched ${ago(first.at, now)}`, old };
+}
+
+/** One colour for how much of the credit is used, on every screen. */
+export const creditTone = (percent: number): string => (percent >= 50 ? 'var(--debit)' : percent >= 30 ? 'var(--pending)' : 'var(--accent)');
+
 export type Freshness = 'fresh' | 'stale' | 'failed' | 'mismatch' | 'never';
 
 /** fresh: fetched within `staleHours`; stale: older; failed: the last run

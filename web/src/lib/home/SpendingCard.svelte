@@ -6,8 +6,17 @@
 	import { untrack } from 'svelte';
 	import { drawPath, firstTime, lerpArrays, quintOut, reduced } from '#lib/motion.ts';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { cumulative, dailySpend, daysInMonth, heatDays, idealPace, isMonth, clipToMonth, periodSummary, monthName, periodMonths, shiftYm, usualMonthSpend, weekSpend } from '#lib/insights.ts';
+	import { periodRange, transfersOut, cumulative, dailySpend, daysInMonth, heatDays, idealPace, isMonth, clipToMonth, periodSummary, monthName, periodMonths, shiftYm, usualMonthSpend, weekSpend } from '#lib/insights.ts';
 
+	// What the sum leaves out, with the way to see it.
+	const ms = $derived(periodSummary(store.transactions, store.homeMonth));
+	const moved = $derived(transfersOut(store.transactions, store.homeMonth));
+	function showTransfers() {
+		const [from, to] = periodRange(store.homeMonth);
+		store.clearFilters();
+		store.filter = M.filterWithPart(M.filterWithPeriod(store.filter, from, to), 'transfers', 'only');
+		goto('/transactions');
+	}
 	const W = 600;
 	const H = 120;
 	// FY mode: one bar per month of the financial year; a click opens that month.
@@ -185,9 +194,14 @@
 		{/each}
 	</div>
 	{/if}
+	{#if moved > 0 || ms.trips > 0}
+		<p class="out">Not in this sum: {#if moved > 0}<button class="hit" title="Money moved between your own accounts is not spending" onclick={showTransfers}><span class="num">{rupees(moved)}</span> moved between your accounts</button>{/if}{#if moved > 0 && ms.trips > 0}<span>and</span>{/if}{#if ms.trips > 0}<a class="hit" href="/trips" title="Trips are counted apart from everyday spending"><span class="num">{rupees(ms.trips)}</span> on trips</a>{/if}</p>
+	{/if}
 </section>
 
 <style>
+	.out { display: flex; flex-wrap: wrap; gap: 2px 6px; margin: 10px 0 0; color: var(--dim-2); font-size: 12px; }
+	.out button, .out a { position: relative; padding: 0; color: var(--dim-1); font-size: inherit; text-decoration: underline; text-decoration-color: var(--border-normal); text-underline-offset: 3px; }
 	.legend {
 		display: flex;
 		flex-wrap: wrap;

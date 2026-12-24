@@ -279,3 +279,13 @@ it('the sums over a filtered list follow the rules of Home', () => {
 	// The refund is not in the filtered list, and still counts.
 	expect(shownSums([shoes], all)).toEqual({ spent: 600, came: 0 });
 });
+
+import { creditTone, dataAge } from './insights';
+it('the age of the figures is the oldest bank, by name when it is too old', () => {
+	const now = Date.parse('2026-12-24T12:00:00Z');
+	const at = (h: number) => new Date(now - h * 3_600_000).toISOString();
+	expect(dataAge([{ label: 'SBI' }], now)).toBeNull();
+	expect(dataAge([{ label: 'SBI', at: at(2) }, { label: 'HDFC', at: at(5) }, { label: 'ICICI' }], now)).toEqual({ text: 'Fetched 5h ago', old: false });
+	expect(dataAge([{ label: 'SBI', at: at(2) }, { label: 'HDFC', at: at(240) }], now)).toEqual({ text: 'HDFC fetched 10d ago', old: true });
+	expect([creditTone(22), creditTone(30), creditTone(50)]).toEqual(['var(--accent)', 'var(--pending)', 'var(--debit)']);
+});

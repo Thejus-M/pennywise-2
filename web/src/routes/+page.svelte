@@ -16,11 +16,11 @@
 	import TopPayees from '#lib/home/TopPayees.svelte';
 	import RecentCard from '#lib/home/RecentCard.svelte';
 	import ArrivingCard from '#lib/home/ArrivingCard.svelte';
+	import HomeState from '#lib/home/HomeState.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 
 	import { goto } from '$app/navigation';
 
-	let searchEl = $state<HTMLInputElement>();
 	// Motion: the cards rise in turn the first time data is shown.
 	const intro = $derived(!!store.snap && firstTime('home-cards'));
 
@@ -35,7 +35,7 @@
 		if (store.wide) return;
 		if ((e.key === '/' && !typing) || (e.key === 'f' && (e.ctrlKey || e.metaKey))) {
 			e.preventDefault();
-			searchEl?.focus();
+			void goto('/transactions').then(() => document.querySelector<HTMLInputElement>('main input[type=search], main [aria-label^="Search"]')?.focus());
 		}
 	}
 </script>
@@ -43,7 +43,12 @@
 <svelte:window onkeydown={keys} />
 <svelte:head><title>pennywise</title></svelte:head>
 
-{#if !store.snap}
+{#if store.snap ? !store.transactions.length && !store.partial && !store.failed.length && store.banks.length > 0 : store.offline || store.refreshError}
+	<main class={store.wide ? 'home' : 'feed'}>
+		{#if !store.wide}<Header />{/if}
+		<HomeState />
+	</main>
+{:else if !store.snap}
 	<main class={store.wide ? 'home' : 'feed'}>
 		{#if !store.wide}<Header />{/if}
 		<Skeleton kind="kpi" rows={store.wide ? 8 : 2} />
@@ -74,10 +79,11 @@
 	<main class="feed">
 		<Header />
 		<div class:stagger-in={intro} style="--i: 0"><Top /></div>
-		<TripBanner always />
+		{#if store.trips.some((t: any) => t.status === 'now')}<TripBanner />{/if}
 		<ArrivingCard />
 		<div class:stagger-in={intro} style="--i: 1"><PhoneBills /></div>
-		<div class:stagger-in={intro} style="--i: 2"><Recent bind:searchEl /></div>
+		{#if !store.trips.some((t: any) => t.status === 'now')}<TripBanner always />{/if}
+		<div class:stagger-in={intro} style="--i: 2"><Recent /></div>
 	</main>
 {/if}
 
@@ -148,7 +154,7 @@
 		gap: 14px;
 	}
 	.feed {
-		width: min(100%, 560px);
+		width: min(100%, 640px);
 		margin: 0 auto;
 		padding: max(12px, env(safe-area-inset-top)) 12px calc(48px + env(safe-area-inset-bottom));
 		display: grid;

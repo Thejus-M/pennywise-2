@@ -4,10 +4,10 @@
 	// While a trip is on: one slim line on Home, "✈ Goa · day 3 of 7 · ₹2,900 a day left".
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { store, M } from '#lib/store.svelte.ts';
-	// `always` (phone Home): when no trip is on, the next planned one, else a way to plan one.
+	// With no trip on: the next one that starts within 30 days. `always` (phone Home): also a later one, else a way to plan one.
 	let { always = false }: { always?: boolean } = $props();
 	const t = $derived<any>(store.trips.find((x: any) => x.status === 'now') ?? null);
-	const next = $derived<any>(always && !t ? ([...store.trips].filter((x: any) => x.status === 'planned').sort((a: any, b: any) => a.start.localeCompare(b.start))[0] ?? null) : null);
+	const next = $derived<any>(!t ? ([...store.trips].filter((x: any) => x.status === 'planned' && (always || x.startsIn <= 30)).sort((a: any, b: any) => a.start.localeCompare(b.start))[0] ?? null) : null);
 	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
 </script>
 
@@ -21,7 +21,7 @@
 			{:else}{r(t.perDayLeft)} a day left{/if}
 		</span>
 	</a>
-{:else if always}
+{:else if always || next}
 	<a class="trip-banner quiet" href={next ? `/trips/${next.id}` : '/trips'}>
 		<span class="p" aria-hidden="true"><Icon name="plane" size={18} /></span>
 		{#if next}

@@ -24,7 +24,7 @@
 		e.stopPropagation();
 		replay((e.currentTarget as HTMLElement).closest('tr'), 'flash');
 		replay(e.currentTarget as HTMLElement, 'pop');
-		store.setReviewed([t.id], !t.tracked);
+		void store.toggleReviewed(t);
 	}
 </script>
 
@@ -38,7 +38,7 @@
 		{/if}
 	</h2>
 	{#if rows.length === 0}
-		<p class="empty">{tab === 'review' ? 'Nothing to review. Every row is checked.' : 'No transactions yet.'}</p>
+		<p class="empty">{tab === 'review' ? 'Nothing to review. Every payment is checked.' : 'No payments yet.'}</p>
 	{:else}
 		<table class="tbl">
 			<thead><tr><th>Date</th><th>Name</th><th>Category</th><th>Account</th><th class="r">Amount</th><th></th></tr></thead>
@@ -48,7 +48,7 @@
 					{@const network = M.cardNetwork(t, store.cardOverviews)}
 					<tr class="click" class:arrive={store.fresh.has(t.id)} onclick={() => open(t.id)}>
 						<td class="sub">{M.formatDate(t.date)}</td>
-						<td class="grow"><span class="nm"><CatAvatar category={leg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={leg} size={22} /><span class="text">{M.transactionDisplayName(t, store.merchantNames)}</span></span></td>
+						<td class="grow"><span class="nm"><CatAvatar category={leg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={leg} size={22} /><button class="text" onclick={(e) => { e.stopPropagation(); open(t.id); }}>{M.transactionDisplayName(t, store.merchantNames)}</button></span></td>
 						<td class="sub cat">{leg ? 'Transfer' : t.category || '–'}</td>
 						<td class="sub"><span class="acct">{#if network}<NetworkMark {network} size={10} />{/if}<BankMark bank={t.bank} size={10} />••{t.last4}</span></td>
 						<td class="r num b" class:debit={!leg && t.amount < 0} class:credit={!leg && t.amount > 0}>{M.formatAmount(t)}</td>
@@ -72,6 +72,11 @@
 		min-width: 0;
 	}
 	.text {
+		padding: 0;
+		color: inherit;
+		font-size: inherit;
+		text-align: left;
+		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		font-weight: 600;

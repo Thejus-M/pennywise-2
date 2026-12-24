@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { monthOf } from '#lib/format.ts';
+	import { shiftYm, spentToDay } from '#lib/insights.ts';
 	import FetchGlyph from '#lib/ui/FetchGlyph.svelte';
 	// Phone: the month in one glance, then one chip per bank (the logo
 	// fetches that bank). The fetch progress, QR and OTP live in the shell.
@@ -8,6 +9,8 @@
 	import BankMark from '#lib/ui/BankMark.svelte';
 
 	const ms = $derived(store.monthSummary);
+	const was = $derived(spentToDay(store.transactions, shiftYm(store.today.slice(0, 7), -1), Number(store.today.slice(8, 10))));
+	const pace = $derived(was > 0 && ms.spent > 0 && !store.dataAge?.old && !store.partial ? Math.round(((ms.spent - was) / was) * 100) : null);
 	const rupees = (n: number) => '₹' + M.formatGrouped(n);
 
 	const balanceOf = (txdb: string) =>
@@ -32,18 +35,20 @@
 
 <section class="top">
 	<div class="hero">
-		<div class="figures">
+		<a class="figures" href="/insights" onclick={() => (store.homeMonth = store.today.slice(0, 7))}>
 			<span class="month">{monthOf(store.today)}</span>
 			<span class="spent num"><Odometer value={ms.spent} /></span>
 			<span class="sub"><span class="label">spent</span> · <span class="credit num">+<Odometer value={ms.income} /></span> in</span>
-		</div>
+			{#if pace !== null}<span class="sub">{pace > 0 ? '+' : ''}{pace}% vs same day last month</span>{/if}
+			{#if store.dataAge}<span class="sub" class:old={store.dataAge.old}>{store.dataAge.text}</span>{/if}
+		</a>
 		<button
 			class="fetch-all"
 			class:spin={!!store.running}
 			class:ok={store.fetchOutcome?.ok === true}
 			title={store.running ? 'Fetching…' : 'Fetch all banks'}
 			aria-label="Fetch all banks"
-			disabled={!!store.running}
+			disabled={!!store.running || store.offline}
 			onclick={() => store.fetchAll()}
 		>
 			<FetchGlyph />
@@ -57,11 +62,13 @@
 					class="bank"
 					class:loading={store.running === b.id}
 					title={tip(b)}
-					disabled={!!store.running || !b.installed}
+					aria-label="Fetch {b.label}, {chipText(b)}"
+					disabled={!!store.running || !b.installed || store.offline}
 					onclick={() => store.startFetch(b.id)}
 				>
 					<BankMark bank={b.txdb} size={13} />
 					<span>{#if chipText(b).startsWith('₹')}<span class="num">{chipText(b).split(' ')[0]}</span> {chipText(b).split(' ').slice(1).join(' ')}{:else}{chipText(b)}{/if}</span>
+					{#if b.installed}<span class="go" class:spin={store.running === b.id}><FetchGlyph /></span>{/if}
 				</button>
 			{/each}
 		</div>
@@ -88,6 +95,8 @@
 		display: grid;
 		gap: 2px;
 		min-width: 0;
+		color: inherit;
+		text-decoration: none;
 	}
 	.month {
 		font-size: 14px;
@@ -149,9 +158,10 @@
 		font-size: 14px;
 		color: var(--dim-1);
 	}
-	.bank:disabled:not(.loading) {
-		opacity: 0.55;
-	}
+	.go { display: grid; color: var(--accent-text); }
+	.go :global(svg) { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+	.bank:disabled:not(.loading) .go { color: var(--dim-3); opacity: 0.6; }
+	.old { color: var(--pending); }
 	.bank.loading {
 		background: var(--accent-container);
 		color: var(--accent-text);

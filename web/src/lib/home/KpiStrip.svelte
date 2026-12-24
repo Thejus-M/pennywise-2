@@ -2,7 +2,7 @@
 	// The month in eight figures (Miller: one glance, no more than 7 ± 2),
 	// with the month switcher at the left. Numbers count to new values.
 	import { store, M } from '#lib/store.svelte.ts';
-	import { fyOf, inPeriod, isFy, isMonth, isRange, rangeOf, periodName, periodRange, periodSummary, shiftPeriod, shiftYm, spentToDay, transfersOut } from '#lib/insights.ts';
+	import { creditTone, fyOf, inPeriod, isFy, isMonth, isRange, rangeOf, periodName, periodRange, periodSummary, shiftPeriod, shiftYm, spentToDay, transfersOut } from '#lib/insights.ts';
 	import { goto } from '$app/navigation';
 	import { countUp, press, glide, firstTime, rise, popIn } from '#lib/motion.ts';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -29,13 +29,6 @@
 	const day = $derived(isNow ? Number(store.today.slice(8, 10)) : 31);
 	const prev = $derived(!isMonth(ym) ? 0 : spentToDay(store.transactions, shiftYm(ym, -1), day));
 	const pace = $derived(prev > 0 ? (ms.spent - prev) / prev : null);
-	const moved = $derived(transfersOut(store.transactions, ym));
-	function showTransfers() {
-		const [from, to] = periodRange(ym);
-		store.clearFilters();
-		store.filter = M.filterWithPart(M.filterWithPeriod(store.filter, from, to), 'transfers', 'only');
-		goto('/transactions');
-	}
 	// Month ⇄ FY: the FY that holds the month; back to this month, or the
 	// FY's last month when it is a past year.
 	function toFy() {
@@ -101,10 +94,9 @@
 
 	<div style="--i: 0" class:stagger-in={intro} class="kpi main">
 		<span class="label">Spent</span>
-		<span class="v debit" use:countUp={{ value: ms.spent, format: r }}></span>
-		{#if pace !== null}<span class="sub" class:up={pace > 0.05} class:down={pace < -0.05}>{pace > 0 ? '+' : ''}{Math.round(pace * 100)}% vs last month</span>{/if}
-		{#if moved > 0}<button class="sub excl hit" title="Money moved between your own accounts is not spending. Click to see those rows." onclick={showTransfers}>excl. <span class="num">{r(moved)}</span> transfers</button>{/if}
-		{#if ms.trips > 0}<a class="sub excl hit" href="/trips" title="Trips are counted apart from everyday spending">excl. <span class="num">{r(ms.trips)}</span> trips</a>{/if}
+		<span class="v" use:countUp={{ value: ms.spent, format: r }}></span>
+		{#if isNow && store.dataAge?.old}<span class="sub old">{store.dataAge.text}</span>
+		{:else if pace !== null && ms.spent > 0}<span class="sub" class:up={pace > 0.05} class:down={pace < -0.05} title={isNow ? 'Compared with last month up to the same day' : ''}>{pace > 0 ? '+' : ''}{Math.round(pace * 100)}% vs last month</span>{/if}
 	</div>
 	<div style="--i: 1" class:stagger-in={intro} class="kpi">
 		<span class="label">Money in</span>
@@ -126,8 +118,8 @@
 	</a>
 	<a style="--i: 5" class:stagger-in={intro} class="kpi link lift-on-hover" href="/bills">
 		<span class="label">Credit used</span>
-		<span class="v" class:debit={used >= 50} class:pending={used >= 30 && used < 50} class:credit={used < 30}>{pct(used)}</span>
-		<span class="meter"><span class="grow-x" style="width: {Math.min(100, used)}%"></span></span>
+		<span class="v" class:debit={used >= 50} class:pending={used >= 30 && used < 50}>{pct(used)}</span>
+		<span class="meter"><span class="grow-x" style="width: {Math.min(100, used)}%; background: {creditTone(used)}"></span></span>
 	</a>
 	<a style="--i: 6" class:stagger-in={intro} class="kpi link lift-on-hover" href="/accounts">
 		<span class="label">Cash in banks</span>
@@ -232,6 +224,7 @@
 		color: var(--dim-3);
 		white-space: nowrap;
 	}
+	.sub.old { color: var(--pending); }
 	.v {
 		font-size: 18px;
 		font-weight: 700;
@@ -252,19 +245,6 @@
 		text-overflow: ellipsis;
 	}
 	/* Wraps instead of cutting the word (QA R1-14). */
-	.excl {
-		white-space: normal;
-		overflow: visible; /* the 44 px .hit area must not be clipped (QA R2-5) */
-		padding: 0;
-		background: none;
-		border: 0;
-		text-align: left;
-		cursor: pointer;
-	}
-	.excl:hover {
-		color: var(--fg);
-		text-decoration: underline;
-	}
 	.sub.up {
 		color: var(--debit);
 	}
