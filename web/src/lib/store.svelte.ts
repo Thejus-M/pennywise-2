@@ -8,7 +8,7 @@ import { BridgeEvents, invalidate, uploadBill, billPhoto, billLive, findBillCate
 import { answered, answerText, type Answer, type Delivery, type Target } from './receipts/delivery.ts';
 import { kindOf, mainBill, needsLink, type KindId } from './receipts/kinds.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
-import { freshness, periodSummary, type Freshness } from '#lib/insights.ts';
+import { dataAge, freshness, periodSummary, type Freshness } from '#lib/insights.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import * as device from '#lib/device.ts';
 import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
@@ -158,6 +158,8 @@ class Store {
 		save('pw.staleHours', String(h));
 	}
 
+	/** "Fetched 2h ago", or the bank that waits longest; null before the first fetch. */
+	dataAge = $derived(dataAge(this.banks.filter((b: Any) => b.configured).map((b: Any) => ({ label: b.label, at: this.lastFetched[b.txdb] })), this.now, this.staleHours));
 	monthSummary = $derived(periodSummary(this.transactions, this.today.slice(0, 7)));
 	/** The cards did not load and nothing older is here: no figure, not ₹0. */
 	billsUnknown: boolean = $derived(!this.snap || ((this.snap.failed ?? []).includes('cards') && this.cardList.length === 0));

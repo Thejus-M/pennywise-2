@@ -7,6 +7,8 @@
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
 	const r = (n: number) => '₹' + M.formatGrouped(n);
+	// Parts that stay whole when the line wraps; a due day within 60 days needs no year.
+	const parts = (line: string) => tidy(line).replace(/(\d\d-[A-Z][a-z]{2})-\d\d(?= \((\d+)d\))/, (m: string, d: string, n: string) => (Number(n) < 60 ? d : m)).split(' · ');
 	const tone = (t: string) => (t === 'debit' ? 'var(--debit)' : t === 'credit' ? 'var(--credit)' : t === 'pending' ? 'var(--pending)' : 'var(--fg)');
 </script>
 
@@ -22,7 +24,7 @@
 				<li>
 					<a href="/bills">
 						<span class="logo"><BankMark bank={c.bank} size={14} /></span>
-						<span class="info"><b class="cardname">{#if c.network}<NetworkMark network={c.network} size={12} />{/if}{c.bank} ••{c.last4}</b><span class="sub"><Money text={tidy(v.line2)} /></span>{#if differenceText(c)}<span class="sub differs">does not add up to the bank</span>{/if}</span>
+						<span class="info"><b class="cardname">{#if c.network}<NetworkMark network={c.network} size={12} />{/if}{c.bank} ••{c.last4}</b><span class="sub">{#each parts(v.line2) as p, i (i)}{#if i}{' · '}{/if}<span class="part"><Money text={p} /></span>{/each}</span>{#if differenceText(c)}<span class="sub differs">does not add up to the bank</span>{/if}</span>
 						<span class="right">
 							<span class="num amt" style="color: {tone(v.bill.tone)}">{v.bill.text}</span>
 							<span class="pill" style="--t: {tone(v.pillTone)}">{v.pill.toLowerCase()}</span>
@@ -43,6 +45,7 @@
 		font-size: 15px;
 		color: var(--fg);
 	}
+	.part { white-space: nowrap; }
 	ul {
 		list-style: none;
 		margin: 0;
