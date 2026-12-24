@@ -1035,6 +1035,37 @@ async fn totp_recovery_password_and_disable() {
         "old cookie of this browser ends too"
     );
 
+    // A lost phone: the other devices go, this one stays.
+    let mut who = Vec::new();
+    for b in [&backups[6], &backups[7]] {
+        let body = json!({"username": "anu", "password": "anu-third-password-3", "totp": b});
+        let r = t
+            .call("POST", "/api/v1/auth/login", &Who::default(), Some(body))
+            .await;
+        let sc = r.set_cookie.unwrap();
+        who.push(Who {
+            cookie: Some(sc["__Host-pw=".len()..].split(';').next().unwrap().into()),
+            csrf: Some(r.body["csrf"].as_str().unwrap().into()),
+        });
+    }
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/logout-others",
+            &who[1],
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert!(r.body["ended"].as_u64().unwrap() >= 1, "{}", r.raw);
+    for (w, want) in [
+        (&who[0], StatusCode::UNAUTHORIZED),
+        (&who[1], StatusCode::OK),
+    ] {
+        let r = t.call("GET", "/api/v1/auth/session", w, None).await;
+        assert_eq!(r.status, want);
+    }
+
     // Admin disable ends sessions and locks the vault; enable lets the user back in.
     let fresh = |b: &str| json!({"username": "anu", "password": "anu-third-password-3", "totp": b});
     let r = t
@@ -1206,6 +1237,7 @@ async fn demo_login_is_made_up_and_fenced() {
         "/api/v1/banks",
         "/api/v1/bills",
         "/api/v1/auth/password",
+        "/api/v1/auth/logout-others",
         "/api/v1/auth/totp/begin",
     ] {
         let r = t.call("POST", path, &demo, Some(json!({}))).await;

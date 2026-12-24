@@ -228,6 +228,19 @@ pub async fn logout(State(state): State<AppState>, a: Authed) -> ApiResult<Respo
     Ok((headers, Json(json!({ "ok": true }))).into_response())
 }
 
+/// Log out every other device of this user: a lost phone, a borrowed PC. This one stays.
+pub async fn logout_others(
+    State(state): State<AppState>,
+    a: Authed,
+) -> ApiResult<Json<serde_json::Value>> {
+    let ended = state
+        .blocking(move |st| {
+            Ok(st.system(|s| s.revoke_other_sessions(&a.session.user_id, &a.token))?)
+        })
+        .await?;
+    Ok(Json(json!({ "ended": ended })))
+}
+
 pub async fn session(
     State(state): State<AppState>,
     a: Authed,
@@ -380,6 +393,18 @@ pub async fn change_password(
     start_session(&state, who, None, json!({ "ok": true })).await
 }
 
+/// The text as a QR code: its size in modules and one SVG path of the dark ones.
+fn qr(text: &str) -> Option<serde_json::Value> {
+    let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).ok()?;
+    let n = code.size();
+    let dark = (0..n).flat_map(|y| (0..n).map(move |x| (x, y)));
+    let path: String = dark
+        .filter(|(x, y)| code.get_module(*x, *y))
+        .map(|(x, y)| format!("M{x} {y}h1v1h-1z"))
+        .collect();
+    Some(json!({ "size": n, "path": path }))
+}
+
 pub async fn totp_begin(
     State(state): State<AppState>,
     a: Authed,
@@ -389,9 +414,11 @@ pub async fn totp_begin(
     state
         .blocking(move |st| Ok(st.system(|s| s.totp_begin(&uid, &seed))?))
         .await?;
+    let uri = totp::uri(&seed, &a.session.username);
     Ok(Json(json!({
         "secret": totp::base32(&seed),
-        "uri": totp::uri(&seed, &a.session.username),
+        "qr": qr(&uri),
+        "uri": uri,
     })))
 }
 

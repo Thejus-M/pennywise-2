@@ -83,7 +83,7 @@
 		</button>
 		{#if !install.inApp && !install.done}
 			<!-- One tap where the browser can; else the steps in Settings. -->
-			<a class="stagger-in" style="--i: 6" href="/settings#app" use:press onclick={(e) => { if (install.ready) { e.preventDefault(); open = false; install.ask(); } }}>
+			<a class="stagger-in" style="--i: 6" href="/settings/app" use:press onclick={(e) => { if (install.ready) { e.preventDefault(); open = false; install.ask(); } }}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14" /></svg>
 				<span>Install app</span>
 			</a>

@@ -1,33 +1,31 @@
 <script lang="ts">
-	import { day } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
-	// Settings → Security: password, two-step codes (TOTP) and, for an admin,
-	// the people on this server (invites, turn off, erase data). Talks to the
-	// Pennywise 2 auth and admin routes directly (no Pennywise 1 path exists).
-	import { onMount } from 'svelte';
+	// Settings, Security: the password, two-step codes (TOTP) and the other devices. Talks to the
+	// Pennywise 2 auth routes directly.
+	import Ask from '#lib/ui/Ask.svelte';
+	import CodeBoxes from '#lib/ui/CodeBoxes.svelte';
+	import SettingRow from '#lib/settings/SettingRow.svelte';
+	import { settings } from '#lib/settings/state.svelte.ts';
 	import { p2, setCsrf } from '#lib/p2/client.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import * as device from '#lib/device.ts';
 
-	let { i = 3 }: { i?: number } = $props();
-
-	let me = $state<{ username: string; role: string; totp: boolean } | null>(null);
+	const me = $derived(settings.me);
+	const loadMe = settings.loadMe;
 	const fail = (e: unknown) => store.toast((e as Error).message, 'debit');
 
-	async function loadMe() {
-		me = await p2('/auth/session').catch(() => null);
-		if (me?.role === 'admin') loadUsers();
-	}
-	onMount(loadMe);
 
 	// ---- password ----
 	let pwOpen = $state(false);
 	let oldPw = $state('');
 	let newPw = $state('');
 	let newPw2 = $state('');
+	let pwBad = $state('');
+	let busy = $state(false);
 	async function changePassword() {
-		if (newPw.length < 12) return store.toast('The new password needs 12 characters or more.', 'debit');
-		if (newPw !== newPw2) return store.toast('The two new passwords are not the same.', 'debit');
+		pwBad = newPw.length < 12 ? 'The new password needs 12 characters or more.' : newPw !== newPw2 ? 'The two new passwords are not the same.' : '';
+		if (pwBad) return;
+		busy = true;
 		try {
 			await p2('/auth/password', { body: { old: oldPw, new: newPw } });
 			const s = await p2('/auth/session');
@@ -37,12 +35,14 @@
 			pwOpen = false;
 			store.toast('Password changed. Other devices are signed out.', 'credit');
 		} catch (e) {
-			fail(e);
+			pwBad = (e as Error).message;
+		} finally {
+			busy = false;
 		}
 	}
 
 	// ---- two-step codes ----
-	let setup = $state<{ secret: string; uri: string } | null>(null);
+	let setup = $state<{ secret: string; uri: string; qr?: { size: number; path: string } } | null>(null);
 	let code = $state('');
 	let backup = $state<string[] | null>(null);
 	let offOpen = $state(false);
@@ -54,14 +54,16 @@
 			fail(e);
 		}
 	}
-	async function totpConfirm() {
+	let codeBad = $state(false);
+	async function totpConfirm(typed: string) {
+		codeBad = false;
 		try {
-			const r = await p2('/auth/totp/confirm', { body: { code: code.trim() } });
+			const r = await p2('/auth/totp/confirm', { body: { code: typed } });
 			backup = r.backup_codes;
 			setup = null;
-			code = '';
 			await loadMe();
 		} catch (e) {
+			codeBad = true;
 			fail(e);
 		}
 	}
@@ -76,168 +78,93 @@
 			fail(e);
 		}
 	}
+	async function copyBackup() {
+		try {
+			await navigator.clipboard.writeText(backup!.join('\n'));
+			store.toast('Backup codes copied.', 'credit');
+		} catch {
+			store.toast('Could not copy. Save them as a file.', 'debit');
+		}
+	}
+	function saveBackup() {
+		const a = document.createElement('a');
+		a.href = URL.createObjectURL(new Blob([`Pennywise backup codes for ${me?.username ?? ''}. Each one works once.\n\n${backup!.join('\n')}\n`], { type: 'text/plain' }));
+		a.download = 'pennywise-backup-codes.txt';
+		a.click();
+		setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+	}
 
-	// ---- admin ----
-	let users = $state<any[]>([]);
-	let invite = $state('');
-	let inviteAdmin = $state(false);
-	let clearing = $state<string | null>(null);
-	let clearTyped = $state('');
-	async function loadUsers() {
-		users = (await p2('/admin/users').catch(() => ({ users: [] }))).users;
-	}
-	async function makeInvite() {
+	// ---- devices ----
+	async function othersOut() {
 		try {
-			const r = await p2('/admin/invites', { body: inviteAdmin ? { role: 'admin' } : {} });
-			invite = location.origin + r.path;
+			const n = (await p2('/auth/logout-others', { body: {} })).ended;
+			store.toast(n ? `${n} other ${n === 1 ? 'device is' : 'devices are'} signed out.` : 'No other device was signed in.', 'credit');
 		} catch (e) {
 			fail(e);
 		}
 	}
-	async function setActive(u: string, on: boolean) {
-		try {
-			await p2(`/admin/users/${encodeURIComponent(u)}/${on ? 'enable' : 'disable'}`, { body: {} });
-			await loadUsers();
-		} catch (e) {
-			fail(e);
-		}
-	}
-	async function clearUser(u: string) {
-		try {
-			await p2(`/admin/users/${encodeURIComponent(u)}/clear`, { body: { confirm: clearTyped } });
-			clearing = null;
-			clearTyped = '';
-			store.toast(`All of ${u}'s data is erased.`, 'credit');
-		} catch (e) {
-			fail(e);
-		}
-	}
-	const when = (t: string | null) => (t ? day(t) : 'never');
 </script>
 
-<section class="card stagger-in" style="--i: {i}">
-	<h2>Security</h2>
-	{#if me}<p class="cap dim1">Signed in as <b>{me.username}</b>{me.role === 'admin' ? ' (admin)' : ''}.</p>{/if}
-
-	<div class="line">
-		<span class="k">Password</span>
-		<Button kind="quiet" onclick={() => (pwOpen = !pwOpen)}>{pwOpen ? 'Cancel' : 'Change'}</Button>
-	</div>
+<section class="card">
+	<SettingRow id="password" name="Password" help={me ? `For ${me.username}` : ''}>
+		<Button onclick={() => ((pwOpen = !pwOpen), (pwBad = ''))}>{pwOpen ? 'Cancel' : 'Change'}</Button>
+	</SettingRow>
 	{#if pwOpen}
 		<form class="stack" onsubmit={(e) => (e.preventDefault(), changePassword())}>
-			<input type="password" autocomplete="current-password" placeholder="Current password" bind:value={oldPw} />
-			<input type="password" autocomplete="new-password" placeholder="New password (12+ characters)" bind:value={newPw} />
-			<input type="password" autocomplete="new-password" placeholder="New password again" bind:value={newPw2} />
-			<Button type="submit">Change password</Button>
-			<p class="cap dim3">Every other device signs out. Your recovery code still works.</p>
+			<input class="gone" type="text" autocomplete="username" value={me?.username ?? ''} readonly tabindex="-1" aria-hidden="true" />
+			<label class="field">Password now<input type="password" autocomplete="current-password" bind:value={oldPw} /></label>
+			<label class="field">New password (12 characters or more)<input type="password" autocomplete="new-password" bind:value={newPw} /></label>
+			<label class="field">New password again<input type="password" autocomplete="new-password" bind:value={newPw2} /></label>
+			{#if pwBad}<p class="bad" role="alert">{pwBad}</p>{/if}
+			<p class="help">Every other device signs out. Your recovery code still works.</p>
+			<span><Button type="submit" kind="main" {busy} disabled={!oldPw || !newPw || !newPw2}>Change the password</Button></span>
 		</form>
 	{/if}
 
-	<div class="line">
-		<span class="k">Two-step codes</span>
+	<SettingRow id="two-step" name="Two-step codes" help={me?.totp ? 'On. A login also needs a code from your phone.' : 'Off. With it, a login also needs a code from your phone.'}>
 		{#if me?.totp}
-			<Button kind="quiet" onclick={() => (offOpen = !offOpen)}>{offOpen ? 'Cancel' : 'Turn off'}</Button>
-		{:else if !setup}
-			<Button kind="quiet" onclick={totpBegin}>Turn on</Button>
+			<Button onclick={() => (offOpen = !offOpen)}>{offOpen ? 'Cancel' : 'Turn off'}</Button>
+		{:else}
+			<Button onclick={() => (setup ? (setup = null) : totpBegin())}>{setup ? 'Cancel' : 'Turn on'}</Button>
 		{/if}
-	</div>
+	</SettingRow>
 	{#if setup}
 		<div class="stack">
-			<p class="cap dim1">Add this key in an authenticator app (Aegis, Google Authenticator, 1Password), then type the 6-digit code it shows.</p>
-			<input class="mono" readonly value={setup.secret} onfocus={(e) => (e.currentTarget as HTMLInputElement).select()} aria-label="Secret key" />
-			<Button kind="quiet" href={setup.uri}>Open in authenticator app</Button>
-			<input inputmode="numeric" maxlength="6" placeholder="6-digit code" bind:value={code} />
-			<Button onclick={totpConfirm}>Confirm</Button>
+			<p class="help">1. Scan this with an authenticator app (Aegis, Google Authenticator, 1Password). On this phone, open the app or type the key.</p>
+			{#if setup.qr}<svg class="qr" viewBox="0 0 {setup.qr.size} {setup.qr.size}" role="img" aria-label="QR code with the key" shape-rendering="crispEdges"><path d={setup.qr.path} /></svg>{/if}
+			<label class="field">Key<input class="mono" readonly value={setup.secret} onfocus={(e) => e.currentTarget.select()} /></label>
+			<span><Button href={setup.uri}>Open the authenticator app</Button></span>
+			<p class="help">2. Type the 6 digits that it shows.</p>
+			<CodeBoxes length={6} onfull={totpConfirm} bad={codeBad} label="Code from the app" />
 		</div>
 	{/if}
 	{#if backup}
 		<div class="stack">
-			<p class="cap">Two-step codes are on. Keep these backup codes somewhere safe. Each one works once, and you see them only now.</p>
+			<p>Two-step codes are on. Keep these backup codes in a safe place. Each one works once, and you see them only now.</p>
 			<pre class="mono codes">{backup.join('\n')}</pre>
-			<Button kind="quiet" onclick={() => (backup = null)}>I saved them</Button>
+			<span class="buttons"><Button onclick={copyBackup}>Copy</Button><Button onclick={saveBackup}>Save as a file</Button><Button kind="main" onclick={() => (backup = null)}>I saved them</Button></span>
 		</div>
 	{/if}
 	{#if offOpen}
 		<form class="stack" onsubmit={(e) => (e.preventDefault(), totpOff())}>
-			<input type="password" autocomplete="current-password" placeholder="Password" bind:value={offPw} />
-			<input inputmode="numeric" placeholder="Code or backup code" bind:value={code} />
-			<Button type="submit">Turn off two-step codes</Button>
+			<label class="field">Password<input type="password" autocomplete="current-password" bind:value={offPw} /></label>
+			<label class="field">Code or backup code<input autocomplete="one-time-code" autocapitalize="off" bind:value={code} /></label>
+			<span><Button type="submit" kind="danger" disabled={!offPw || !code}>Turn off two-step codes</Button></span>
 		</form>
 	{/if}
+
+	<SettingRow id="devices" name="Other devices" help="Lost a phone, or logged in on a PC that is not yours? This device stays logged in.">
+		<Ask text="Sign out every other device?" yes="Sign out" onyes={othersOut}>{#snippet children(ask)}<Button onclick={ask}>Sign out the others</Button>{/snippet}</Ask>
+	</SettingRow>
 </section>
 
-{#if me?.role === 'admin'}
-	<section class="card stagger-in" style="--i: {i + 1}">
-		<h2>People on this server</h2>
-		<p class="cap dim1">Each person has their own locked vault. You can turn a login off or erase its data; you never see anyone's payments.</p>
-		<ul class="users">
-			{#each users as u (u.username)}
-				<li>
-					<div>
-						<b>{u.username}</b>
-						<span class="cap dim2">{u.role} · {u.state} · last login {when(u.last_login_at)}{u.totp ? ' · two-step on' : ''}</span>
-					</div>
-					{#if u.username !== me.username}
-						<div class="wrap">
-							<Button kind="quiet" onclick={() => setActive(u.username, u.state !== 'active')}>{u.state === 'active' ? 'Turn off' : 'Turn on'}</Button>
-							<Button kind="quiet" onclick={() => ((clearing = clearing === u.username ? null : u.username), (clearTyped = ''))}>Erase data</Button>
-						</div>
-					{/if}
-					{#if clearing === u.username}
-						<div class="stack">
-							<p class="cap">This erases every payment, account, bank and bill of <b>{u.username}</b>. It cannot be undone. Type the username to confirm.</p>
-							<input placeholder={u.username} bind:value={clearTyped} />
-							<Button kind="danger" disabled={clearTyped !== u.username} onclick={() => clearUser(u.username)}>Erase all data</Button>
-						</div>
-					{/if}
-				</li>
-			{/each}
-		</ul>
-		<div class="line">
-			<span class="k">Invite someone</span>
-			<label class="cap"><input type="checkbox" bind:checked={inviteAdmin} /> as admin</label>
-			<Button kind="quiet" onclick={makeInvite}>Make link</Button>
-		</div>
-		{#if invite}
-			<input class="feed" readonly value={invite} onfocus={(e) => (e.currentTarget as HTMLInputElement).select()} aria-label="Invite link" />
-			<p class="cap dim3">The link works once, for 72 hours.</p>
-		{/if}
-	</section>
-{/if}
-
 <style>
-	.stack {
-		display: grid;
-		gap: 8px;
-		margin: 8px 0 12px;
-	}
-	.stack input,
-	.feed {
-		min-height: 44px;
-		width: 100%;
-	}
-	.mono {
-		font-family: ui-monospace, monospace;
-	}
-	.codes {
-		margin: 0;
-		padding: 10px;
-		border-radius: var(--radius, 10px);
-		background: var(--chip-active, rgba(127, 127, 127, 0.12));
-	}
-	.users {
-		list-style: none;
-		padding: 0;
-		margin: 8px 0;
-		display: grid;
-		gap: 10px;
-	}
-	.users li > div:first-child {
-		display: grid;
-	}
-	.wrap {
-		display: flex;
-		gap: 8px;
-		flex-wrap: wrap;
-	}
+	.stack { display: grid; gap: 12px; padding-bottom: 12px; }
+	.stack p { margin: 0; font-size: 14px; }
+	.bad { color: var(--debit); }
+	.gone { position: absolute; width: 1px !important; height: 1px; min-height: 0 !important; opacity: 0; pointer-events: none; }
+	.mono { font-family: var(--mono) !important; }
+	/* A scanner needs dark on white, in both themes. */
+	.qr { width: 200px; height: 200px; padding: 12px; border-radius: var(--r-md); background: #fff; fill: #000; }
+	.codes { margin: 0; padding: 12px; border-radius: var(--r-md); background: var(--raised); font-size: 15px; line-height: 1.7; }
 </style>

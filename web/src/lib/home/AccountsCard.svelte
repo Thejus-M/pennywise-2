@@ -48,7 +48,7 @@
 		<a class="hit" href="/accounts">Manage</a>
 	</h2>
 	{#if shown.length === 0}
-		<p class="empty">No bank set up yet. <a href="/settings">Add one in Settings</a>.</p>
+		<p class="empty">No bank set up yet. <a href="/settings/banks">Add one in Settings</a>.</p>
 	{:else}
 		<table class="tbl">
 			<thead><tr><th>Bank</th><th>Account</th><th class="r">Balance<span class="roomy">{' or owed'}</span></th><th class="r"><span class="wide-only">Fetched</span></th><th></th></tr></thead>

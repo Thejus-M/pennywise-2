@@ -269,6 +269,7 @@ pub const CSRF_HEADER: &str = "x-pw-csrf";
 /// reader run real programs; a login change would lock out the next visitor.
 fn demo_blocked(path: &str) -> bool {
     path == "/api/v1/auth/password"
+        || path == "/api/v1/auth/logout-others"
         || path.starts_with("/api/v1/auth/totp/")
         || path.starts_with("/api/v1/banks")
         || path.starts_with("/api/v1/bills")
