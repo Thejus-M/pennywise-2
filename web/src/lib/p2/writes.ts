@@ -5,7 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { command, commandWithId, p2, P2Error } from './client.ts';
-import type { Views } from './snapshot.ts';
+import { failedParts, type Views } from './snapshot.ts';
 import { lookups } from './snapshot.ts';
 import { billPatch } from '../receipts/bill-patch.ts';
 
@@ -349,7 +349,7 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			else delete all[tid];
 			// Trips that are gone drop out.
 			const live = new Set((ctx.views.trips.trips ?? []).map((t: Any) => t.id));
-			for (const k of Object.keys(all)) if (!live.has(k) && k !== tid) delete all[k];
+			if (!failedParts.includes('trips')) for (const k of Object.keys(all)) if (!live.has(k) && k !== tid) delete all[k];
 			await command('setting.set', { key: 'trip.category_budgets', value: all });
 			return;
 		}

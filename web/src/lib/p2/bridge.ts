@@ -10,7 +10,7 @@
 
 import { askOf } from '#lib/shell/ask.ts';
 import { p2, P2Error, setCsrf, newId } from './client.ts';
-import { buildSnapshot, failedParts, forgetViews, loadViews, type Views } from './snapshot.ts';
+import { buildSnapshot, OtherUser, failedParts, forgetViews, loadViews, type Views } from './snapshot.ts';
 import { runWrite, NotYet } from './writes.ts';
 
 type Any = any;
@@ -72,6 +72,10 @@ export async function snapshotText(etag: string | null): Promise<{ text: string;
 
 function asBridge(e: unknown): BridgeError {
 	if (e instanceof BridgeError) return e;
+	if (e instanceof OtherUser) {
+		onLoggedOut?.();
+		return new BridgeError(401, e.message);
+	}
 	if (e instanceof P2Error) {
 		if (e.status === 401 || e.status === 423) {
 			forgetViews();
@@ -333,7 +337,7 @@ export class BridgeEvents {
 
 async function session(): Promise<Any> {
 	try {
-		const s = await p2('/auth/session');
+		const s = await p2('/auth/session', { timeout: 6000 });
 		setCsrf(s.csrf);
 		return { loggedIn: !!s.unlocked, username: s.username, demo: false };
 	} catch (e) {
@@ -345,6 +349,7 @@ async function session(): Promise<Any> {
 async function login(body: Any): Promise<Any> {
 	const username = String(body?.username ?? '').trim();
 	const password = String(body?.password ?? '');
+	forgetViews();
 	// Already signed in but the vault is locked: the password unlocks it.
 	if (!username) {
 		const r = await p2('/auth/unlock', { body: { password } });
@@ -352,7 +357,7 @@ async function login(body: Any): Promise<Any> {
 		invalidate();
 		return { ok: true };
 	}
-	const r = await p2('/auth/login', { body: { username, password, ...(body?.totp ? { totp: body.totp } : {}) } });
+	const r = await p2('/auth/login', { body: { username, password, ...(body?.totp ? { totp: body.totp } : {}) }, timeout: 15000 });
 	setCsrf(r.csrf);
 	invalidate();
 	return { ok: true };
@@ -405,7 +410,7 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	}
 	if (path === '/about') {
 		const s = await p2('/auth/session').catch(() => null);
-		return { developer: false, modules: {}, reader: true, server: 'pennywise-2', version: s?.version ? `2 · v${s.version}` : '2' };
+		return { developer: false, modules: {}, reader: true, server: 'pennywise-2', safeOrigin: s?.safe_origin ?? null, version: s?.version ? `2 · v${s.version}` : '2' };
 	}
 	if (path === '/developer') return { developer: false, modules: {} };
 	if (path === '/txdb') return write(body);

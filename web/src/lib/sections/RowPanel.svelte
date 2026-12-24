@@ -86,7 +86,7 @@
 	function markPaid(who: string, settled: boolean) {
 		store.markPaid(t, who, settled);
 	}
-	const rs = (n: number) => '₹' + M.formatGrouped(Math.round((Number(n) || 0) * 100) / 100);
+	const rs = (n: number) => '₹' + M.formatGrouped(Number(n) || 0);
 
 	// Bill (receipt) on this payment: open it, link one, or type the lines.
 	const receipt = $derived(store.receiptByTxn[t.id] ?? null);

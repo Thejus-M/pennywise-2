@@ -24,7 +24,7 @@
 	let root = $state<HTMLElement>();
 	let outTimer: ReturnType<typeof setTimeout> | undefined;
 	const order = $derived(people.map((p) => p.name));
-	const rs = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0) * 100) / 100);
+	const rs = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
 	const ini = (n: string) => (n === 'You' ? 'Y' : personInitials(n));
 	const pickedAt = $derived(active ? people.findIndex((p) => p.name === active) : -1);
 	const openAt = $derived(hover ?? tapped);

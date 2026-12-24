@@ -1,6 +1,6 @@
 <script lang="ts">
 	// An amount whose digits roll to the new value (number odometer). The text
-	// matches M.formatGrouped: Indian grouping, paise only when there are paise.
+	// matches M.formatGrouped: Indian grouping, always with paise.
 	// Under reduced motion the figure just changes.
 	import NumberFlow from '@number-flow/svelte';
 	import { M } from '#lib/store.svelte.ts';
@@ -9,12 +9,10 @@
 	let {
 		value,
 		currency = 'INR',
-		signed = false,
-		round = false
-	}: { value: number; currency?: string; signed?: boolean; round?: boolean } = $props();
+		signed = false
+	}: { value: number; currency?: string; signed?: boolean } = $props();
 
-	const v = $derived(round ? Math.round(value) : Math.round(Number(value) * 100) / 100);
-	const paise = $derived(!round && Math.abs(v * 100 - Math.round(v) * 100) > 0.5);
+	const v = $derived(Math.round(Number(value) * 100) / 100);
 	const sign = $derived(signed ? (v < 0 ? '-' : v > 0 ? '+' : '') : '');
 	const prefix = $derived(sign + M.currencySymbol(currency || 'INR'));
 </script>
@@ -23,7 +21,7 @@
 	value={Math.abs(v)}
 	{prefix}
 	locales="en-IN"
-	format={{ minimumFractionDigits: paise ? 2 : 0, maximumFractionDigits: paise ? 2 : 0 }}
+	format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
 	animated={!reduced()}
 	trend={0}
 />

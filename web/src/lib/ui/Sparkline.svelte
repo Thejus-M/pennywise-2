@@ -19,7 +19,7 @@
 			})
 			.join('')
 	);
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const r = (n: number) => '₹' + M.formatGrouped(n);
 	const title = $derived(
 		s.points.length
 			? `Balance over ${days} days: low ${r(lo)}, high ${r(hi)}${s.derived ? ' · some figures worked out, not read from the statement' : ''}`

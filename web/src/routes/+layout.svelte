@@ -6,6 +6,8 @@
 	import { reduced } from '#lib/motion.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import { api, setUnauthorizedHandler } from '#lib/api.ts';
+	import * as device from '#lib/device.ts';
+	import { install } from '#lib/install.svelte.ts';
 	import { applyPrefs, toggleAmounts } from '#lib/prefs.ts';
 	import Toasts from '#lib/ui/Toasts.svelte';
 	import Login from '#lib/sections/Login.svelte';
@@ -19,11 +21,45 @@
 	import BillViewer from '#lib/receipts/BillViewer.svelte';
 
 	let { children } = $props();
+	if (typeof window !== 'undefined') install.listen();
 	let auth = $state<'checking' | 'in' | 'out'>('checking');
 
+	let started = false;
 	function start() {
+		if (started) return;
+		started = true;
 		auth = 'in';
 		store.init();
+	}
+	let note = $state('');
+	/** The session is over: the saved data closes, and nothing stays on the page. */
+	function out() {
+		if (auth === 'out') return;
+		if (auth === 'in' && store.offline) note = 'Pennywise answers again. Log in to get your new payments.';
+		auth = 'out';
+		store.stop();
+		device.lock();
+	}
+	/** `offline`: the password opened the data saved on this device. */
+	async function onlogin(offline = false) {
+		// The page held another session before: start clean.
+		if (started) return location.reload();
+		await moveOld();
+		start();
+		store.offline = offline;
+	}
+	/** Older versions kept the data in plain text: what the server cannot send again moves, the rest goes. */
+	async function moveOld() {
+		try {
+			for (const [old, name] of [['pw.pendingLinks', 'pendingLinks'], ['pw.filter', 'filter']]) {
+				const v = localStorage.getItem(old);
+				if (v && device.ready() && !(await device.getSaved(name))) await device.setSaved(name, v);
+			}
+			for (const k of ['pw.snapshot', 'pw.etag', 'pw.cachedAt', 'pw.banks', 'pw.about', 'pw.pendingLinks', 'pw.filter']) localStorage.removeItem(k);
+			indexedDB.deleteDatabase('penniwise');
+		} catch {
+			/* no storage */
+		}
 	}
 
 	// Pose to pose: the new page eases in once it is drawn. No view transition: that froze the old page
@@ -65,8 +101,7 @@
 		}
 	}
 
-	// A page saved by the service worker from an older build asks for files the new build no longer
-	// has. Drop the saved shell and load the new page, once per tab.
+	// A page of an older build asks for files that the new build no longer has: load the new page, once.
 	function staleBuild() {
 		try {
 			if (sessionStorage.getItem('pw:staleReload')) return;
@@ -74,20 +109,17 @@
 		} catch {
 			/* no storage: reload anyway */
 		}
-		const done = () => location.reload();
-		if ('caches' in window) caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('pw-shell')).map((k) => caches.delete(k)))).then(done, done);
-		else done();
+		location.reload();
 	}
 	async function checkBuild() {
 		try {
 			const res = await fetch('/_app/version.json', { cache: 'no-store' });
 			if (!res.ok) return;
 			const v = (await res.json()).version;
-			if (v && v !== version) {
-				const regs = (await navigator.serviceWorker?.getRegistrations?.()) ?? [];
-				await Promise.all(regs.map((r) => r.unregister()));
-				staleBuild();
-			}
+			if (!v || v === version) return;
+			// The service worker takes the new build in the background; the line offers the reload.
+			(await navigator.serviceWorker?.getRegistration())?.update().catch(() => undefined);
+			store.newVersion = true;
 		} catch {
 			/* offline: keep the saved page */
 		}
@@ -95,29 +127,35 @@
 
 	onMount(async () => {
 		applyPrefs();
-		setUnauthorizedHandler(() => (auth = 'out'));
+		setUnauthorizedHandler(out);
 		window.addEventListener('vite:preloadError', (e) => {
 			e.preventDefault();
 			staleBuild();
 		});
 		checkBuild();
+		store.onback = checkBuild;
+		document.addEventListener('visibilitychange', () => {
+			if (!document.hidden) checkBuild();
+		});
 		// Data saved on this device: draw it at once, and check the session in parallel.
-		let early = false;
+		const saved = await device.openDevice();
+		if (saved) start();
 		try {
-			early = !!localStorage.getItem('pw.cachedAt');
+			const s = await api.get<{ loggedIn: boolean; username: string }>('/session');
+			if (!s.loggedIn) return out();
+			if (saved && saved !== s.username) {
+				// Another user logged in from another tab: nothing of the first one stays.
+				await device.lock();
+				await device.claim(s.username);
+				return location.reload();
+			}
+			await device.claim(s.username);
+			await moveOld();
+			start();
 		} catch {
-			/* no storage */
-		}
-		if (early) start();
-		try {
-			const s = await api.get<{ loggedIn: boolean }>('/session');
-			if (s.loggedIn) {
-				if (!early) start();
-			} else auth = 'out';
-		} catch {
-			// Server not reachable: show the cached data read-only.
-			if (!early) start();
 			store.offline = true;
+			// Nothing open here: the password can open what is saved.
+			if (!saved) auth = 'out';
 		}
 	});
 </script>
@@ -139,7 +177,7 @@
 	<CommandPalette />
 	{#if store.wide}<KeyHelp />{/if}
 {:else if auth === 'out'}
-	<Login onlogin={start} />
+	<Login {onlogin} {note} />
 {/if}
 <Toasts />
 

@@ -5,6 +5,7 @@
 	import { onMount } from 'svelte';
 	import { p2, setCsrf } from '#lib/p2/client.ts';
 	import { store } from '#lib/store.svelte.ts';
+	import * as device from '#lib/device.ts';
 
 	let { i = 3 }: { i?: number } = $props();
 
@@ -29,6 +30,7 @@
 			await p2('/auth/password', { body: { old: oldPw, new: newPw } });
 			const s = await p2('/auth/session');
 			setCsrf(s.csrf);
+			await device.changePassword(s.username, oldPw, newPw);
 			oldPw = newPw = newPw2 = '';
 			pwOpen = false;
 			store.toast('Password changed. Other devices are signed out.', 'credit');

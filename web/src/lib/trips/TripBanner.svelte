@@ -7,7 +7,7 @@
 	let { always = false }: { always?: boolean } = $props();
 	const t = $derived<any>(store.trips.find((x: any) => x.status === 'now') ?? null);
 	const next = $derived<any>(always && !t ? ([...store.trips].filter((x: any) => x.status === 'planned').sort((a: any, b: any) => a.start.localeCompare(b.start))[0] ?? null) : null);
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0)));
+	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
 </script>
 
 {#if t}

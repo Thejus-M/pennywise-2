@@ -77,7 +77,7 @@
 		const b = svgEl.getBoundingClientRect();
 		hover = Math.max(0, Math.min(n - 1, Math.round(((e.clientX - b.left) / b.width) * (n - 1))));
 	}
-	const rupees = (v: number) => '₹' + M.formatGrouped(Math.round(v));
+	const rupees = (v: number) => '₹' + M.formatGrouped(v);
 	const dateOf = (i: number) => `${ym}-${String(i + 1).padStart(2, '0')}`;
 	function open(i: number) {
 		store.showDay(dateOf(i));
@@ -116,7 +116,7 @@
 		<div class="months" class:intro role="group" aria-label="Spend per month">
 			{#each fyMonths as x, i (x.m)}
 				<button style="--i: {i}" class="mbar" class:future={x.future} disabled={x.future} title="{monthName(x.m)}: {rupees(x.v)}" onclick={() => (store.homeMonth = x.m)}>
-					<span class="amt num">{x.v > 0 ? '₹' + M.formatGrouped(Math.round(x.v / 1000)) + 'k' : ''}</span>
+					<span class="amt num">{x.v > 0 ? '₹' + Math.round(x.v / 1000).toLocaleString('en-IN') + 'k' : ''}</span>
 					<span class="col"><span style="transform: scaleY({x.v / fyMax})"></span></span>
 					<span class="mn">{monthName(x.m, false).slice(0, 3)}</span>
 				</button>

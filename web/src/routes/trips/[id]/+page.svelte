@@ -17,7 +17,7 @@
 	const id = $derived(String(page.params.id));
 	const t = $derived<any>(store.trips.find((x: any) => x.id === id) ?? null);
 	const year = new Date().getFullYear();
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0)));
+	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
 	const nameOf = (x: any) => M.transactionDisplayName(x, store.merchantNames);
 	const colorOf = (name: string) => store.categories.find((c: any) => c.name === name)?.color || 'var(--dim-4)';
 

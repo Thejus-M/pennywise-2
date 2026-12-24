@@ -1,75 +1,74 @@
-// App shell cache: the page opens at once, also offline. Files are cached
-// as they are first fetched; the shell is refreshed from the network on each
-// load. /api is never cached here (the page keeps the last snapshot itself).
-const sw = self as unknown as ServiceWorkerGlobalScope;
-// The app shell and the files the page loads first are stored at install,
-// so a cold start on the phone opens from the cache. Hashed build files
-// change names on each build, so old ones are simply never asked for.
-const CACHE = 'pw-shell-v5';
+// The app itself, saved on the device, so it opens with no server: every page's files, stored
+// together when a new build is installed. A build's page and its files always belong together, so
+// the saved page never asks for a file that is gone.
+// Bill photos are saved too, encrypted (lib/device.ts); with nobody logged in, none are served.
+// Every other /api answer passes by: the page keeps its own copy of the data and says how old it is.
+import { immutable } from '$app/manifest';
+import { version } from '$app/env';
+import * as device from '#lib/device.ts';
 
-/** The page and every /_app/ file it names (scripts, styles, preloads). */
-async function shellFiles(): Promise<string[]> {
-	const out = ['/', '/icon.svg', '/icon-192.png', '/manifest.webmanifest', '/fonts/jbm-nf-Regular.woff2', '/fonts/jbm-nf-Bold.woff2', '/fonts/figtree.woff2'];
-	try {
-		const html = await (await fetch('/', { cache: 'no-store' })).text();
-		for (const m of html.matchAll(/["'](\/_app\/[^"']+)["']/g)) out.push(m[1]);
-	} catch {
-		/* offline at install: cache as files are fetched */
-	}
-	return [...new Set(out)];
-}
+const sw = self as unknown as ServiceWorkerGlobalScope;
+const CACHE = `pw-app-${version}`;
+const EXTRA = ['/icon.svg', '/icon-192.png', '/manifest.webmanifest', '/fonts/jbm-nf-Regular.woff2', '/fonts/jbm-nf-Bold.woff2', '/fonts/figtree.woff2'];
+const PHOTO = /^\/api\/v1\/bills\/[^/]+\/(photo|items\/\d+\/photo)$/;
+/** A PC out of reach often hangs and does not fail: then the saved copy shows after this time. */
+const PAGE_WAIT = 1500;
+const PHOTO_WAIT = 2000;
 
 sw.addEventListener('install', (event) => {
 	event.waitUntil(
-		caches
-			.open(CACHE)
-			.then(async (c) => {
-				for (const f of await shellFiles()) await c.add(f).catch(() => undefined);
-			})
-			.then(() => sw.skipWaiting())
+		(async () => {
+			const c = await caches.open(CACHE);
+			// All or nothing: a half build would break the app offline. On a failure the old one stays.
+			await c.addAll([new Request('/', { cache: 'no-store' }), ...immutable.map((f) => '/' + f.path.replace(/^\//, ''))]);
+			await Promise.all(EXTRA.map((f) => c.add(f).catch(() => undefined)));
+			await sw.skipWaiting();
+		})()
 	);
 });
 
 sw.addEventListener('activate', (event) => {
 	event.waitUntil(
-		caches
-			.keys()
-			.then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-			.then(() => sw.clients.claim())
+		(async () => {
+			for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
+			await sw.clients.claim();
+		})()
 	);
 });
+
+const after = <T>(ms: number, v: T) => new Promise<T>((ok) => setTimeout(() => ok(v), ms));
+
+async function photo(event: FetchEvent, path: string): Promise<Response> {
+	const user = await device.openDevice();
+	const net = fetch(event.request).then(async (res) => {
+		if (user && res.ok) await device.setPhoto(path, await res.clone().arrayBuffer(), res.headers.get('content-type') ?? 'image/jpeg');
+		else if (user && res.status === 404) await device.dropPhoto(path);
+		return res;
+	});
+	event.waitUntil(net.then(() => undefined, () => undefined));
+	const hit = user ? await device.getPhoto(path) : null;
+	if (!hit) return net.catch(() => Response.error());
+	const saved = () => new Response(hit.data, { headers: { 'content-type': hit.type, 'cache-control': 'no-store' } });
+	// A server fault shows the saved photo; "log in" and "not there" are real answers.
+	const got = await Promise.race([net.then((r) => (r.status >= 500 ? null : r), () => null), after(PHOTO_WAIT, null)]);
+	return got ?? saved();
+}
+
+async function page(req: Request): Promise<Response> {
+	const hit = await caches.match('/');
+	const net = fetch(req);
+	if (!hit) return net.catch(() => Response.error());
+	const got = await Promise.race([net.then((r) => (r.ok ? r : null), () => null), after(PAGE_WAIT, null)]);
+	return got ?? hit;
+}
 
 sw.addEventListener('fetch', (event) => {
 	const req = event.request;
 	if (req.method !== 'GET') return;
 	const url = new URL(req.url);
-	if (url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
-	const put = (res: Response) => {
-		if (res.ok) {
-			const copy = res.clone();
-			caches.open(CACHE).then((c) => c.put(req.mode === 'navigate' ? '/' : req, copy));
-		}
-		return res;
-	};
-	if (req.mode === 'navigate') {
-		// Cache first: the page opens at once; a fresh copy is fetched behind it for the next launch.
-		event.respondWith(
-			caches.match('/').then((hit) => {
-				const net = fetch(req).then(put);
-				if (hit) {
-					net.catch(() => undefined);
-					return hit;
-				}
-				return net.catch(() => Response.error());
-			})
-		);
-		return;
-	}
-	// Hashed build files never change; others are refreshed in the background.
-	event.respondWith(
-		caches.match(req).then((hit) => {
-			const net = fetch(req).then(put);
-			return hit ?? net;
-		})
-	);
+	if (url.origin !== location.origin) return;
+	if (PHOTO.test(url.pathname) && !url.search) return event.respondWith(photo(event, url.pathname));
+	if (url.pathname.startsWith('/api/') || url.pathname === '/_app/version.json') return;
+	if (req.mode === 'navigate') return event.respondWith(page(req));
+	event.respondWith(caches.match(req, { ignoreVary: true }).then((hit) => hit ?? fetch(req)));
 });

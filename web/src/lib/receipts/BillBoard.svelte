@@ -109,7 +109,7 @@
 	let newName = $state('');
 	let saving = $state(false);
 
-	const rs = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0) * 100) / 100);
+	const rs = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
 	const on = (line: number, who: string) => (who === 'You' ? draft[line]?.me !== false : (draft[line]?.people ?? []).includes(who));
 	const whoOn = (line: number) => order.filter((n) => on(line, n));
 	const countOf = (who: string) => items.filter((it) => Number(it.amount) > 0 && on(it.line, who)).length;
