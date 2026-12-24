@@ -9,7 +9,7 @@
 	const isCredit = $derived(t.amount > 0);
 	const byId = (id: string) => store.transactions.find((x: any) => x.id === id) ?? null;
 	const nameOf = (x: any) => M.transactionDisplayName(x, store.merchantNames);
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0) * 100) / 100);
+	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
 	const day = (iso: string) => M.formatShortDate(iso);
 	const dayDiff = (a: string, b: string) => (new Date(a).getTime() - new Date(b).getTime()) / 86_400_000;
 	const cashew = $derived(store.developer && !!store.modules?.cashew);

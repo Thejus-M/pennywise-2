@@ -14,7 +14,7 @@
 		<span class="nm">{p.title}</span>
 		<span class="meta">{p.account} not refreshed since {since} · in Cashew</span>
 	</span>
-	<span class="a">−₹{M.formatGrouped(Math.abs(Math.round(p.amount)))}</span>
+	<span class="a">−₹{M.formatGrouped(Math.abs(p.amount))}</span>
 </div>
 
 <style>

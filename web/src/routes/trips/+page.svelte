@@ -17,7 +17,7 @@
 	const now = $derived(all.filter((t) => t.status === 'now'));
 	const coming = $derived(all.filter((t) => t.status === 'planned').sort((a, b) => a.start.localeCompare(b.start)));
 	const past = $derived(all.filter((t) => t.status === 'done'));
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0)));
+	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
 	let planning = $state(false);
 	const open = (id: string) => goto(`/trips/${id}`);
 </script>

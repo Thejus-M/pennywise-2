@@ -16,7 +16,7 @@
 			<div class="copy">
 			<div class="what">
 				<b>{me.text}</b>
-				<span class="cap dim1">{me.account ? `${me.account} · ` : ''}{me.day} · ₹{(Math.abs(me.amount_minor) / 100).toLocaleString('en-IN')}{me.category ? ` · ${me.category}` : ''}{me.note ? ` · note: ${me.note}` : ''}{me.split ? ' · split' : ''}{me.bill ? ' · bill' : ''}</span>
+				<span class="cap dim1">{me.account ? `${me.account} · ` : ''}{me.day} · ₹{(Math.abs(me.amount_minor) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}{me.category ? ` · ${me.category}` : ''}{me.note ? ` · note: ${me.note}` : ''}{me.split ? ' · split' : ''}{me.bill ? ' · bill' : ''}</span>
 			</div>
 			<button class="cbtn" onclick={() => store.keepCopy(me.id, other.id)}>Keep this</button>
 			</div>

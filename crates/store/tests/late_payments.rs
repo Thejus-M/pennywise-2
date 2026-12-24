@@ -435,6 +435,143 @@ mod cards {
         );
         assert_eq!(v.first("2026-12-22"), (950_00, None));
     }
+
+    // H1: the user takes the bank's figure, a fetch runs, the user undoes it.
+    #[test]
+    fn h1_undo_accept_after_a_fetch() {
+        for undo in [false, true] {
+            let mut v = vault("hdfc");
+            let a = ("2026-12-01", -900_00, "CHAIR");
+            v.fetch("2026-12-05", &[one(&[a], 900_00, 0)]);
+            v.fetch("2026-12-20", &[one(&[a], 980_00, 0)]);
+            if undo {
+                let id = views::accounts(&v.v.main).unwrap()[0].id.clone();
+                let (c, _) = v
+                    .run("card.accept_bank", json!({"account_id": id}))
+                    .unwrap();
+                v.fetch("2026-12-21", &[one(&[a], 980_00, 0)]);
+                v.run("undo", json!({"target": c})).unwrap();
+            }
+            v.fetch(
+                "2026-12-22",
+                &[one(&[a, ("2026-12-07", -50_00, "TEA")], 980_00, 0)],
+            );
+            assert_eq!(v.first("2026-12-22"), (980_00, Some(30_00)), "undo: {undo}");
+        }
+    }
+    // H2: fetches a month apart, each with a spend on its way.
+    #[test]
+    fn h2_monthly_fetches_with_pending_spends() {
+        let mut v = vault("icici");
+        let a = ("2026-12-01", -900_00, "CHAIR");
+        let u = ("2026-12-04", -199_00, "NETFLIX");
+        v.fetch("2026-12-05", &[cd(IC, &[a], 1099_00)]);
+        v.fetch("2027-01-10", &[cd(IC, &[a, u], 1129_00)]);
+        let b = ("2027-01-09", -30_00, "BUS");
+        v.fetch("2027-01-12", &[cd(IC, &[a, u, b], 1129_00)]);
+        assert_eq!(v.first("2027-01-12"), (1129_00, None));
+    }
+    // H3: the legacy card again, but the bank tells the unsettled part (HDFC).
+    #[test]
+    fn h3_legacy_first_hdfc_missing_history_in_two_parts() {
+        let e = ONE;
+        let mut v = vault("hdfc");
+        v.raw(
+            "2026-12-01",
+            "credit_card",
+            e,
+            &[("2026-09-01", -100_00, "LAMP", None)],
+            None,
+            true,
+        );
+        v.fetch(
+            "2026-12-10",
+            &[one(&[("2026-12-09", -10_00, "BUS")], 310_00, 0)],
+        );
+        v.raw(
+            "2026-12-11",
+            "credit_card",
+            e,
+            &[("2026-10-01", -120_00, "RENT", None)],
+            None,
+            false,
+        );
+        v.raw(
+            "2026-12-12",
+            "credit_card",
+            e,
+            &[("2026-10-05", -80_00, "SHOES", None)],
+            None,
+            false,
+        );
+        assert_eq!(v.first("2026-12-12"), (310_00, None));
+    }
+    // H4: an opening for an old lost payment, and a real copy of the same amount.
+    #[test]
+    fn h4_a_real_copy_like_the_opening() {
+        let mut v = vault("icici");
+        let l = ("2026-12-09", -30_00, "METRO A");
+        v.fetch("2026-12-12", &[cd(IC, &[l], 60_00)]);
+        v.fetch(
+            "2026-12-16",
+            &[cd(IC, &[l, ("2026-12-09", -30_00, "METRO A BLR")], 60_00)],
+        );
+        assert_eq!(v.first("2026-12-16"), (60_00, Some(-30_00)));
+    }
+    // H5: the gap was accepted on a card from an old copy; the rest of the history comes.
+    #[test]
+    fn h5_accept_then_old_history_comes_in_two_parts() {
+        let mut v = vault("hdfc");
+        let a = ("2026-12-01", -900_00, "CHAIR");
+        v.fetch("2026-12-05", &[one(&[a], 900_00, 0)]);
+        v.fetch("2026-12-20", &[one(&[a], 1000_00, 0)]);
+        let id = views::accounts(&v.v.main).unwrap()[0].id.clone();
+        v.run("card.accept_bank", json!({"account_id": id}))
+            .unwrap();
+        v.fetch(
+            "2026-12-22",
+            &[one(&[a, ("2026-12-07", -60_00, "TEA")], 1000_00, 0)],
+        );
+        assert_eq!(v.first("2026-12-22"), (1000_00, None));
+        v.fetch(
+            "2026-12-23",
+            &[one(
+                &[
+                    a,
+                    ("2026-12-07", -60_00, "TEA"),
+                    ("2026-12-15", -40_00, "BUS"),
+                ],
+                1000_00,
+                0,
+            )],
+        );
+        assert_eq!(v.first("2026-12-23"), (1000_00, None));
+    }
+    // H6: as H5, the two pending spends come in two fetches, one with a new spend.
+    #[test]
+    fn h6_accept_with_unsettled_part() {
+        let mut v = vault("hdfc");
+        let a = ("2026-12-01", -900_00, "CHAIR");
+        v.fetch("2026-12-05", &[one(&[a], 900_00, 0)]);
+        v.fetch("2026-12-20", &[one(&[a], 1000_00, 40_00)]);
+        let id = views::accounts(&v.v.main).unwrap()[0].id.clone();
+        v.run("card.accept_bank", json!({"account_id": id}))
+            .unwrap();
+        assert_eq!(v.first("2026-12-20").1, None);
+        v.fetch(
+            "2026-12-22",
+            &[one(
+                &[
+                    a,
+                    ("2026-12-07", -60_00, "TEA"),
+                    ("2026-12-19", -40_00, "BUS"),
+                ],
+                1000_00,
+                0,
+            )],
+        );
+        assert_eq!(v.first("2026-12-22"), (1000_00, None));
+    }
 }
 mod trips {
     use pennywise_crypto::Dek;
@@ -659,6 +796,12 @@ mod trips {
                 "first line: {first}, {:?}",
                 trip(&v).by_category
             );
+            // What stays out is not lost: it is everyday spending of its own category.
+            let t = trip(&v);
+            let x = t.txns.iter().find(|x| x.id == kirana).unwrap();
+            assert_eq!(x.my_minor + x.rest_minor, 402_00);
+            assert_eq!(x.rest_minor, 702_00 - want);
+            assert_eq!(x.rest_category_id.as_ref(), Some(never));
         }
     }
     #[test]

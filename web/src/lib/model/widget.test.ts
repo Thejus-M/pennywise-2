@@ -5,12 +5,12 @@ import { sameRef } from '../p2/snapshot.ts';
 import * as M from './widget.js';
 
 describe('money', () => {
-	it('uses Indian grouping and drops zero paise', () => {
+	it('uses Indian grouping and always shows the paise', () => {
 		expect(M.formatGrouped(1234567.5)).toBe('12,34,567.50');
-		expect(M.formatGrouped(100000)).toBe('1,00,000');
+		expect(M.formatGrouped(100000)).toBe('1,00,000.00');
 	});
 	it('never shows -₹0 for float residue', () => {
-		expect(M.formatAmount({ amount: 0.3 - 0.1 - 0.2, currency: 'INR' })).toBe('₹0');
+		expect(M.formatAmount({ amount: 0.3 - 0.1 - 0.2, currency: 'INR' })).toBe('₹0.00');
 		expect(M.formatAmount({ amount: -975.02, currency: 'INR' })).toBe('-₹975.02');
 	});
 	it('reads lakh and crore in amount input', () => {

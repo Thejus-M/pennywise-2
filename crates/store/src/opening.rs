@@ -37,6 +37,9 @@ pub struct Unsure {
     pub txn_id: String,
     pub booked_on: String,
     pub amount_minor: i64,
+    /// The day of the figure it began to wait at.
+    #[serde(default)]
+    pub since: String,
 }
 
 struct Anchor {
@@ -194,6 +197,7 @@ pub fn hold(tx: &Transaction, account_id: &str, moved: &[Moved], added: bool) ->
                 txn_id: m.txn_id.clone(),
                 booked_on: m.booked_on.clone(),
                 amount_minor: amount,
+                since: String::new(), // `card::explain` knows the day
             });
         }
     }

@@ -6,7 +6,7 @@
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const r = (n: number) => '₹' + M.formatGrouped(n);
 	const tone = (t: string) => (t === 'debit' ? 'var(--debit)' : t === 'credit' ? 'var(--credit)' : t === 'pending' ? 'var(--pending)' : 'var(--fg)');
 	const total = $derived(store.creditTotal);
 	const limitTone = (p: number) => (p >= 50 ? 'var(--debit)' : p >= 30 ? 'var(--pending)' : 'var(--credit)');
@@ -16,7 +16,7 @@
 
 <section class="card" aria-labelledby="bills-title">
 	<h2 class="card-title" id="bills-title">
-		<span>Bills <span class="sub">· <span class="num">{r(store.billsDue)}</span> to pay</span></span>
+		<span>Bills <span class="sub">· <span class="num">{store.billsUnknown ? '–' : r(store.billsDue)}</span> to pay</span></span>
 		<a class="hit" href="/bills">Details</a>
 	</h2>
 	<table class="tbl">

@@ -190,6 +190,9 @@ pub struct TripTxn {
     pub amount_minor: i64,
     /// What it cost the user (positive): their part of a split, less refunds.
     pub my_minor: i64,
+    /// My part that is not the trip's: lines of a category that stays out.
+    pub rest_minor: i64,
+    pub rest_category_id: Option<String>,
     pub text: String,
     pub category_id: Option<String>,
     /// date (joined by its date), add (added by hand), remove (taken out).
@@ -225,6 +228,9 @@ pub struct TripView {
 struct Cost {
     by_category: Vec<(String, i64)>,
     others: i64,
+    /// What was left away, and the category of its first line.
+    rest: i64,
+    rest_category: Option<String>,
     /// Every own line has a category that stays out: nothing of it is the trip's.
     all_out: bool,
 }
@@ -273,6 +279,8 @@ fn cost_of(conn: &Connection, txn: &str, out: impl Fn(&String) -> bool) -> crate
         };
         whole += cost;
         if out(&cat) {
+            c.rest += cost;
+            c.rest_category.get_or_insert_with(|| cat.clone());
             c.all_out = c.by_category.is_empty();
             continue;
         }
@@ -296,6 +304,7 @@ fn cost_of(conn: &Connection, txn: &str, out: impl Fn(&String) -> bool) -> crate
             part(kept)
         };
         c.others += theirs;
+        c.rest += r - theirs - mine;
         c.by_category.push((cat, mine));
     }
     Ok(c)
@@ -418,6 +427,7 @@ pub fn list_on(
                 c => c,
             };
             let mine = cost.mine();
+            let rest = (cost.rest, cost.rest_category.clone());
             if how != "remove" {
                 spent += mine;
                 friends += cost.others;
@@ -430,6 +440,8 @@ pub fn list_on(
                 booked_on: day,
                 amount_minor: amt,
                 my_minor: mine,
+                rest_minor: rest.0,
+                rest_category_id: rest.1,
                 text,
                 category_id: cat,
                 how: how.into(),

@@ -6,13 +6,13 @@ import * as M from './model/widget.js';
 describe('bank text formatting', () => {
 	it('money', () => {
 		expect(fmtMoney('₹ 12223.04')).toBe('₹12,223.04');
-		expect(fmtMoney('- ₹3,779.00')).toBe('-₹3,779');
+		expect(fmtMoney('- ₹3,779.00')).toBe('-₹3,779.00');
 		expect(fmtMoney('')).toBe('');
 	});
 	it('dates', () => {
 		expect(fmtDate('30th Oct 2026')).toMatch(/^30-Oct/);
 		expect(fmtDate('2026-12-15')).toMatch(/^15-Dec/);
-		expect(tidy('paid ₹ 25.00 · 2026-12-15')).toMatch(/^paid ₹25 · 15-Dec/);
+		expect(tidy('paid ₹ 25.00 · 2026-12-15')).toMatch(/^paid ₹25\.00 · 15-Dec/);
 		expect(fmtDate('due soon')).toBe('due soon');
 	});
 	it('lines', () => {
@@ -29,7 +29,7 @@ describe('part-paid and overdue bills', () => {
 	it('says how much of the bill is paid and what is left', () => {
 		const v = billView(card(), false, '2026-11-21');
 		expect(v.pill).toBe('PART PAID');
-		expect(v.line2).toMatch(/^₹4,000 of ₹10,000 paid · ₹6,000 left/);
+		expect(v.line2).toMatch(/^₹4,000\.00 of ₹10,000\.00 paid · ₹6,000\.00 left/);
 	});
 	it('is overdue only after the due day, not on it', () => {
 		expect(billView(card(), false, '2026-12-02').pill).toBe('PART PAID');
@@ -71,22 +71,22 @@ describe('the card as the server sends it', () => {
 	it('keeps the server figures through the bill maths', () => {
 		const p = M.billParts(view().overview);
 		expect([p.payNow, p.nextBill, p.inCredit, p.awaiting]).toEqual([1000, 400, false, false]);
-		expect(billView(view().overview, false, '2026-12-23').line2).toMatch(/^₹200 of ₹1,200 paid · ₹1,000 left/);
+		expect(billView(view().overview, false, '2026-12-23').line2).toMatch(/^₹200\.00 of ₹1,200\.00 paid · ₹1,000\.00 left/);
 	});
 	it('a hand mark leaves the bill and this cycle alone', () => {
 		const marked = view({ bill: { ...card().bill, paid_marked: true } });
 		expect(marked.markedPaid).toBe(true);
 		const p = M.billParts(marked.overview);
 		expect([p.payNow, p.nextBill]).toEqual([1000, 400]);
-		expect(billView(marked.overview, true).line2).toBe('marked paid · bank still asks ₹1,000');
+		expect(billView(marked.overview, true).line2).toBe('marked paid · bank still asks ₹1,000.00');
 	});
 	it('shows the days of the bill and of this cycle, and leaves out what is not known', () => {
 		const c = view().overview;
 		expect(row(c, 'Last bill')).toMatch(/^13-Nov(-26)? to 12-Dec/);
 		expect(row(c, 'Pay by')).toMatch(/^01-Jan/);
 		expect(row(c, 'This cycle')).toMatch(/^13-Dec(-26)? to 12-Jan/);
-		expect(row(c, 'Not settled yet')).toBe('₹100');
-		expect(row(c, 'Limit available')).toBe('₹8,600');
+		expect(row(c, 'Not settled yet')).toBe('₹100.00');
+		expect(row(c, 'Limit available')).toBe('₹8,600.00');
 		const bare = view({ bill: null, bank: null, cycle_from: null, cycle_to: null, statement_day: null, left_minor: 0, cycle_minor: 140000 }).overview;
 		expect(billDays(bare)).toEqual([]);
 		expect(billDetails(bare, []).map((r) => r.k)).toEqual(['New spend this cycle', 'Total owed now', 'Limit']);
@@ -98,8 +98,8 @@ describe('the card as the server sends it', () => {
 	});
 	it('says how far the payments are from the bank, and since when', () => {
 		const d = { more_minor: 15000, since: '2026-12-08', can_be_unsettled: false };
-		expect(differenceText(view({ difference: d }).overview)).toMatch(/^The payments here are ₹150 short of what HDFC says you owe, since 08-Dec/);
-		expect(differenceText(view({ difference: { ...d, more_minor: -15000 } }).overview)).toMatch(/₹150 more than HDFC says.*counted twice/);
+		expect(differenceText(view({ difference: d }).overview)).toMatch(/^The payments here are ₹150\.00 short of what HDFC says you owe, since 08-Dec/);
+		expect(differenceText(view({ difference: { ...d, more_minor: -15000 } }).overview)).toMatch(/₹150\.00 more than HDFC says.*counted twice/);
 		expect(differenceText(view().overview)).toBe('');
 		expect(unreadText(view({ unread_bill_on: '2027-01-12' }).overview)).toMatch(/^The bill of 12-Jan/);
 	});

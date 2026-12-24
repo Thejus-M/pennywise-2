@@ -31,10 +31,10 @@ describe('share', () => {
 	});
 	it('text for one person and for everyone', () => {
 		expect(shareText(m, 'MEERA V')).toBe(
-			"LE TAIZZ · Wed, 25-Nov\nBill ₹110\n\nMEERA V's part\n• Mandi (2 people): ₹30 of ₹60\n• Pepsi: ₹40\n• Tax and charges (2 people): ₹5 — CGST 2.5% ₹2.50, SGST 2.5% ₹2.50\n\nTotal: ₹75"
+			"LE TAIZZ · Wed, 25-Nov\nBill ₹110.00\n\nMEERA V's part\n• Mandi (2 people): ₹30.00 of ₹60.00\n• Pepsi: ₹40.00\n• Tax and charges (2 people): ₹5.00 — CGST 2.5% ₹2.50, SGST 2.5% ₹2.50\n\nTotal: ₹75.00"
 		);
 		expect(shareText(m)).toBe(
-			'LE TAIZZ · Wed, 25-Nov\nBill ₹110\n\nItems\n• Mandi ₹60 (2 people) — ₹30 each: Me, MEERA\n• Pepsi ₹40 — MEERA ₹40\n• Tax and charges ₹10 (2 people), ₹5 each — CGST 2.5% ₹5, SGST 2.5% ₹5\n\nTotals\nMe: ₹35\nMEERA V: ₹75\n\nStill to pay: ₹75'
+			'LE TAIZZ · Wed, 25-Nov\nBill ₹110.00\n\nItems\n• Mandi ₹60.00 (2 people) — ₹30.00 each: Me, MEERA\n• Pepsi ₹40.00 — MEERA ₹40.00\n• Tax and charges ₹10.00 (2 people), ₹5.00 each — CGST 2.5% ₹5.00, SGST 2.5% ₹5.00\n\nTotals\nMe: ₹35.00\nMEERA V: ₹75.00\n\nStill to pay: ₹75.00'
 		);
 	});
 });

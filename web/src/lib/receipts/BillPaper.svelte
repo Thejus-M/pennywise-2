@@ -67,7 +67,7 @@
 	);
 
 	const money = (n: number) => Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-	const rs = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0) * 100) / 100);
+	const rs = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
 	const qtyText = (q: number) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 1000) / 1000));
 	const rateOf = (it: any) => (it.rate != null ? Number(it.rate) : (Number(it.amount) || 0) / (Number(it.qty) || 1));
 

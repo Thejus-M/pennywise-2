@@ -20,7 +20,7 @@
 	const receipt = $derived<any>(t ? (store.receiptByTxn[t.id] ?? null) : null);
 	const paid = $derived(t ? Math.abs(Number(t.amount)) : 0);
 	const lines = $derived(S.billLines(receipt, paid));
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round((Number(n) || 0) * 100) / 100);
+	const r = (n: number) => '₹' + M.formatGrouped(Number(n) || 0);
 
 	let draft = $state<S.Draft>({ people: [], items: [], overrides: {} });
 	let loadedFor = '';
@@ -232,6 +232,11 @@
 	const sm = $derived(t?.split ? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), t.split, receipt) : null);
 	let shareWho = $state('');
 	const curTick = $derived(draft.items[lineIx]);
+	function backLink(e: MouseEvent) {
+		if (e.metaKey || e.ctrlKey || e.button) return;
+		e.preventDefault();
+		goBack();
+	}
 </script>
 
 <svelte:head><title>Split · pennywise</title></svelte:head>
@@ -245,10 +250,10 @@
 
 <main class="page" class:wide={store.wide}>
 	{#if !t}
-		<p class="empty">{store.snap ? 'This payment is not in the list.' : 'Loading…'}</p>
+		<p class="empty">{store.snap ? 'This payment is not in the list.' : 'Loading…'} <a href="/transactions">All payments</a></p>
 	{:else}
 		<header class="top">
-			<button class="icon-btn" onclick={() => history.back()} aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
+			<a class="icon-btn" href="/transactions" onclick={backLink} aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></a>
 			<div class="ttl">
 				<h1>{M.transactionDisplayName(t, store.merchantNames)}</h1>
 				<p class="meta">{t.split ? 'Edit split' : 'Split with friends'} · {M.formatFullDate(t.date)}</p>

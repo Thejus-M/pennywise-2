@@ -7,7 +7,7 @@
 	const all = $derived<any[]>(store.snap?.recurring ?? []);
 	const list = $derived<any[]>(M.recurringOrder(all, showEnded));
 	const ended = $derived(all.filter((s: any) => !s.active || s.state === 'ended').length);
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(Math.abs(Number(n) || 0)));
+	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
 	const pill = (s: any) => (s.state === 'paid' ? ['Paid', 'credit'] : s.state === 'late' ? ['Not paid', 'debit'] : s.state === 'ended' || !s.active ? ['Ended', 'muted'] : ['Not paid', (Number(s.inDays) || 0) <= 3 ? 'pending' : 'muted']);
 </script>
 

@@ -339,6 +339,24 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                 // What a card's page said last is written again by each fetch. It is no
                 // choice of the user, so it cannot stand in the way of an undo.
                 if is_card_state(&c.tbl, &c.row_key) {
+                    let value = |row: &Value| row["value"].as_str().map(str::to_string);
+                    if let Some(v) = now.as_ref().and_then(value) {
+                        let old: Option<Value> = c
+                            .first_old
+                            .as_deref()
+                            .map(serde_json::from_str)
+                            .transpose()?;
+                        let back =
+                            crate::card::undo_state(&v, old.as_ref().and_then(value).as_deref())?;
+                        tx.execute(
+                            &format!(
+                                "UPDATE setting SET value = ?1, updated_at = {} WHERE {}",
+                                crate::NOW_SQL,
+                                row_key_match(&cols, 2)
+                            ),
+                            params![back, c.row_key],
+                        )?;
+                    }
                     continue;
                 }
                 return Err(CmdError::Conflict(json!({

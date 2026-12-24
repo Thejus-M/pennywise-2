@@ -13,7 +13,7 @@
 	const count = (n: number | null | undefined, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : '');
 	const people = $derived([count(t.adults, 'adult', 'adults'), count(t.children, 'child', 'children')].filter(Boolean).join(', '));
 	const same = $derived(txn && receipt.total != null && Math.abs(Math.abs(txn.amount) - receipt.total) < 0.005);
-	const money = (n: number) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+	const money = (n: number) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 </script>
 
 <article class="ticket" aria-label="Train ticket{t.from && t.to ? `, ${t.from} to ${t.to}` : ''}">

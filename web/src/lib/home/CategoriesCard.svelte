@@ -17,7 +17,7 @@
 	// trips in this period: one line each, apart from everyday categories
 	const trips = $derived(tripsInPeriod(store.transactions, store.snap?.trips ?? [], store.homeMonth));
 	const colorOf = (name: string) => store.categories.find((c: any) => c.name === name)?.color || 'var(--dim-4)';
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const r = (n: number) => '₹' + M.formatGrouped(n);
 	function open(name: string) {
 		store.showCategory(name, store.homeMonth);
 		goto('/transactions');

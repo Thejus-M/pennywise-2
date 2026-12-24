@@ -13,7 +13,7 @@
 		tab === 'out' ? topPayees(store.transactions, store.homeMonth, nameOf, limit) : topSources(store.transactions, store.homeMonth, nameOf, limit)
 	);
 	const max = $derived(Math.max(1, ...list.map((p) => p.amount)));
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const r = (n: number) => '₹' + M.formatGrouped(n);
 	// The card is one month (or one year), so the list is too (QA R2-15).
 	function open(name: string) {
 		store.clearFilters();

@@ -22,7 +22,7 @@
 		{#if note}<span class="note">{note}</span>{/if}
 	</span>
 	<span class="right">
-		<span class="amt">−₹{M.formatGrouped(Math.round(cost * 100) / 100)}</span>
+		<span class="amt">−₹{M.formatGrouped(cost)}</span>
 		<span class="date">{M.formatShortDate(t.date, true)}</span>
 	</span>
 	<input type="checkbox" {checked} onchange={(e) => onchange(e.currentTarget.checked)} aria-label="Add {name} to the trip" />

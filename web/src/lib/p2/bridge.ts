@@ -10,7 +10,7 @@
 
 import { askOf } from '#lib/shell/ask.ts';
 import { p2, P2Error, setCsrf, newId } from './client.ts';
-import { buildSnapshot, failedParts, forgetViews, loadViews, type Views } from './snapshot.ts';
+import { buildSnapshot, OtherUser, failedParts, forgetViews, loadViews, type Views } from './snapshot.ts';
 import { runWrite, NotYet } from './writes.ts';
 
 type Any = any;
@@ -72,6 +72,10 @@ export async function snapshotText(etag: string | null): Promise<{ text: string;
 
 function asBridge(e: unknown): BridgeError {
 	if (e instanceof BridgeError) return e;
+	if (e instanceof OtherUser) {
+		onLoggedOut?.();
+		return new BridgeError(401, e.message);
+	}
 	if (e instanceof P2Error) {
 		if (e.status === 401 || e.status === 423) {
 			forgetViews();
@@ -345,6 +349,7 @@ async function session(): Promise<Any> {
 async function login(body: Any): Promise<Any> {
 	const username = String(body?.username ?? '').trim();
 	const password = String(body?.password ?? '');
+	forgetViews();
 	// Already signed in but the vault is locked: the password unlocks it.
 	if (!username) {
 		const r = await p2('/auth/unlock', { body: { password } });

@@ -28,10 +28,13 @@ const isTrip = (t: Txn) => t.tripId !== undefined && t.tripId !== null;
 /** What a row counts as everyday spending: the debit less what was refunded on it; 0 for a trip's row
  *  (the trip shows as one figure of its own, tripsInPeriod). */
 function spendOf(t: Txn, refunded: Map<string, number>): number {
-	if (isTrip(t)) return 0;
+	if (isTrip(t)) return t.tripRest?.amount ?? 0; // lines that stay out of the trip (groceries on its bill)
 	return costOf(t, refunded);
 }
 /** What a row cost me (trip or not): the debit, my share of a group payment, less what was refunded. */
+function tripCostOf(t: Txn, refunded: Map<string, number>): number {
+	return t.tripPart ?? costOf(t, refunded);
+}
 function costOf(t: Txn, refunded: Map<string, number>): number {
 	if (isTransfer(t) || isRefund(t) || !(t.amount < 0)) return 0;
 	// A payment made for a group: only my share is my spend.
@@ -171,11 +174,11 @@ export function categorySpend(rows: Txn[], ym: string): CategorySlice[] {
 		if (!v) continue;
 		// A bill whose items are in several categories: the spend splits by those parts
 		// (they add up to the paid amount, so scale them to the unrefunded part `v`).
-		const parts = !isTransfer(t) ? ((t as any).categoryParts as { category: string; amount: number }[] | undefined) : undefined;
+		const parts = !isTransfer(t) && !isTrip(t) ? ((t as any).categoryParts as { category: string; amount: number }[] | undefined) : undefined;
 		const paid = parts?.reduce((s, p) => s + p.amount, 0) ?? 0;
 		const slices: [string, number][] = parts?.length && paid > 0
 			? parts.map((p) => [p.category || 'Uncategorized', (v * p.amount) / paid])
-			: [[isTransfer(t) ? FEE_CATEGORY : t.category || 'Uncategorized', v]];
+			: [[isTransfer(t) ? FEE_CATEGORY : (isTrip(t) ? t.tripRest?.category : t.category) || 'Uncategorized', v]];
 		for (const [name, amount] of slices) {
 			const cur = by.get(name) ?? { amount: 0, count: 0 };
 			cur.amount += amount;
@@ -363,7 +366,7 @@ export function periodSummary(rows: Txn[], p: string) {
 		else income += t.amount;
 	}
 	let trips = 0;
-	for (const t of rows) if (isTrip(t) && inPeriod(t.date, p)) trips += costOf(t, map);
+	for (const t of rows) if (isTrip(t) && inPeriod(t.date, p)) trips += tripCostOf(t, map);
 	const r = (x: number) => Math.round(x * 100) / 100;
 	// spent: everyday spending (trips left out); trips: what the trips in the period cost, apart
 	return { spent: r(spent), income: r(income), refunded: r(refunded), net: r(income - spent - trips), trips: r(trips) };
@@ -459,7 +462,7 @@ export function tripsInPeriod(rows: Txn[], trips: any[], p: string): TripSlice[]
 	const by = new Map<number, { amount: number; count: number }>();
 	for (const t of rows) {
 		if (!isTrip(t) || !inPeriod(t.date, p)) continue;
-		const v = costOf(t, refunded);
+		const v = tripCostOf(t, refunded);
 		const cur = by.get(t.tripId) ?? { amount: 0, count: 0 };
 		cur.amount += v;
 		cur.count += 1;

@@ -37,8 +37,7 @@ function formatGrouped(n) {
   var last3 = int.slice(-3)
   var rest = int.slice(0, -3)
   if (rest !== "") last3 = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + last3
-  var hasPaise = parts[1] !== "00"
-  return hasPaise ? last3 + "." + parts[1] : last3
+  return last3 + "." + parts[1]                                 // the exact amount, always with its paise
 }
 
 function formatAmount(t) {
@@ -623,8 +622,8 @@ function billParts(overviewEntry) {
 function billRowView(o, paidOverride) {
   var bp = billParts(o)
   var sym = currencySymbol("INR")
-  function money(n) { return sym + formatGrouped(Math.round(n)) }
-  var spend = Math.round(bp.nextBill) > 0 ? bp.nextBill : 0
+  function money(n) { return sym + formatGrouped(n) }
+  var spend = Math.round(bp.nextBill * 100) > 0 ? bp.nextBill : 0
   var due = o && o.dueDate ? o.dueDate : ""
   var minDue = o && o.minimum_due ? o.minimum_due : ""
   var v = {

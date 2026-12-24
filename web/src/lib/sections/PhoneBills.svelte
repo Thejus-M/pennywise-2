@@ -6,14 +6,14 @@
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
-	const r = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const r = (n: number) => '₹' + M.formatGrouped(n);
 	const tone = (t: string) => (t === 'debit' ? 'var(--debit)' : t === 'credit' ? 'var(--credit)' : t === 'pending' ? 'var(--pending)' : 'var(--fg)');
 </script>
 
 {#if store.cardList.length > 0}
 	<section class="card" aria-labelledby="pb-title">
 		<h2 class="card-title" id="pb-title">
-			<span>Bills · <span class="num" class:debit={store.billsDue > 0}>{r(store.billsDue)}</span> to pay</span>
+			<span>Bills · <span class="num" class:debit={store.billsDue > 0}>{store.billsUnknown ? '–' : r(store.billsDue)}</span> to pay</span>
 			<a class="hit" href="/bills">Details</a>
 		</h2>
 		<ul>

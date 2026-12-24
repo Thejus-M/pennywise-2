@@ -17,7 +17,7 @@
 	import RecurringList from '#lib/home/RecurringList.svelte';
 	import { press } from '#lib/motion.ts';
 
-	const rupees = (n: number) => '₹' + M.formatGrouped(Math.round(n));
+	const rupees = (n: number) => '₹' + M.formatGrouped(n);
 	const tone = (t: string) => (t === 'debit' ? 'var(--debit)' : t === 'credit' ? 'var(--credit)' : t === 'pending' ? 'var(--pending)' : 'var(--fg)');
 	const limitTone = (p: number) => (p >= 50 ? 'var(--debit)' : p >= 30 ? 'var(--pending)' : 'var(--credit)');
 	const total = $derived(store.creditTotal);
@@ -39,20 +39,14 @@
 		for (const col of cols) for (const k of col.map.keys()) if (!order.includes(k) && !SAME.has(k)) order.push(k);
 		return order;
 	});
-	// One precision in the table: whole rupees.
-	const whole = (v: string) =>
-		v.replace(/(-?)₹([\d,]+)(?:\.\d+)?/g, (_m, sign, a) => {
-			const n = Math.round(Number(a.replace(/,/g, '')));
-			return (n === 0 ? '' : sign) + '₹' + M.formatGrouped(n);
-		});
 </script>
 
 <main class="page" class:wide={store.wide}>
 	<div class="top">
 		<PageHeader title="Bills" back="" />
 		<div class="figs">
-			<div><span class="lbl">To pay</span><span class="num big" class:debit={store.billsDue > 0} class:credit={store.billsDue <= 0}>{store.billsDue > 0 ? rupees(store.billsDue) : 'All paid'}</span></div>
-			<div><span class="lbl">This cycle</span><span class="num mid">{rupees(store.billsNext)}</span></div>
+			<div><span class="lbl">To pay</span><span class="num big" class:debit={store.billsDue > 0} class:credit={!store.billsUnknown && store.billsDue <= 0}>{store.billsUnknown ? '–' : store.billsDue > 0 ? rupees(store.billsDue) : 'All paid'}</span></div>
+			<div><span class="lbl">This cycle</span><span class="num mid">{store.billsUnknown ? '–' : rupees(store.billsNext)}</span></div>
 			{#if total.limit > 0}
 				<div><span class="lbl">Credit used</span><span class="num mid" style="color: {limitTone(total.percent)}">{Math.round(total.percent)}%</span></div>
 			{/if}
@@ -97,12 +91,12 @@
 						</tr>
 						<tr>
 							<td>Summary</td>
-							{#each cols as col (col.c.last4)}<td class="r wrap" class:debit={col.v.rightUrgent}><Money text={whole(tidy(col.v.line2))} /></td>{/each}
+							{#each cols as col (col.c.last4)}<td class="r wrap" class:debit={col.v.rightUrgent}><Money text={tidy(col.v.line2)} /></td>{/each}
 						</tr>
 						{#each fields as k (k)}
 							<tr>
 								<td>{k}</td>
-								{#each cols as col (col.c.last4)}<td class="r wrap"><Money text={whole(col.map.get(k) ?? '–')} /></td>{/each}
+								{#each cols as col (col.c.last4)}<td class="r wrap"><Money text={col.map.get(k) ?? '–'} /></td>{/each}
 							</tr>
 						{/each}
 						<tr>
@@ -321,7 +315,8 @@
 	}
 	.amounts {
 		display: flex;
-		gap: 28px;
+		flex-wrap: wrap;
+		gap: 8px 28px;
 	}
 	.line2 {
 		margin: 8px 0 12px;
