@@ -9,7 +9,7 @@ import { csvField } from '../csv.ts';
 
 const base: Record<string, any> = {
 	accounts: { accounts: [] }, cards: { cards: [] }, categories: { categories: [] }, txns: { txns: [] }, bills: { bills: [] },
-	people: { people: [], names: [] }, trips: { trips: [], never: [] }, recurring: { series: [], suggestions: [] },
+	people: { people: [], contacts: [] }, trips: { trips: [], never: [] }, recurring: { series: [], suggestions: [] },
 	settings: { settings: {} }, goods: { goods: [] }, guesses: { guesses: [] }, banks: { banks: [] }
 };
 const J = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });

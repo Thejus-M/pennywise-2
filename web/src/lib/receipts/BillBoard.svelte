@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PeopleSheet from '#lib/people/PeopleSheet.svelte';
 	import Segment from '#lib/ui/Segment.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	// The bill as the payment's main view: every item with the category of my
@@ -108,7 +109,6 @@
 	}
 	let picking = $state<number | null>(null);
 	let adding = $state(false);
-	let newName = $state('');
 	let saving = $state(false);
 
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
@@ -148,20 +148,15 @@
 		picking = null;
 		buzz('tap');
 	}
-	function addPerson() {
-		const n = newName.trim().replace(/\s+/g, ' ');
-		newName = '';
-		adding = false;
+	/** A name from the list: on the bill, or off it again. */
+	function pickPerson(n: string) {
 		if (!n) return;
-		if (/^(you|me)$/i.test(n)) {
-			store.toast('“You” is you already. Use another name.', 'debit');
-			return;
-		}
-		const have = names.find((x) => x.toLowerCase() === n.toLowerCase());
-		if (!have) extra = [...extra, n];
-		active = have ?? n;
+		if (names.includes(n)) return dropPerson(n);
+		extra = [...extra, n];
+		active = n;
 		buzz('tap');
 	}
+
 	function dropPerson(who: string) {
 		for (const it of items) {
 			const p = draft[it.line];
@@ -188,24 +183,12 @@
 			saving = false;
 		}
 	}
-	const known = $derived<string[]>((store.people ?? []).map((p: any) => p.name).filter((n: string) => !names.includes(n)));
-	// The people you split with most, to tap instead of typing.
-	const quick = $derived(
-		[...(store.people ?? [])]
-			.sort((x: any, y: any) => (y.count ?? 0) - (x.count ?? 0) || String(y.lastDate ?? '').localeCompare(String(x.lastDate ?? '')))
-			.map((p: any) => p.name as string)
-			.filter((n: string) => !names.includes(n))
-			.slice(0, 8)
-	);
 	// Nobody on the bill yet: one clear button starts the split.
 	function startSplit() {
 		adding = true;
 		buzz('tap');
 	}
-	function addKnown(n: string) {
-		newName = n;
-		addPerson();
-	}
+
 	// Put the chosen person on every item with a price, or take them off all.
 	const onAll = $derived(!!active && items.filter((it) => Number(it.amount) > 0).every((it) => on(it.line, active!)));
 	function allItems() {
@@ -425,9 +408,7 @@
 		const got = S.apportion(amt, weights);
 		return order2.map((n) => ({ name: n, amount: got[n] })).filter((w) => w.amount > 0);
 	}
-	const knownPeople = $derived<string[]>((store.people ?? []).map((p: any) => p.name));
 	const clubName = (c: S.Club) => c.name || 'Together';
-	const listId = `bb-${Math.random().toString(36).slice(2, 8)}`;
 </script>
 
 {#snippet splitRow(parts: { name: string; amount: number }[])}
@@ -531,19 +512,7 @@
 					</button>
 				{/each}
 				{#if editable}
-					{#if adding}
-						<!-- svelte-ignore a11y_autofocus -->
-						<input class="add-in" bind:value={newName} list={listId} placeholder="Name" maxlength="60" autofocus
-							onkeydown={(e) => { if (e.key === 'Enter') addPerson(); if (e.key === 'Escape') { adding = false; newName = ''; } }}
-							onblur={() => { if (newName.trim()) addPerson(); }} />
-						<datalist id={listId}>{#each known as n (n)}<option value={n}></option>{/each}</datalist>
-						{#each quick as n (n)}
-							<button class="badge add known" onpointerdown={(e) => e.preventDefault()} onmousedown={(e) => e.preventDefault()} onclick={() => addKnown(n)}>+ {n}</button>
-						{/each}
-						<button class="badge add" onpointerdown={(e) => e.preventDefault()} onclick={() => { adding = false; newName = ''; }}>Cancel</button>
-					{:else}
-						<button class="badge add" onclick={() => (adding = true)}>+ Add</button>
-					{/if}
+					<button class="badge add" onclick={() => (adding = true)}>+ Add</button>
 				{/if}
 			</div>
 			{#if editable}
@@ -553,8 +522,6 @@
 						<button class="link" onclick={allItems}>{onAll ? 'None' : 'All items'}</button>
 						{#if active !== 'You'}<button class="link" onclick={() => active && dropPerson(active)}>Take {active} off the bill</button>{/if}
 						<button class="link" onclick={() => (active = null)}>Done</button>
-					{:else if adding}
-						Type a name, or tap someone you split with before.
 					{:else}
 						Tap a name, then tap the items they had. Tax and charges are shared the same way.
 					{/if}
@@ -606,7 +573,7 @@
 			{#if g.k === 'item'}
 				{@render itemRow(g.it)}
 				{#if openKey === g.it.line && sd}
-					<ItemSplit bind:draft={sd} rowKey={g.it.line} amount={Number(g.it.amount)} title={g.it.description || 'Item'} known={knownPeople} />
+					<ItemSplit bind:draft={sd} rowKey={g.it.line} amount={Number(g.it.amount)} title={g.it.description || 'Item'} />
 				{/if}
 			{:else}
 				{@const c = g.c}
@@ -636,7 +603,7 @@
 					</button>
 					{#if openKey === c.id && sd}
 						<div class="club-panel">
-							<ItemSplit bind:draft={sd} rowKey={c.id} amount={g.amount} title={clubName(c)} known={knownPeople} isClub onunclub={() => unclub(c.id)} />
+							<ItemSplit bind:draft={sd} rowKey={c.id} amount={g.amount} title={clubName(c)} isClub onunclub={() => unclub(c.id)} />
 						</div>
 					{/if}
 				</div>
@@ -705,6 +672,8 @@
 		</div>
 	{/if}
 </div>
+
+{#if adding}<PeopleSheet title="Who shares this bill?" on={names} ontoggle={pickPerson} color={(n) => splitColor(n, order)} onclose={() => (adding = false)} />{/if}
 
 <style>
 	.board {
@@ -873,20 +842,6 @@
 		border-style: dashed;
 		background: none;
 		color: var(--dim-2);
-	}
-	.badge.add.known {
-		border-style: solid;
-		color: var(--fg);
-	}
-	.add-in {
-		width: 9em;
-		padding: 6px 10px;
-		border-radius: var(--r-lg);
-		border: 1px solid var(--sep);
-		background: var(--raised);
-		color: inherit;
-		font: inherit;
-		font-size: 13px;
 	}
 	.hint {
 		margin: 0;

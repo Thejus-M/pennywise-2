@@ -146,6 +146,26 @@ pub fn shown(bank: &str, text: &str) -> Shown {
     }
 }
 
+static SHOP_WORDS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(pvt|private|priv|ltd|limited|llp|stores?|mart|market|supermarket|hotels?|restaurants?|cafe|bakery|bakers|enterprises?|agenc(y|ies)|services?|traders?|trading|ventures|technolog\w*|medicals?|pharma\w*|hospital\w*|clinic|fuels?|petro\w*|motors|textiles|jewel\w*|foods?|kitchen|bistro|tea|juice|shop|centre|center|solutions|industries|payments?|merchant|razorpay|paytm|bharatpe|phonepe|amazon|swiggy|zomato|flipkart|blinkit|zepto|uber|ola|rapido|cred|club|bank|insurance|finance|college|school|academy|hostel|pg|rent(al|als)?|travels?|tours|recharge|metro|railways?|electricity|upi ?lite|gpay|google|wallet|self|own account|transfer)\b",
+    )
+    .expect("shop words")
+});
+
+/// Whether a payment's shown name is a person's, not a shop's: a friend to split
+/// with. Letters and spaces only, no word a business uses, and not a line the bank
+/// itself marks as paid to a merchant (P2M).
+pub fn is_person(text: &str, name: &str) -> bool {
+    let long = name.chars().count();
+    (2..=40).contains(&long)
+        && name
+            .chars()
+            .all(|c| c.is_alphabetic() || c.is_whitespace() || matches!(c, '.' | '\''))
+        && !SHOP_WORDS.is_match(name)
+        && !text.to_ascii_uppercase().contains("/P2M/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +175,26 @@ mod tests {
             name: Some(name.into()),
             remark: remark.into(),
         }
+    }
+
+    #[test]
+    fn a_person_is_not_a_shop() {
+        for n in ["ASHA NAIR", "Ravi K", "Dev M. K", "Martina D"] {
+            assert!(is_person("UPI/P2A/1/x", n), "{n}");
+        }
+        for n in [
+            "Demo Stores",
+            "HILL FUELS",
+            "Swiggy",
+            "Self",
+            "A1 Traders",
+            "x@ybl",
+            "",
+            "UPI Lite",
+        ] {
+            assert!(!is_person("UPI/P2A/1/x", n), "{n}");
+        }
+        assert!(!is_person("UPI/P2M/1/DEMO", "DEMO NAME"));
     }
 
     #[test]

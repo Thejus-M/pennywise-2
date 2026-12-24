@@ -509,6 +509,11 @@ fn split_counts_only_my_part_and_settles() {
     )
     .unwrap();
     assert_eq!(spend(&v), before - 600_00, "only my ₹300 is spending");
+    // Friends first; a shop with a person's name only at the end; no plain shop.
+    let c = pennywise_store::views::contacts(&v.v.main).unwrap();
+    let at = |n: &str| c.iter().position(|c| c.name == n);
+    assert!(at("Rohan M").unwrap() < at("Chai Point").unwrap());
+    assert!(at("Swiggy").is_none() && at("Self").is_none());
     let people = pennywise_store::split::people(&v.v.main).unwrap();
     assert_eq!(people.len(), 2);
     assert!(people.iter().all(|p| p.owes_minor == 300_00));
