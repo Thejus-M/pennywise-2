@@ -9,7 +9,7 @@
 
 	<h2 class="title">Payments saved twice</h2>
 	<p class="cap dim1">A bank can word one payment two ways, so it was saved twice. This keeps one of each: the copy with your category, note, split or bill. Undo brings a copy back.</p>
-	<Button onclick={() => store.fixCopies()}>Fix copies</Button>
+	<Button onclick={() => store.fixCopies()}>Find and hide copies</Button>
 	{#each store.copiesLeft as p (p.a.id)}
 		<div class="pair">
 		<p class="cap dim1">Both copies have your edits. Check they are one payment, then keep one:</p>

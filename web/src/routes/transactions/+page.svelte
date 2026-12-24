@@ -1,6 +1,5 @@
 <script lang="ts">
 	import Button from '#lib/ui/Button.svelte';
-	import CheckDraw from '#lib/ui/CheckDraw.svelte';
 	import CopiesCard from '#lib/shell/CopiesCard.svelte';
 	let copiesOpen = $state(false);
 	// The detail pane width: drag the grip on its left edge (keys: arrows, Home resets).
@@ -41,6 +40,11 @@
 	import TxnList from '#lib/sections/TxnList.svelte';
 	import RowPanel from '#lib/sections/RowPanel.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import Menu, { type MenuItem } from '#lib/ui/Menu.svelte';
+	import IconBtn from '#lib/ui/IconBtn.svelte';
+	import { rupees } from '#lib/format.ts';
+	import { shownSums } from '#lib/insights.ts';
+	import SelectBar from '#lib/sections/SelectBar.svelte';
 	import AiBar from '#lib/sections/AiBar.svelte';
 	import ReviewBar from '#lib/sections/ReviewBar.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
@@ -94,15 +98,6 @@
 	});
 
 	let scroller = $state<HTMLElement>();
-	// Export CSV acknowledges with a tick for a moment.
-	let exported = $state(false);
-	let exportTimer: ReturnType<typeof setTimeout> | undefined;
-	function exportNow() {
-		store.exportCsv();
-		exported = true;
-		clearTimeout(exportTimer);
-		exportTimer = setTimeout(() => (exported = false), 1600);
-	}
 	let q = $state(store.filter.q ?? '');
 	let searchEl = $state<HTMLInputElement>();
 	let timer: ReturnType<typeof setTimeout>;
@@ -111,9 +106,16 @@
 		timer = setTimeout(() => store.setFilterPart('q', q), 150);
 	}
 	const current = $derived(store.openId ? store.transactions.find((t: any) => t.id === store.openId) : null);
-	const total = $derived(
-		store.filtered.reduce((s: number, t: any) => (t.transferId || t.transferSelf ? s : s + t.amount), 0)
-	);
+	const filtered = $derived(store.filterCount > 0 || !!store.filter.q);
+	// A transfer is one row and counts once.
+	const count = $derived(store.rows.length);
+	const inAll = $derived(M.collapseTransfers(store.transactions, store.snap?.transfers ?? [], store.transactions).length);
+	const shown = $derived(shownSums(store.filtered, store.transactions));
+	const toolItems = $derived<MenuItem[]>([
+		{ icon: 'refresh', label: store.findingTransfers ? 'Looking for transfers…' : 'Find transfers', disabled: store.findingTransfers || store.offline, run: () => void store.findTransfers() },
+		{ icon: 'copy', label: 'Payments saved twice', run: () => (copiesOpen = true) },
+		{ icon: 'down', label: `Save ${count} ${count === 1 ? 'payment' : 'payments'} as CSV`, disabled: !count, run: () => { store.exportCsv(); store.toast('Saved as a CSV file.', '', undefined, 'csv'); } }
+	]);
 	function keys(e: KeyboardEvent) {
 		const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
 		if ((e.key === '/' && !typing) || (e.key === 'f' && (e.ctrlKey || e.metaKey))) {
@@ -128,20 +130,30 @@
 	}
 </script>
 
+{#snippet tools()}
+	<div class="tools">
+		<span class="count">{filtered ? `${count} of ${inAll}` : inAll} {inAll === 1 ? 'payment' : 'payments'}</span>
+		<Button kind="quiet" small title="Tick many payments and change them together (X)" pressed={store.selectionMode} onclick={() => (store.selectionMode ? store.endSelect() : (store.selectionMode = true))}>{store.selectionMode ? 'Done' : 'Select'}</Button>
+		<Menu items={toolItems} label="More" />
+	</div>
+{/snippet}
+{#snippet sums()}
+	{#if filtered && (shown.spent || shown.came)}
+		<p class="sums">{#if shown.spent}<span>Spent <b class="num">{rupees(shown.spent)}</b></span>{/if}{#if shown.came}<span>Came in <b class="num">{rupees(shown.came)}</b></span>{/if}</p>
+	{/if}
+{/snippet}
+
 <svelte:window onkeydown={keys} />
 <svelte:head><title>Transactions · pennywise</title></svelte:head>
 
 {#if store.wide}
-	<div class="page" style="--detail-w: {detailW}px">
+	<div class="page" class:alone={!current} style="--detail-w: {detailW}px">
 		<section class="center" aria-label="Transactions">
 			<div class="top">
 				<h1>Transactions</h1>
-				<span class="count">{store.filtered.length} of {store.transactions.length} · net <span class="num" class:debit={total < 0} class:credit={total > 0}>{total < 0 ? '-' : '+'}₹{M.formatGrouped(Math.abs(total))}</span>
-					<Button kind="quiet" small title="Find moves between your own accounts (undo works)" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</Button>
-					<Button kind="quiet" small title="Payments saved twice in two wordings: keep one of each (undo works)" onclick={() => { copiesOpen = !copiesOpen; if (copiesOpen) store.fixCopies(); }}>Fix copies</Button>
-					<Button kind="quiet" small title="Download the rows shown as CSV" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{#if exported}Exported <CheckDraw />{:else}Export CSV{/if}</span>{/key}</Button></span>
+				{@render tools()}
 			</div>
-			{#if copiesOpen}<div class="copies card"><CopiesCard /></div>{/if}
+			{#if copiesOpen}<div class="copies card"><CopiesCard /><IconBtn icon="close" label="Close" tip="left" onclick={() => (copiesOpen = false)} /></div>{/if}
 			<ReviewBar />
 			<AiBar />
 			<label class="search">
@@ -164,9 +176,11 @@
 <span class="chip-wrap" animate:flip={{ duration: 240, easing: quintOut }} in:popIn={{ duration: 260 }} out:popIn={{ duration: 140 }}><Chip active onclick={() => store.removeChip(c.id)} title="Remove this filter">{c.label} <Icon name="close" size={12} /></Chip></span>
 				{/each}
 			</div>
+			{@render sums()}
 			<div class="scroll" bind:this={scroller}>
 				{#if scroller}<TxnList rows={store.rows} {scroller} />{/if}
 			</div>
+			<SelectBar />
 		</section>
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 		<div class="grip" role="separator" aria-orientation="vertical" tabindex="0" title="Drag to resize the panel (double-click resets)" aria-label="Resize the detail panel" aria-valuenow={detailW} aria-valuemin={DW.min} aria-valuemax={DW.max} onpointerdown={gripDown} onkeydown={gripKey} ondblclick={() => setW(DW.def)}></div>
@@ -177,7 +191,7 @@
 				{/key}
 			{:else}
 				<div class="hint">
-					<p>Pick a transaction to see where it came from, or to change its name, category or note.</p>
+					<p>Pick a payment to change its category, name or note, or to see what the bank says.</p>
 					<dl>
 						<dt>/</dt><dd>search</dd>
 						<dt>↑ ↓</dt><dd>move between rows</dd>
@@ -199,15 +213,17 @@
 		<ReviewBar />
 		<AiBar />
 		<FilterBar bind:searchEl showCount={false} />
-		<p class="phone-count">{store.filtered.length} of {store.transactions.length} rows <button class="link" disabled={store.findingTransfers} onclick={() => store.findTransfers()}>{store.findingTransfers ? 'Looking…' : 'Find transfers'}</button> <button class="link" onclick={exportNow}>{#key exported}<span in:popIn={{ duration: 260 }}>{#if exported}Exported <CheckDraw />{:else}Export CSV{/if}</span>{/key}</button></p>
+		{@render tools()}
+		{@render sums()}
+		{#if copiesOpen}<div class="copies card"><CopiesCard /><IconBtn icon="close" label="Close" tip="left" onclick={() => (copiesOpen = false)} /></div>{/if}
 		<TxnList rows={store.rows} />
+		<SelectBar />
 	</main>
 {/if}
 
 <style>
 	.page {
 		display: grid;
-		grid-template-columns: minmax(320px, 1fr) var(--detail-w, 400px);
 		position: relative;
 		gap: 20px;
 		height: calc(100dvh - var(--notice-h, 0px));
@@ -222,16 +238,19 @@
 		align-items: center;
 		gap: 6px;
 	}
-	@media (max-width: 1240px) {
-		.page {
-			grid-template-columns: minmax(280px, 1fr) min(var(--detail-w, 360px), 62vw);
-		}
+	/* The saved width of the panel stays; what is drawn leaves the list its room. */
+	.page { --w: min(var(--detail-w, 400px), calc(100vw - 88px - 56px - 20px - 480px)); grid-template-columns: minmax(0, 1fr) var(--w); }
+	@media (max-width: 1239px) {
+		.page { --w: clamp(300px, var(--detail-w, 360px), calc(100vw - 88px - 56px - 20px - 340px)); }
+		.page.alone { grid-template-columns: minmax(0, 1fr); }
+		.page.alone .detail, .page.alone .grip { display: none; }
 	}
 	.detail {
 		overflow: auto;
 		padding-bottom: 24px;
 	}
 	.center {
+		position: relative; /* the bar of the ticked payments stands on the list */
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
@@ -240,10 +259,9 @@
 	}
 	.top {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		padding-top: 6px;
 	}
 	h1 {
 		margin: 0;
@@ -296,7 +314,7 @@
 		z-index: 20;
 		top: 16px;
 		bottom: 0;
-		right: calc(28px + var(--detail-w, 400px) + 6px);
+		right: calc(28px + var(--w) + 3px);
 		width: 14px;
 		cursor: col-resize;
 		touch-action: none;
@@ -364,19 +382,11 @@
 	.hint dd {
 		margin: 0;
 	}
-	.phone-count {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		margin: 0 4px;
-		font-size: 13px;
-		color: var(--dim-2);
-	}
-	.phone-count .link {
-		min-height: 40px;
-		color: var(--accent-text);
-		font-weight: 600;
-	}
+	.tools { display: flex; align-items: center; gap: 4px; }
+	.tools .count { margin-right: auto; padding: 0 8px 0 4px; white-space: nowrap; }
+	.sums { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 0 4px; color: var(--dim-1); font-size: 13px; }
+	.copies { position: relative; padding-right: 52px; }
+	.copies > :global(:last-child) { position: absolute; top: 8px; right: 8px; }
 	.feed {
 		width: min(100%, 560px);
 		margin: 0 auto;
@@ -399,5 +409,4 @@
 		.search:focus-within input::placeholder { opacity: 1; transition: opacity var(--t-slow) 120ms; }
 	}
 	@media (max-width: 899px) and (prefers-reduced-motion: reduce) { .search { transition: none; } }
-	.count :global(.b) { margin-left: 8px; }
 </style>

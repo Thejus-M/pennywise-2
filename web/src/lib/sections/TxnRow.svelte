@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/Icon.svelte';
-	import { quintOut, popIn, swipeRow } from '#lib/motion.ts';
+	import { quintOut, swipeRow } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
 	// One transaction: category circle, name, account line, amount and
 	// balance. A dot marks rows not reviewed yet. Click opens it: in place on
@@ -23,7 +23,6 @@
 	const open = $derived(store.openId === t.id);
 	const selected = $derived(!!store.selected[t.id]);
 	const pending = $derived(t.status && t.status !== 'settled');
-	const sub = $derived(t.category ? `${t.category}${t.subcategory ? ' · ' + t.subcategory : ''}` : '');
 
 	// "MEERA V" → "MEERA"; "A ARJUN" → "ARJUN" (a lone initial is not a name).
 	const shortName = (n: string) => n.split(/\s+/).find((w) => w.replace(/\./g, '').length > 1) || n;
@@ -36,32 +35,30 @@
 	const splitTitle = $derived((t.split?.people ?? []).map((p: any) => `${p.person}: ₹${M.formatGrouped(p.share)}${p.settled ? ' (paid back)' : ''}`).join('\n'));
 	const splitOpen = $derived((t.split?.people ?? []).some((p: any) => !p.settled));
 
-	// A long press on the category circle says which category it is.
-	let catTip = $state(false);
-	let pressTimer: ReturnType<typeof setTimeout> | undefined;
-	let tipTimer: ReturnType<typeof setTimeout> | undefined;
-	let longPressed = false;
+	/** The page has the bar for ticked payments (a trip has its own way), and the two sides of a transfer stay out. */
+	const canTick = $derived(!isLeg && !onTrip);
+	// Hold a row (touch) to tick it: the way into "select many". The category stands in words in the row.
 	const catLabel = $derived(isLeg ? 'Transfer between your accounts' : t.category ? `${t.category}${t.subcategory ? ' › ' + t.subcategory : ''}` : 'No category yet');
-	function pressStart() {
-		longPressed = false;
+	let pressTimer: ReturnType<typeof setTimeout> | undefined;
+	let held = false;
+	let from = { x: 0, y: 0 };
+	function pressStart(e: PointerEvent) {
+		held = false;
 		clearTimeout(pressTimer);
+		if (e.pointerType === 'mouse' || !canTick || store.reviewRun) return;
+		from = { x: e.clientX, y: e.clientY };
 		pressTimer = setTimeout(() => {
-			longPressed = true;
-			catTip = true;
+			held = true;
 			navigator.vibrate?.(15);
-			clearTimeout(tipTimer);
-			tipTimer = setTimeout(() => (catTip = false), 1800);
+			store.tick(t.id);
 		}, 450);
 	}
-	function pressEnd() {
-		clearTimeout(pressTimer);
-	}
-	function avatarClick(e: Event) {
-		// the click that ends a long press does not also open the row
-		if (longPressed) {
-			e.stopPropagation();
-			longPressed = false;
-		}
+	const pressMove = (e: PointerEvent) => { if (Math.hypot(e.clientX - from.x, e.clientY - from.y) > 8) clearTimeout(pressTimer); };
+	const pressEnd = () => clearTimeout(pressTimer);
+	function clicked(e: MouseEvent) {
+		if (held) return void (held = false); // the click that ends the hold
+		if (store.selectionMode || ((e.shiftKey || e.ctrlKey || e.metaKey) && canTick)) return !canTick ? undefined : store.tick(t.id, e.shiftKey);
+		toggleOpen();
 	}
 
 	// With Cashew on: the widget's Cashew mark (Model.cashewMark): in Cashew ✓, waiting or edited (sync arrows),
@@ -77,18 +74,12 @@
 	});
 
 	function toggleOpen() {
-		if (store.selectionMode) return toggleSelect();
+		if (store.selectionMode) return !canTick ? undefined : store.tick(t.id);
 		if (open && !store.wide) store.closeRow();
 		else {
 			store.closeRow();
 			store.openId = t.id;
 		}
-	}
-	function toggleSelect() {
-		const s = { ...store.selected };
-		if (s[t.id]) delete s[t.id];
-		else s[t.id] = true;
-		store.selected = s;
 	}
 	function keys(e: KeyboardEvent) {
 		if (e.target !== e.currentTarget) return;
@@ -96,6 +87,7 @@
 		// The panel is about to take the focus: what you type now is for its field, not for the row.
 		if (store.want?.id === t.id && k !== 'Escape') return;
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
+		if (e.shiftKey && (k === 'ArrowDown' || k === 'ArrowUp') && canTick && !store.selected[t.id]) store.tick(t.id);
 		if ((k === 'ArrowRight' || k === 'Enter') && open && !store.selectionMode) {
 			// Into the open panel; Esc there comes back here.
 			const row = e.currentTarget as HTMLElement;
@@ -109,14 +101,16 @@
 		else if ((k === 'b' || k === 'B') && store.receiptByTxn[t.id]) store.openViewer(store.receiptByTxn[t.id].id);
 		else if (k === 'i' || k === 'I') store.explain(t.id);
 		else if (k === 'r' || k === 'R') void store.toggleReviewed(t);
-		else if ((k === 'x' || k === 'X' || k === ' ') && store.selectionMode) toggleSelect();
+		else if ((k === 'x' || k === 'X' || (k === ' ' && store.selectionMode)) && canTick) store.tick(t.id);
 		else if (k === 'Enter') toggleOpen();
+		else if (k === 'Escape' && store.selectionMode) store.endSelect();
 		else if (k === 'Escape' && open) store.closeRow();
 		else if (k === 'ArrowDown' || k === 'ArrowUp') {
 			const rows = [...document.querySelectorAll<HTMLElement>('[data-row]')];
 			const next = rows[rows.indexOf(e.currentTarget as HTMLElement) + (k === 'ArrowDown' ? 1 : -1)];
 			next?.focus();
-			if (store.wide && next?.dataset.id) store.openId = next.dataset.id;
+			if (e.shiftKey && canTick && next?.dataset.id && !next.dataset.id.includes('>') && !next.dataset.id.startsWith('self:')) { if (!store.selected[next.dataset.id]) store.tick(next.dataset.id); }
+			else if (store.wide && next?.dataset.id && !store.selectionMode) store.openId = next.dataset.id;
 		} else return;
 		e.preventDefault();
 	}
@@ -141,29 +135,27 @@
 		role="button"
 		tabindex="0"
 		aria-expanded={open}
-		onclick={toggleOpen}
+		onclick={clicked}
+		onpointerdown={pressStart}
+		onpointermove={pressMove}
+		onpointerup={pressEnd}
+		onpointerleave={pressEnd}
+		onpointercancel={pressEnd}
+		oncontextmenu={(e) => { if (!store.wide) e.preventDefault(); }}
 		onkeydown={keys}
 	>
-		{#if store.selectionMode}
-			<span class="check" class:on={selected} aria-hidden="true"></span>
-		{/if}
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<span
-			class="avw"
-			onpointerdown={pressStart}
-			onpointerup={pressEnd}
-			onpointerleave={pressEnd}
-			onpointercancel={pressEnd}
-			oncontextmenu={(e) => { if (!store.wide) e.preventDefault(); }}
-			onclick={avatarClick}
-		>
-			<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} size={store.wide ? 32 : 40} />
-			{#if catTip}<span class="cattip" role="status" transition:popIn={{ duration: 160, scale: 0.9 }}>{catLabel}</span>{/if}
+		<span class="avw" title={catLabel}>
+			{#if store.selectionMode && canTick}<span class="check" class:on={selected}><span class="sr">{selected ? 'Ticked' : 'Not ticked'}</span></span>
+			{:else}
+				<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} size={store.wide ? 32 : 40} />
+				<!-- A mouse finds the tick box in place of the icon. X does it by keyboard. -->
+				{#if store.wide && canTick}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><span class="check hover" title="Tick (X)" onclick={(e) => { e.stopPropagation(); store.tick(t.id, e.shiftKey); }}></span>{/if}
+			{/if}
 		</span>
 		<span class="body">
 			<span class="r">
 				<span class="name">
-					{#if !t.tracked && !store.cashewTracks}<span class="new" title="Not reviewed yet"></span>{/if}
+					{#if !t.tracked && !store.cashewTracks}<span class="new" title="Not reviewed yet"><span class="sr">Not reviewed yet</span></span>{/if}
 					<span class="text">{name}</span>
 					{#if cmark}{#if cmark.tone === 'ok'}<span class="cmark ok" title={cmark.tip}>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d={cmark.d} /></svg>
@@ -195,9 +187,10 @@
 			</span>
 			<span class="r meta">
 				<span class="where">
+					{#if !isLeg}{#if !t.category && store.wide && !store.selectionMode}<button type="button" class="cat set" tabindex="-1" onclick={(e) => { e.stopPropagation(); store.edit(t.id, 'category'); }}>Set category</button>{:else if !t.category}<span class="cat set">No category</span>{:else}<span class="cat">{t.category}{#if t.subcategory}<span class="part">{' · '}{t.subcategory}</span>{/if}</span>{/if}<span class="sep">·</span>{/if}
 					{#if network}<NetworkMark {network} size={10} />{/if}
 					<BankMark bank={t.bank} size={10} />
-					<span class="acct">{account}</span>
+					<span class="acct">{store.wide ? account : t.last4 ? `••${t.last4}` : account}</span>
 					{#if t.refundOf !== undefined}<span class="rfd" title="A refund">↩ refund</span>
 					{:else if t.refundState === 'full' || t.refundState === 'partial'}<span class="rfd" title="Refunded ₹{t.refundedAmount}">{t.refundState === 'full' ? 'refunded' : 'part refunded'}</span>
 					{:else if t.refundState === 'pending'}<span class="rfd wait" title="A refund is expected">refund due</span>{/if}
@@ -206,7 +199,6 @@
 					{#if splitNames}<span class="spl" class:open={splitOpen} title={splitTitle}>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.3 3-5 6-5s5.4 1.7 6 5 M16 5.5a3 3 0 0 1 0 5.6 M18 14.3c1.7.6 2.7 2.2 3 4.7" /></svg>{splitNames}</span>{/if}
 					{#if t.recurring}<span class="rec" title="Recurring · {t.recurring.title} · paid">↻ paid</span>{/if}
-					{#if sub}<span class="sep cat-wide">·</span><span class="cat cat-wide">{sub}</span>{/if}
 					{#if t.accountClosed}<span class="tag">closed card</span>{/if}
 					{#if t.dupeOf}<span class="tag dup" title="Looks like a copy of another row. Open it to check.">dup?</span>{/if}
 					{#if t.locked}<span class="lockmark" title="Locked: the running balance was checked, and a fetch leaves this row alone" aria-label="Locked">
@@ -227,8 +219,13 @@
 </div>
 
 <style>
-	.avw { position: relative; display: inline-flex; flex: none; -webkit-touch-callout: none; user-select: none; }
-	.cattip { position: absolute; z-index: 5; left: 0; top: calc(100% + 6px); padding: 6px 10px; border-radius: var(--r-md); background: var(--raised); color: var(--fg); box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); font-size: 12px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+	.avw { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; }
+	.row.compact .avw { width: 32px; height: 32px; }
+	.row { -webkit-touch-callout: none; }
+	@media (pointer: coarse) { .row { user-select: none; } }
+	.check.hover { position: absolute; inset: 0; margin: auto; box-shadow: 0 0 0 8px var(--surface); background: var(--surface); opacity: 0; }
+	.check.hover::before { content: ''; position: absolute; inset: -10px; }
+	@media (hover: hover) { .avw:hover .check.hover { opacity: 1; } }
 	.spl { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim-1); font-size: 11px; font-weight: 600; }
 	.spl.open { color: var(--pending); }
 	.spl svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
@@ -429,7 +426,9 @@
 		text-align: right;
 	}
 	.rec { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--credit) 14%, transparent); color: var(--credit); font-size: 11px; font-weight: 600; line-height: 1.6; }
-	@media (max-width: 899px) { .cat-wide { display: none; } }
+	.cat.set { flex: none; color: var(--pending); font: inherit; font-weight: 600; }
+	button.cat.set:hover { text-decoration: underline; }
+	.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 	.rfd { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--mark-refund) 16%, transparent); color: var(--mark-refund); font-size: 11px; font-weight: 600; line-height: 1.6; }
 	.rfd.wait { background: color-mix(in srgb, var(--pending) 14%, transparent); color: var(--pending); }
 	.mark { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--chip); color: var(--dim-1); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }

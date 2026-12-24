@@ -95,7 +95,7 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			return commandDone('txn.categorise', { id, category_id: cid });
 		}
 		case 'txn-category-many': {
-			const [category, sub, ...ids] = pos;
+			const [category, sub, ...ids] = args.slice(1);
 			const cid = categoryId(ctx, category, sub);
 			if (category && !cid) throw new P2Error(400, 'invalid', `No category called ${category}${sub ? ' › ' + sub : ''}.`);
 			return commandWithId('txn.categorise_many', { ids, category_id: cid });
