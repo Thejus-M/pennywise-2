@@ -366,7 +366,8 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			const key = name === 'goods-merge' ? 'goods.merge' : 'goods.category';
 			const map: Record<string, string> = { ...(ctx.views.settings.settings?.[key] ?? {}) };
 			const [item, value] = pos;
-			if (value) map[item] = value;
+			// '' as a category means "none", said by the user; as a join it takes the join away.
+			if (value || name === 'goods-set-category') map[item] = value ?? '';
 			else delete map[item];
 			await command('setting.set', { key, value: map });
 			return;

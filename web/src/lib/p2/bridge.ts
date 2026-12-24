@@ -8,6 +8,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { askOf } from '#lib/shell/ask.ts';
 import { p2, P2Error, setCsrf, newId } from './client.ts';
 import { buildSnapshot, loadViews, type Views } from './snapshot.ts';
 import { runWrite, NotYet } from './writes.ts';
@@ -152,9 +153,9 @@ function stageOf(job: Any): Any {
 	switch (job.status) {
 		case 'need_otp':
 		case 'need_input':
-			return { stage: 'otp-needed', message: job.need?.hint || msg || 'Waiting for the code', updated };
+			return { stage: 'otp-needed', message: msg || 'Waiting for the code', ask: askOf(job), updated };
 		case 'qr':
-			return { stage: 'qr-ready', message: msg, updated: String(job.need?.expires_at ?? updated), qr: job.need?.png_b64 ? `data:image/png;base64,${job.need.png_b64}` : '' };
+			return { stage: 'qr-ready', message: msg, updated: String(job.need?.expires_at ?? updated), expires: job.need?.expires_at ?? '', qr: job.need?.png_b64 ? `data:image/png;base64,${job.need.png_b64}` : '' };
 		case 'done':
 			return { stage: 'done', message: msg, updated };
 		case 'failed':

@@ -1,157 +1,175 @@
 <script lang="ts">
-	// The bank asks for a QR scan or a one-time code during a fetch. This
-	// takes focus until the step is done or cancelled.
+	// The bank asks something during a fetch: a code, the letters in a picture, its own question, a
+	// sign-in page or a QR scan. This takes the focus until it is answered or the fetch is stopped.
+	// An answer goes to the server and is kept nowhere: not in a log, a toast or the browser.
+	import { onDestroy } from 'svelte';
 	import { store } from '#lib/store.svelte.ts';
+	import { time } from '#lib/format.ts';
+	import type { Ask } from './ask.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
+	import Button from '#lib/ui/Button.svelte';
+	import CodeBoxes from '#lib/ui/CodeBoxes.svelte';
 
 	const runBank = $derived(store.banks.find((b) => b.id === store.running));
 	const status = $derived(store.running ? store.fetchStatus[store.running] : null);
-	const needsOtp = $derived(status?.stage === 'otp-needed');
-	const qrStamp = $derived(status?.stage === 'qr-ready' ? status.updated || '1' : '');
-	const open = $derived(!!runBank && (needsOtp || !!qrStamp));
+	const ask = $derived<Ask | null>(status?.stage === 'otp-needed' ? (status.ask ?? null) : null);
+	const qr = $derived(status?.stage === 'qr-ready');
+	const last = $derived((store.running ?? '') + (ask ? ':' + ask.n : ''));
+
+	let sentFor = $state(''); // the question that has its answer; the dialog waits for the next step
+	let answered = $state<Ask | null>(null);
+	let text = $state('');
+	let failed = $state('');
+	let stopping = $state(false);
+	let again = $state(0);
+	let ticker: ReturnType<typeof setInterval> | undefined;
+	onDestroy(() => (clearInterval(ticker), clearTimeout(patience)));
+
+	// After an answer the same question stays, locked, until the fetch says what comes next: a new
+	// question, or a step that is not the check of this answer.
+	let wasSaying = $state('');
+	let tooLong = $state(false);
+	let patience: ReturnType<typeof setTimeout> | undefined;
+	const checking = $derived(status?.stage === 'running' && !tooLong && (status.message === wasSaying || /check/i.test(status.message ?? '')));
+	const waiting = $derived(!!sentFor && (ask ? sentFor === `${store.running}:${ask.n}` : checking));
+	const shown = $derived(ask ?? (waiting ? answered : null));
+	const open = $derived(!!runBank && (!!shown || qr));
+	const label = $derived(runBank?.label ?? 'The bank');
+	// SBI and Axis send a new code when they are asked for one.
+	const canResend = $derived(shown?.kind === 'otp' && /sbi|axis/i.test(label));
+	const title = $derived(
+		qr
+			? `Scan with the ${label} app`
+			: shown?.kind === 'captcha'
+				? 'Type the letters in the picture'
+				: shown?.kind === 'text'
+					? `${label} asks a question`
+					: shown?.kind === 'oauth'
+						? `Sign in to ${label}`
+						: `Type the code from ${label}`
+	);
+	const until = $derived(qr ? time(String(status?.expires ?? '')) : '');
 
 	let dialog = $state<HTMLDialogElement>();
+	let field = $state<HTMLInputElement>();
 	$effect(() => {
 		if (!dialog) return;
 		if (open && !dialog.open) dialog.showModal();
 		if (!open && dialog.open) dialog.close();
 	});
+	// A new question: empty the field and start again.
+	$effect(() => {
+		if (!ask || last === sentFor) return;
+		sentFor = '';
+		text = '';
+		failed = '';
+	});
+	$effect(() => {
+		if (!open) {
+			stopping = false;
+			text = '';
+			answered = null;
+			sentFor = '';
+		}
+	});
+	$effect(() => {
+		if (field && !waiting) field.focus();
+	});
 
-	let digits = $state<string[]>(['', '', '', '', '', '']);
-	let boxes: HTMLInputElement[] = [];
-	function setDigit(i: number, v: string) {
-		const clean = v.replace(/\D/g, '');
-		if (clean.length > 1) return fill(clean);
-		digits[i] = clean;
-		if (clean && i < 5) boxes[i + 1]?.focus();
-		if (digits.every((d) => d)) submit();
+	async function send(value: string) {
+		if (!ask || waiting || !value.trim()) return;
+		[sentFor, answered, failed, wasSaying, tooLong] = [last, ask, '', status?.message ?? '', false];
+		clearTimeout(patience);
+		patience = setTimeout(() => (tooLong = true), 20_000);
+		text = '';
+		const why = await store.answerBank(value);
+		if (why) [sentFor, failed] = ['', why];
 	}
-	function fill(code: string) {
-		const c = code.replace(/\D/g, '').slice(0, 6).split('');
-		digits = [...c, ...Array(6 - c.length).fill('')];
-		boxes[Math.min(c.length, 5)]?.focus();
-		if (c.length === 6) submit();
-	}
-	function key(i: number, e: KeyboardEvent) {
-		if (e.key === 'Backspace' && !digits[i] && i > 0) boxes[i - 1]?.focus();
-		if (e.key === 'Enter') submit();
-	}
-	function submit() {
-		const code = digits.join('');
-		if (code.length < 4) return;
-		store.sendOtp(code);
-		digits = ['', '', '', '', '', ''];
+	function resend() {
+		void send('resend');
+		again = 30;
+		clearInterval(ticker);
+		ticker = setInterval(() => --again <= 0 && clearInterval(ticker), 1000);
 	}
 </script>
 
-<dialog bind:this={dialog} oncancel={(e) => { e.preventDefault(); store.cancelFetch(); }} aria-labelledby="login-title">
-	{#if runBank}
+<dialog bind:this={dialog} oncancel={(e) => { e.preventDefault(); stopping = !stopping; }} aria-labelledby="login-title">
+	{#if open && runBank}
 		<header>
 			<BankMark bank={runBank.txdb} size={20} />
-			<h2 id="login-title">{runBank.label} login</h2>
+			<h2 id="login-title">{title}</h2>
+			<button type="button" class="x" aria-label="Stop the fetch" onclick={() => (stopping = true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
 		</header>
-		{#if needsOtp}
-			<p class="lead">Type the code {runBank.label} sent to your phone.</p>
-			<div class="boxes" role="group" aria-label="One-time code">
-				{#each digits as d, i (i)}
-					<input
-						bind:this={boxes[i]}
-						value={d}
-						inputmode="numeric"
-						autocomplete={i === 0 ? 'one-time-code' : 'off'}
-						maxlength={i === 0 ? 6 : 1}
-						aria-label="Digit {i + 1}"
-						oninput={(e) => setDigit(i, (e.currentTarget as HTMLInputElement).value)}
-						onkeydown={(e) => key(i, e)}
-						onpaste={(e) => {
-							e.preventDefault();
-							fill(e.clipboardData?.getData('text') ?? '');
-						}}
-					/>
-				{/each}
-			</div>
-		{:else if qrStamp}
-			<p class="lead">Scan this with the {runBank.label} app on your phone.</p>
-			<div class="qr"><img src={status?.qr} alt="Login QR for {runBank.label}" /></div>
-			<p class="hint">On the phone itself? Open pennywise on the PC to scan.</p>
+		{#if stopping}
+			<p class="lead">Stop the fetch? Nothing is saved until it is done.</p>
+			<footer>
+				<Button kind="quiet" onclick={() => (stopping = false)}>Go on</Button>
+				<Button kind="danger" onclick={() => store.cancelFetch()}>Stop the fetch</Button>
+			</footer>
+		{:else if qr}
+			<div class="qr"><img src={status?.qr} alt="Login code for {label}" /></div>
+			<p class="lead mid">{until ? `Valid until ${until}. ` : ''}On this phone? It cannot scan its own screen: open pennywise on the PC.</p>
+		{:else if shown}
+			<form onsubmit={(e) => { e.preventDefault(); void send(text); }}>
+				{#if shown.kind === 'otp'}
+					<p class="lead">It comes as an SMS on your phone.{shown.clipboard ? ' A code that you copy on the PC goes in by itself.' : ''}</p>
+					{#key last}<CodeBoxes length={shown.digits} label="Code from {label}" disabled={waiting} bad={!!shown.why && !waiting} onfull={send} />{/key}
+				{:else}
+					{#if shown.kind === 'captcha'}
+						{#if shown.picture}<div class="pic"><img src={shown.picture} alt="Letters to type" /></div>{:else}<p class="lead">The picture did not come. Stop the fetch and try again.</p>{/if}
+					{:else if shown.kind === 'oauth'}
+						<p class="lead">Sign in on the page of {label}. Then copy the whole address of the last page and paste it here.</p>
+						{#if shown.url}<a class="out" href={shown.url} target="_blank" rel="noreferrer noopener">Open the sign-in page</a>{/if}
+					{/if}
+					<label>
+						<span>{shown.kind === 'captcha' ? 'Letters and numbers' : shown.kind === 'oauth' ? 'Address of the last page' : shown.prompt || `Your answer for ${label}`}</span>
+						<input bind:this={field} bind:value={text} disabled={waiting} autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
+					</label>
+					<Button kind="main" type="submit" busy={waiting} disabled={!text.trim() && !waiting}>{waiting ? 'Checking…' : 'Send'}</Button>
+				{/if}
+				<p class="state" class:bad={!waiting && !!(failed || shown.why)} role="status">
+					{waiting ? 'Checking the answer…' : failed || shown.why}
+				</p>
+			</form>
+			<footer>
+				{#if canResend}<Button kind="quiet" disabled={again > 0 || waiting} onclick={resend}>{again > 0 ? `New code in ${again} s` : 'Send a new code'}</Button>{/if}
+				<Button kind="quiet" onclick={() => (stopping = true)}>Stop the fetch</Button>
+			</footer>
 		{/if}
-		<p class="status">{status?.message}</p>
-		<footer><button class="btn" onclick={() => store.cancelFetch()}>Cancel fetch</button></footer>
 	{/if}
 </dialog>
 
 <style>
 	dialog {
 		border: 0;
-		padding: 24px;
+		padding: 16px 20px 12px;
 		border-radius: var(--r-xl);
 		background: var(--raised);
 		color: var(--fg);
 		box-shadow: var(--elev);
-		width: min(420px, calc(100vw - 32px));
+		width: min(420px, calc(100vw - 24px));
+		max-height: calc(100dvh - 24px);
 	}
-	dialog::backdrop {
-		background: var(--scrim);
-		backdrop-filter: blur(3px);
-	}
-	header {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-	}
-	h2 {
-		margin: 0;
-		font-size: 20px;
-	}
-	.lead {
-		color: var(--dim-1);
-		font-size: 15px;
-	}
-	.boxes {
-		display: flex;
-		gap: 8px;
-		justify-content: center;
-	}
-	.boxes input {
-		width: 46px;
-		height: 56px;
-		text-align: center;
-		font-family: var(--mono);
-		font-size: 24px;
-		font-weight: 700;
-		border-radius: var(--r-lg);
-		background: var(--surface);
-		border: 2px solid transparent;
-	}
-	.boxes input:focus {
-		border-color: var(--accent);
-	}
-	.qr {
-		display: grid;
-		place-items: center;
-		padding: 16px;
-		border-radius: var(--r-xl);
-		background: #0b1628;
-	}
-	.qr img {
-		width: min(260px, 70vw);
-		image-rendering: pixelated;
-	}
-	.hint,
-	.status {
-		font-size: 13px;
-		color: var(--dim-2);
-		text-align: center;
-	}
-	footer {
-		display: flex;
-		justify-content: flex-end;
-	}
-	.btn {
-		font-weight: 700;
-		padding: 10px 16px;
-		border-radius: var(--r-lg);
-		color: var(--accent-text);
-		background: var(--accent-container);
-	}
+	/* Under the finger, over the keyboard. */
+	@media (max-width: 479px) { dialog { margin-top: 12px; padding: 12px 16px 8px; } }
+	dialog::backdrop { background: var(--scrim); }
+	header { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+	h2 { flex: 1; min-width: 0; margin: 0; font-size: 18px; line-height: 1.25; }
+	.x { flex: none; width: 44px; height: 44px; margin-right: -10px; display: grid; place-items: center; border-radius: var(--r-md); color: var(--dim-2); }
+	.x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+	form { display: grid; gap: 14px; margin: 6px 0 0; }
+	p { margin: 0; }
+	.lead { color: var(--dim-1); font-size: 14px; line-height: 1.45; }
+	.lead.mid { text-align: center; margin: 12px 0 8px; }
+	.pic { display: grid; place-items: center; padding: 10px; border-radius: var(--r-md); background: #fff; }
+	.pic img { min-height: 72px; max-width: 100%; object-fit: contain; }
+	label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+	label input { width: 100%; height: 46px; padding: 0 12px; border-radius: var(--r-md); border: 1px solid var(--border-normal); background: var(--surface); color: var(--fg); font: 500 16px var(--sans); }
+	label input:focus { outline: 2px solid var(--focus); border-color: transparent; }
+	.out { color: var(--accent-text); font-size: 14px; font-weight: 700; min-height: 32px; }
+	.state { min-height: 20px; font-size: 13px; color: var(--dim-2); }
+	.state.bad { color: var(--debit); }
+	.qr { display: grid; place-items: center; padding: 16px; border-radius: var(--r-lg); background: #fff; margin-top: 8px; }
+	.qr img { width: min(260px, 70vw); image-rendering: pixelated; }
+	footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 4px -8px 0; }
 </style>
