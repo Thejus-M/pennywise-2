@@ -10,7 +10,7 @@ const COLUMNS = ['Date', 'Name', 'Amount (₹)', 'Category', 'Subcategory', 'Acc
  *  that a spreadsheet would read as a formula gets a leading apostrophe. */
 export function csvField(v: unknown): string {
 	if (v === null || v === undefined) return '';
-	if (typeof v === 'number') return String(Math.round(v * 100) / 100);
+	if (typeof v === 'number') return v.toFixed(2); // the only numbers are amounts
 	let s = String(v);
 	if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
 	return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

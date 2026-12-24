@@ -116,7 +116,7 @@
 		<div class="months" class:intro role="group" aria-label="Spend per month">
 			{#each fyMonths as x, i (x.m)}
 				<button style="--i: {i}" class="mbar" class:future={x.future} disabled={x.future} title="{monthName(x.m)}: {rupees(x.v)}" onclick={() => (store.homeMonth = x.m)}>
-					<span class="amt num">{x.v > 0 ? '₹' + Math.round(x.v / 1000).toLocaleString('en-IN') + 'k' : ''}</span>
+					<span class="amt num">{x.v > 0 ? '₹' + (x.v >= 1000 ? (x.v / 1000).toFixed(1) + 'k' : Math.round(x.v)) : ''}</span>
 					<span class="col"><span style="transform: scaleY({x.v / fyMax})"></span></span>
 					<span class="mn">{monthName(x.m, false).slice(0, 3)}</span>
 				</button>

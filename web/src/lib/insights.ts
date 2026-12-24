@@ -174,11 +174,11 @@ export function categorySpend(rows: Txn[], ym: string): CategorySlice[] {
 		if (!v) continue;
 		// A bill whose items are in several categories: the spend splits by those parts
 		// (they add up to the paid amount, so scale them to the unrefunded part `v`).
-		const parts = !isTransfer(t) && !isTrip(t) ? ((t as any).categoryParts as { category: string; amount: number }[] | undefined) : undefined;
+		const parts: { category: string; amount: number }[] | undefined = isTransfer(t) ? undefined : isTrip(t) ? t.tripRest?.parts : (t as any).categoryParts;
 		const paid = parts?.reduce((s, p) => s + p.amount, 0) ?? 0;
 		const slices: [string, number][] = parts?.length && paid > 0
 			? parts.map((p) => [p.category || 'Uncategorized', (v * p.amount) / paid])
-			: [[isTransfer(t) ? FEE_CATEGORY : (isTrip(t) ? t.tripRest?.category : t.category) || 'Uncategorized', v]];
+			: [[isTransfer(t) ? FEE_CATEGORY : (isTrip(t) ? '' : t.category) || 'Uncategorized', v]];
 		for (const [name, amount] of slices) {
 			const cur = by.get(name) ?? { amount: 0, count: 0 };
 			cur.amount += amount;

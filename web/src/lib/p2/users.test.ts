@@ -58,7 +58,7 @@ test('W3 a payment with a never line is counted once: trip or everyday', async (
 		if (p === 'categories') return J({ categories: [{ id: 'g', name: 'Groceries' }, { id: 's', name: 'Shopping' }] });
 		if (p === 'txns') return J({ txns: [{ id: 'x', account_id: 'a', booked_on: '2026-12-09', amount_minor: -40200, text: 'KIRANA', category_id: 'g', flow: 'spend' }] });
 		// What trip::list gives for the item split of `never_category_first_in_an_item_split`.
-		if (p === 'trips') return J({ never: ['g'], trips: [{ id: 't', name: 'Goa', start_on: '2026-12-09', end_on: '2026-12-10', spent_minor: 10050, by_category: [['s', 10050]], txns: [{ id: 'x', how: 'date', my_minor: 10050, rest_minor: 30150, rest_category_id: 'g', amount_minor: -40200 }] }] });
+		if (p === 'trips') return J({ never: ['g'], trips: [{ id: 't', name: 'Goa', start_on: '2026-12-09', end_on: '2026-12-10', spent_minor: 10050, by_category: [['s', 10050]], txns: [{ id: 'x', how: 'date', my_minor: 10050, rest_minor: 30150, rest_by_category: [['g', 30150]], amount_minor: -40200 }] }] });
 		return J(base[p] ?? {});
 	});
 	const s = buildSnapshot(await loadViews());
