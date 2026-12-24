@@ -163,18 +163,59 @@ fn set_category_of(tx: &Transaction, id: &str, c: &Option<String>) -> R<()> {
 }
 
 /// `payee.teach`: use this category for every payment to this payment's payee.
-/// The payment itself follows the rule (its own category is cleared).
+///
+/// The payment itself gets it for sure: where something beats the payee rule (its bill, a
+/// custom rule, an own pick), its own pick becomes the new category. Other payments with an
+/// own pick keep it, except when that pick was only the payee's old category: an earlier
+/// "all from this payee" left it there, and it is no exception.
+/// `payments` says how many payments have the category because of this command.
 pub fn teach(tx: &Transaction, a: &Teach) -> R<Value> {
     let id = of_txn_text(tx, &a.txn_id)?;
+    let old: Option<String> =
+        tx.query_row("SELECT category_id FROM payee WHERE id = ?1", [&id], |r| {
+            r.get(0)
+        })?;
     set_category_of(tx, &id, &a.category_id)?;
-    tx.execute(
-        &format!(
-            "UPDATE txn_user SET category_id = NULL, updated_at = {NOW_SQL} \
-             WHERE txn_id = ?1 AND deleted_at IS NULL AND category_id IS ?2"
-        ),
-        params![a.txn_id, a.category_id],
+    let source: Option<String> = tx
+        .query_row(
+            "SELECT cat_source FROM d_txn WHERE txn_id = ?1 AND line_no = 0",
+            [&a.txn_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let follows = |s: &str| matches!(s, "none" | "payee" | "rule" | "guess");
+    let pinned = !follows(source.as_deref().unwrap_or("none"));
+    if pinned {
+        crate::ledger::txn_categorise(
+            tx,
+            &crate::ledger::TxnCategorise {
+                id: a.txn_id.clone(),
+                category_id: a.category_id.clone(),
+                flow: None,
+            },
+        )?;
+    } else {
+        // A transfer or a refund that only might be one: the pick settles it.
+        crate::ledger::follow_pick(tx, &a.txn_id, None, &a.category_id)?;
+    }
+    let mut moved = 0i64;
+    if old.is_some() && old != a.category_id {
+        moved = tx.execute(
+            &format!(
+                "UPDATE txn_user SET category_id = ?1, updated_at = {NOW_SQL} \
+                 WHERE deleted_at IS NULL AND category_id = ?2 AND txn_id <> ?3 \
+                 AND txn_id IN (SELECT txn_id FROM d_txn WHERE payee_id = ?4)"
+            ),
+            params![a.category_id, old, a.txn_id, id],
+        )? as i64;
+    }
+    let following: i64 = tx.query_row(
+        "SELECT count(DISTINCT txn_id) FROM d_txn WHERE payee_id = ?1 AND txn_id <> ?2 \
+         AND line_no = 0 AND cat_source IN ('none', 'payee', 'rule', 'guess')",
+        [&id, &a.txn_id],
+        |r| r.get(0),
     )?;
-    Ok(json!({ "payee_id": id }))
+    Ok(json!({ "payee_id": id, "payments": following + moved + 1 }))
 }
 
 /// `payee.set_category`: the rule for a payee (None: no rule).

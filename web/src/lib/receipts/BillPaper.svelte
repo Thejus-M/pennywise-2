@@ -13,7 +13,7 @@
 	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
 	import { lineShares, personInitials, splitColor } from '#lib/split/maths.ts';
 	import { collapse } from '#lib/motion.ts';
-	import InlineEdit from './InlineEdit.svelte';
+	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import { checkLine, parseAmount, receiptNotes, slipLines } from './bill-lines.ts';
 	import { billCategory, itemDiscount, savedOn, sumsHold } from './bill-list.ts';
 	import type { BillOp, HeadField, ItemField, TaxKey } from './bill-patch.ts';

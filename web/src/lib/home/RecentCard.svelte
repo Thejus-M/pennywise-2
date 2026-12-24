@@ -1,8 +1,8 @@
 <script lang="ts">
+	import { openTransaction } from '#lib/open.ts';
 	import Segment from '#lib/ui/Segment.svelte';
 	// Newest rows across every bank, or only the ones to review. A tick marks
 	// a row reviewed in place; a click opens it in Transactions.
-	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { replay } from '#lib/motion.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
@@ -18,8 +18,7 @@
 	function open(id: string) {
 		if (tab === 'review') store.showReview();
 		else store.clearFilters();
-		store.openId = id;
-		goto('/transactions');
+		openTransaction(id);
 	}
 	function tick(e: MouseEvent, t: any) {
 		e.stopPropagation();

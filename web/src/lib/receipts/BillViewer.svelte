@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openTransaction } from '#lib/open.ts';
 	import Segment from '#lib/ui/Segment.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	// One bill, over the whole screen. Laptop and tablet: the photo on the left (zoom, turn,
@@ -269,9 +270,8 @@
 		else if (txn.tripId != null) store.removeFromTrip(txn.tripId, txn.id);
 	}
 	function openPayment(id: string) {
-		store.clearFilters();
-		store.openId = id;
-		leave('/transactions');
+		close();
+		setTimeout(() => openTransaction(id), 60); // the Back entry of this window goes first
 	}
 	/** Close, then go: the Back entry of this window goes first. */
 	function leave(path: string) {

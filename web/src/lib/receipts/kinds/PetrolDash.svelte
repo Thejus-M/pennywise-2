@@ -5,7 +5,7 @@
 	// paid and what each km cost since the fill before (worked out by the server).
 	import { store, M } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
-	import InlineEdit from '../InlineEdit.svelte';
+	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import { km } from '../kinds.ts';
 
 	let { receipt, txn = null, editable = false }: { receipt: any; txn?: any; editable?: boolean } = $props();

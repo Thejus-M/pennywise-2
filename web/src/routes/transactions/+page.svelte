@@ -119,6 +119,10 @@
 		if ((e.key === '/' && !typing) || (e.key === 'f' && (e.ctrlKey || e.metaKey))) {
 			e.preventDefault();
 			searchEl?.focus();
+		} else if (store.reviewRun && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[rsRS]$/.test(e.key) && !e.defaultPrevented) {
+			e.preventDefault();
+			if (/r/i.test(e.key)) store.reviewNext(store.openId ?? undefined);
+			else store.skipReview();
 		} else if (e.key === 'Escape' && !typing && store.reviewRun) store.stopReview();
 		else if (e.key === 'Escape' && !typing && store.openId) store.closeRow();
 	}
@@ -160,7 +164,7 @@
 <span class="chip-wrap" animate:flip={{ duration: 240, easing: quintOut }} in:popIn={{ duration: 260 }} out:popIn={{ duration: 140 }}><Chip active onclick={() => store.removeChip(c.id)} title="Remove this filter">{c.label} <Icon name="close" size={12} /></Chip></span>
 				{/each}
 			</div>
-			<div class="scroll" class:staged={!!current} bind:this={scroller}>
+			<div class="scroll" bind:this={scroller}>
 				{#if scroller}<TxnList rows={store.rows} {scroller} />{/if}
 			</div>
 		</section>
@@ -168,7 +172,7 @@
 		<div class="grip" role="separator" aria-orientation="vertical" tabindex="0" title="Drag to resize the panel (double-click resets)" aria-label="Resize the detail panel" aria-valuenow={detailW} aria-valuemin={DW.min} aria-valuemax={DW.max} onpointerdown={gripDown} onkeydown={gripKey} ondblclick={() => setW(DW.def)}></div>
 		<aside class="detail" aria-label="Selected transaction">
 			{#if current}
-				{#key current.id + (store.editId ?? '')}
+				{#key current.id}
 					<RowPanel t={current} side />
 				{/key}
 			{:else}
@@ -177,8 +181,10 @@
 					<dl>
 						<dt>/</dt><dd>search</dd>
 						<dt>↑ ↓</dt><dd>move between rows</dd>
-						<dt>F2</dt><dd>edit</dd>
-						<dt>I</dt><dd>explain</dd>
+						<dt>C</dt><dd>category</dd>
+						<dt>N</dt><dd>note</dd>
+						<dt>F2</dt><dd>name</dd>
+						<dt>I</dt><dd>from the bank</dd>
 						{#if !store.cashewTracks}<dt>R</dt><dd>mark reviewed</dd>{/if}
 						<dt>Esc</dt><dd>close</dd>
 						<dt>?</dt><dd>every key</dd>
@@ -323,14 +329,6 @@
 		min-height: 0;
 		overflow: auto;
 		overscroll-behavior: contain;
-	}
-	/* Staging: with a row open, the others step back a little. */
-	.scroll.staged :global([data-row]:not(.current)) {
-		opacity: 0.72;
-		transition: opacity var(--t-mid) var(--ease-out);
-	}
-	.scroll.staged :global([data-row]:hover) {
-		opacity: 1;
 	}
 	.detail :global(.panel.side),
 	.hint {

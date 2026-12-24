@@ -1,38 +1,29 @@
 <script lang="ts">
+	// The review run: how far it is, and what moves it on. A category pick in the open payment moves on too.
+	// On a phone it stands over the tab bar, where the thumb is.
 	import Button from '#lib/ui/Button.svelte';
-	import { rise } from '#lib/motion.ts';
-	// The review run bar (TR2): how many rows are left, and the actions that
-	// move on. A category pick in the open row also moves on.
 	import { store } from '#lib/store.svelte.ts';
-	import { press } from '#lib/motion.ts';
+	import { rise } from '#lib/motion.ts';
+	const total = $derived(store.reviewDone + store.reviewLeft);
 </script>
 
 {#if store.reviewRun}
-	<div class="bar" role="status" transition:rise={{ y: -8, duration: 260 }}>
-		<span class="what"><b>Review run</b> · {store.reviewLeft} left</span>
+	<div class="bar" transition:rise={{ y: store.wide ? -8 : 8, duration: 200 }}>
+		<span class="what" role="status"><b>Review</b> {Math.min(store.reviewDone + store.reviewSkips + 1, total)} of {total}</span>
 		<span class="acts">
-			<Button small disabled={!store.openId} onclick={() => store.reviewNext(store.openId ?? undefined)}>{store.cashewTracks ? 'Next' : 'Mark reviewed'}</Button>
-			<Button kind="quiet" small onclick={() => store.skipReview()}>Skip</Button>
-			<Button kind="quiet" small onclick={() => store.stopReview()}>Stop</Button>
+			<Button kind="quiet" title="Esc" onclick={() => store.stopReview()}>Stop</Button>
+			<Button title="S" onclick={() => store.skipReview()}>Skip</Button>
+			<Button kind="tonal" title="R" disabled={!store.openId} onclick={() => store.reviewNext(store.openId ?? undefined)}>{store.cashewTracks ? 'Next' : 'Reviewed'}</Button>
 		</span>
 	</div>
 {/if}
 
 <style>
-	.bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		gap: 8px;
-		padding: 8px 12px;
-		border-radius: var(--r-lg);
-		background: var(--accent-container);
-		color: var(--accent-text);
-		font-size: 14px;
+	.bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 8px 8px 14px; border-radius: var(--r-lg); background: var(--raised); font-size: 14px; }
+	.what { font-variant-numeric: tabular-nums; }
+	.acts { display: flex; gap: 6px; }
+	@media (max-width: 899px) {
+		.bar { position: fixed; z-index: var(--z-tabbar); left: 50%; translate: -50% 0; bottom: calc(68px + env(safe-area-inset-bottom)); width: min(calc(100vw - 24px), 560px); box-shadow: var(--elev); }
 	}
-	.acts {
-		display: flex;
-		gap: 6px;
-	}
+	@media (max-width: 359px) { .what b { display: none; } }
 </style>

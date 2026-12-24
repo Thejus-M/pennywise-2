@@ -4,6 +4,7 @@
 	// A credit: the purchase it refunds, or "This is a refund of…", "Not a refund", "Allow auto-link".
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { store, M } from '#lib/store.svelte.ts';
+	import { openTransaction } from '#lib/open.ts';
 
 	let { t }: { t: any } = $props();
 	const isCredit = $derived(t.amount > 0);
@@ -21,11 +22,6 @@
 	const original = $derived(isCredit && t.refundOf ? byId(t.refundOf) : null);
 	const linked = $derived(isCredit && t.refundOf !== undefined);
 
-	function openRow(id: string) {
-		store.editId = null;
-		store.infoId = null;
-		store.openId = id;
-	}
 	let picking = $state(false);
 	let asking = $state(false);
 	// candidates: for a purchase, credits up to 120 days after; for a credit, purchases up to 180 days before.
@@ -80,7 +76,7 @@
 			<ul class="lst">
 				{#each refunds as c (c.id)}
 					<li>
-						<button class="go" onclick={() => openRow(c.id)}>↩ {nameOf(c)} <span class="dim3">{day(c.date)}</span></button>
+						<button class="go" onclick={() => openTransaction(c.id)}>↩ {nameOf(c)} <span class="dim3">{day(c.date)}</span></button>
 						<span class="num ok">+{r(c.amount)}</span>
 						<button class="link sm" title="This credit is not the refund of this purchase" onclick={() => store.unlinkRefund(c.id)}>Unlink</button>
 					</li>
@@ -103,7 +99,7 @@
 		<div class="sect refund">
 			<div class="sect-head"><span class="lbl">Refund</span></div>
 			<p>
-				{#if original}↩ Money back for <button class="go" onclick={() => openRow(original.id)}>{nameOf(original)} <span class="dim3">{day(original.date)} · {r(original.amount)}</span></button>
+				{#if original}↩ Money back for <button class="go" onclick={() => openTransaction(original.id)}>{nameOf(original)} <span class="dim3">{day(original.date)} · {r(original.amount)}</span></button>
 				{:else}↩ Money back for a purchase that is not in the data{/if}
 			</p>
 			<p class="acts-line">

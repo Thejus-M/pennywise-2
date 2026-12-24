@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openTransaction } from '#lib/open.ts';
 	// Activity: every saved change to a payment, newest first. Nothing here is deleted: the log is read
 	// from the vault's command log and history. An undo is its own line and can be taken back too.
 	// What the bank said has no undo (the server decides, `can_undo`).
@@ -117,11 +118,6 @@
 		return out;
 	});
 
-	function open(id: string) {
-		store.clearFilters();
-		store.openId = id;
-		void goto('/transactions');
-	}
 	const act = (e: Entry) => (e.is_undo ? (e.title.startsWith('Put again') ? 'Undo' : 'Bring it back') : 'Undo');
 
 	async function undo(e: Entry) {
@@ -206,7 +202,7 @@
 									<p class="head"><b>{e.title}</b> <span class="src">{e.source}</span></p>
 									{#each e.items as it (it.txn_id)}
 										<div class="item">
-											<button type="button" class="pay" onclick={() => open(it.txn_id)} title="Open this payment">
+											<button type="button" class="pay" onclick={() => openTransaction(it.txn_id)} title="Open this payment">
 												<span class="pname">{it.name}</span>
 												{#if it.amount}<span class="num">{it.amount}</span>{/if}
 												<span class="meta">{[it.date && day(it.date), it.account].filter(Boolean).join(' · ')}</span>

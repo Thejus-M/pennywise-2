@@ -2,7 +2,7 @@
 	// A movie ticket: the film and the seats on the ticket, and under the tear
 	// line the whole cost, on the same paper as any bill.
 	import { store, M } from '#lib/store.svelte.ts';
-	import InlineEdit from '../InlineEdit.svelte';
+	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import BillPaper from '../BillPaper.svelte';
 	import Fact from './Fact.svelte';
 

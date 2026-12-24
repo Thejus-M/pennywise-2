@@ -298,3 +298,46 @@ fn import_categories_stick_on_money_in_and_out() {
     }
     v.healthy();
 }
+
+/// "All from this payee" is one change with one undo, and it says a true number.
+#[test]
+fn teach_moves_every_payment_that_follows_and_undo_brings_all_back() {
+    let mut v = payee_vault();
+    let (food, gifts, fun) = (
+        cat(&v, "food_out.restaurants"),
+        cat(&v, "family.gifts"),
+        cat(&v, "food_out.delivery"),
+    );
+    let (one, two) = (v.txn_id(RAVI1), v.txn_id(RAVI2));
+    let teach = |v: &mut V, id: &str, c: &str| {
+        v.run("payee.teach", json!({ "txn_id": id, "category_id": c }))
+            .unwrap()
+    };
+    let (_, r) = teach(&mut v, &one, &food);
+    assert_eq!(r["payments"], 2, "{r}");
+
+    // The old app left the rule's category on the payment as an own pick, too.
+    v.run("txn.categorise", json!({ "id": one, "category_id": food }))
+        .unwrap();
+    // A change from the other payment takes that one along.
+    let (c, r) = teach(&mut v, &two, &gifts);
+    assert_eq!(r["payments"], 2, "{r}");
+    assert_eq!(counted(&v, RAVI1).0, Some("family.gifts".into()));
+    assert_eq!(counted(&v, RAVI2).0, Some("family.gifts".into()));
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(counted(&v, RAVI1).0, Some("food_out.restaurants".into()));
+    assert_eq!(counted(&v, RAVI2).0, Some("food_out.restaurants".into()));
+
+    // A real exception stays, and is not counted.
+    v.run("txn.categorise", json!({ "id": one, "category_id": fun }))
+        .unwrap();
+    let (_, r) = teach(&mut v, &two, &gifts);
+    assert_eq!(r["payments"], 1, "{r}");
+    assert_eq!(counted(&v, RAVI1).0, Some("food_out.delivery".into()));
+    // Taught from the exception itself: it changes, too.
+    let (_, r) = teach(&mut v, &one, &food);
+    assert_eq!(r["payments"], 2, "{r}");
+    assert_eq!(counted(&v, RAVI1).0, Some("food_out.restaurants".into()));
+    assert_eq!(counted(&v, RAVI2).0, Some("food_out.restaurants".into()));
+    v.healthy();
+}

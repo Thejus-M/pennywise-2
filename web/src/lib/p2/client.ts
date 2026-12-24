@@ -73,3 +73,10 @@ export async function commandWithId(name: string, args: unknown): Promise<string
 	await p2('/commands', { body: { cmd_id, name, args } });
 	return cmd_id;
 }
+
+/** A command with its id and what the server says that it did. */
+export async function commandDone(name: string, args: unknown): Promise<{ cmd: string; payments?: number }> {
+	const cmd = newId();
+	const r = await p2('/commands', { body: { cmd_id: cmd, name, args } });
+	return { cmd, payments: r?.result?.payments };
+}

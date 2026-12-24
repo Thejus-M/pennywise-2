@@ -26,6 +26,7 @@
 		class="row"
 		class:current={open}
 		data-row
+		data-id={x.id}
 		role="button"
 		tabindex="0"
 		aria-expanded={open}
@@ -35,7 +36,9 @@
 			else if (e.key === 'ArrowLeft' || e.key === 'Escape') store.openId = null;
 			else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 				const rows = [...document.querySelectorAll<HTMLElement>('[data-row]')];
-				rows[rows.indexOf(e.currentTarget as HTMLElement) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+				const next = rows[rows.indexOf(e.currentTarget as HTMLElement) + (e.key === 'ArrowDown' ? 1 : -1)];
+				next?.focus();
+				if (store.wide && next?.dataset.id) store.openId = next.dataset.id;
 			} else return;
 			e.preventDefault();
 		}}

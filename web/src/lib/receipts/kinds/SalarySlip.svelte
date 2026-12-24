@@ -5,7 +5,7 @@
 	// bank. The three sums are checked by the server (bill_kind.rs).
 	import { store, M } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
-	import InlineEdit from '../InlineEdit.svelte';
+	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import { monthName } from '../kinds.ts';
 
 	let { receipt, editable = false, arrange = false }: { receipt: any; editable?: boolean; arrange?: boolean } = $props();
