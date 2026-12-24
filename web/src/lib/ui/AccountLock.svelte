@@ -44,9 +44,9 @@
 		border: 0;
 		vertical-align: middle;
 	}
-	.lock:hover {
+	@media (hover: hover) { .lock:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.lock.on {
 		color: var(--accent-text);
 	}
@@ -61,7 +61,7 @@
 	}
 	@media (max-width: 899px) {
 		.lock {
-			min-height: 40px;
+			min-height: 44px;
 		}
 	}
 </style>

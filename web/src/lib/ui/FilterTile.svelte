@@ -60,9 +60,9 @@
 		width: 58px;
 		padding: 6px 2px 5px;
 	}
-	.tile:hover {
+	@media (hover: hover) { .tile:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.tile.on {
 		background: var(--accent-container);
 		color: var(--accent-text);

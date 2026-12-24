@@ -54,10 +54,14 @@
 	/* Over the tab bar of the phone, never on it. */
 	@media (max-width: 899px) { .toasts { --toast-base: 60px; } }
 	.toast.back { opacity: calc(1 - var(--i) * 0.22); }
-	.toasts:hover .toast, .toasts:focus-within .toast {
+	.toasts:focus-within .toast {
 		transform: translateY(calc(var(--i) * -50px));
 		opacity: 1;
 	}
+	@media (hover: hover) { .toasts:hover .toast {
+		transform: translateY(calc(var(--i) * -50px));
+		opacity: 1;
+	} }
 	@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
 	.toast span {
 		flex: 1;

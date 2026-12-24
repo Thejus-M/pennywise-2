@@ -36,17 +36,17 @@
 		white-space: nowrap;
 		transition: background-color 100ms var(--ease), color 100ms var(--ease);
 	}
-	.chip:hover {
+	@media (hover: hover) { .chip:hover {
 		background: var(--chip-hover);
-	}
+	} }
 	.chip.active {
 		background: var(--chip-active);
 		color: var(--accent-text);
 		font-weight: 700;
 	}
-	.chip.active:hover {
+	@media (hover: hover) { .chip.active:hover {
 		background: var(--chip-active-hover);
-	}
+	} }
 	.chip.dim {
 		opacity: 0.55;
 	}

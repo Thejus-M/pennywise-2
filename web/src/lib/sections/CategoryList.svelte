@@ -138,9 +138,9 @@
 		color: var(--fg);
 		font-size: 14px;
 	}
-	.row:hover {
+	@media (hover: hover) { .row:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.row.on {
 		background: var(--accent-container);
 		color: var(--accent-text);

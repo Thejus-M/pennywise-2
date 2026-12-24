@@ -57,7 +57,7 @@
 	.say { flex: 1; min-width: 0; }
 	.ask .say { color: var(--fg); }
 	.what { flex: 1 1 170px; min-width: 0; min-height: 44px; display: grid; align-content: center; padding: 0 6px; border-radius: var(--r-sm); text-align: left; }
-	.what:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .what:hover { background: var(--fill-hover); } }
 	.what b, .what span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.what b { font-size: 14px; font-weight: 650; color: var(--fg); }
 	.what span { font-size: 13px; font-weight: 500; color: var(--dim-2); }

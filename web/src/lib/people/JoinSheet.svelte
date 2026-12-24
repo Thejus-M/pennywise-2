@@ -49,7 +49,8 @@
 	.q { width: 100%; min-height: 44px; padding: 0 16px; border: 0; border-radius: var(--r-pill); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-normal); color: var(--fg); font: inherit; font-size: 16px; }
 	ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; }
 	label { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 8px; border-radius: var(--r-md); cursor: pointer; font-size: 14px; }
-	label:hover, label.on { background: var(--fill-hover); }
+	label.on { background: var(--fill-hover); }
+	@media (hover: hover) { label:hover { background: var(--fill-hover); } }
 	input[type='radio'] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
 	.av { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--track); font-size: 11px; font-weight: 700; }
 	.nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }

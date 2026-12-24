@@ -171,7 +171,7 @@
 	.ico { --mix: color-mix(in srgb, var(--c) 70%, var(--fg)); flex: none; display: grid; place-items: center; color: var(--mix); }
 	.best { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 	.choice { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 4px 10px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 600; text-align: left; }
-	.choice:hover { background: var(--chip-hover); }
+	@media (hover: hover) { .choice:hover { background: var(--chip-hover); } }
 	.choice.now { background: var(--accent-container); color: var(--accent-text); }
 	.w { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.w small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--dim-2); font-size: 11px; font-weight: 500; }
@@ -181,13 +181,13 @@
 	@container (max-width: 300px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 	@container (min-width: 620px) { .grid, .grid.three { grid-template-columns: repeat(6, minmax(0, 1fr)); } .best { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 	.tile { display: grid; justify-items: center; align-content: start; gap: 4px; min-width: 0; padding: 8px 2px; border-radius: var(--r-md); transition: background-color 100ms var(--ease); }
-	.tile:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .tile:hover { background: var(--fill-hover); } }
 	.tile.current { background: var(--fill-selected); }
 	.ring { position: relative; width: 40px; height: 40px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--c) 85%, transparent); }
 	.tick { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
 	.name { max-width: 100%; text-align: center; font-size: 12px; line-height: 1.2; hyphens: auto; overflow-wrap: break-word; }
 	.more, .link { display: inline-flex; align-items: center; gap: 6px; justify-self: start; min-height: 36px; padding: 0 6px; border-radius: var(--r-sm); color: var(--accent-text); font-size: 13px; font-weight: 700; text-align: left; }
-	.more:hover, .link:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .more:hover, .link:hover { background: var(--fill-hover); } }
 	.sub-head { display: flex; justify-content: space-between; gap: 8px; }
 	.hits { list-style: none; margin: 0; padding: 0; }
 	.hits li { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px; border-radius: var(--r-md); font-size: 14px; cursor: pointer; }

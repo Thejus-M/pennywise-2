@@ -492,6 +492,8 @@ export function buildSnapshot(v: Views): Any {
 			),
 			// Picks kept on a bill whose payment has not come from the bank yet.
 			assignPending: d.assign_pending === true,
+			// The whole bill split at once: { mode, people, values }.
+			assignWhole: d.assign_whole ?? null,
 			// bill.plan: the payment's category, trip and note, set on the bill.
 			plan: d.plan
 				? { ...catNames(L, d.plan.category_id), tripId: d.plan.trip_id ?? null, note: d.plan.note ?? '' }

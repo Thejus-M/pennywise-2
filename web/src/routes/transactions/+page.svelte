@@ -329,11 +329,12 @@
 		opacity: 0;
 		transition: opacity var(--t-fast) linear;
 	}
-	.grip:hover::after,
-	.grip:focus-visible::after,
-	.grip:active::after {
+	.grip:focus-visible::after, .grip:active::after {
 		opacity: 0.7;
 	}
+	@media (hover: hover) { .grip:hover::after {
+		opacity: 0.7;
+	} }
 	@media (max-width: 899px) {
 		.grip {
 			display: none;

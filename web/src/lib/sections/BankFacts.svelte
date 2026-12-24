@@ -58,7 +58,7 @@
 <style>
 	.bank { border-top: 1px solid var(--sep); }
 	.top { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; color: var(--dim-1); font-size: 13px; font-weight: 700; text-align: left; }
-	.top:hover { color: var(--fg); }
+	@media (hover: hover) { .top:hover { color: var(--fg); } }
 	dl { margin: 0 0 4px; display: grid; grid-template-columns: minmax(84px, auto) minmax(0, 1fr); gap: 8px 14px; font-size: 13px; }
 	dt { color: var(--dim-2); }
 	dd { position: relative; margin: 0; overflow-wrap: anywhere; }

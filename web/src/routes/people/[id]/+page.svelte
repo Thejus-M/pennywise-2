@@ -137,7 +137,7 @@
 	.ask { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding: 8px 8px 8px 14px; border-radius: var(--r-lg); background: var(--accent-container); color: var(--accent-text); font-size: 14px; }
 	.ask span { min-width: 0; overflow-wrap: anywhere; }
 	a.nm { color: inherit; text-decoration: none; }
-	a.nm:hover { text-decoration: underline; }
+	@media (hover: hover) { a.nm:hover { text-decoration: underline; } }
 	.row.part { grid-template-columns: minmax(0, 1fr) auto auto; }
 	.row.pay { grid-template-columns: minmax(0, 1fr) auto; }
 	.amt { font-size: 14px; font-weight: 600; white-space: nowrap; }

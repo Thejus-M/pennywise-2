@@ -354,7 +354,7 @@
 	/* category tiles: two per row on the phone */
 	.tiles { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 	.tile { display: grid; gap: 4px; width: 100%; min-height: 76px; padding: 10px 12px; border: 0; border-radius: var(--r-lg); background: var(--sunken); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background 120ms; }
-	.tile:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .tile:hover { background: var(--fill-hover); } }
 	.tile.on { background: var(--row-selected); }
 	.tn { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--dim-1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 	.tn i { flex: none; width: 8px; height: 8px; border-radius: 50%; }

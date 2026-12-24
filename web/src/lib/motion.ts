@@ -5,9 +5,11 @@ export const reduced = () =>
 	typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Haptics: a short vibration on phones that support it (Android browsers; iPhones
- *  ignore it). Off under reduced motion or when turned off in Settings. */
-export type Buzz = 'tap' | 'success' | 'warn';
-const BUZZ: Record<Buzz, number | number[]> = { tap: 8, success: [10, 40, 14], warn: [24, 60, 24] };
+ *  ignore it). Turned off in Settings. Less than about 12 ms, many phones do not move. */
+export type Buzz = 'tap' | 'pick' | 'press' | 'success' | 'warn';
+const BUZZ: Record<Buzz, number | number[]> = { pick: 12, tap: 16, press: 24, success: [16, 60, 28], warn: [32, 60, 32, 60, 32] };
+const RESULT = (k: Buzz) => k === 'success' || k === 'warn';
+export const canVibrate = () => typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
 export const hapticsOn = () => {
 	try {
 		return localStorage.getItem('pw.haptics') !== '0';
@@ -15,23 +17,34 @@ export const hapticsOn = () => {
 		return true;
 	}
 };
+let last = { at: -1e9, kind: 'tap' as Buzz };
 export function buzz(kind: Buzz = 'tap') {
-	if (reduced() || !hapticsOn() || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+	if (!hapticsOn() || !canVibrate()) return;
+	// The tap itself and the code behind the button both ask: once is enough.
+	const at = performance.now();
+	if (at - last.at < 80 && (last.kind === kind || !RESULT(kind))) return;
+	last = { at, kind };
 	try {
 		navigator.vibrate(BUZZ[kind]);
 	} catch {
 		/* not allowed before the first tap */
 	}
 }
+let touchAt = -1e9;
+/** A finger pressed something. */
+export const touched = () => void (touchAt = performance.now());
+/** How a save ended: felt only by the person who just tapped. */
+export function buzzResult(kind: 'success' | 'warn') {
+	if (performance.now() - touchAt < 10_000) buzz(kind);
+}
 
 /** Squash and stretch: the element squeezes while pressed and springs back
- *  (CSS in tokens.css: .pressable / .pressed), with a light tap of vibration. */
+ *  (CSS in tokens.css: .pressable / .pressed). The vibration is in touch.ts. */
 export function press(node: HTMLElement) {
 	node.classList.add('pressable');
 	const down = () => {
 		if (reduced()) return;
 		node.classList.add('pressed');
-		if (!(node as HTMLButtonElement).disabled) buzz('tap');
 	};
 	const up = () => node.classList.remove('pressed');
 	node.addEventListener('pointerdown', down);

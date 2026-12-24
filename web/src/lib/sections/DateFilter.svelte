@@ -65,9 +65,9 @@
 		height: 36px;
 		border-radius: var(--r-md);
 	}
-	.stepper button:hover {
+	@media (hover: hover) { .stepper button:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.presets {
 		display: flex;
 		flex-wrap: wrap;
@@ -82,9 +82,9 @@
 		font-weight: 600;
 		color: var(--dim-1);
 	}
-	.presets button:hover {
+	@media (hover: hover) { .presets button:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.presets button.on {
 		background: var(--accent);
 		color: var(--bg);

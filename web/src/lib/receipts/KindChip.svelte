@@ -75,14 +75,15 @@
 	.host { position: relative; flex: none; }
 	.chip { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 9px; border-radius: var(--r-pill); background: var(--chip); font-size: 13px; font-weight: 700; color: var(--dim-1); white-space: nowrap; }
 	button.chip::after { content: ''; position: absolute; inset: -8px 0; }
-	button.chip:hover { background: var(--chip-hover); color: var(--fg); }
+	@media (hover: hover) { button.chip:hover { background: var(--chip-hover); color: var(--fg); } }
 	.plain { background: none; padding: 0 2px; }
 	.unsure { background: color-mix(in srgb, var(--pending) 15%, transparent); color: var(--pending); }
 	.menu { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; width: max-content; min-width: 220px; padding: 6px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev), inset 0 0 0 1px var(--hairline); transform-origin: top left; }
 	.menu button { width: 100%; display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 8px 11px; border-radius: var(--r-md); font-size: 14px; font-weight: 600; text-align: left; }
 	.menu span { flex: 1; }
 	.menu button :global(svg) { color: var(--dim-2); }
-	.menu button:hover, .menu button:focus-visible { background: var(--fill-hover); }
+	.menu button:focus-visible { background: var(--fill-hover); }
+	@media (hover: hover) { .menu button:hover { background: var(--fill-hover); } }
 	.menu .armed { background: var(--accent-container); color: var(--accent-text); }
 	.menu .armed :global(svg) { color: inherit; }
 	@media (pointer: coarse) { .menu button { min-height: 46px; } }

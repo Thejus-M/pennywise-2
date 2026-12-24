@@ -74,10 +74,10 @@
 		color: var(--accent-text);
 		text-decoration: none;
 	}
-	.acts a:hover {
+	@media (hover: hover) { .acts a:hover {
 		text-decoration: underline;
 		text-underline-offset: 3px;
-	}
+	} }
 	@media (max-width: 899px) {
 		.acts a {
 			min-height: 44px;

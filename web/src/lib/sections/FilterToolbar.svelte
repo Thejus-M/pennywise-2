@@ -98,9 +98,9 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.bar :global(.fbtn:hover) {
+	@media (hover: hover) { .bar :global(.fbtn:hover) {
 		background: var(--fill-hover);
-	}
+	} }
 	.bar :global(.fbtn[data-state='open']) {
 		box-shadow: inset 0 0 0 1px var(--accent);
 		color: var(--fg);

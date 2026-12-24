@@ -13,7 +13,10 @@ export type Club = { id: string; name: string; lines: number[] };
 export type Row = { line: number | string; description: string; amount: number; qty?: number | null; rate?: number | null; members?: number[]; parts?: string[] };
 export type Tick = { line: number | string; people: string[]; mode: Mode; values: Record<string, number> };
 export type Extras = { mode: 'equal' | 'percent'; pct: Record<string, number> };
-export type Draft = { people: string[]; items: Tick[]; overrides: Record<string, number>; clubs?: Club[]; extras?: Extras };
+export type Draft = { people: string[]; items: Tick[]; overrides: Record<string, number>; clubs?: Club[]; extras?: Extras; whole?: Whole };
+export type WholeMode = 'equal' | 'percent' | 'amount' | 'shares';
+/** The whole payment split at once. `values`: only what was typed, by name ("You" is me). */
+export type Whole = { mode: WholeMode; values: Record<string, number> };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const everyone = (d: Draft) => ['You', ...d.people];
@@ -46,7 +49,7 @@ export function club(d: Draft, lines: Line[], picked: number[], name = ''): Draf
 	while (clubs.some((c) => c.id === 'c' + n)) n++;
 	const id = 'c' + n;
 	const had = new Set(d.items.filter((t) => pick.includes(t.line as number)).flatMap((t) => t.people));
-	const next: Draft = { ...d, clubs: [...clubs, { id, name: name.trim(), lines: pick }] };
+	const next: Draft = { ...setWhole(d, null), clubs: [...clubs, { id, name: name.trim(), lines: pick }] };
 	const tk: Tick = { line: id, people: everyone(d).filter((p) => had.has(p)), mode: 'even', values: {} };
 	return { ...next, items: rows(next, lines).map((r) => (r.line === id ? tk : d.items.find((t) => t.line === r.line) ?? { line: r.line, people: everyone(d), mode: 'even' as Mode, values: {} })) };
 }
@@ -56,7 +59,7 @@ export function unclub(d: Draft, lines: Line[], id: string): Draft {
 	const c = (d.clubs ?? []).find((x) => x.id === id);
 	if (!c) return d;
 	const who = d.items.find((t) => t.line === id)?.people ?? [];
-	const next: Draft = { ...d, clubs: (d.clubs ?? []).filter((x) => x.id !== id) };
+	const next: Draft = { ...setWhole(d, null), clubs: (d.clubs ?? []).filter((x) => x.id !== id) };
 	return {
 		...next,
 		items: rows(next, lines).map(
@@ -65,9 +68,57 @@ export function unclub(d: Draft, lines: Line[], id: string): Draft {
 	};
 }
 
+/**
+ * What a split of the whole payment gives each one. Who has nothing typed shares the rest equally (one
+ * share each by shares). `values`: what each field stands for; `left`: not given yet, or too much (below 0).
+ * The same rules as `Whole::parts` in `crates/store/src/split.rs`.
+ */
+export function wholeParts(w: Whole, people: string[], paid: number): { amounts: Record<string, number>; values: Record<string, number>; left: number; problem: string } {
+	const names = ['You', ...people];
+	const n = names.length;
+	paid = Math.abs(paid);
+	const free = names.filter((p) => w.values[p] === undefined);
+	const sum = names.reduce((a, p) => a + (w.values[p] ?? 0), 0);
+	const fill = (each: number) => Object.fromEntries(names.map((p) => [p, w.values[p] ?? each]));
+	if (w.mode === 'equal') return { amounts: apportion(paid, Object.fromEntries(names.map((p) => [p, 1]))), values: {}, left: 0, problem: '' };
+	if (w.mode === 'shares') {
+		const values = fill(1);
+		const none = names.every((p) => !values[p]);
+		return { amounts: none ? Object.fromEntries(names.map((p) => [p, 0])) : apportion(paid, values), values, left: 0, problem: none ? 'Nobody has a share' : '' };
+	}
+	if (w.mode === 'percent') {
+		const gap = 100 - sum;
+		const near = 0.05 * n + 1e-6;
+		// 33 for each of three means the same for everyone.
+		const even = !free.length && names.every((p) => w.values[p] === Math.round(100 / n));
+		const off = !even && (gap < -near || (!free.length && gap > near));
+		const values = fill(free.length ? Math.max(0, gap) / free.length : 0);
+		const amounts = off ? Object.fromEntries(names.map((p) => [p, r2((paid * values[p]) / 100)])) : apportion(paid, values);
+		return { amounts, values, left: off ? r2(gap) : 0, problem: off ? (gap > 0 ? `${r2(gap)}% left to give` : `${r2(-gap)}% too much`) : '' };
+	}
+	const rest = r2(paid - names.reduce((a, p) => a + r2(w.values[p] ?? 0), 0));
+	const part = rest > 0 && free.length ? apportion(rest, Object.fromEntries(free.map((p) => [p, 1]))) : {};
+	const amounts = Object.fromEntries(names.map((p) => [p, r2(w.values[p] ?? part[p] ?? 0)]));
+	const off = rest < 0 || (!free.length && rest > 0);
+	return { amounts, values: amounts, left: off ? rest : 0, problem: off ? (rest > 0 ? `${money(rest)} left to give` : `${money(-rest)} too much`) : '' };
+}
+
+/** The draft with the whole-payment split worked out as fixed totals, for the sums and for saving. */
+export function resolved(d: Draft, paid: number): Draft {
+	if (!d.whole || !d.people.length) return d;
+	const { amounts } = wholeParts(d.whole, d.people, paid);
+	return { ...d, overrides: Object.fromEntries(d.people.map((n) => [n, amounts[n]])) };
+}
+
+/** Split the whole payment at once; null: by item again. The picks by item stay as they are. */
+export function setWhole(d: Draft, whole: Whole | null): Draft {
+	const { whole: _was, ...rest } = d;
+	return whole ? { ...rest, overrides: {}, whole } : rest;
+}
+
 /** One person's part, line by line, with their equal part of tax, discount and round off. */
 export function breakdown(d: Draft, lines: Line[], paid: number, name: string, extraLines: { label: string; amount: number }[] = []): any {
-	return splitBreakdown(lines.map((l) => ({ line: l.line, amount: l.amount })), d, Math.abs(paid), name, extraLines);
+	return splitBreakdown(lines.map((l) => ({ line: l.line, amount: l.amount })), resolved(d, paid), Math.abs(paid), name, extraLines);
 }
 
 /**
@@ -126,8 +177,14 @@ export function load(split: any, lines: Line[]): Draft {
 				: { line: l.line, people: [...all], mode: 'even' as Mode, values: {} };
 		})
 	};
+	if (saved?.whole) return setWhole(draft, { mode: saved.whole.mode, values: { ...saved.whole.values } });
+	// One line that is all of the payment: its own split is the split of the payment.
+	const one = draft.items[0];
+	if (lines.length === 1 && people.length && one.mode !== 'even' && !Object.keys(draft.overrides).length && Math.abs(lines[0].amount - Math.abs(Number(split?.paid) || 0)) < 0.01)
+		return setWhole({ ...draft, items: [{ ...one, people: all, mode: 'even', values: {} }] }, { mode: one.mode, values: Object.fromEntries(all.map((n) => [n, one.people.includes(n) ? Number(one.values[n]) || 0 : 0])) });
 	// Split by amount only: start from the amounts that are saved.
 	if (!saved && split?.people?.length) draft.overrides = fixedTotals(draft, split.people, lines, split.paid);
+	if (lines.length === 1 && Object.keys(draft.overrides).length && Math.abs(lines[0].amount - Math.abs(Number(split?.paid) || 0)) < 0.01) return setWhole(draft, { mode: 'amount', values: draft.overrides });
 	return draft;
 }
 
@@ -150,11 +207,13 @@ export function removePerson(d: Draft, name: string): Draft {
 		...d,
 		people: d.people.filter((n) => n !== name),
 		overrides: drop(d.overrides),
+		...(d.whole ? { whole: { ...d.whole, values: drop(d.whole.values) } } : {}),
 		items: d.items.map((t) => ({ ...t, people: t.people.filter((n) => n !== name), values: drop(t.values) }))
 	};
 }
 
-const tick = (d: Draft, line: number | string, f: (t: Tick) => Tick): Draft => ({ ...d, items: d.items.map((t) => (t.line === line ? f(t) : t)) });
+/** A change of one line: the bill is split by item from now on. */
+const tick = (d: Draft, line: number | string, f: (t: Tick) => Tick): Draft => ({ ...setWhole(d, null), items: d.items.map((t) => (t.line === line ? f(t) : t)) });
 
 /** Tick or untick one person on one line (keeps the line's mode; a new person starts at 0 / 1 share). */
 export function toggle(d: Draft, line: number | string, name: string): Draft {
@@ -173,7 +232,7 @@ export function toggle(d: Draft, line: number | string, name: string): Draft {
 /** Every line: everyone (even), or all mine. */
 export function setAll(d: Draft, who: 'everyone' | 'mine'): Draft {
 	const people = who === 'everyone' ? everyone(d) : ['You'];
-	return { ...d, items: d.items.map((t) => ({ ...t, people: [...people], mode: 'even', values: {} })) };
+	return { ...setWhole(d, null), items: d.items.map((t) => ({ ...t, people: [...people], mode: 'even', values: {} })) };
 }
 
 /** A new mode for a line, its fields starting from an even split of the line. */
@@ -200,6 +259,12 @@ export function setValue(d: Draft, line: number | string, name: string, v: numbe
 
 /** A typed total for one person (null = back to what the lines give). */
 export function setOverride(d: Draft, name: string, v: number | null): Draft {
+	if (d.whole) {
+		const values = d.whole.mode === 'amount' ? { ...d.whole.values } : {};
+		if (v === null || !Number.isFinite(v)) delete values[name];
+		else values[name] = r2(Math.max(0, v));
+		return { ...d, whole: { mode: 'amount', values } };
+	}
 	const overrides = { ...d.overrides };
 	if (v === null || !Number.isFinite(v)) delete overrides[name];
 	else overrides[name] = r2(Math.max(0, v));
@@ -232,7 +297,7 @@ export function applyImport(parsed: any, me: string, names: Record<string, strin
 
 /** What the split works out to (splitShares on this draft). */
 export function work(d: Draft, lines: Line[], paid: number): any {
-	return splitShares(lines.map((l) => ({ line: l.line, amount: l.amount })), d, Math.abs(paid));
+	return splitShares(lines.map((l) => ({ line: l.line, amount: l.amount })), resolved(d, paid), Math.abs(paid));
 }
 
 export type Problem = { text: string; /** The line to open. */ line?: number | string; /** The person whose total to open. */ person?: string };
@@ -265,6 +330,10 @@ export function splitState(d: Draft, lines: Line[], paid: number): SplitState {
 		} else if (t.mode === 'shares' && sum <= 0) bad[r.line] = 'Nobody has a share';
 		if (bad[r.line]) first ??= { text: `${r.description}: ${bad[r.line]}`, line: r.line };
 	}
+	if (d.whole && d.people.length) {
+		const w = wholeParts(d.whole, d.people, paid);
+		return { ok: !w.problem, res, problem: w.problem ? { text: w.problem } : null, lines: {}, left: {} };
+	}
 	// Every other person has a typed total: the lines only explain it, and change no amount.
 	if (res.allFixed) first = null;
 	const typed = d.people.filter((n) => d.overrides[n] !== undefined);
@@ -290,7 +359,7 @@ export function savePayload(d: Draft, lines: Line[], paid: number): { unsplit: t
 	if (!ok) return null;
 	const people = d.people.map((p) => ({ person: p, amount: r.shares[p] ?? 0 })).filter((p) => p.amount > 0);
 	if (!people.length) return { unsplit: true };
-	return { people, detail: d };
+	return { people, detail: resolved(d, paid) };
 }
 
 /** What a person's total is of the payment, as a percentage with one decimal. */
@@ -298,44 +367,16 @@ export function personPct(total: number, paid: number): number {
 	return paid > 0 ? Math.round((total / paid) * 1000) / 10 : 0;
 }
 
-/** Equal all: every item split evenly among the people on it, no typed totals. */
-export function setEqualAll(d: Draft): Draft {
-	return { ...d, overrides: {}, items: d.items.map((t) => ({ ...t, mode: 'even' as Mode, values: {} })) };
-}
-
-/** The whole bill by percentage (tax and charges included): one typed total per
- *  other person, `paid` x percent; "You" keep the rest. Percentages of the others
- *  must not pass 100. */
-export function setBillPercent(d: Draft, paid: number, pct: Record<string, number>): Draft {
-	const overrides: Record<string, number> = {};
-	for (const n of d.people) {
-		const v = Math.max(0, Number(pct[n]) || 0);
-		overrides[n] = r2((Math.abs(paid) * v) / 100);
-	}
-	// All of it given out: the last one takes the rounding, so the sum is the payment.
-	const last = d.people.filter((n) => overrides[n] > 0).pop();
-	const all = d.people.reduce((a, n) => a + Math.max(0, Number(pct[n]) || 0), 0);
-	if (last && Math.abs(all - 100) < 1e-6) overrides[last] = r2(Math.abs(paid) - d.people.reduce((a, n) => a + (n === last ? 0 : overrides[n]), 0));
-	return { ...d, overrides };
-}
-
-/** The percentages the draft gives now: each person's share of `paid`. */
-export function billPercents(d: Draft, lines: Line[], paid: number): Record<string, number> {
-	const r = work(d, lines, paid);
-	const out: Record<string, number> = { You: personPct(r.mine, Math.abs(paid)) };
-	for (const n of d.people) out[n] = personPct(r.shares[n] ?? 0, Math.abs(paid));
-	return out;
-}
-
-/** Is the draft's split "Equal all"? Every item even, no typed totals. */
-export const isEqualAll = (d: Draft): boolean => Object.keys(d.overrides).length === 0 && d.items.every((t) => t.mode === 'even');
-
 /** Is "You" on at least one line? A split without me has no line with You. */
-export const includesMe = (d: Draft): boolean => d.items.some((t) => t.people.length === 0 || t.people.includes('You')) || d.overrides?.You !== undefined;
+export const includesMe = (d: Draft): boolean => (d.whole ? d.whole.values.You !== 0 : d.items.some((t) => t.people.length === 0 || t.people.includes('You'))) || d.overrides?.You !== undefined;
 
 /** Include me or not, on every line. Off: You leave every line; a line only You had goes to all the others
  *  (a line nobody ticked would be mine). Needs at least one other person; else nothing changes. */
 export function setIncludeMe(d: Draft, on: boolean): Draft {
+	if (d.whole && d.people.length) {
+		const { You: _me, ...values } = d.whole.values;
+		return { ...d, whole: { mode: d.whole.mode === 'equal' && !on ? 'shares' : d.whole.mode, values: on ? values : { ...values, You: 0 } } };
+	}
 	if (on) {
 		return {
 			...d,

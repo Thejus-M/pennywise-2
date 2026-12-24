@@ -121,7 +121,8 @@
 	input:focus, select:focus { outline: none; box-shadow: 0 0 0 2px var(--focus); }
 	.chips { display: flex; gap: 6px; flex-wrap: wrap; }
 	.chip { height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--chip); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-	.chip.on, .chip:hover { background: var(--accent-container); color: var(--accent-text); }
+	.chip.on { background: var(--accent-container); color: var(--accent-text); }
+	@media (hover: hover) { .chip:hover { background: var(--accent-container); color: var(--accent-text); } }
 	.hint { margin: 0; font-size: 12px; font-weight: 400; color: var(--dim-2); }
 	.money { display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 12px; border-radius: var(--r-md); background: var(--surface); }
 	.money:focus-within { box-shadow: 0 0 0 2px var(--focus); }
@@ -131,7 +132,7 @@
 	.cat { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; gap: 6px; align-items: center; }
 	.money.sm { height: 42px; }
 	.x { width: 32px; height: 32px; border: 0; border-radius: var(--r-md); background: none; color: var(--dim-3); font-size: 18px; cursor: pointer; }
-	.x:hover { background: var(--fill-hover); color: var(--debit); }
+	@media (hover: hover) { .x:hover { background: var(--fill-hover); color: var(--debit); } }
 	.link { justify-self: start; border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 	.why { flex: 1; align-self: center; color: var(--dim-2); font-size: 12px; }
 	@media (max-width: 899px) { }
