@@ -525,13 +525,15 @@ export function buildSnapshot(v: Views): Any {
 		source: 'manual',
 		count: (p.shares ?? []).length,
 		lastDate: (p.shares ?? []).map((s: Any) => s.booked_on).sort().pop() ?? '',
-		owes: rupees(p.owes_minor)
+		owes: rupees(p.owes_minor),
+		also: p.also ?? [],
+		// Their parts, open ones first.
+		parts: (p.shares ?? []).map((s: Any) => ({ id: s.id, txn: s.txn_id, date: s.booked_on, text: s.text, amount: rupees(s.amount_minor), of: rupees(s.paid_minor), settled: s.settled_at ?? '', credit: s.settled_txn_id ?? '' }))
 	}));
 	// Persons of my bank payments that no split has yet: names to pick from.
-	const has = new Set(people.map((p: Any) => p.name.toLowerCase()));
 	const contacts = (v.people.contacts ?? [])
-		.filter((c: Any) => !has.has(c.name.toLowerCase()))
-		.map((c: Any) => ({ name: c.name, count: c.payments, lastDate: c.last_on, out: rupees(c.out_minor), in: rupees(c.in_minor) }));
+		.filter((c: Any) => !c.person_id)
+		.map((c: Any) => ({ name: c.name, count: c.payments, lastDate: c.last_on, maybeShop: !!c.maybe_shop, out: rupees(c.out_minor), in: rupees(c.in_minor) }));
 	const groups = Array.isArray(v.settings.settings?.['split.groups']) ? v.settings.settings['split.groups'] : [];
 
 	const today = todayIso();

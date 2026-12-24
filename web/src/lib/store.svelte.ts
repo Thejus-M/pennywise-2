@@ -1166,6 +1166,29 @@ class Store {
 		this.toast('The split is removed.', '', undefined, 'edit', this.back(done.cmd));
 		return true;
 	}
+	/** One change of a person or their parts, with Undo. */
+	private async personWrite(say: string, args: string[]): Promise<boolean> {
+		const done = await this.write(args);
+		if (done) this.toast(say, '', undefined, 'edit', this.back(done.cmd));
+		return !!done;
+	}
+	/** These parts came back: with the credit that paid them, or as cash. */
+	settleParts(who: string, ids: string[], credit = '', sum = 0) {
+		return this.personWrite(`${who} paid back ${money(sum)}.`, ['parts-settle', credit, ...ids]);
+	}
+	unsettlePart(who: string, id: string) {
+		return this.personWrite(`${who} owes this part again.`, ['part-unsettle', id]);
+	}
+	renamePerson(id: string, name: string) {
+		return this.personWrite(`The name is now ${name}.`, ['person-rename', id, name]);
+	}
+	/** Two names of one person: `from` is a person or only a name in my payments. */
+	joinPerson(from: { id?: string; name: string }, into: { id: string; name: string }) {
+		return this.personWrite(`${from.name} is now part of ${into.name}.`, from.id ? ['person-merge', from.id, into.id] : ['person-name-add', into.id, from.name]);
+	}
+	dropName(id: string, name: string) {
+		return this.personWrite(`${name} is a separate name again.`, ['person-name-remove', id, name]);
+	}
 	settleSplit(id: string, person: string, creditId = '') {
 		this.write(creditId ? ['split-settle', id, person, creditId] : ['split-settle', id, person]);
 	}
