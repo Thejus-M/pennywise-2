@@ -192,12 +192,12 @@
 				<span class="d">
 					{#if canPick}
 						<button type="button" class="pic" aria-label="Category of {nm}: {c.category || 'none'}. Change" title="{c.category || 'No category'}{c.subcategory ? ' › ' + c.subcategory : ''}. Click to change" aria-expanded={picking === it.line} onclick={() => tapCat(it)}>
-							{#if it.photo}<ItemThumb id={receipt.id} line={it.photoLine ?? it.line} size={single ? 72 : 36} /><i class="badge"><CatAvatar category={c.category} sub={c.subcategory} amount={-1} size={18} badge={false} /></i>
+							{#if it.photo}<ItemThumb id={it.photoId ?? receipt.id} line={it.photoLine ?? it.line} size={single ? 72 : 36} /><i class="badge"><CatAvatar category={c.category} sub={c.subcategory} amount={-1} size={18} badge={false} /></i>
 							{:else}<CatAvatar category={c.category} sub={c.subcategory} amount={-1} size={28} />{/if}
 						</button>
 					{:else}
 						<span class="pic">
-							{#if it.photo}<ItemThumb id={receipt.id} line={it.photoLine ?? it.line} size={single ? 72 : 36} />{:else}<CatAvatar category={c.category} sub={c.subcategory} amount={-1} size={28} />{/if}
+							{#if it.photo}<ItemThumb id={it.photoId ?? receipt.id} line={it.photoLine ?? it.line} size={single ? 72 : 36} />{:else}<CatAvatar category={c.category} sub={c.subcategory} amount={-1} size={28} />{/if}
 						</span>
 					{/if}
 					<span class="nm">

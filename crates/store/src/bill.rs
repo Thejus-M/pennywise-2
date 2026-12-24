@@ -153,14 +153,26 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
     let old: Value = old
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null);
-    let typed: Vec<&str> = old
+    let mut typed: Vec<&str> = old
         .get("edited")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    // Picks and a split go by line number and by these amounts: they stay.
+    if had_content(&old)
+        && (old["assign_whole"].is_object() || crate::bill_page::has_picks(tx, &a.id)?)
+    {
+        typed.extend(MONEY);
+    }
+    // A read that found no total keeps the one the bill had (another kind of
+    // photo may have none); one that found no item either says nothing at all.
+    let new = |k: &str| filled(a.details.as_ref().and_then(|d| d.get(k)));
+    let no_total = total.is_none() && !BLOCKS.iter().any(|k| new(k));
+    let poor = no_total && !new("items");
     let details = a
         .details
         .clone()
+        .or_else(|| old.is_object().then(|| json!({})))
         .map(|mut d| {
             if let Some(m) = d.as_object_mut() {
                 for k in KEPT.iter().chain(typed.iter()) {
@@ -175,6 +187,13 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
                         None => {}
                     }
                 }
+                for k in READER.iter().filter(|_| poor).chain(["category"].iter()) {
+                    if !filled(m.get(*k))
+                        && let Some(v) = old.get(*k)
+                    {
+                        m.insert(k.to_string(), v.clone());
+                    }
+                }
             }
             d
         })
@@ -183,7 +202,8 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
     tx.execute(
         &format!(
             "UPDATE bill SET state = 'read', error = NULL, \
-             merchant = CASE WHEN ?7 THEN merchant ELSE ?2 END, bill_on = CASE WHEN ?8 THEN bill_on ELSE ?3 END, \
+             merchant = CASE WHEN ?7 THEN merchant ELSE coalesce(?2, merchant) END, \
+             bill_on = CASE WHEN ?8 THEN bill_on ELSE coalesce(?3, bill_on) END, \
              total_minor = CASE WHEN ?9 THEN total_minor ELSE ?4 END, \
              tax_minor = CASE WHEN ?10 THEN tax_minor ELSE ?5 END, details = ?6, updated_at = {NOW_SQL} WHERE id = ?1"
         ),
@@ -196,10 +216,11 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
             details,
             typed.contains(&"merchant"),
             typed.contains(&"date"),
-            typed.contains(&"total"),
-            typed.contains(&"tax_total")
+            typed.contains(&"total") || no_total,
+            typed.contains(&"tax_total") || poor
         ],
     )?;
+    drop_moved_photos(tx, &a.id, &old)?;
     if crate::bill_page::on_read(tx, &a.id)? {
         return Ok(json!({ "id": a.id, "link": "page" }));
     }
@@ -271,7 +292,7 @@ fn set_link(
 /// Save what the app found for a bill. Every import looks again at each bill
 /// that waits: the same answer writes nothing, or the log would show those
 /// payments as changed by every import.
-fn put_link(
+pub(crate) fn put_link(
     tx: &Transaction,
     id: &str,
     state: &'static str,
@@ -428,12 +449,26 @@ pub struct Failed {
     pub error: String,
 }
 
-/// `bill.failed` (the server): the reader could not read it.
+/// `bill.failed` (the server): the reader could not read it. A bill that was
+/// read before keeps that reading, and the error says why there is no new one.
 pub fn failed(tx: &Transaction, a: &Failed) -> R<Value> {
     let msg: String = a.error.chars().take(200).collect();
+    let was: Option<(Option<String>, bool)> = tx
+        .query_row(
+            "SELECT details, coalesce(merchant, bill_on, total_minor) IS NOT NULL FROM bill \
+             WHERE id = ?1 AND deleted_at IS NULL",
+            [&a.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let read = was.is_some_and(|(d, columns)| {
+        columns
+            || d.and_then(|d| serde_json::from_str(&d).ok())
+                .is_some_and(|d| had_content(&d))
+    });
     tx.execute(
-        &format!("UPDATE bill SET state = 'failed', error = ?2, updated_at = {NOW_SQL} WHERE id = ?1 AND deleted_at IS NULL"),
-        params![a.id, msg],
+        &format!("UPDATE bill SET state = ?3, error = ?2, updated_at = {NOW_SQL} WHERE id = ?1 AND deleted_at IS NULL"),
+        params![a.id, msg, if read { "read" } else { "failed" }],
     )?;
     Ok(json!({ "id": a.id }))
 }
@@ -534,7 +569,8 @@ pub struct ItemPhotos {
 }
 
 /// `bill.item_photos` (the server): the product photos of a bill, replacing
-/// the ones made before. The pictures are in blobs.db already.
+/// the ones made before. A run that found none keeps those. The pictures are in
+/// blobs.db already.
 pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
     if a.photos.len() > 200 {
         return Err(rejected("too many photos"));
@@ -547,7 +583,18 @@ pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
     if !live {
         return Err(rejected("no such bill"));
     }
+    if a.photos.is_empty() {
+        return Ok(json!({ "id": a.id, "n": 0 }));
+    }
     tx.execute("DELETE FROM d_bill_item_photo WHERE bill_id = ?1", [&a.id])?;
+    // Cut for the lines as they are now: an edit's older line numbers go.
+    tx.execute(
+        "UPDATE bill SET details = json_set(details, '$.items', (SELECT json_group_array(json_remove(i.value, '$.photo_line')) \
+          FROM json_each(details, '$.items') i)) \
+         WHERE id = ?1 AND EXISTS (SELECT 1 FROM json_each(details, '$.items') i \
+          WHERE json_extract(i.value, '$.photo_line') IS NOT NULL)",
+        [&a.id],
+    )?;
     for p in &a.photos {
         if p.blob_id.len() != 64 || !p.blob_id.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(rejected("bad photo id"));
@@ -583,6 +630,21 @@ pub fn items_for_crop(conn: &Connection, bill_id: &str) -> crate::Result<Vec<Cro
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+/// Bills whose items were never looked for on their photo, newest first.
+pub fn uncropped(conn: &Connection) -> crate::Result<Vec<String>> {
+    let mut st = conn.prepare(
+        "SELECT b.id FROM bill b WHERE b.deleted_at IS NULL AND b.state = 'read' AND b.blob_id IS NOT NULL \
+         AND coalesce(json_extract(b.details, '$.kind'), 'bill') = 'bill' \
+         AND EXISTS (SELECT 1 FROM d_bill_item i WHERE i.bill_id = b.id) \
+         AND NOT EXISTS (SELECT 1 FROM d_bill_item_photo p WHERE p.bill_id = b.id) \
+         AND b.id NOT IN (SELECT json_extract(args, '$.id') FROM command_log WHERE name = 'bill.item_photos' AND outcome = 'ok') \
+         ORDER BY b.created_at DESC",
+    )?;
+    Ok(st
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 /// One item's photo: (mime, bytes).
@@ -781,6 +843,56 @@ const READER: [&str; 18] = [
     "delivery_date",
     "payment_method",
 ];
+
+/// What picks and a split are worked out from.
+const MONEY: [&str; 8] = [
+    "items",
+    "fees",
+    "taxes",
+    "discount",
+    "subtotal",
+    "round_off",
+    "total",
+    "tax_total",
+];
+/// The one block of each kind that is not a shop's bill.
+const BLOCKS: [&str; 5] = ["upi", "ticket", "salary", "trip", "fuel"];
+
+fn filled(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+        _ => true,
+    }
+}
+
+/// These details came from a reading (a waiting bill can hold only a plan).
+fn had_content(d: &Value) -> bool {
+    READER.iter().any(|k| filled(d.get(*k)))
+}
+
+/// After a new read: a cut-out picture whose line is another item now goes.
+fn drop_moved_photos(tx: &Transaction, id: &str, old: &Value) -> R<()> {
+    let new = bill_details(tx, id)?;
+    let names = |d: &Value| -> Vec<String> {
+        d["items"]
+            .as_array()
+            .map(|a| a.iter().map(|i| item_name(i).to_string()).collect())
+            .unwrap_or_default()
+    };
+    let (was, now) = (names(old), names(&new));
+    for (n, name) in was.iter().enumerate() {
+        if now.get(n) != Some(name) {
+            tx.execute(
+                "DELETE FROM d_bill_item_photo WHERE bill_id = ?1 AND line = ?2",
+                params![id, n as i64],
+            )?;
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1113,7 +1225,11 @@ fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
 fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
     let mut items = conn.prepare_cached(
         "SELECT line, name, qty_e6, rate_minor, amount_minor, unit, category, subcategory, \
-         EXISTS (SELECT 1 FROM d_bill_item_photo p WHERE p.bill_id = d_bill_item.bill_id AND p.line = d_bill_item.line) \
+         EXISTS (SELECT 1 FROM d_bill_item_photo p WHERE p.bill_id = d_bill_item.bill_id AND p.line = d_bill_item.line), \
+         (SELECT json_object('id', q.bill_id, 'line', q.line) FROM d_bill_item q \
+           JOIN d_bill_item_photo p ON p.bill_id = q.bill_id AND p.line = q.line \
+           JOIN bill_page g ON g.page_id = q.bill_id AND g.main_id = ?1 AND g.deleted_at IS NULL \
+           WHERE q.name = d_bill_item.name ORDER BY g.page_no, q.line LIMIT 1) \
          FROM d_bill_item WHERE bill_id = ?1 ORDER BY line",
     )?;
     let mut charges = conn.prepare_cached(
@@ -1131,6 +1247,8 @@ fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
                     "amount_minor": r.get::<_, Option<i64>>(4)?, "unit": r.get::<_, Option<String>>(5)?,
                     "category": r.get::<_, Option<String>>(6)?, "subcategory": r.get::<_, Option<String>>(7)?,
                     "photo": r.get::<_, i64>(8)? == 1,
+                    // The same item's picture on another photo of this bill.
+                    "page_photo": r.get::<_, Option<String>>(9)?.and_then(|s| serde_json::from_str::<Value>(&s).ok()),
                 }))
             })?
             .collect::<Result<Vec<_>, _>>()?;

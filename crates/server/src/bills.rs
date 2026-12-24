@@ -352,7 +352,7 @@ pub async fn item_photo(
     );
     h.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=3600"),
+        HeaderValue::from_static("private, max-age=300"),
     );
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -369,6 +369,46 @@ pub async fn item_photos(
     db: UserDb,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
+    Ok(Json(crop(&st, &db, id).await?))
+}
+
+/// Cut the pictures of the older bills, one at a time and never beside the
+/// reader. Once for each vault while the server runs; a bill that was looked at
+/// is not looked at again.
+fn crop_old(st: &AppState, db: &UserDb) {
+    static BUSY: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let list = || {
+        BUSY.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let vault = db.vault_id().to_string();
+    if db.demo || st.cfg().cropper.is_empty() || list().contains(&vault) {
+        return;
+    }
+    list().push(vault.clone());
+    let (st, db) = (st.clone(), db.clone());
+    tokio::spawn(async move {
+        let mut ids = db.with(|v| Ok(bill::uncropped(&v.main)?)).await;
+        for id in ids.as_mut().map(std::mem::take).unwrap_or_default() {
+            let Ok(_turn) = st.inner.readers.acquire().await else {
+                return;
+            };
+            // Locked meanwhile: the next visit goes on from here.
+            if db.with(|_| Ok(())).await.is_err() {
+                ids = Err(ApiError::not_found());
+                break;
+            }
+            if crop(&st, &db, id).await.is_err() {
+                tracing::warn!("the pictures of a bill's items could not be cut");
+            }
+        }
+        if ids.is_err() {
+            list().retain(|v| *v != vault);
+        }
+    });
+}
+
+async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
     let id2 = id.clone();
     let (photo, items) = db
         .with(move |v| {
@@ -468,7 +508,7 @@ pub async fn item_photos(
     db.with(move |v| UserDb::server_cmd(v, "bill.item_photos", &args))
         .await?;
     db.changed().await;
-    Ok(Json(json!({ "id": id, "found": n, "lines": items.len() })))
+    Ok(json!({ "id": id, "found": n, "lines": items.len() }))
 }
 
 /// `GET /api/v1/views/bills`.
@@ -497,6 +537,7 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
     for id in stuck {
         spawn_read(st.clone(), db.clone(), id);
     }
+    crop_old(&st, &db);
     Ok(Json(
         json!({ "bills": bills, "same_order": same_order, "deliveries": deliveries }),
     ))
@@ -547,6 +588,7 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
         if r.is_err() {
             tracing::warn!("a bill read could not be saved");
         }
+        let cut = r.is_ok() && name == "bill.read" && !st.cfg().cropper.is_empty();
         // Only now: while the result is unsaved the bill still says
         // "reading", and a poll without this entry would start a second read.
         st.inner
@@ -555,6 +597,10 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&id);
         db.changed().await;
+        // No items (another kind of photo) is not a fault.
+        if cut && let Ok(_turn) = st.inner.readers.acquire().await {
+            let _ = crop(&st, &db, id).await;
+        }
     });
 }
 
