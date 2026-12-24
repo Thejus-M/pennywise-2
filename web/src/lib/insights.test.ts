@@ -267,3 +267,15 @@ describe('custom range periods', () => {
 		expect(pName('R:2026-11-10:2026-11-16')).toMatch(/10 Nov.*16 Nov 2026/);
 	});
 });
+
+import { shownSums } from './insights';
+it('the sums over a filtered list follow the rules of Home', () => {
+	const t = (o: any) => ({ id: Math.random().toString(), date: '2026-12-01', merchant: 'x', ...o });
+	const lunch = t({ id: 'lunch', amount: -900, split: { myShare: 300 } });
+	const shoes = t({ id: 'shoes', amount: -1000 });
+	const back = t({ amount: 400, refundOf: 'shoes' });
+	const all: any[] = [lunch, shoes, back, t({ amount: 600, repays: 'lunch' }), t({ amount: 5000 }), t({ amount: -2000, transferId: 'a>b' }), t({ amount: -50, tripId: 'goa' })];
+	expect(shownSums(all, all)).toEqual({ spent: 950, came: 5000 });
+	// The refund is not in the filtered list, and still counts.
+	expect(shownSums([shoes], all)).toEqual({ spent: 600, came: 0 });
+});

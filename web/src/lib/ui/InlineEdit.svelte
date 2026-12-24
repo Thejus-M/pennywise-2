@@ -1,9 +1,10 @@
 <script lang="ts">
-	// One value on the bill. It reads as plain text; a click turns it into a
-	// field where it stands. Enter, Tab or leaving it saves, Esc puts it back.
-	// A number that cannot be read says so and is not saved.
-	import { tick } from 'svelte';
-	import { parseAmount } from './bill-lines.ts';
+	// One value of a bill or a payment. It reads as plain text; a click turns it into a
+	// field where it stands. Enter, Tab or leaving it saves, Esc puts it back. When the page takes
+	// the field away (another payment opens), what was typed is saved too, to where it was typed for.
+	// A number that cannot be read says so and is not saved; a save that fails keeps the text.
+	import { onDestroy, tick, type Snippet } from 'svelte';
+	import { parseAmount } from '#lib/receipts/bill-lines.ts';
 
 	let {
 		value,
@@ -16,6 +17,14 @@
 		signed = false,
 		align = 'left',
 		wide = false,
+		lines = 1,
+		max = undefined,
+		size = 'text',
+		names = undefined,
+		check = undefined,
+		stop = undefined,
+		onheld = undefined,
+		hint = '',
 		onsave
 	}: {
 		/** What the field holds when it opens. */
@@ -32,7 +41,23 @@
 		signed?: boolean;
 		align?: 'left' | 'right' | 'center';
 		wide?: boolean;
-		onsave: (v: string | number | null) => void;
+		/** More than one: a text that may run over lines and grows as you type. Ctrl+Enter or leaving saves. */
+		lines?: number;
+		/** The longest text. Near the end the field counts. */
+		max?: number;
+		/** `control`: a full-size target, for a value that stands alone. */
+		size?: 'text' | 'control';
+		/** Offered while you type. */
+		names?: string[];
+		/** True: this text needs an answer first. The field stays open and shows `stop`. */
+		check?: (v: string) => boolean;
+		stop?: Snippet<[string, () => void]>;
+		/** The page took the field away while its question was open: this text was not saved. */
+		onheld?: (v: string) => void;
+		/** Under the field while you type: what the change does. */
+		hint?: string;
+		/** An answer of false: not saved. The field opens again with the text. */
+		onsave: (v: string | number | null) => unknown;
 	} = $props();
 
 	const raw = $derived(value === null || value === undefined ? '' : String(value));
@@ -40,12 +65,18 @@
 	let editing = $state(false);
 	let draft = $state('');
 	let error = $state('');
-	let field = $state<HTMLInputElement>();
+	let field = $state<HTMLInputElement | HTMLTextAreaElement>();
+	let save: typeof onsave = () => {};
+	let gone = false;
+	const listId = `ie-${Math.random().toString(36).slice(2, 8)}`;
+	const held = $derived(editing && !!check?.(draft.trim()));
 	let btn = $state<HTMLButtonElement>();
 
-	async function start() {
+	export async function start() {
+		if (editing || !editable) return;
 		draft = raw;
 		error = '';
+		save = onsave; // the one of now: the props may be of another payment when the field closes
 		editing = true;
 		await tick();
 		field?.focus();
@@ -55,6 +86,7 @@
 	function commit(): boolean {
 		if (!editing) return true;
 		const t = String(draft ?? '').trim();
+		if (held) return false;
 		if (t === raw.trim()) {
 			editing = false;
 			return true;
@@ -71,15 +103,30 @@
 			if (error && (n === null || (n < 0 && !signed))) return false;
 			error = '';
 			editing = false;
-			if (n !== parseAmount(raw)) onsave(n);
+			if (n !== parseAmount(raw)) save(n);
 			return true;
 		}
 		editing = false;
-		onsave(t || null);
+		void keep(t);
 		return true;
 	}
+	async function keep(t: string) {
+		if ((await save(t || null)) !== false || gone || editing) return;
+		draft = t;
+		error = 'Not saved. The text is still here.';
+		editing = true;
+	}
+	function drop() {
+		editing = false;
+		error = '';
+	}
+	onDestroy(() => {
+		gone = true;
+		if (held) onheld?.(draft.trim());
+		else commit();
+	});
 	async function key(e: KeyboardEvent) {
-		if (e.key === 'Enter') {
+		if (e.key === 'Enter' && (lines === 1 || e.ctrlKey || e.metaKey)) {
 			e.preventDefault();
 			e.stopPropagation();
 			if (commit()) {
@@ -89,15 +136,23 @@
 		} else if (e.key === 'Escape') {
 			e.preventDefault();
 			e.stopPropagation();
-			editing = false;
+			drop();
 			await tick();
 			btn?.focus();
-		}
+		} else if (e.key !== 'Tab' && !e.ctrlKey && !e.metaKey) e.stopPropagation(); // letters belong to the field, not to the page
+	}
+	/** The field leaves with the focus; not while its question is open. */
+	function left(e: FocusEvent) {
+		if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) return;
+		commit();
 	}
 </script>
 
 {#if editing}
-	<span class="field {align}" class:wide class:bad={!!error}>
+	<span class="field {align}" class:wide class:ctl={size === 'control'} class:bad={!!error} onfocusout={left} role="presentation">
+		{#if lines > 1}
+			<textarea bind:this={field} bind:value={draft} rows={lines} maxlength={max} aria-label={label} aria-invalid={!!error} oninput={() => (error = '')} onkeydown={key}></textarea>
+		{:else}
 		<input
 			bind:this={field}
 			bind:value={draft}
@@ -108,14 +163,20 @@
 			class:num={kind === 'number'}
 			style={kind === 'number' ? `--w: ${Math.max(4, draft.length + 1)}ch` : ''}
 			autocomplete="off"
+			maxlength={max}
+			list={names?.length ? listId : undefined}
 			oninput={() => (error = '')}
 			onkeydown={key}
-			onblur={commit}
 		/>
+		{#if names?.length}<datalist id={listId}>{#each names as n (n)}<option value={n}></option>{/each}</datalist>{/if}
+		{/if}
+		{#if max && draft.length > max * 0.9}<span class="count">{max - draft.length} left</span>{/if}
+		{#if hint && !held}<span class="hint">{hint}</span>{/if}
+		{#if held && stop}{@render stop(draft.trim(), drop)}{/if}
 		{#if error}<span class="err" role="alert">{error}</span>{/if}
 	</span>
 {:else if editable && (shown || empty)}
-	<button bind:this={btn} type="button" class="val {align}" class:none={!shown} class:num={kind === 'number'} aria-label="{label}: {shown || 'none'}. Edit" onclick={start}>{shown || empty}</button>
+	<button bind:this={btn} type="button" class="val {align}" class:ctl={size === 'control'} class:none={!shown} class:num={kind === 'number'} aria-label="{label}: {shown || 'none'}. Edit" onclick={start}>{shown || empty}</button>
 {:else if shown}
 	<span class="val still {align}" class:num={kind === 'number'}>{shown}</span>
 {/if}
@@ -171,8 +232,14 @@
 	}
 	input.num { font-family: var(--mono); width: var(--w); max-width: 100%; min-width: 4.5em; }
 	.right input.num { float: right; }
-	input:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.35); outline-offset: 0; }
-	.bad input { border-color: var(--debit); }
+	textarea { display: block; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--surface); color: var(--fg); font: inherit; line-height: 1.45; field-sizing: content; max-height: 40dvh; resize: none; }
+	.field.ctl input { min-height: 36px; margin: 0; padding: 0 10px; }
+	button.val.ctl { min-height: 32px; padding: 4px 0; white-space: pre-wrap; }
+	@media (pointer: coarse) { button.val.ctl { min-height: 44px; } .field.ctl input { min-height: 44px; font-size: 16px; } textarea { font-size: 16px; } }
+	.hint { display: block; margin-top: 4px; font-size: 12px; font-weight: 500; color: var(--dim-2); }
+	.count { display: block; margin-top: 2px; font-size: 12px; color: var(--dim-2); text-align: right; }
+	input:focus-visible, textarea:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.35); outline-offset: 0; }
+	.bad input, .bad textarea { border-color: var(--debit); }
 	.err {
 		position: absolute;
 		z-index: 7;

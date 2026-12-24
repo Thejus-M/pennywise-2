@@ -8,7 +8,7 @@
 	// element (Transactions page); without it, with the page (phone feed).
 	import { createVirtualizer, createWindowVirtualizer } from '@tanstack/svelte-virtual';
 	import { get } from 'svelte/store';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { store, M } from '#lib/store.svelte.ts';
 	import TxnRow from './TxnRow.svelte';
 	import TransferRow from './TransferRow.svelte';
@@ -94,6 +94,30 @@
 		};
 	});
 
+	// "Open this payment" from a bill, a refund, Home or a review run: the row comes into view and lights up.
+	$effect(() => {
+		const id = store.jumpId;
+		if (!id || !store.snap) return;
+		const i = rows.findIndex((r: any) => r.id === id);
+		if (i < 0) {
+			if (!store.partial) store.jumpId = null; // it is not in this list
+			return;
+		}
+		untrack(() => (store.jumpId = null));
+		// After the options above and the open panel are in place.
+		const go = () => (get(virtualizer) as any).scrollToIndex(i, { align: scroller ? 'center' : 'start' });
+		requestAnimationFrame(() => {
+			go();
+			setTimeout(() => {
+				const el = listEl?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+				// The rows above have their real heights now.
+				if (el) el.scrollIntoView({ block: scroller ? 'center' : 'start' });
+				else go();
+				replay(el, 'lit');
+			}, 120);
+		});
+	});
+
 	// TanStack observes each row's size itself once it has measured it.
 	function measure(node: HTMLDivElement) {
 		get(virtualizer).measureElement(node);
@@ -128,7 +152,7 @@
 {#if !store.snap}
 	<Skeleton kind="rows" rows={10} />
 {:else if store.partial}
-	<p class="empty">Loading older rows…</p>
+	<p class="empty">Loading older payments…</p>
 {/if}
 {#if store.snap && !store.loading && rows.length === 0 && !store.partial}
 	{#if store.transactions.length === 0}

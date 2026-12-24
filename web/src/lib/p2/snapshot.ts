@@ -322,6 +322,7 @@ export function buildSnapshot(v: Views): Any {
 			category,
 			subcategory,
 			categoryBy: catBy(r.cat_source),
+			catSource: r.cat_source ?? '',
 			flow: r.flow,
 			tracked: !r.to_review,
 			locked: r.locked,

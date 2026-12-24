@@ -22,7 +22,7 @@ test('a copy that was removed can come back', async () => {
 	const w = vi.spyOn(store, 'write').mockResolvedValue({ cmd: 'c1' });
 	store.snap = snap({ transactions: [{ ...pay, dupeOf: 'y' }, { ...pay, id: 'y' }] });
 	mount(RowPanel, { target: document.body, props: { t: store.transactions[0] } as any }); flushSync();
-	by('Remove this copy').click();
+	by('Hide this copy').click();
 	await Promise.resolve(); await Promise.resolve();
 	expect(w.mock.calls[0][0]).toEqual(['dupe-remove', 'x']);
 	const t: any = store.toasts.at(-1);

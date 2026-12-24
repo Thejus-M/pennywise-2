@@ -1,66 +1,91 @@
 <script lang="ts">
-	import Segment from '#lib/ui/Segment.svelte';
-	import Button from '#lib/ui/Button.svelte';
-	import Icon from '#lib/ui/Icon.svelte';
-	// What opens for one transaction: the details, the "Explain" card, or the
-	// edit panel (name, category, note). Under the row on narrow screens, in
-	// the side panel on wide ones. FEATURES §10.4, §10.7, §10.9.
+	// One open payment: beside the list on a PC, under its row on a phone. There is no edit mode: the name,
+	// the note and the category change where they stand, save at once and have Undo.
 	import { tick, untrack } from 'svelte';
 	import { store, M } from '#lib/store.svelte.ts';
-	import AiLine from './AiLine.svelte';
-	import CategoryPicker from './CategoryPicker.svelte';
+	import Button from '#lib/ui/Button.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
+	import IconBtn from '#lib/ui/IconBtn.svelte';
+	import InlineEdit from '#lib/ui/InlineEdit.svelte';
+	import Menu, { type MenuItem } from '#lib/ui/Menu.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
-	import { slide } from 'svelte/transition';
+	import AvatarFan from '#lib/ui/AvatarFan.svelte';
 	import BillBoard from '#lib/receipts/BillBoard.svelte';
-	import DeliveryLine from '#lib/receipts/DeliveryLine.svelte';
-	import { deliveryOf } from '#lib/receipts/delivery.ts';
 	import BillPaper from '#lib/receipts/BillPaper.svelte';
 	import KindBody from '#lib/receipts/KindBody.svelte';
+	import DeliveryLine from '#lib/receipts/DeliveryLine.svelte';
+	import { deliveryOf } from '#lib/receipts/delivery.ts';
 	import { kindLine, kindOf, needsLink } from '#lib/receipts/kinds.ts';
-	import { personInitials, splitColor } from '#lib/split/maths.ts';
-	import { shareModel } from '#lib/split/share.ts';
-	import ShareSheet from '#lib/split/ShareSheet.svelte';
+	import { whoHad } from '#lib/split/state.ts';
+	import AiLine from './AiLine.svelte';
+	import BankFacts from './BankFacts.svelte';
+	import CategoryChoice from './CategoryChoice.svelte';
+	import CategoryPicker from './CategoryPicker.svelte';
 	import RefundSect from './RefundSect.svelte';
-	import AvatarFan from '#lib/ui/AvatarFan.svelte';
-	import BillItemsEdit from '#lib/receipts/BillItemsEdit.svelte';
-	import * as S from '#lib/split/state.ts';
-	const whoHad = S.whoHad;
+	import SplitLines from './SplitLines.svelte';
 
+	// The page draws a new panel for each payment ({#key id}): `own` is the one this panel is about, also
+	// while it leaves and `t` is already the next one.
 	let { t, side = false }: { t: any; side?: boolean } = $props();
+	const own = untrack(() => t);
 
 	const name = $derived(M.transactionDisplayName(t, store.merchantNames));
 	const account = $derived(M.accountChipText(t, store.cardOverviews, store.accountNames));
 	const network = $derived(M.cardNetwork(t, store.cardOverviews));
 	const isLeg = $derived(!!(t.transferId || t.transferSelf));
+	const out = $derived(t.amount < 0);
 	const note = $derived(store.txnNotes[t.id] || '');
 	const remark = $derived(M.transactionNote(t));
-	const editing = $derived(store.editId === t.id);
-	const info = $derived(store.infoId === t.id);
-	const explain = $derived(
-		M.txnExplain(t, { accountTag: account, userNote: note }).rows.map((r: any) =>
-			r.k === 'Status'
-				? { k: 'Status', v: t.tracked ? 'Reviewed' : 'Not reviewed yet' }
-				: // The widget points at its pencil key; here the Edit tab writes it (QA R1-16).
-					r.k === 'Note' && /✎/.test(r.v)
-					? { k: 'Note', v: 'none  ·  add one under Edit' }
-					: r
-		)
-	);
+	const hasPayee = $derived(!!t.groupKey?.startsWith('payee:'));
+	const many = $derived(store.countOf(t.groupKey ?? ''));
+	const reviewing = $derived(store.reviewRun && store.openId === t.id && !isLeg);
 
-	// The edit fields start from the saved values each time the panel opens.
-	let nameText = $state(untrack(() => store.merchantNames[t.groupKey] || ''));
-	let noteText = $state(untrack(() => store.txnNotes[t.id] || M.transactionNote(t) || ''));
-	let picking = $state(false);
-	let onlyThis = $state(false);
+	// ---- name, note, category ---------------------------------------------
+	let nameEd = $state<InlineEdit>();
+	let noteEd = $state<InlineEdit>();
+	let catEd = $state<CategoryChoice>();
+	let onlyThis = $state(untrack(() => store.people.some((p: any) => p.name.toLowerCase() === M.transactionDisplayName(t, store.merchantNames).toLowerCase())));
+	$effect(() => {
+		const w = store.want;
+		if (w?.id !== own.id) return;
+		untrack(() => {
+			// Set by hand once the panel is drawn: until then the row has the keys.
+			void tick().then(() => {
+				if (store.want === w) store.want = null;
+				if (w!.what === 'name') void nameEd?.start();
+				else if (w!.what === 'note') void noteEd?.start();
+				else catEd?.start(); // in a review run the picker is here already
+			});
+		});
+	});
+	/** The name each payee goes by, with its key: to offer them, and to see that a name is taken. */
+	const payees = $derived(new Map<string, string>(store.transactions.filter((x: any) => x.groupKey?.startsWith('payee:') && x.groupKey !== t.groupKey).map((x: any) => [M.transactionDisplayName(x, store.merchantNames).toLowerCase(), x.groupKey])));
+	const names = $derived([...new Set<string>([...payees.values()].map((k) => k.slice(6)))].sort((a, b) => a.localeCompare(b)));
+	const taken = (v: string) => payees.has(v.toLowerCase()) && v.toLowerCase() !== name.toLowerCase();
+	function merge(v: string, close: () => void) {
+		const to = payees.get(v.toLowerCase());
+		close();
+		if (to) void store.mergePayee(own.groupKey, to);
+	}
+	/** Esc in the panel goes back to its row. */
+	function key(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || e.defaultPrevented) return;
+		const row = document.querySelector<HTMLElement>(`[data-row][data-id="${CSS.escape(own.id)}"]`);
+		if (!row || row.contains(e.target as Node)) return;
+		e.preventDefault();
+		e.stopPropagation();
+		row.focus();
+	}
+	const pick = (cat: string, sub: string) => void store.reviewPick(t, cat, sub, onlyThis);
 
-	// Group payment (txdb splits): who had what; the splitter is its own page (/split/<id>).
+	// ---- the bill ----------------------------------------------------------
+	const receipt = $derived(store.receiptByTxn[t.id] ?? null);
+	/** The other photos of this payment: a UPI screen, a petrol dashboard. */
+	const others = $derived<any[]>((store.receiptsByTxn[t.id] ?? []).filter((r: any) => r.id !== receipt?.id));
+	const items = $derived((receipt?.items ?? []).length);
 	const split = $derived<any>(t.split ?? null);
-	const splitOrder = $derived<string[]>(['You', ...((split?.detail?.people as string[]) ?? (split?.people ?? []).map((p: any) => p.person))]);
-	// The bill shows first; the split's settle list sits under it.
-	let sharing = $state(false);
-	let focusP = $state<string | null>(null);
 	// The avatar fan: everyone on the split or picked on the bill, "You" first.
 	let active = $state<string | null>(null);
 	const fanPeople = $derived.by(() => {
@@ -77,760 +102,244 @@
 			return who === 'You' ? a?.me !== false : (a?.people ?? []).includes(who);
 		};
 		// I am out of the split (no share, no item): not in the list at all.
-		const out = !!split && Number(split.myShare) === 0 && lines.every((it: any) => !had(it, 'You'));
-		return (out ? names : ['You', ...names]).map((n) => {
+		const gone = !!split && Number(split.myShare) === 0 && lines.every((it: any) => !had(it, 'You'));
+		return (gone ? names : ['You', ...names]).map((n) => {
 			const sp = (split?.people ?? []).find((p: any) => p.person === n);
 			const mine = lines.filter((it: any) => had(it, n));
 			return { name: n, share: n === 'You' ? (split ? split.myShare : null) : (sp?.share ?? null), settled: !!sp?.settled, items: mine.length, names: mine.map((it: any) => String(it.description || it.name || 'Item')) };
 		});
 	});
-	function markPaid(who: string, settled: boolean) {
-		store.markPaid(t, who, settled);
+	// The bill as a printed receipt in this panel (kept on this device); the table is the default here.
+	let paper = $state(localStorage.getItem('pw.panelbill') === 'receipt');
+	function setPaper(on: boolean) {
+		paper = on;
+		localStorage.setItem('pw.panelbill', on ? 'receipt' : 'table');
 	}
-	const rs = (n: number) => '₹' + M.formatGrouped(Number(n) || 0);
+	const billMenu = $derived<MenuItem[]>([
+		...(items && kindOf(receipt).id === 'bill' ? [{ icon: 'receipt' as const, label: paper ? 'Show as a table' : 'Show as a receipt', run: () => setPaper(!paper) }] : []),
+		{ icon: 'unlink' as const, label: 'Unlink the bill', run: () => void store.unlinkReceipt(receipt.id) }
+	]);
 
-	// Bill (receipt) on this payment: open it, link one, or type the lines.
-	const receipt = $derived(store.receiptByTxn[t.id] ?? null);
-	/** The other photos of this payment: a UPI screen, a petrol dashboard. */
-	const others = $derived<any[]>((store.receiptsByTxn[t.id] ?? []).filter((r: any) => r.id !== receipt?.id));
-	const delivery = $derived(deliveryOf(store.deliveries, { txnId: t.id }));
-	const sm = $derived(split ? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), split, receipt) : null);
-	// Bills are edited only in the view-bill page (/receipts). The row can link, unlink or add a photo.
-	let billMode = $state<'' | 'link'>('');
-	const dayDiff = (a: string, b: string) => Math.abs((new Date(a).getTime() - new Date(b).getTime()) / 86_400_000);
-	const nearby = $derived(
-		store.receipts
+	let linking = $state(false);
+	let allBills = $state(false);
+	const days = (a: string, b: string) => Math.abs((new Date(a).getTime() - new Date(b).getTime()) / 86_400_000);
+	const waiting = $derived(
+		!linking ? [] : store.receipts
 			.filter((r: any) => needsLink(r) && !kindOf(r).income)
-			.map((r: any) => ({ r, d: r.date ? dayDiff(r.date, t.date) : 99, diff: Math.abs(Math.abs(Number(r.total) || 0) - Math.abs(t.amount)) }))
+			.map((r: any) => ({ r, d: r.date ? days(r.date, t.date) : 99, diff: Math.abs(Math.abs(Number(r.total) || 0) - Math.abs(t.amount)) }))
 			.sort((a: any, b: any) => a.diff - b.diff || a.d - b.d)
-			.slice(0, 6)
 	);
-	// Unlink asks for a second tap within 4 s (QA R2-5).
-	let unlinkArmed = $state(false);
-	// Phone layout: the essentials first; the bill opens on a tap, and the bank
-	// remark, trip, refund, raw text, explain and unlink wait under "More".
-	// The side panel (wide screens) has room for everything.
-	let more = $state(false);
-	const showMore = $derived(side || more);
-	let unlinkTimer: ReturnType<typeof setTimeout> | undefined;
-	function unlink(id: string) {
-		clearTimeout(unlinkTimer);
-		if (!unlinkArmed) {
-			unlinkArmed = true;
-			unlinkTimer = setTimeout(() => (unlinkArmed = false), 4000);
-			return;
-		}
-		unlinkArmed = false;
-		store.unlinkReceipt(id);
-	}
-	// The note is edited in the Edit panel (with the name and category), not here.
-
-	let nameEl = $state<HTMLInputElement>();
-	let thrown = false; // Cancel or Esc: what was typed goes away
-	/** Saves what was typed, for the payment the form was opened for. */
-	function saveTyped(own: { id: string; group: string; name: string; note: string }): boolean {
-		const [nm, nt] = [nameText.trim(), noteText.trim()];
-		const [newName, newNote] = [!!own.group && nm !== own.name.trim(), nt !== own.note.trim()];
-		if (newName) store.rename(own.group, nm);
-		if (newNote) store.setNote(own.id, nt);
-		return newName || newNote;
-	}
-	const typedFor = () => ({ id: t.id, group: t.groupKey ?? '', name: store.merchantNames[t.groupKey] || '', note: store.txnNotes[t.id] || M.transactionNote(t) || '' });
-	let form: ReturnType<typeof typedFor> | null = null;
-	// Another row, the next one of a review, or the panel closing: nothing typed is lost.
-	$effect(() => {
-		if (!editing) return;
-		untrack(() => {
-			thrown = false;
-			form = typedFor();
-			nameText = form.name;
-			noteText = form.note;
-		});
-		// Set by hand once the panel is drawn: until then the row has the keys.
-		void tick().then(() => nameEl?.focus());
-		return () => {
-			const own = form;
-			form = null;
-			if (own && !thrown && saveTyped(own)) store.toast('Saved what you typed.', 'credit', undefined, 'edit');
-		};
-	});
-	function saveEdit() {
-		if (form) saveTyped(form);
-		form = null;
-		store.editId = null;
-	}
-	function cancelEdit() {
-		thrown = true;
-		store.editId = null;
-	}
-	// TR10: names you used before, as you type. TR16: a name that already
-	// belongs to another payee offers to merge the two.
-	const knownNames = $derived([...new Set(Object.values(store.merchantNames))].sort((a, b) => a.localeCompare(b)));
-	const listId = `names-${Math.random().toString(36).slice(2, 8)}`;
-	const sameName = $derived.by(() => {
-		const n = nameText.trim().toLowerCase();
-		if (!n || !t.groupKey) return null;
-		const hit = Object.entries(store.merchantNames).find(([k, v]) => k !== t.groupKey && String(v).toLowerCase() === n);
-		return hit ? hit[0] : null;
-	});
-	const otherCategory = $derived.by(() => {
-		if (!sameName) return null;
-		const r = store.transactions.find((x: any) => x.groupKey === sameName && x.category);
-		return r ? { category: r.category, sub: r.subcategory } : null;
-	});
-	function merge() {
-		if (!sameName) return;
-		store.mergePayee(t.groupKey, sameName);
-		if (form) form.name = nameText; // the merge gives the name
-		store.editId = null;
+	const fits = $derived(waiting.filter((c: any) => c.diff < 0.5 && c.d <= 7));
+	const listed = $derived(allBills ? waiting.slice(0, 12) : fits);
+	let fileEl = $state<HTMLInputElement>();
+	function onFile(e: Event) {
+		const el = e.currentTarget as HTMLInputElement;
+		if (el.files?.[0]) void store.uploadReceipt(el.files[0], t.id);
+		el.value = '';
 	}
 
-	// TR9: a row that looks like a copy of another.
-	const twin = $derived(t.dupeOf ? store.transactions.find((x: any) => x.id === t.dupeOf) : null);
-	function removeCopy() {
-		store.removeCopy(t.id);
-	}
-
-	// RC2: drop a photo of the bill on the row.
+	// A photo of the bill dropped on the panel. On money in there is no bill to add.
+	const canDrop = $derived(out && !isLeg && !store.offline);
 	let dropping = $state(false);
+	function over(e: DragEvent) {
+		if (!e.dataTransfer?.types.includes('Files')) return;
+		e.preventDefault(); // also where it is not allowed: else the browser opens the file and leaves the app
+		e.dataTransfer.dropEffect = canDrop ? 'copy' : 'none';
+		dropping = canDrop;
+	}
 	function onDrop(e: DragEvent) {
 		e.preventDefault();
 		dropping = false;
+		if (!canDrop) return;
 		const file = [...(e.dataTransfer?.files ?? [])].find((f) => /^image\/(jpeg|png|webp)$/.test(f.type));
-		if (!file) {
-			store.toast('Drop a JPEG, PNG or WebP photo of the bill.', 'debit');
-			return;
-		}
-		store.uploadReceipt(file, t.id);
-	}
-	function onPick(e: Event) {
-		const file = (e.currentTarget as HTMLInputElement).files?.[0];
-		if (file) store.uploadReceipt(file, t.id);
+		if (file) void store.uploadReceipt(file, t.id);
+		else store.toast('Drop a JPEG, PNG or WebP photo of the bill.', 'debit');
 	}
 
-	function pick(cat: string, sub: string) {
-		store.setCategory(t, cat, sub, onlyThis);
-		picking = false;
-		// Review run: a category answer also checks the row, then the next one opens.
-		if (store.reviewRun && store.openId === t.id) store.reviewNext(t.id);
-	}
-	// The bill as a printed receipt in this panel (kept on this device); the table is the default here.
-	let panelReceipt = $state(localStorage.getItem('pw.panelbill') === 'receipt');
-	const setPanelBill = (on: boolean) => {
-		panelReceipt = on;
-		localStorage.setItem('pw.panelbill', on ? 'receipt' : 'table');
-	};
+	// ---- trip, delivery, copy ----------------------------------------------
+	const trip = $derived(t.tripId != null ? store.trips.find((x: any) => x.id === t.tripId) : null);
+	/** The trips in whose days this payment is come first. */
+	const trips = $derived([...store.trips].sort((a: any, b: any) => Number(inDays(b)) - Number(inDays(a))));
+	const inDays = (x: any) => t.date >= x.start && t.date <= x.end;
+	const delivery = $derived(deliveryOf(store.deliveries, { txnId: t.id }));
+	const canWait = $derived(out && !isLeg && delivery?.state !== 'waiting' && delivery?.state !== 'received');
+	const shopping = $derived(!!receipt || /shop|grocer|electronic|cloth|gift|book/i.test(`${t.category} ${t.subcategory}`));
+	const waitFor = () => void store.setDelivery({ txnId: t.id }, 'wait');
+	const twin = $derived(t.dupeOf ? store.transactions.find((x: any) => x.id === t.dupeOf) : null);
 </script>
 
-<div
-	class="panel"
-	class:side
-	class:dropping
-	role="region"
-	aria-label="Transaction details"
-	ondragover={(e) => {
-		if (t.amount < 0 && !isLeg && !receipt && e.dataTransfer?.types.includes('Files')) {
-			e.preventDefault();
-			dropping = true;
-		}
-	}}
-	ondragleave={() => (dropping = false)}
-	ondrop={onDrop}
->
-	{#if dropping}<div class="dropzone">Drop the bill photo to link it to this payment</div>{/if}
+{#snippet billLine(r: any)}
+	<button type="button" class="other" onclick={() => store.openViewer(r.id)}><Icon name={kindOf(r).icon} size={16} /><span><b>{kindOf(r).label}</b>{#if kindLine(r)}{' '}<span class="dim">{kindLine(r)}</span>{:else if r.items?.length}{' '}<span class="dim">{r.items.length} items</span>{/if}</span><Icon name="right" size={14} /></button>
+{/snippet}
+{#snippet nameField()}
+	<InlineEdit bind:this={nameEd} value={name} label="Name" size={side ? 'text' : 'control'} wide max={80} {names} allowEmpty editable={hasPayee && !store.offline} check={taken}
+		hint={many > 1 ? `Changes all ${many} payments from this payee. Empty: the name of the bank.` : 'Empty: the name of the bank.'}
+		onheld={(v) => store.toast(`Not renamed: “${v}” is another payee.`, 'debit', undefined, 'edit')}
+		onsave={(v) => store.rename(own, String(v ?? ''))}>
+		{#snippet stop(v, close)}
+			<div class="offer">
+				<span>You already have a payee “{v}” with {store.countOf(payees.get(v.toLowerCase()) ?? '')} payments. Make them one?</span>
+				<span class="acts"><Button small kind="tonal" onclick={() => merge(v, close)}>Make them one</Button><Button small kind="quiet" onclick={close}>Keep the old name</Button></span>
+			</div>
+		{/snippet}
+	</InlineEdit>
+{/snippet}
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div class="panel" class:side class:dropping role="region" aria-label="Payment: {name}" ondragover={over} ondragleave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) dropping = false; }} ondrop={onDrop} onkeydown={key}>
+	{#if dropping}<div class="dropzone">{receipt ? 'Drop to add another photo' : 'Drop the photo of the bill here'}</div>{/if}
 	{#if side}
-		<div class="side-head">
-			<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} size={52} />
-			<button class="x" aria-label="Close" onclick={() => store.closeRow()}><Icon name="close" /></button>
-		</div>
-		<div class="side-title">
-			<span class="title">{name}</span>
-			<span class="amt" class:debit={t.amount < 0} class:credit={t.amount > 0}>{M.formatAmount(t)}</span>
-			<span class="when">{M.formatFullDate(t.date)} · <BankMark bank={t.bank} size={14} />{#if network}<NetworkMark {network} size={14} />{/if} {account}</span>
-		</div>
-		<div class="views"><Segment full tabs label="Details or where it came from" value={info ? 'info' : 'details'} options={[{ id: 'details', label: 'Details' }, { id: 'info', label: 'Explain' }]}
-			onpick={(v) => { if (v === 'info') return store.explain(t.id); store.editId = null; store.infoId = null; }} /></div>
+		<header>
+			<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} size={44} />
+			<div class="who">
+				<h2>{@render nameField()}</h2>
+				<span class="amt num" class:debit={out && !isLeg} class:credit={!out && !isLeg}>{M.formatAmount(t)}</span>
+				<span class="when">{M.formatFullDate(t.date)}{' · '}<BankMark bank={t.bank} size={14} />{#if network}<NetworkMark {network} size={14} />{/if}{account}{#if t.status && t.status !== 'settled'}<b class="tag">Pending</b>{/if}</span>
+			</div>
+			<IconBtn icon="close" label="Close" tip="left" onclick={() => store.closeRow()} />
+		</header>
 	{/if}
 
-	{#if editing}
-		<div class="edit" role="group" aria-label="Edit {name}">
-			<label class="field">
-				<span class="label">Name</span>
-				<input
-					bind:this={nameEl}
-					bind:value={nameText}
-					list={listId}
-					placeholder={t.counterparty || t.merchant}
-					autocomplete="off"
-					onkeydown={(e) => {
-						if (e.key === 'Enter') saveEdit();
-						if (e.key === 'Escape') cancelEdit();
-					}}
-				/>
-				<datalist id={listId}>{#each knownNames as n (n)}<option value={n}></option>{/each}</datalist>
-				<span class="cap dim3">Applies to every payment from this payee on {t.bank}.</span>
-			</label>
-			{#if sameName}
-				<div class="offer cap">
-					<span>“{nameText.trim()}” is already the name of another payee{otherCategory ? ` (${otherCategory.category})` : ''}. Treat them as one payee?</span>
-					<Button small onclick={merge}>Merge payees</Button>
-				</div>
-			{/if}
-			{#if !isLeg}
-				<div class="field">
-					<span class="label">Category</span>
-					<div class="cat-line">
-						<button class="chipish" aria-expanded={picking} onclick={() => (picking = !picking)}>
-							{t.category ? `${t.category}${t.subcategory ? ' › ' + t.subcategory : ''}` : 'Choose category'}
-						</button>
-						<button class="chipish" aria-pressed={!onlyThis} title="Turn this off to change only this transaction" onclick={() => (onlyThis = !onlyThis)}>
-							<span class="box" class:on={!onlyThis} aria-hidden="true"></span>
-							All from this payee
-						</button>
-					</div>
-					{#if picking}<CategoryPicker amount={t.amount} current={t.category} onpick={pick} />{/if}
-				</div>
-			{/if}
-			<label class="field">
-				<span class="label">Note</span>
-				<textarea
-					bind:value={noteText}
-					rows="3"
-					maxlength="500"
-					onkeydown={(e) => {
-						if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveEdit();
-						if (e.key === 'Escape') cancelEdit();
-					}}
-				></textarea>
-			</label>
-			{#if receipt && (kindOf(receipt).paper || (receipt.items ?? []).length)}
-				<div class="field">
-					<span class="label">{kindOf(receipt).label}</span>
-					<BillItemsEdit {receipt} />
-					<BillBoard {receipt} txn={t} bind:active startUnlocked />
-					{#if split}<a class="link cap" href="/split/{t.id}">Exact amounts, percent and shares</a>{/if}
-				</div>
-			{/if}
-			<div class="buttons">
-				<Button kind="main" onclick={saveEdit}>Save</Button>
-				<Button onclick={cancelEdit}>Cancel</Button>
-			</div>
+	{#if twin}
+		<div class="offer warn">
+			<b>Saved twice?</b>
+			<span>Two payments have the same amount and bank text:</span>
+			{#each [t, twin] as x (x.id)}<span class="pair">{M.formatFullDate(x.date)} · {M.accountChipText(x, store.cardOverviews, store.accountNames)}{x.id === t.id ? ' (this one)' : ''}</span>{/each}
+			<span class="acts">
+				<Button small kind="tonal" onclick={() => void store.removeCopy(t.id)}>Hide this copy</Button>
+				<Button kind="quiet" small onclick={() => store.notDuplicate(t.id, twin.id)}>They are two payments</Button>
+			</span>
 		</div>
-	{:else if info}
-		<div class="info">
-			<dl>
-				{#each explain as r (r.k)}
-					<dt class="dim2">{r.k}</dt>
-					<dd>{r.v}</dd>
+	{/if}
+
+	{#if reviewing}
+		<div class="pick"><CategoryPicker amount={t.amount} current={t.category} sub={t.subcategory} txn={t} focus={store.wide ? 'first' : false} scope bind:onlyThis onpick={pick} /></div>
+	{/if}
+
+	<dl class="facts">
+		{#if !side && hasPayee}<dt>Name</dt><dd>{@render nameField()}</dd>{/if}
+		{#if !isLeg && !reviewing}<dt>Category</dt>
+			<dd class="cat"><CategoryChoice bind:this={catEd} {t} />
+				{#if !t.ai && !split && t.refundOf === undefined && store.snap?.ai?.ready}<Button small kind="quiet" icon="sparkle" busy={!!store.aiAsking[t.id]} disabled={store.offline} title="The AI on your server suggests a category. Nothing changes until you approve it." onclick={() => void store.askAi([t.id])}>{t.aiReason ? 'Ask again' : 'Ask AI'}</Button>{/if}
+			</dd>{/if}
+		<dt>Note</dt>
+		<dd><InlineEdit bind:this={noteEd} value={note} label="Note" lines={2} size="control" wide allowEmpty max={500} empty="Add a note" editable={!store.offline} onsave={(v) => store.setNote(own.id, String(v ?? ''))} />
+			{#if remark && remark !== note}<span class="dim small remark">Bank remark: {remark}</span>{/if}
+		</dd>
+		{#if !store.cashewTracks && !reviewing}<dt class="sr">Reviewed</dt><dd class="rev"><Button small icon={t.tracked ? 'check' : undefined} pressed={!!t.tracked} disabled={store.offline} title="R" onclick={() => void store.toggleReviewed(t)}>{t.tracked ? 'Reviewed' : 'Mark as reviewed'}</Button></dd>{/if}
+	</dl>
+	{#if store.offline}<p class="dim small">Changes need the server.</p>{/if}
+
+	{#if t.ai && !isLeg && !reviewing}<AiLine {t} />
+	{:else if t.aiReason && !isLeg}<p class="dim small">AI: {t.aiReason}</p>{/if}
+	{#if delivery && delivery.state !== 'not_online'}<DeliveryLine d={delivery} />{/if}
+
+	{#if split && out && !isLeg}<SplitLines {t} {receipt} />{/if}
+
+	{#if receipt && side}
+		<section>
+			<div class="top"><h3>{kindOf(receipt).label}{#if items}{' · '}{items} {items === 1 ? 'item' : 'items'}{/if}</h3>
+				<span class="acts"><Button small kind="quiet" onclick={() => store.openViewer(receipt.id)}>Open</Button><Menu items={billMenu} label="More about the bill" /></span></div>
+			{#if !items && kindOf(receipt).id !== 'bill'}<KindBody {receipt} txn={t} />
+			{:else if paper && items}<BillPaper {receipt} txn={t} ontoggle={() => setPaper(false)} toggleLabel="Show the table: split and categories" />
+			{:else}
+				<BillBoard {receipt} txn={t} readonly bind:active onmark={(who, settled) => store.markPaid(t, who, settled)} onexpand={() => store.openViewer(receipt.id)}>
+					{#snippet aside()}{#if fanPeople.length > 0 && !isLeg}<AvatarFan people={fanPeople} bind:active />{/if}{/snippet}
+				</BillBoard>
+			{/if}
+		</section>
+	{:else if receipt}{@render billLine(receipt)}{/if}
+	{#each others as o (o.id)}{@render billLine(o)}{/each}
+
+	{#if linking}
+		<section>
+			<div class="top"><h3>{allBills ? 'Bills without a payment' : 'Fits'}</h3><Button small kind="quiet" onclick={() => (linking = allBills = false)}>Cancel</Button></div>
+			{#if !listed.length}<p class="dim">{waiting.length ? `No waiting bill fits ${M.formatAmount(t).replace(/^[-+]/, '')}.` : 'No bill waits for a payment.'}</p>{/if}
+			<ul class="bills">
+				{#each listed as c (c.r.id)}
+					<li><button type="button" onclick={() => { linking = allBills = false; void store.linkReceipt(c.r.id, t.id); }}>
+						{#if c.r.thumbPath || c.r.storedPath}<img src={store.photoUrl(c.r.id)} alt="" loading="lazy" />{/if}
+						<span class="mi"><b>{c.r.merchant || kindOf(c.r).label}</b><span class="dim small">{c.r.date ? M.formatDate(c.r.date) : 'No date'}</span></span>
+						<span class="num">₹{M.formatGrouped(Math.abs(Number(c.r.total) || 0))}</span>
+					</button></li>
 				{/each}
-			</dl>
-			{#if !side}<button class="link cap" onclick={() => (store.infoId = null)}>Close</button>{/if}
-		</div>
-	{:else}
-		<div class="details cap">
-			{#if twin}
-				<div class="offer warn">
-					<span>This looks like a copy of the row from {M.formatDate(twin.date)} with the same amount and bank text. A re-fetch may have saved one payment twice.</span>
-					<span class="acts">
-						<Button small onclick={removeCopy}>Remove this copy</Button>
-						<Button kind="quiet" small onclick={() => store.notDuplicate(t.id, twin.id)}>Not a duplicate</Button>
-					</span>
-				</div>
-			{/if}
-			{#if t.groupKeyOrig}
-				<p class="dim2">Merged with another payee. <button class="link" onclick={() => store.unmergePayee(t.groupKeyOrig)}>Undo merge</button></p>
-			{/if}
-			{#if receipt}
-				<div class="sect bill-first">
-					{#if !(receipt.items ?? []).length && kindOf(receipt).id !== 'bill'}
-						<KindBody {receipt} txn={t} />
-						<button class="link cap" onclick={() => store.openViewer(receipt.id)}>Open with the photo</button>
-					{:else if panelReceipt && (receipt.items ?? []).length}
-						<BillPaper {receipt} txn={t} ontoggle={() => setPanelBill(false)} toggleLabel="Show the table: split and categories" />
-					{:else}
-					{#if (receipt.items ?? []).length}<button class="link cap" onclick={() => setPanelBill(true)}>Receipt view</button>{/if}
-					<BillBoard {receipt} txn={t} readonly bind:active onmark={markPaid} onexpand={() => store.openViewer(receipt.id)}>
-						{#snippet aside()}{#if fanPeople.length > 0 && !isLeg}<AvatarFan people={fanPeople} bind:active />{/if}{/snippet}
-					</BillBoard>
-					{/if}
-				</div>
-			{/if}
-			{#each others as o (o.id)}
-				<button type="button" class="other" onclick={() => store.openViewer(o.id)}><Icon name={kindOf(o).icon} size={16} /><span><b>{kindOf(o).label}</b>{#if kindLine(o)} <span class="dim2">{kindLine(o)}</span>{/if}</span><Icon name="right" size={14} /></button>
-			{/each}
-			{#if delivery && delivery.state !== 'not_online'}<DeliveryLine d={delivery} />{/if}
-			{#if t.ai && !isLeg}<AiLine {t} />
-			{:else if !isLeg && !split && t.refundOf === undefined && store.snap?.ai?.ready}
-				<p class="ask-line">
-					{#if t.aiReason}<span class="dim1">AI: {t.aiReason}</span>{/if}
-					<button class="link" disabled={!!store.aiAsking[t.id]} title="The local AI suggests a category. Nothing changes until you approve it." onclick={() => void store.askAi([t.id])}>{store.aiAsking[t.id] ? 'Asking the AI…' : t.aiReason ? 'Ask again' : 'Ask AI for a category'}</button>
-				</p>
-			{:else if t.aiReason && !isLeg}<p class="ask-line"><span class="dim1">AI: {t.aiReason}</span></p>{/if}
-			{#if note || (remark && showMore)}
-				<div class="sect note-sect">
-					<div class="sect-head"><span class="lbl">{note ? 'Note' : 'Bank remark'}</span></div>
-					<p class="note-text">{note || remark}</p>
-				</div>
-			{/if}
-
-			{#if split && t.amount < 0 && !isLeg}
-				<div class="sect split-sect">
-					{#if split}
-						<div class="sect-head">
-							<span class="lbl">{receipt ? 'Paying back' : 'Split · ' + (split.people.length + 1)}</span>
-							<span class="acts"><button class="link" onclick={() => (sharing = true)}>Share</button><a class="link" href="/split/{t.id}">Edit split</a></span>
-						</div>
-						<p class="split-line">mine <b class="num">{rs(split.myShare)}</b> of {rs(split.paid)}{#if split.owed > 0.005} · <span class="owed">{rs(split.owed)} owed</span>{:else} · all paid back ✓{/if}</p>
-					{/if}
-				</div>
-			{/if}
-
-			{#if sharing && sm}<ShareSheet m={sm} person={focusP ?? ''} onclose={() => (sharing = false)} />{/if}
-			{#if !receipt && t.amount < 0 && !isLeg}
-				<div class="sect">
-					{#if billMode === 'link'}
-						{#if nearby.length === 0}
-							<p class="dim3">No receipt is waiting to be linked. <a class="link" href="/receipts">Add one</a>.</p>
-						{/if}
-						<ul class="pick">
-							{#each nearby as c (c.r.id)}
-								<li>
-									<button class:exact={c.diff < 0.5} onclick={() => { store.linkReceipt(c.r.id, t.id); billMode = ''; }}>
-										{#if c.r.thumbPath || c.r.storedPath}<img src={store.photoUrl(c.r.id)} alt="" loading="lazy" />{/if}
-										<span class="mi"><b>{c.r.merchant || 'Receipt'}</b><span class="dim3">{c.r.date ? M.formatDate(c.r.date) : 'No date'}{c.diff < 0.5 ? ' · same amount' : ''}</span></span>
-										<span class="num">₹{M.formatGrouped(Math.abs(Number(c.r.total) || 0))}</span>
-									</button>
-								</li>
-							{/each}
-						</ul>
-						<button class="link" onclick={() => (billMode = '')}>Cancel</button>
-					{:else}
-						<p class="acts-line">
-							<span class="dim3">No bill linked.</span>
-							{#if !split}<a class="split-ic inline" href="/split/{t.id}" title="Split with friends (import from Cashew inside)" aria-label="Split with friends"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><circle cx="17" cy="9" r="2.5" /><path d="M3.5 19c.6-3 2.8-5 5.5-5s4.9 2 5.5 5M15 14.2c2.6-.3 4.8 1.4 5.5 4.8" /></svg></a>{/if}
-							<button class="link" onclick={() => (billMode = 'link')}>Link a receipt</button>
-							<label class="link">Add photo<input type="file" accept="image/*" hidden onchange={onPick} /></label>
-						</p>
-					{/if}
-				</div>
-			{/if}
-
-			{#if !side}
-				<button class="more-btn" aria-expanded={more} onclick={() => (more = !more)}>
-					{more ? 'Less' : 'More · trip, refund, bank details'}
-					<span class="chev" class:up={more} aria-hidden="true">›</span>
-				</button>
-			{/if}
-			{#if showMore}
-			<div class="more-body" transition:slide={{ duration: side ? 0 : 220 }}>
-			{#if t.amount < 0 && !isLeg && store.trips.length}
-				<div class="sect trip-sect">
-					<label class="trip-pick">
-						<span class="lbl">Trip</span>
-						<select value={t.tripId ?? ''} onchange={(e) => {
-							const v = e.currentTarget.value;
-							if (v) store.addToTrip(v, t.id);
-							else if (t.tripId != null) store.removeFromTrip(t.tripId, t.id);
-						}} aria-label="Trip for this payment">
-							<option value="">None</option>
-							{#each store.trips as tr (tr.id)}<option value={tr.id}>{tr.name}</option>{/each}
-						</select>
-						{#if t.tripId != null}<a class="link" href="/trips/{t.tripId}">Open trip</a>{/if}
-					</label>
-				</div>
-			{/if}
-			{#if receipt}
-				<p class="actions-line bill-acts">
-					{#if !split}<a class="link" href="/split/{t.id}">Split by amount</a>{/if}
-					<span class="spacer"></span>
-					<button class="link unlink" class:armed={unlinkArmed} onclick={() => unlink(receipt.id)}>{unlinkArmed ? 'Tap again to unlink the bill' : 'Unlink the bill'}</button>
-				</p>
-			{/if}
-			<RefundSect {t} />
-			{#if t.amount < 0 && !isLeg && delivery?.state !== 'waiting' && delivery?.state !== 'received'}<p class="actions-line"><button class="link" onclick={() => void store.setDelivery({ txnId: t.id }, 'wait')}>Wait for delivery</button></p>{/if}
-
-			<div class="sect">
-				<div class="sect-head"><span class="lbl">Details</span></div>
-				<p><span class="dim2">Raw:</span> {t.merchant}</p>
-				<p class="dim1">{M.formatFullDate(t.date)} · {account}</p>
-				{#if t.recurring}<p><span class="dim2">Recurring:</span> {t.recurring.title} · paid <span class="rec-ok">✓</span></p>{/if}
-				{#if t.balance != null}
-					<p>
-						<span class="dim2">Balance after this transaction:</span> ₹{M.formatGrouped(t.balance)}{#if t.balanceDerived}<span class="dim3">{' · '}worked out, not read from the statement</span>{/if}
-					</p>
-				{/if}
-			</div>
-
-			{#if side}
-				<dl class="more">
-					{#each explain.filter((r: any) => ['Counterparty', 'Reference'].includes(r.k) && r.v && r.v !== t.merchant) as r (r.k)}
-						<dt class="dim2">{r.k}</dt>
-						<dd>{r.v}</dd>
-					{/each}
-				</dl>
-			{/if}
-			{#if !side}
-				<p class="actions-line">
-					<span class="spacer"></span>
-					<button class="link" onclick={() => store.explain(t.id)}>Explain</button>
-				</p>
-			{/if}
-			</div>
-			{/if}
-		</div>
+			</ul>
+			{#if !allBills && waiting.length > fits.length}<Button small kind="quiet" onclick={() => (allBills = true)}>Show other bills</Button>{/if}
+		</section>
 	{/if}
+
+	{#if !isLeg}
+		<div class="do">
+			{#if out}
+				{#if !receipt && !linking}<Button small icon="link" disabled={store.offline} onclick={() => (linking = true)}>Link a bill</Button>{/if}
+				<Button small icon="camera" disabled={store.offline} onclick={() => fileEl?.click()}>{receipt ? 'Another photo' : 'Add a photo'}</Button>
+				<input bind:this={fileEl} type="file" accept="image/*" hidden onchange={onFile} />
+				{#if !split}<Button small icon="users" href="/split/{t.id}">Split</Button>{/if}
+				{#if store.trips.length && !trip}
+					<label class="trip"><Icon name="plane" size={15} /><span>Trip</span>
+						<select value="" disabled={store.offline} aria-label="Add to a trip" onchange={(e) => { const v = e.currentTarget.value; if (v) void store.addToTrip(v, t.id); }}>
+							<option value="">Add to a trip</option>
+							{#each trips as x (x.id)}<option value={x.id}>{x.name}{inDays(x) ? ' (these days)' : ''}</option>{/each}
+						</select></label>
+				{/if}
+				{#if canWait && shopping}<Button small icon="truck" disabled={store.offline} onclick={waitFor}>Delivery</Button>
+				{:else if canWait}<Menu items={[{ icon: 'truck', label: 'Wait for a delivery', run: waitFor }]} label="More actions" />{/if}
+			{/if}
+		</div>
+		{#if trip}<p class="ontrip"><Icon name="plane" size={15} /><a href="/trips/{trip.id}">{trip.name}</a><IconBtn icon="close" label="Take it out of the trip" tip="left" size={15} onclick={() => void store.removeFromTrip(trip.id, t.id)} /></p>{/if}
+		<RefundSect {t} />
+	{/if}
+	{#if t.groupKeyOrig}<p class="dim small">Merged with another payee. <Button small kind="quiet" onclick={() => store.unmergePayee(t.groupKeyOrig)}>Undo the merge</Button></p>{/if}
+	<BankFacts {t} />
 </div>
 
 <style>
-	.ask-line { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-	.note-text {
-		margin: 2px 0 8px;
-		padding: 10px 12px;
-		border-radius: var(--r-md);
-		background: color-mix(in srgb, var(--mark-note, var(--accent)) 12%, var(--raised));
-		border-left: 3px solid var(--mark-note, var(--accent));
-		color: var(--fg);
-		font-size: 14px;
-		line-height: 1.45;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-	.more-btn {
-		display: flex; align-items: baseline; gap: 10px; width: 100%;
-		background: var(--raised); border: 0; border-radius: var(--r-md);
-		padding: 10px 12px; color: inherit; font: inherit; text-align: left; cursor: pointer;
-	}
-	.more-btn { background: none; padding: 8px 0; color: var(--muted); font-size: 0.9em; justify-content: flex-start; }
-	.chev { display: inline-block; transform: rotate(90deg); transition: transform 0.2s; opacity: 0.7; }
-	.chev.up { transform: rotate(-90deg); }
-	@media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
-	.acts-line { margin: 0 0 6px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
-	.panel {
-		position: relative;
-		min-width: 0;
-		max-width: 100%;
-		padding: calc(6 * var(--dp)) var(--row-px) calc(10 * var(--dp)) calc(58 * var(--dp));
-		animation: open 200ms var(--ease);
-	}
-	/* Anticipation (a short pull back to the right), then the slide in,
-	   then follow through (a 1px overshoot that settles). */
-	.panel.side {
-		padding: 0;
-		display: grid;
-		gap: calc(10 * var(--dp));
-		animation: side-in var(--t-slow) var(--ease-settle);
-	}
-	@keyframes side-in {
-		0% {
-			opacity: 0;
-			transform: translateX(8px);
-		}
-		20% {
-			opacity: 0.3;
-			transform: translateX(12px);
-		}
-		75% {
-			opacity: 1;
-			transform: translateX(-1px);
-		}
-	}
-	.side-head {
-		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-	}
-	.side-title {
-		display: grid;
-		gap: 2px;
-	}
-	.title {
-		font-size: 18px;
-		font-weight: 700;
-		overflow-wrap: anywhere;
-	}
-	.amt {
-		font-size: 28px;
-		font-weight: 700;
-		white-space: nowrap;
-	}
-	.when {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 4px 6px;
-		font-size: 13px;
-		color: var(--dim-2);
-	}
-	.x {
-		display: inline-grid;
-		place-items: center;
-		color: var(--dim-2);
-		font-size: var(--fs-title);
-		padding: 0 calc(4 * var(--dp));
-		border-radius: var(--radius);
-	}
-	.x:hover {
-		background: var(--fill-hover);
-	}
-	.views {
-		margin: 0 0 8px;
-	}
-	.details p {
-		margin: calc(3 * var(--dp)) 0;
-		overflow-wrap: anywhere;
-	}
-	.sect {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		min-width: 0;
-		gap: 6px;
-		margin: 10px 0 0;
-		padding-top: 10px;
-		border-top: 1px solid var(--sep);
-	}
-	.sect-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
-	}
-	.sect-head .lbl {
-		font-size: 12px;
-		font-weight: 700;
-		color: var(--dim-2);
-	}
-	.acts {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: flex-end;
-		gap: 12px;
-	}
-	.unlink {
-		margin-left: 12px;
-	}
-	.unlink.armed {
-		color: var(--debit);
-	}
-	/* Touch: every text link in the panel is a 44 px target (QA R2-5). */
-	@media (pointer: coarse) {
-		.link {
-			display: inline-flex;
-			align-items: center;
-			min-height: 44px;
-			padding: 0 4px;
-		}
-		.acts {
-			gap: 8px 16px;
-		}
-		.unlink {
-			margin-left: 16px;
-		}
-	}
-	.sect p {
-		margin: 0;
-	}
-	.bill-acts .unlink {
-		margin-left: 0;
-	}
-	.pick button {
-		display: flex;
-		align-items: flex-start;
-		gap: 10px;
-		padding: 8px;
-		border-radius: var(--r-md);
-		background: var(--raised);
-		text-decoration: none;
-		color: inherit;
-		width: 100%;
-		text-align: left;
-	}
-	.pick {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		gap: 4px;
-	}
-	.pick button:hover {
-		background: var(--fill-selected);
-	}
-	.pick button.exact {
-		background: var(--credit-container);
-	}
-	.pick img {
-		width: 44px;
-		height: 44px;
-		border-radius: var(--r-sm);
-		object-fit: cover;
-		flex: none;
-	}
-	.mi {
-		flex: 1;
-		min-width: 0;
-		display: grid;
-		gap: 1px;
-	}
-	.more {
-		margin: 10px 0;
-		padding-top: 10px;
-		border-top: 1px solid var(--sep);
-	}
-	.actions-line {
-		display: flex;
-		gap: calc(10 * var(--dp));
-		align-items: baseline;
-	}
-	.spacer {
-		flex: 1;
-	}
-	dl {
-		margin: 0;
-		display: grid;
-		grid-template-columns: auto 1fr;
-		gap: calc(3 * var(--dp)) calc(12 * var(--dp));
-		font-size: var(--fs-caption);
-	}
-	dd {
-		margin: 0;
-		overflow-wrap: anywhere;
-	}
-	.link {
-		color: var(--accent);
-		font-weight: 700;
-		font-size: var(--fs-caption);
-	}
-	.edit {
-		display: grid;
-		gap: calc(10 * var(--dp));
-	}
-	.field {
-		display: grid;
-		gap: calc(4 * var(--dp));
-	}
-	.label {
-		font-size: var(--fs-caption);
-		font-weight: 700;
-		color: var(--dim-2);
-	}
-	input,
-	textarea {
-		width: 100%;
-		padding: calc(6 * var(--dp)) calc(10 * var(--dp));
-		border-radius: calc(8 * var(--dp));
-		background: var(--chip);
-		border: 1px solid transparent;
-		resize: vertical;
-	}
-	input:focus,
-	textarea:focus {
-		border-color: var(--accent);
-		background: rgb(var(--fg-rgb) / 0.12);
-	}
-	input::placeholder {
-		color: var(--dim-4);
-	}
-	.cat-line {
-		display: flex;
-		flex-wrap: wrap;
-		gap: calc(5 * var(--dp));
-	}
-	.chipish {
-		height: calc(26 * var(--dp));
-		padding: 0 calc(9 * var(--dp));
-		border-radius: var(--r-pill);
-		background: var(--chip);
-		font-size: var(--fs-caption);
-	}
-	.chipish:hover {
-		background: var(--chip-hover);
-	}
-	.chipish {
-		display: inline-flex;
-		align-items: center;
-		gap: calc(5 * var(--dp));
-	}
-	.box {
-		width: calc(11 * var(--dp));
-		height: calc(11 * var(--dp));
-		border-radius: calc(3 * var(--dp));
-		border: 1px solid var(--dim-2);
-		display: inline-grid;
-		place-items: center;
-	}
-	.box.on {
-		background: var(--accent);
-		border-color: var(--accent);
-	}
-	.box.on::after {
-		content: '';
-		width: 40%;
-		height: 65%;
-		border: solid var(--bg);
-		border-width: 0 2px 2px 0;
-		transform: translateY(-10%) rotate(45deg);
-	}
-	.buttons {
-		display: flex;
-		gap: calc(6 * var(--dp));
-	}
-	@media (max-width: 639px) {
-		.panel:not(.side) {
-			padding-left: var(--row-px);
-		}
-	}
-	@keyframes open {
-		from {
-			opacity: 0;
-			transform: translateY(-4px);
-		}
-	}
-	.dropping {
-		outline: 2px dashed var(--accent);
-		outline-offset: 4px;
-		border-radius: var(--r-md);
-	}
-	.dropzone {
-		position: absolute;
-		inset: 0;
-		z-index: 5;
-		display: grid;
-		place-items: center;
-		border-radius: var(--r-md);
-		background: rgb(var(--accent-rgb) / 0.12);
-		color: var(--accent-text);
-		font-weight: 700;
-		pointer-events: none;
-	}
-	.offer {
-		display: grid;
-		gap: 8px;
-		margin: 4px 0 10px;
-		padding: 10px 12px;
-		border-radius: var(--r-md);
-		background: var(--accent-container);
-		color: var(--accent-text);
-	}
-	.offer.warn {
-		background: color-mix(in srgb, var(--pending) 16%, transparent);
-		color: var(--fg);
-	}
-	.offer .acts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-	}
-	.split-line { margin: 2px 0 6px; }
-	.owed { color: var(--debit); }
-	.split-ic { display: inline-grid; place-items: center; align-self: center; width: 28px; height: 28px; margin: -4px 0; border-radius: var(--r-md); color: var(--dim-1); transition: background 120ms, color 120ms; touch-action: manipulation; }
-	.split-ic:hover { background: var(--fill-hover); color: var(--accent-text); }
-	.split-ic svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-	.split-ic.inline { order: 9; margin: 0 0 0 auto; }
-	.rec-ok { color: var(--credit); }
-	.trip-pick { display: flex; align-items: center; gap: 10px; }
-	.trip-pick select { height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font: inherit; font-size: 13px; }
+	.panel { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding: 8px var(--row-px) 12px 60px; container-type: inline-size; animation: open 180ms var(--ease); }
+	.panel.side { padding: 0; animation: open 90ms linear; }
+	@keyframes open { from { opacity: 0; } }
+	header { display: flex; align-items: flex-start; gap: 12px; }
+	.who { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+	h2 { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.3; }
+	.amt { font-size: 24px; font-weight: 700; line-height: 1.25; }
+	.when { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; color: var(--dim-2); font-size: 13px; }
+	.tag { padding: 1px 8px; border-radius: var(--r-pill); background: var(--pending-container); color: var(--pending); font-size: 12px; font-weight: 600; }
+	.facts { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; align-items: baseline; }
+	dt { color: var(--dim-2); font-size: 13px; }
+	dd { margin: 0; min-width: 0; font-size: 14px; }
+	.cat { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+	.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	.rev { grid-column: 2; }
+	.pick { --picker-bg: var(--surface); }
+	section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--sep); }
+	.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
+	h3 { margin: 0; color: var(--dim-1); font-size: 13px; font-weight: 700; }
+	.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+	.dim { color: var(--dim-2); }
+	.small { font-size: 13px; }
+	.remark { display: block; }
+	p { margin: 0; overflow-wrap: anywhere; }
+	.do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+	.do:not(:has(*)) { display: none; }
+	.trip { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 700; }
+	.trip:hover { background: var(--chip-hover); }
+	.trip select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+	.trip:has(select:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+	.ontrip { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+	.ontrip a { min-width: 0; overflow-wrap: anywhere; }
+	.bills { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+	.bills button { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px; border-radius: var(--r-md); background: var(--chip); text-align: left; }
+	.bills button:hover { background: var(--chip-hover); }
+	.bills img { width: 40px; height: 40px; border-radius: var(--r-sm); object-fit: cover; flex: none; }
+	.mi { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
 	.other { width: 100%; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; text-align: left; }
 	.other > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.other:hover { background: var(--chip-hover); }
-	.offer :global(.b) { justify-self: start; }
+	.offer { display: grid; gap: 6px; margin-top: 6px; padding: 10px 12px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13px; font-weight: 500; }
+	.offer.warn { margin: 0; background: var(--pending-container); color: var(--fg); }
+	.pair { font-weight: 600; }
+	.dropping { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--r-md); }
+	.dropzone { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; border-radius: var(--r-md); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent-text); font-weight: 700; pointer-events: none; }
+	@container (min-width: 560px) { .facts { grid-template-columns: auto minmax(0, 1fr) auto; } .side .rev { grid-column: 3; grid-row: 1; } .facts dd:not(.rev) { grid-column: 2; } .facts dt { grid-column: 1; } }
+	@media (pointer: coarse) { .trip { height: 44px; } }
+	@media (max-width: 639px) { .panel:not(.side) { padding-left: var(--row-px); } }
 </style>

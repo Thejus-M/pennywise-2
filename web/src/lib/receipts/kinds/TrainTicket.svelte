@@ -4,7 +4,7 @@
 	// Under the tear line, what it cost.
 	import { store, M } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
-	import InlineEdit from '../InlineEdit.svelte';
+	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import Fact from './Fact.svelte';
 	import { spaced } from '../kinds.ts';
 

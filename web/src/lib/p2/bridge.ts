@@ -446,10 +446,10 @@ export async function demoAvailable(): Promise<boolean> {
 
 async function write(body: Any): Promise<Any> {
 	await fresh();
-	const cmd = await runWrite(body.args, { views: views!, snap });
+	const done = await runWrite(body.args, { views: views!, snap });
 	invalidate();
 	emit('snapshot', {});
-	return { ok: true, cmd: cmd || undefined };
+	return { ok: true, ...(typeof done === 'string' ? { cmd: done || undefined } : done) };
 }
 
 /** Pennywise 1's api.get/post/del, answered by Pennywise 2. */
@@ -571,12 +571,13 @@ export async function uploadBill(file: File, txnId?: string, pageOf?: string): P
 }
 
 /** Hide the second copy of payments saved twice in two wordings. */
-export async function mergeCopies(keep?: string, drop?: string): Promise<{ hidden: number; left: Any[] }> {
+export async function mergeCopies(keep?: string, drop?: string): Promise<{ hidden: number; left: Any[]; cmd: string }> {
 	const args = keep && drop ? { keep, drop } : {};
-	const r = await p2('/commands', { body: { cmd_id: newId(), name: 'txn.merge_copies', args } });
+	const cmd = newId();
+	const r = await p2('/commands', { body: { cmd_id: cmd, name: 'txn.merge_copies', args } });
 	invalidate();
 	emit('snapshot', {});
-	return r?.result ?? r;
+	return { ...(r?.result ?? r), cmd };
 }
 
 /** Look at every payment for moves between the user's own accounts. */

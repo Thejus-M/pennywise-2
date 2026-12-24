@@ -1,8 +1,8 @@
 <script lang="ts">
+	import { openTransaction } from '#lib/open.ts';
 	import { slide } from 'svelte/transition';
 	// Every bank account and card in one table, with when it was fetched
 	// and a fetch button per bank.
-	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { ago, freshnessText } from '#lib/insights.ts';
 	import { press, quintOut } from '#lib/motion.ts';
@@ -34,11 +34,6 @@
 	// AN8: an account row opens to show its last three transactions.
 	let openAcc = $state<string | null>(null);
 	const lastRows = (id: string) => store.transactions.filter((t: any) => t.accountId === id).slice(0, 3);
-	function openRow(id: string) {
-		store.clearFilters();
-		store.openId = id;
-		goto('/transactions');
-	}
 	const total = $derived(store.balances.filter((x: any) => x.accountType !== 'credit').reduce((s: number, x: any) => s + (x.balance || 0), 0));
 </script>
 
@@ -92,7 +87,7 @@
 								<td colspan="4">
 									<div transition:slide={{ duration: 260, easing: quintOut }}>
 									{#each lastRows(a.id) as t, i (t.id)}
-										<button class="mini stagger-in" style="--i: {i + 1}" onclick={() => openRow(t.id)}>
+										<button class="mini stagger-in" style="--i: {i + 1}" onclick={() => openTransaction(t.id)}>
 											<span class="d">{M.formatDate(t.date)}</span>
 											<span class="n">{M.transactionDisplayName(t, store.merchantNames)}</span>
 											<span class="num" class:debit={t.amount < 0} class:credit={t.amount > 0}>{M.formatAmount(t)}</span>
