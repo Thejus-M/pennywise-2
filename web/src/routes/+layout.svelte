@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '#lib/tokens.css';
 	import { onMount } from 'svelte';
+	import { startTouch } from '#lib/touch.ts';
 	import { version } from '$app/env';
 	import { afterNavigate } from '$app/navigation';
 	import { reduced } from '#lib/motion.ts';
@@ -130,6 +131,7 @@
 		}
 	}
 
+	onMount(startTouch);
 	onMount(async () => {
 		applyPrefs();
 		setUnauthorizedHandler(out);

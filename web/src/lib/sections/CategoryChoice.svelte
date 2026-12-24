@@ -55,7 +55,7 @@
 
 <style>
 	.cat { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 36px; padding: 4px 12px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; font-weight: 600; text-align: left; }
-	.cat:hover:not(:disabled) { background: var(--chip-hover); }
+	@media (hover: hover) { .cat:hover:not(:disabled) { background: var(--chip-hover); } }
 	.cat.none { background: var(--pending-container); color: var(--pending); }
 	.w { min-width: 0; overflow-wrap: anywhere; }
 	.sub { font-weight: 500; }

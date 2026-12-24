@@ -106,7 +106,7 @@
 	.empty ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--dim-1); font-size: 14px; }
 	.empty b { color: var(--fg); font-weight: 600; }
 	.hero { display: grid; gap: 6px; width: 100%; border: 0; text-align: left; color: var(--fg); font: inherit; cursor: pointer; background: var(--surface); border-radius: var(--radius-card, 14px); transition: background 120ms; }
-	.hero:hover { background: var(--raised); }
+	@media (hover: hover) { .hero:hover { background: var(--raised); } }
 	.tag { justify-self: start; padding: 2px 8px; border-radius: var(--r-sm); font-size: 11px; font-weight: 700; }
 	.tag.on { background: var(--accent-container); color: var(--accent-text); }
 	.hname { font-size: 20px; font-weight: 700; }
@@ -124,7 +124,7 @@
 	.grp { margin: 24px 0 8px; font-size: 13px; color: var(--dim-1); }
 	.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 	.row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 14px; border: 0; border-radius: var(--r-lg); background: var(--surface); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background 120ms; }
-	.row:hover { background: var(--raised); }
+	@media (hover: hover) { .row:hover { background: var(--raised); } }
 	.ic { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); }
 	.ic.done { background: var(--chip); color: var(--dim-1); }
 	.nm { display: grid; min-width: 0; font-weight: 600; font-size: 14px; }

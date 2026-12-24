@@ -145,7 +145,7 @@
 	.lst li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 34px; border-top: 1px solid var(--sep); }
 	.pick li { grid-template-columns: minmax(0, 1fr) auto; }
 	.go { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: none; padding: 0; color: var(--fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-	.go:hover { color: var(--accent-text); }
+	@media (hover: hover) { .go:hover { color: var(--accent-text); } }
 	.go.same { font-weight: 600; }
 	.ok { color: var(--credit); }
 	.sm { font-size: 12px; }
@@ -157,7 +157,7 @@
 	.ask > .lst, .ask > p { flex-basis: 100%; }
 	.q { font-size: 13px; color: var(--fg); flex-basis: 100%; }
 	.link.quiet { color: var(--dim-2); font-weight: 600; }
-	.link.quiet:hover { color: var(--accent); }
+	@media (hover: hover) { .link.quiet:hover { color: var(--accent); } }
 	.acts-line { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0; }
 	p { margin: 4px 0; font-size: 13px; }
 </style>

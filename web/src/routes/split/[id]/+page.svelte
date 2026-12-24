@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SplitHow from '#lib/split/SplitHow.svelte';
 	import PeoplePicker from '#lib/people/PeoplePicker.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
@@ -80,6 +81,8 @@
 	leaveGuard(() => dirty, 'This split is not saved. Go again to leave without it.', 'split');
 	// the rows shown and ticked: the lines, each club of lines as one
 	const rws = $derived(S.rows(draft, lines));
+	/** One line that is all of the payment: nothing to split by item. */
+	const solo = $derived(lines.length === 1 && Math.abs(lines[0].amount - Math.abs(paid)) < 0.01);
 	let clubbing = $state(false);
 	let clubPick = $state<number[]>([]);
 	function pickLine(l: S.Row) {
@@ -149,6 +152,7 @@
 	// ---- totals
 	function typed(name: string, v: string) {
 		const n = parseFloat(v.replace(/[₹,\s]/g, ''));
+		if (solo && !draft.whole) draft = S.setWhole(draft, { mode: 'amount', values: {} });
 		draft = S.setOverride(draft, name, Number.isFinite(n) ? n : null);
 	}
 	function creditFor(share: number) {
@@ -233,6 +237,7 @@
 			draft = {
 				...draft,
 				overrides: Object.fromEntries(Object.entries(before.overrides).filter(([n]) => here(n))),
+				whole: before.whole ? { ...before.whole, values: Object.fromEntries(Object.entries(before.whole.values).filter(([n]) => here(n))) } : undefined,
 				items: draft.items.map((x) => { const o = old.get(x.line); return o ? { ...o, people: o.people.filter(here) } : x; })
 			};
 		});
@@ -242,7 +247,7 @@
 	// Share what is on the screen, and only when it adds up.
 	const sm = $derived(
 		st?.ok && draft.people.length
-			? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), { paid, detail: draft, myShare: res.mine, people: draft.people.map((n) => ({ person: n, share: res.shares[n] ?? 0, settled: !!saved[n]?.settled })) }, receipt)
+			? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), { paid, detail: S.resolved(draft, paid), myShare: res.mine, people: draft.people.map((n) => ({ person: n, share: res.shares[n] ?? 0, settled: !!saved[n]?.settled })) }, receipt)
 			: null
 	);
 	let shareWho = $state('');
@@ -309,8 +314,13 @@
 		{#if importNote}<p class="note">{importNote}</p>{/if}
 
 		<div class="grid">
+			<div class="left">
+				{#if draft.people.length && !paidBack.length}
+					<div class="card howcard"><SplitHow whole={draft.whole ?? null} people={draft.people} {paid} items={!solo} {color} onpick={(w) => (draft = S.setWhole(draft, w))} /></div>
+				{/if}
+			{#if !(solo && draft.people.length && !paidBack.length)}
 			<section class="card" aria-label="Bill lines">
-				{#if lines.length > 1}
+				{#if lines.length > 1 && !draft.whole}
 					<div class="clubbar">
 						<span class="hint">{clubbing ? `Tap the lines to club (${clubPick.length} picked)` : (draft.clubs?.length ? `${draft.clubs.length} club${draft.clubs.length > 1 ? 's' : ''} · split as one line` : 'Split some lines as one?')}</span>
 						{#if clubbing}<Button onclick={() => { clubbing = false; clubPick = []; }}>Cancel</Button>{/if}
@@ -323,18 +333,19 @@
 				<ul class="lines">
 					{#each rws as l, i (l.line)}
 						{@const tk = draft.items[i]}
-						{#if tk && !(onlyFocus && focusP && !tk.people.includes(focusP))}
+						{#if tk && !(onlyFocus && focusP && !draft.whole && !tk.people.includes(focusP))}
 							{@const mine = focusP ? lineShare(tk, l, focusP) : 0}
-							<li class:off={focusP && !tk.people.includes(focusP)} class:bad={st?.lines[l.line]}>
-								<button class="line" class:picked={clubbing && clubPick.includes(l.line as number)} onclick={() => (clubbing ? pickLine(l) : openLine(i))}>
+							<li class:off={focusP && !draft.whole && !tk.people.includes(focusP)} class:bad={st?.lines[l.line]}>
+								<button class="line" class:picked={clubbing && clubPick.includes(l.line as number)} disabled={solo} onclick={() => (clubbing ? pickLine(l) : openLine(i))}>
 									<span class="ln">{#if clubbing && !l.members}{clubPick.includes(l.line as number) ? '☑ ' : '☐ '}{/if}{#if l.members}<span class="club">club</span> {/if}{l.description}{#if S.qtyText(l)}<span class="q">&nbsp;{S.qtyText(l).trim()}</span>{/if}</span>
-									<span class="la">{#if focusP && mine > 0}<b>{r(mine)}</b><span class="of">&nbsp;of&nbsp;</span>{/if}{r(l.amount)}</span>
+									<span class="la">{#if focusP && mine > 0 && !draft.whole && !solo}<b>{r(mine)}</b><span class="of">&nbsp;of&nbsp;</span>{/if}{r(l.amount)}</span>
 									<span class="lw">
-										{#if tk.people.length === 0 || (tk.people.length === 1 && tk.people[0] === 'You')}<span class="yours">Yours</span>
+										{#if draft.whole || solo}<!-- the split is above -->
+										{:else if tk.people.length === 0 || (tk.people.length === 1 && tk.people[0] === 'You')}<span class="yours">Yours</span>
 										{:else}{@render avatars(tk.people, 5)}{#if tk.people.length > 1}<span class="mode">{tk.mode === 'even' ? 'even' : tk.mode === 'percent' ? 'by %' : tk.mode === 'amount' ? 'by ₹' : 'by shares'}</span>{/if}{/if}
 									</span>
 									{#if st?.lines[l.line]}<span class="lbad">{st.lines[l.line]}</span>{/if}
-									{#if tk.people.length > 1}
+									{#if tk.people.length > 1 && !draft.whole && !solo}
 										<span class="bar" aria-hidden="true">{#each tk.people as p (p)}{@const v = lineShare(tk, l, p)}{#if v > 0}<span class:lit={focusP === p} class:fade={focusP && focusP !== p} style="flex:{v};background:{color(p)}"></span>{/if}{/each}</span>
 									{/if}
 								</button>
@@ -342,7 +353,7 @@
 						{/if}
 					{/each}
 					{#if res && Math.abs(res.extras) >= 0.01}
-						<li class="quiet"><span>Tax and charges <span class="hint">· {res.sharing.length < 2 ? '' : res.extrasMode === 'percent' ? 'by what each had' : `equal, ${res.sharing.length} people`}</span></span><span class="la">{r(res.extras)}</span></li>
+						<li class="quiet"><span>Tax and charges <span class="hint" class:gone={draft.whole}>· {res.sharing.length < 2 ? '' : res.extrasMode === 'percent' ? 'by what each had' : `equal, ${res.sharing.length} people`}</span></span><span class="la">{r(res.extras)}</span></li>
 					{/if}
 					<li class="quiet total"><span>Paid</span><span>{r(paid)}</span></li>
 				</ul>
@@ -354,6 +365,8 @@
 					</div>
 				{/if}
 			</section>
+			{/if}
+			</div>
 
 			<aside class="card summary" aria-label="Summary">
 				<h2>Who owes what</h2>
@@ -460,15 +473,17 @@
 					</span>
 				</label>
 				<p class="hint">A total that you type stays. The others share the rest.</p>
-				<h3>Lines</h3>
 				{@const bd = S.breakdown(draft, lines, paid, personSel, extraLines)}
 				{@const names = Object.fromEntries(rws.map((x) => [x.line, x.description]))}
+				{#if !draft.whole && !solo}
+				<h3>Lines</h3>
 				<ul class="mini">
 					{#each bd.lines as l (l.line)}<li><span>{names[l.line] ?? 'Item'}{#if l.of > l.amount + 0.005}<span class="hint"> · of {r(l.of)}</span>{/if}</span><span class="la">{r(l.amount)}</span></li>{/each}
 					{#each bd.extras as x (x.label)}<li class="quiet"><span>{x.label}</span><span class="la">{r(x.amount)}</span></li>{/each}
 					{#if Math.abs(bd.adjust) >= 0.01}<li class="quiet"><span>{Math.abs(bd.adjust) < 0.05 ? 'Rounding' : 'Change to the typed total'}</span><span class="la">{r(bd.adjust)}</span></li>{/if}
 					<li class="total"><span>Total</span><span class="la">{r(bd.total)}</span></li>
 				</ul>
+				{/if}
 				{#snippet foot()}
 					<Button kind="danger" onclick={() => { draft = S.removePerson(draft, personSel); close(); }}>Remove</Button>
 					{#if sm}<Button onclick={() => { shareWho = personSel; sheet = 'share'; }}>Share</Button>{/if}
@@ -518,7 +533,7 @@
 
 	.fig { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 	.icon-btn { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); cursor: pointer; transition: background 120ms; }
-	.icon-btn:hover { background: var(--chip-hover); }
+	@media (hover: hover) { .icon-btn:hover { background: var(--chip-hover); } }
 	.icon-btn.xs { width: 22px; height: 22px; background: none; color: var(--dim-3); }
 	.icon-btn.xs svg { width: 13px; height: 13px; }
 	.icon-btn.armed { color: var(--debit); background: var(--debit-container); }
@@ -527,7 +542,7 @@
 	.people { display: flex; gap: 4px; overflow-x: auto; margin: 16px -4px 0; padding: 2px 4px 6px; scrollbar-width: none; }
 	.people::-webkit-scrollbar { display: none; }
 	.person { flex: none; display: grid; justify-items: center; gap: 3px; width: 68px; padding: 6px 2px; border: 0; border-radius: var(--r-lg); background: none; color: var(--fg); font: inherit; cursor: pointer; transition: background 120ms, opacity 180ms; }
-	.person:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .person:hover { background: var(--fill-hover); } }
 	.person.on { background: var(--row-selected); }
 	.person.dim { opacity: .45; }
 	.pn { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
@@ -537,7 +552,7 @@
 
 	.av { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--c); color: #111; font-size: 10px; font-weight: 800; letter-spacing: -.02em; }
 	.av.lg { width: 44px; height: 44px; font-size: 14px; transition: transform 120ms; }
-	.person:hover .av.lg { transform: scale(1.05); }
+	@media (hover: hover) { .person:hover .av.lg { transform: scale(1.05); } }
 	.person.on .av.lg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
 	.av.plus { background: var(--chip); color: var(--dim-1); }
 	.stack { display: inline-flex; }
@@ -560,7 +575,7 @@
 	.lines li + li { border-top: 1px solid var(--sep); }
 	.lines li.off { opacity: .35; }
 	.line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; width: 100%; padding: 10px 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background 120ms; }
-	.line:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .line:hover { background: var(--fill-hover); } }
 	.ln { font-size: 14px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.q { color: var(--dim-2); font-weight: 400; font-size: 12px; }
 	.la { font-family: var(--mono); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
@@ -579,7 +594,7 @@
 	/* summary */
 	.sum-list { list-style: none; margin: 0; padding: 0; }
 	.srow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 6px; border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
-	.srow:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .srow:hover { background: var(--fill-hover); } }
 	.sum-list li.on .srow { background: var(--row-selected); }
 	.sn { display: grid; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.sn .hint { font-size: 11px; }
@@ -587,6 +602,9 @@
 	.sa.ok { color: var(--credit); }
 	.check { display: flex; align-items: center; gap: 6px; margin: 10px 6px 0; font-size: 12px; color: var(--credit); }
 	.check::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.gone { display: none; }
+	.left { display: grid; gap: 12px; align-content: start; min-width: 0; }
+	.card.howcard { padding: 12px; }
 	.came { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 8px 0; padding: 8px 8px 8px 14px; border-radius: var(--r-lg); background: var(--accent-container); color: var(--accent-text); font-size: 14px; }
 	.why { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--dim-1); font-size: 13px; line-height: 1.35; }
 	.why.bad { color: var(--debit); }
@@ -607,7 +625,7 @@
 	.how { margin-bottom: 8px; }
 	.pick { list-style: none; margin: 0; padding: 0; }
 	.prow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
-	.prow:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .prow:hover { background: var(--fill-hover); } }
 	.prow input[type='checkbox'] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
 	.prow:not(.on) .pname { color: var(--dim-1); }
 	.pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -622,7 +640,7 @@
 	.groups { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 	.grp { display: inline-flex; align-items: center; }
 	.chip { height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--chip); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-	.chip:hover { background: var(--accent-container); color: var(--accent-text); }
+	@media (hover: hover) { .chip:hover { background: var(--accent-container); color: var(--accent-text); } }
 	.field-l { display: grid; gap: 6px; color: var(--dim-1); font-size: 12px; margin-top: 4px; }
 	.tot { display: flex; flex-wrap: wrap; gap: 8px; }
 	.tot input { flex-basis: 140px; }

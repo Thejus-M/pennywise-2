@@ -71,9 +71,9 @@
 		place-items: center;
 		color: var(--dim-1);
 	}
-	.icon:hover {
+	@media (hover: hover) { .icon:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.icon.on {
 		background: var(--accent-container);
 		color: var(--accent-text);

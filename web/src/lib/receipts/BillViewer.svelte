@@ -660,7 +660,8 @@
 	.photo-pane { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 	.grip { position: relative; cursor: col-resize; touch-action: none; }
 	.grip::after { content: ''; position: absolute; inset: 0 4px; background: var(--sep); transition: background-color var(--t-fast) var(--ease-out); }
-	.grip:hover::after, .grip:focus-visible::after { background: var(--accent); }
+	.grip:focus-visible::after { background: var(--accent); }
+	@media (hover: hover) { .grip:hover::after { background: var(--accent); } }
 	.bill-pane { container-type: inline-size; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 	.viewer:not(.wide) .bill-pane { grid-template-rows: minmax(0, 1fr); }
 	.tools { position: relative; z-index: 2; display: flex; align-items: center; gap: 4px; padding: 6px 12px; }
@@ -673,15 +674,15 @@
 	.hint { margin: 0; display: flex; align-items: center; gap: 9px; padding: 8px 8px 8px 13px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13px; font-weight: 600; }
 	.hint.quiet { background: var(--surface); color: var(--dim-1); }
 	.hint span { flex: 1; }
-	.hint button { min-height: 32px; padding: 0 11px; border-radius: var(--r-sm); font-weight: 750; background: rgb(var(--fg-rgb) / 0.09); }
+	.hint button { min-height: var(--ctl-sm); padding: 0 11px; border-radius: var(--r-sm); font-weight: 750; background: rgb(var(--fg-rgb) / 0.09); }
 
 	.also { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 14px; border-radius: var(--r-md); background: var(--surface); font-size: 14px; text-align: left; }
 	.also span { flex: 1; }
-	.also:hover { background: var(--chip-hover); }
+	@media (hover: hover) { .also:hover { background: var(--chip-hover); } }
 	.file { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 	.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; max-width: 100%; padding: 0 13px 0 8px; border-radius: var(--r-pill); background: var(--chip); font-size: 14px; font-weight: 600; text-align: left; }
 	label.chip { padding-left: 13px; }
-	.chip:hover { background: var(--chip-hover); }
+	@media (hover: hover) { .chip:hover { background: var(--chip-hover); } }
 	.chip small { font-size: 12px; font-weight: 500; color: var(--dim-2); }
 	.chip :global(svg) { flex: none; }
 	.chip.unset { color: var(--dim-2); }

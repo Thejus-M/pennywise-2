@@ -80,7 +80,7 @@
 	.check p { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--pending); }
 	.pick { display: flex; flex-wrap: wrap; gap: 8px; }
 	.pick button { min-height: 40px; padding: 0 16px; border-radius: var(--r-md); background: var(--raised); font-size: 15px; font-weight: 700; }
-	.pick button:hover { background: var(--chip-hover); }
+	@media (hover: hover) { .pick button:hover { background: var(--chip-hover); } }
 	dl { margin: 0; padding: 0 6px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
 	@container (min-width: 520px) { dl { grid-template-columns: repeat(4, auto); } }
 	dt { font-size: 12px; color: var(--dim-2); }

@@ -322,9 +322,9 @@
 		transform-origin: 50% 100%;
 		transition: transform var(--t-xslow) var(--ease-spring);
 	}
-	.mbar:hover:not(:disabled) .col span {
+	@media (hover: hover) { .mbar:hover:not(:disabled) .col span {
 		background: var(--accent-text);
-	}
+	} }
 	.mbar.future {
 		opacity: 0.35;
 	}

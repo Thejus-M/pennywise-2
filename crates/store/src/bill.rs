@@ -734,8 +734,9 @@ pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
 // ------------------------------------------------- set before the payment
 
 /// What the user set on a bill that a new read keeps.
-const KEPT: [&str; 6] = [
+const KEPT: [&str; 7] = [
     "assign",
+    "assign_whole",
     "assign_pending",
     "plan",
     "import_key",
@@ -947,7 +948,15 @@ fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
             serde_json::from_value::<Vec<crate::split::ItemPick>>(d["assign"].clone())
     {
         tx.execute_batch("SAVEPOINT bill_plan")?;
-        match crate::split::apply(tx, bill_id, txn_id.clone(), d.clone(), &picks) {
+        let whole = serde_json::from_value::<crate::split::Whole>(d["assign_whole"].clone()).ok();
+        match crate::split::apply(
+            tx,
+            bill_id,
+            txn_id.clone(),
+            d.clone(),
+            &picks,
+            whole.as_ref(),
+        ) {
             Ok(_) => tx.execute_batch("RELEASE bill_plan")?,
             Err(CmdError::Rejected(_)) => {
                 tx.execute_batch("ROLLBACK TO bill_plan; RELEASE bill_plan")?

@@ -140,10 +140,10 @@
 		place-items: center;
 		color: var(--dim-2);
 	}
-	.x:hover {
+	@media (hover: hover) { .x:hover {
 		background: var(--debit-container);
 		color: var(--debit);
-	}
+	} }
 	.foot {
 		display: flex;
 		align-items: center;
@@ -158,9 +158,9 @@
 		padding: 4px 8px;
 		border-radius: var(--r-sm);
 	}
-	.add:hover {
+	@media (hover: hover) { .add:hover {
 		background: var(--accent-container);
-	}
+	} }
 	.check {
 		font-size: 12px;
 		color: var(--dim-2);

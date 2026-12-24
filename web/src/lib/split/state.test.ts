@@ -150,23 +150,44 @@ describe('who had what on a saved split', () => {
 		const pct = S.setValue(S.setValue(S.setMode(d, 1, 300, 'percent'), 1, 'You', 60), 1, 'A', 40);
 		expect(Object.fromEntries(lineShares(pct, 1, 300).map((p: any) => [p.name, p.amount]))).toEqual({ You: 180, A: 120 });
 	});
-	it('Equal all splits every item evenly; Percentage fixes each person a share of the whole payment', () => {
+	it('the whole payment split at once: percent, amount, shares, equally', () => {
 		const lines: S.Line[] = [{ line: 1, description: 'A', amount: 600 }, { line: 2, description: 'B', amount: 400 }];
-		const paid = 1100; // 100 of tax
-		let d = S.addPerson(S.addPerson(S.load(null, lines), 'Ravi'), 'Asha');
-		d = S.setEqualAll(d);
-		expect(S.isEqualAll(d)).toBe(true);
-		const eq = S.work(d, lines, paid);
-		expect(eq.shares.Ravi).toBeCloseTo(366.67, 2);
-		d = S.setBillPercent(d, paid, { Ravi: 30, Asha: 20 });
-		const pc = S.work(d, lines, paid);
-		expect(pc.shares.Ravi).toBeCloseTo(330, 2);
-		expect(pc.shares.Asha).toBeCloseTo(220, 2);
-		expect(pc.mine).toBeCloseTo(550, 2);
-		expect(S.billPercents(d, lines, paid)).toEqual({ You: 50, Ravi: 30, Asha: 20 });
-		expect(S.isEqualAll(d)).toBe(false);
+		const paid = 402; // the same cases as in crates/store/tests/bill.rs
+		const items = S.toggle(S.addPerson(S.addPerson(S.load(null, lines), 'Asha'), 'Ravi'), 1, 'Ravi');
+		const by = (mode: S.WholeMode, values: Record<string, number>) => {
+			const d = S.setWhole(items, { mode, values });
+			const st = S.splitState(d, lines, paid);
+			return st.problem ? st.problem.text : [st.res.mine, st.res.shares.Asha, st.res.shares.Ravi];
+		};
+		expect(by('percent', { Asha: 50, Ravi: 12.5 })).toEqual([150.75, 201, 50.25]);
+		expect(by('amount', { Asha: 200 })).toEqual([101, 200, 101]);
+		expect(by('shares', { Asha: 2 })).toEqual([100.5, 201, 100.5]);
+		expect(by('percent', { You: 0 })).toEqual([0, 201, 201]);
+		expect(by('percent', { You: 33, Asha: 33, Ravi: 33 })).toEqual([134, 134, 134]);
+		expect(by('equal', {})).toEqual([134, 134, 134]);
+		expect(by('percent', { Asha: 101 })).toBe('1% too much');
+		expect(by('percent', { You: 50, Asha: 40, Ravi: 0 })).toBe('10% left to give');
+		expect(by('amount', { You: 2, Asha: 100, Ravi: 100 })).toBe('₹200.00 left to give');
+		expect(by('amount', { Asha: 402.01 })).toBe('₹0.01 too much');
+		expect(by('shares', { You: 0, Asha: 0, Ravi: 0 })).toBe('Nobody has a share');
+		// Saved and opened again: what was typed is there, and the items are not lost.
+		const d = S.setWhole(items, { mode: 'percent', values: { Asha: 50 } });
+		const sent: any = S.savePayload(d, lines, paid);
+		expect(sent.people).toEqual([{ person: 'Asha', amount: 201 }, { person: 'Ravi', amount: 100.5 }]);
+		const again = S.load({ people: [], detail: sent.detail, paid }, lines);
+		expect(again.whole).toEqual({ mode: 'percent', values: { Asha: 50 } });
+		expect(S.setWhole(again, null).items).toEqual(items.items);
+		// A change of one item is a split by item.
+		expect(S.toggle(again, 2, 'Asha').whole).toBeUndefined();
+		expect(S.removePerson(again, 'Asha').whole).toEqual({ mode: 'percent', values: {} });
 		expect(S.personPct(275, 1100)).toBe(25);
 	});
+	it('an older split of a payment with no items opens with its percentages', () => {
+		const lines = S.billLines(null, 300);
+		const detail = { people: ['Asha'], items: [{ line: 1, people: ['You', 'Asha'], mode: 'percent', values: { You: 60, Asha: 40 } }], overrides: {} };
+		expect(S.load({ people: [], detail, paid: 300 }, lines).whole).toEqual({ mode: 'percent', values: { You: 60, Asha: 40 } });
+	});
+
 	it('a split without me: the others pay everything, my part is 0, the sum is the payment', () => {
 		const lines: S.Line[] = [{ line: 1, description: 'A', amount: 600 }, { line: 2, description: 'B', amount: 400 }];
 		const paid = 1100;

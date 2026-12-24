@@ -71,7 +71,8 @@
 	.menu button { width: 100%; display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 8px 11px; border-radius: var(--r-md); font-size: 14px; font-weight: 600; text-align: left; }
 	.menu.up button { min-height: 46px; }
 	.menu button :global(svg) { color: var(--dim-2); }
-	.menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--fill-hover); }
+	.menu button:focus-visible { background: var(--fill-hover); }
+	@media (hover: hover) { .menu button:hover:not(:disabled) { background: var(--fill-hover); } }
 	.menu button:disabled { opacity: 0.45; }
 	.menu .danger, .menu .danger :global(svg) { color: var(--debit); }
 	.menu .armed { background: var(--debit-container); color: var(--debit); }

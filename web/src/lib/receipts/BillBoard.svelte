@@ -16,6 +16,7 @@
 	import { whoHad } from '#lib/split/state.ts';
 	import * as S from '#lib/split/state.ts';
 	import { billExtras } from '#lib/split/share.ts';
+	import SplitHow from '#lib/split/SplitHow.svelte';
 	import ItemSplit from './ItemSplit.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
@@ -23,7 +24,7 @@
 	import CheckDraw from '#lib/ui/CheckDraw.svelte';
 	import { buzz, popIn } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { lineShares } from '#lib/split/maths.ts';
 
 	type Pick = { category: string; subcategory: string; people: string[]; me: boolean };
@@ -73,15 +74,19 @@
 		}
 		return out;
 	}
-	const savedKey = $derived(JSON.stringify([receipt.id, receipt.assign ?? null, exact ? split.detail : !split, items.map((i) => [i.line, i.category, i.subcategory])]));
+	const savedKey = $derived(JSON.stringify([receipt.id, receipt.assign ?? null, receipt.assignWhole ?? null, exact ? split.detail : !split, items.map((i) => [i.line, i.category, i.subcategory])]));
 	let draft = $state<Record<number, Pick>>({});
 	let extra = $state<string[]>([]);
 	$effect(() => {
 		void savedKey;
 		draft = fromSaved();
 		extra = [];
+		whole = savedWhole();
 	});
-	const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(fromSaved()));
+	/** The whole bill split at once, before a payment has this split. */
+	const savedWhole = (): S.Whole | null => (!split && receipt.assignWhole && (waiting || receipt.assignFresh) ? { mode: receipt.assignWhole.mode, values: { ...receipt.assignWhole.values } } : null);
+	let whole = $state<S.Whole | null>(null);
+	const wholeKey = (w: S.Whole | null, people: string[]) => (w ? JSON.stringify([w.mode, Object.entries(w.values).sort(), people]) : '');
 
 	$effect(() => {
 		unsaved = editable && (dirty || splitDirty);
@@ -90,13 +95,16 @@
 
 	// Everyone on the bill: the ones picked, the ones on the payment's split, the ones just added.
 	const names = $derived.by(() => {
+		if (dd && (split || sd)) return [...dd.people];
 		const seen: string[] = [];
 		const add = (n: string) => n && !seen.some((x) => x.toLowerCase() === n.toLowerCase()) && seen.push(n);
 		for (const it of items) for (const n of draft[it.line]?.people ?? []) add(n);
+		if (savedWhole()) for (const n of receipt.assignWhole.people) add(n);
 		for (const p of split?.people ?? []) add(p.person);
 		for (const n of extra) add(n);
 		return seen;
 	});
+	const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(fromSaved()) || wholeKey(whole, names) !== wholeKey(savedWhole(), receipt.assignWhole?.people ?? []));
 	const order = $derived(['You', ...names]);
 	const anyone = $derived(names.length > 0);
 	let eye = $state(true);
@@ -112,11 +120,14 @@
 	let saving = $state(false);
 
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
-	const on = (line: number, who: string) => (who === 'You' ? draft[line]?.me !== false : (draft[line]?.people ?? []).includes(who));
+	const on = (line: number, who: string) => (byDraft ? whoFor(line).includes(who) : who === 'You' ? draft[line]?.me !== false : (draft[line]?.people ?? []).includes(who));
 	const whoOn = (line: number) => order.filter((n) => on(line, n));
 	const countOf = (who: string) => items.filter((it) => Number(it.amount) > 0 && on(it.line, who)).length;
 	// Saved amounts, from the server: the payment's split.
 	function savedTotal(who: string): number | null {
+		// Split at once, or changed and not saved: what it works out to now.
+		if (byDraft && sd && now) return who === 'You' ? now.mine : (now.shares[who] ?? 0);
+		if (!byDraft && whole && names.length) return S.wholeParts(whole, names, bill).amounts[who] ?? null;
 		if (dirty || splitDirty) return null;
 		if (who === 'You') return split ? split.myShare : txn ? Math.abs(txn.amount) : null;
 		return (split?.people ?? []).find((p: any) => p.person === who)?.share ?? null;
@@ -135,6 +146,7 @@
 		if (!editable || !eye || !active) return;
 		const p = draft[line];
 		if (!p) return;
+		whole = null; // by item again
 		if (active === 'You') p.me = !p.me;
 		else p.people = p.people.includes(active) ? p.people.filter((n) => n !== active) : [...p.people, active];
 		buzz('tap');
@@ -152,12 +164,24 @@
 	function pickPerson(n: string) {
 		if (!n) return;
 		if (names.includes(n)) return dropPerson(n);
+		if (byDraft) {
+			sd = S.addPerson(ensure(), n);
+			return buzz('tap');
+		}
 		extra = [...extra, n];
 		active = n;
 		buzz('tap');
 	}
 
 	function dropPerson(who: string) {
+		if (byDraft) {
+			const before = ensure();
+			sd = S.removePerson(before, who);
+			active = null;
+			const after = JSON.stringify(sd);
+			store.toast(`${who} is off the split.`, '', undefined, 'bill-person', () => { if (sd && JSON.stringify(sd) === after) sd = before; });
+			return;
+		}
 		const had = items.filter((it) => draft[it.line]?.people.includes(who)).map((it) => it.line);
 		const was = receipt.id;
 		for (const it of items) {
@@ -182,9 +206,21 @@
 			return;
 		}
 		saving = true;
+		const typed = $state.snapshot({ draft, extra, whole });
+		let done: unknown = null;
 		const picks = items.map((it) => ({ line: it.line, ...draft[it.line] }));
 		try {
-			await store.assignReceipt(receipt.id, picks);
+			if (whole && names.length) {
+				// Nobody was put on an item: everybody had all of it.
+				if (!picks.some((p) => p.people.length)) for (const p of picks) p.people = [...names];
+				done = await store.assignReceipt(receipt.id, picks, { ...whole, people: names });
+			} else done = await store.assignReceipt(receipt.id, picks);
+			if (!done) {
+				// Refused or offline: what was typed stays.
+				await tick();
+				({ draft, extra, whole } = typed as typeof typed & { whole: S.Whole | null });
+				return;
+			}
 			buzz('success');
 			active = null;
 			unlocked = false;
@@ -203,6 +239,13 @@
 	function allItems() {
 		if (!active) return;
 		const put = !onAll;
+		if (byDraft) {
+			let d = S.setWhole(ensure(), null);
+			for (const t of d.items) if (t.people.includes(active) !== put) d = S.toggle(d, t.line, active);
+			sd = d;
+			return buzz('tap');
+		}
+		whole = null;
 		for (const it of items) {
 			if (!(Number(it.amount) > 0)) continue;
 			const p = draft[it.line];
@@ -237,6 +280,11 @@
 	function ensure(): S.Draft {
 		if (!sd) {
 			sd = S.load(split ? { ...split, detail: detail0 } : null, lines);
+			// Not split yet: start from who is on the items now.
+			if (!split && names.length) {
+				const who = [...names];
+				sd = { ...sd, people: who, items: sd.items.map((t) => ({ ...t, people: whoOn(t.line as number) })), ...(whole ? { whole } : {}) };
+			}
 			sdBase = JSON.stringify(sd);
 		}
 		return sd;
@@ -260,6 +308,19 @@
 	});
 	const dd = $derived<S.Draft | null>(sd ?? (split ? S.load({ ...split, detail: detail0 }, lines) : null));
 	const splitDirty = $derived(!!sd && JSON.stringify(sd) !== sdBase);
+	/** The splitter's draft rules (a split payment, or an item opened); else the picks on the bill. */
+	const byDraft = $derived(!!dd && (!!split || !!sd));
+	/** What the bill comes to: the payment, or the printed total while it waits. */
+	const bill = $derived(txn ? paid : Math.abs(Number(receipt.total)) || items.reduce((a, it) => a + (Number(it.amount) || 0), 0));
+	const now = $derived(byDraft && dd ? S.work(dd, lines, paid) : null);
+	const atOnce = $derived<S.Whole | null>(byDraft ? (dd?.whole ?? null) : names.length ? whole : null);
+	const paidBack = $derived<string[]>((split?.people ?? []).filter((p: any) => p.settled).map((p: any) => p.person));
+	function chooseHow(w: S.Whole | null) {
+		if (byDraft) sd = S.setWhole(ensure(), w);
+		else whole = w;
+		if (w) openKey = null;
+	}
+	const wholeBad = $derived(!byDraft && whole && names.length ? S.wholeParts(whole, names, bill).problem : '');
 	const check = $derived(sd ? S.splitState(sd, lines, paid) : null);
 	const clubs = $derived<S.Club[]>(dd?.clubs ?? []);
 	const clubOfLine = $derived(new Map(clubs.flatMap((c) => c.lines.map((l) => [l, c] as const))));
@@ -329,6 +390,7 @@
 		adding = false;
 		draft = fromSaved();
 		extra = [];
+		whole = savedWhole();
 	}
 	async function saveSplit() {
 		if (!sd || !txn) return;
@@ -339,6 +401,8 @@
 		}
 		splitSaving = true;
 		try {
+			// Categories picked on the items go first: the split keeps them for my part.
+			if (dirty && !split && !(await store.assignReceipt(receipt.id, items.map((it) => ({ line: it.line, ...draft[it.line] }))))) return;
 			if (!('unsplit' in p ? await store.unsplitTxn(txn.id) : await store.splitTxn(txn.id, p.people, p.detail))) return; // the draft stays
 			buzz('success');
 			sd = null;
@@ -358,6 +422,7 @@
 	const partsSum = $derived(bds ? order2.reduce((a, n) => a + bds[n].total, 0) : 0);
 	// Who has an item and how much of it: the saved split, else the bill's picks (even).
 	function shares(line: number | string, amount: number): { name: string; amount: number }[] {
+		if (atOnce) return []; // no item is one person's
 		if (dd) {
 			const ls = lineShares(dd, line as number, amount) as { name: string; amount: number }[];
 			if (ls.length) return ls;
@@ -373,41 +438,10 @@
 	const me = $derived(active && bds ? (bds[active] ?? null) : null);
 	const mePct = $derived(me && paid > 0 ? Math.round((me.total / paid) * 1000) / 10 : 0);
 	const meSplit = $derived(active && active !== 'You' ? (split?.people ?? []).find((p: any) => p.person === active) : null);
-	// Split all: Equal all, or one percentage per person for the whole bill.
-	let allMode = $state<'equal' | 'percent'>('equal');
-	$effect(() => {
-		if (sd) allMode = S.isEqualAll(sd) ? 'equal' : Object.keys(sd.overrides).length && sd.items.every((t) => t.mode === 'even') ? 'percent' : allMode;
-	});
-	const pcts = $derived(sd ? S.billPercents(sd, lines, paid) : {});
-	const pctSum = $derived(Math.round(Object.values(pcts).reduce((a, v) => a + v, 0) * 10) / 10);
-	const custom = $derived(!!sd && sd.items.some((t) => t.mode !== 'even'));
-	/** Waits for an answer: this choice replaces the splits of single items. */
-	let askAll = $state<'' | 'equal' | 'percent'>('');
-	function chooseAll(m: 'equal' | 'percent', sure = false) {
-		const d = ensure();
-		if (m === allMode && !(m === 'equal' && !S.isEqualAll(d))) return;
-		if (custom && !sure) return void (askAll = m);
-		askAll = '';
-		allMode = m;
-		if (m === 'equal') sd = S.setEqualAll(d);
-		else {
-			// keep the exact amounts (no rounding from the shown percentages)
-			const base = S.setEqualAll(d);
-			const r = S.work(d, lines, paid);
-			sd = { ...base, overrides: Object.fromEntries(base.people.map((n) => [n, r.shares[n] ?? 0])) };
-		}
-		buzz('tap');
-	}
-	function setPct(n: string, v: number) {
-		const d = ensure();
-		const next = { ...S.billPercents(d, lines, paid), [n]: Math.max(0, Math.min(100, v)) };
-		const others = d.people.reduce((a, p) => a + (next[p] ?? 0), 0);
-		sd = S.setBillPercent(S.setEqualAll(d), paid, { ...next, You: Math.max(0, 100 - others) });
-	}
 	// Who carries a tax, charge, discount or round-off row: equal among the people who share an item
 	// when it is a real extra; split by what each person's items cost when the tax is in the prices.
 	function rowParts(l: { label: string; amount: number | string | null }): { name: string; amount: number }[] {
-		if (!bds) return [];
+		if (!bds || atOnce) return [];
 		const amt = Math.abs(Number(l.amount) || 0);
 		if (!amt) return [];
 		const byItems = s.taxIncluded || !sharers.length || (dd?.extras?.mode === 'percent');
@@ -527,10 +561,12 @@
 			{#if editable}
 				<p class="hint">
 					{#if active}
-						Tap the items {active === 'You' ? 'you' : active} had.
+						{#if !byDraft}Tap the items {active === 'You' ? 'you' : active} had.{/if}
 						<button class="link" onclick={allItems}>{onAll ? 'None' : 'All items'}</button>
 						{#if active !== 'You'}<button class="link" onclick={() => active && dropPerson(active)}>Take {active} off the bill</button>{/if}
 						<button class="link" onclick={() => (active = null)}>Done</button>
+					{:else if atOnce || byDraft}
+						Tap an item to split only that item.
 					{:else}
 						Tap a name, then tap the items they had. Tax and charges are shared the same way.
 					{/if}
@@ -539,39 +575,23 @@
 			{#if waiting && receipt.assignPending && !dirty}
 				<p class="hint dim3">Saved. It goes onto the payment when it comes from the bank.</p>
 			{/if}
-			{#if split && editable && (exact || Object.keys(receipt.assign ?? {}).length === 0)}
-				<p class="hint dim3">{exact ? 'A change here shares tax by item price, so the amounts can change a little. To keep control of each amount, use Edit split.' : 'This payment is split by amount. Assigning items replaces that split.'}</p>
-			{/if}
 		</div>
 	{/if}
 
-	{#if splitOn && dd && dd.people.length}
-		<div class="whole" role="group" aria-label="Split the whole bill">
-			<Segment label="Split all" value={allMode} onpick={(m) => chooseAll(m)} options={[{ id: 'equal', label: 'Equal all', icon: 'equals' }, { id: 'percent', label: 'Percentage', icon: 'percent' }]} />
-			{#if askAll}
-				<div class="askall" role="group" aria-label="Replace the splits of single items?">
-					<span>Some items have their own split. Replace them?</span>
-					<Button small first kind="quiet" onclick={() => (askAll = '')}>Keep them</Button>
-					<Button small kind="tonal" onclick={() => askAll && chooseAll(askAll, true)}>Replace</Button>
-				</div>
-			{/if}
-			<div class="xmode" role="group" aria-label="Split the tax and charges">
-				<span class="dim2">Tax and charges</span>
-				<Segment label="Split the tax and charges" value={(sd ?? dd)?.extras?.mode === 'percent' ? 'percent' : 'equal'} onpick={(m) => { sd = S.setExtras(ensure(), m); buzz('tap'); }}
-					options={[{ id: 'equal', label: 'Equal', icon: 'equals' }, { id: 'percent', label: 'By percentage', icon: 'percent', title: 'Each person pays the tax in the same share as their items' }]} />
-			</div>
-			<label class="incl"><input type="checkbox" checked={S.includesMe(sd ?? dd!)} disabled={!(sd ?? dd)?.people.length} onchange={(e) => { const d = ensure(); sd = S.setIncludeMe(d, e.currentTarget.checked); buzz('tap'); }} /> <span>Include me in this split</span></label>
-			{#if allMode === 'percent' && sd}
-				<ul class="pcts">
-					{#each ['You', ...sd.people] as n (n)}
-						<li><i class="pc" style="background:{splitColor(n, order)}">{n === 'You' ? 'Y' : personInitials(n)}</i><span class="nm">{n}</span>
-							<label class="val"><input inputmode="decimal" disabled={n === 'You'} value={pcts[n] ?? 0} aria-label="{n} percent" onchange={(e) => setPct(n, Number(e.currentTarget.value))} /><span>%</span></label>
-							<span class="num got">{rs(n === 'You' ? check?.res.mine ?? 0 : check?.res.shares?.[n] ?? 0)}</span></li>
-					{/each}
-				</ul>
-				<p class="live" class:off={Math.abs(pctSum - 100) >= 0.2}>{pctSum}% of 100%{Math.abs(pctSum - 100) < 0.2 ? ' ✓' : ''}. You keep what the others do not take.</p>
+	{#if editable && names.length}
+		<div class="whole">
+			{#if paidBack.length}
+				<p class="hint">{paidBack.join(', ')} already paid back. To change this split, first take that back.</p>
 			{:else}
-				<p class="live">Every item is shared evenly by the people on it. Tap an item to change one.</p>
+				<SplitHow whole={atOnce} people={names} paid={bill} items color={(n) => splitColor(n, order)} onpick={chooseHow} />
+				{#if splitOn && byDraft && dd && !atOnce}
+					<div class="xmode" role="group" aria-label="Split the tax and charges">
+						<span class="dim2">Tax and charges</span>
+						<Segment label="Split the tax and charges" value={dd.extras?.mode === 'percent' ? 'percent' : 'equal'} onpick={(m) => { sd = S.setExtras(ensure(), m); buzz('tap'); }}
+							options={[{ id: 'equal', label: 'Equal', icon: 'equals' }, { id: 'percent', label: 'By percentage', icon: 'percent', title: 'Each person pays the tax in the same share as their items' }]} />
+					</div>
+					<label class="incl"><input type="checkbox" checked={S.includesMe(dd)} onchange={(e) => { sd = S.setIncludeMe(ensure(), e.currentTarget.checked); buzz('tap'); }} /> <span>Include me in this split</span></label>
+				{/if}
 			{/if}
 		</div>
 	{/if}
@@ -631,9 +651,9 @@
 			{/each}
 		{/if}
 		<div class="rule"></div>
-		{#if bds && sharers.length && !s.lines.length}
+		{#if bds && sharers.length && !s.lines.length && !atOnce}
 			<p class="shared dim3">Tax and charges are shared equally by the {sharers.length} people who have an item: {rs(bds[sharers[0]].extraEach)} each.</p>
-		{:else if bds && sharers.length}
+		{:else if bds && sharers.length && !atOnce}
 			<p class="shared dim3">Shared equally by the {sharers.length} people who have an item.</p>
 		{/if}
 		<div class="item total"><span class="d">Total</span><span class="a">{rs(s.printed ?? receipt.total)}</span></div>
@@ -673,11 +693,11 @@
 		</div>
 	{/if}
 
-	{#if dirty && editable}
+	{#if dirty && editable && !splitDirty}
 		<div class="savebar" transition:slide={{ duration: 160 }}>
-			<span class="dim2">{orphan ? `Nobody is on ${orphan.description || 'an item'} yet` : 'Not saved yet'}</span>
-			<Button onclick={() => { draft = fromSaved(); extra = []; active = null; }}>Undo</Button>
-			<Button kind="main" disabled={saving || !!orphan} onclick={save}>{saving ? 'Saving…' : 'Save'}</Button>
+			<span class="dim2">{wholeBad || (orphan ? `Nobody is on ${orphan.description || 'an item'} yet` : 'Not saved yet')}</span>
+			<Button onclick={() => { draft = fromSaved(); extra = []; active = null; whole = savedWhole(); }}>Undo</Button>
+			<Button kind="main" disabled={saving || !!orphan || !!wholeBad} onclick={save}>{saving ? 'Saving…' : 'Save'}</Button>
 		</div>
 	{/if}
 </div>
@@ -1115,64 +1135,6 @@
 		gap: 8px;
 		margin-top: 8px;
 	}
-	.pcts {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		gap: 4px;
-	}
-	.pcts li {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		min-height: 44px;
-	}
-	.pcts .nm {
-		flex: 1;
-		min-width: 0;
-		font-size: 14px;
-		font-weight: 600;
-	}
-	.pcts .val {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		color: var(--dim-2);
-	}
-	.pcts .val input {
-		width: 4.5em;
-		height: 44px;
-		padding: 0 10px;
-		border-radius: var(--r-md);
-		background: var(--surface);
-		color: var(--fg);
-		font-size: 16px;
-		text-align: right;
-	}
-	.pcts .val input:disabled {
-		opacity: 0.6;
-	}
-	.pcts .got {
-		min-width: 5.5em;
-		text-align: right;
-		font-size: 13px;
-		color: var(--dim-1);
-	}
-	.pcts .pc {
-		margin: 0;
-		width: 26px;
-		height: 26px;
-		font-size: 10px;
-	}
-	.whole .live {
-		margin: 0;
-		font-size: 12px;
-		color: var(--credit, var(--dim-2));
-	}
-	.whole .live.off {
-		color: var(--pending);
-	}
 	/* The bill's rows: name + small category badge | Qty | Price | Amount, then who has it. */
 	.slip {
 		--cols: minmax(0, 1fr) 3.2em 5.6em 5.6em;
@@ -1403,10 +1365,12 @@
 	.cfold.off {
 		opacity: 0.3;
 	}
-	.cfold:hover,
 	.cfold:focus-visible {
 		background: color-mix(in srgb, var(--chip) 80%, var(--fg) 8%);
 	}
+	@media (hover: hover) { .cfold:hover {
+		background: color-mix(in srgb, var(--chip) 80%, var(--fg) 8%);
+	} }
 	.cfold:active {
 		transform: scale(0.99);
 	}
@@ -1471,6 +1435,4 @@
 			grid-template-columns: minmax(0, 1fr) 2.2em 5em;
 		}
 	}
-	.askall { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; padding: 8px 12px; border-radius: var(--r-md); background: var(--raised); font-size: 13px; }
-	.askall span { flex: 1 1 200px; }
 </style>

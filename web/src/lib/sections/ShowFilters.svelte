@@ -122,9 +122,9 @@
 		white-space: nowrap;
 		transition: background-color var(--t-fast) var(--ease-out);
 	}
-	.pick:hover {
+	@media (hover: hover) { .pick:hover {
 		background: var(--chip-hover);
-	}
+	} }
 	.pick.open {
 		background: var(--chip-hover);
 		box-shadow: inset 0 0 0 1px var(--border-normal, var(--sep));
@@ -164,9 +164,9 @@
 		font-weight: 600;
 		color: var(--dim-1);
 	}
-	.opts button:hover {
+	@media (hover: hover) { .opts button:hover {
 		background: var(--fill-hover);
-	}
+	} }
 	.opts button.on {
 		background: transparent;
 		color: var(--accent-text);

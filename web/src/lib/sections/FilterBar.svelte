@@ -270,9 +270,9 @@
 		stroke-width: 2;
 		stroke-linecap: round;
 	}
-	.toggle:hover {
+	@media (hover: hover) { .toggle:hover {
 		background: var(--chip-hover);
-	}
+	} }
 	.toggle.on {
 		background: var(--chip-active);
 		color: var(--accent-text);
@@ -350,9 +350,9 @@
 		height: 100%;
 		border-radius: var(--r-pill);
 	}
-	.stepper button:hover {
+	@media (hover: hover) { .stepper button:hover {
 		background: var(--chip-hover);
-	}
+	} }
 	.month {
 		min-width: calc(80 * var(--dp));
 		text-align: center;
@@ -412,9 +412,9 @@
 		padding: 0 calc(8 * var(--dp));
 		border-radius: var(--radius);
 	}
-	.done:hover {
+	@media (hover: hover) { .done:hover {
 		background: rgb(var(--accent-rgb) / 0.1);
-	}
+	} }
 	.scrim {
 		display: none;
 	}

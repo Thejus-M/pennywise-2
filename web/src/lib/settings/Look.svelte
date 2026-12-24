@@ -6,7 +6,7 @@
 	import { settings } from './state.svelte.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import { save } from '#lib/api.ts';
-	import { buzz, hapticsOn } from '#lib/motion.ts';
+	import { buzz, canVibrate, hapticsOn } from '#lib/motion.ts';
 	import { getPref, setPref, setThemeAnimated, toggleAmounts } from '#lib/prefs.ts';
 
 	let size = $state(getPref('size'));
@@ -24,6 +24,6 @@
 	</SettingRow>
 	<div id="hide"><Switch label="Hide amounts" hint={store.wide ? 'For use near other people. The H key does the same.' : 'For use near other people.'} checked={hidden} onchange={() => toggleAmounts()} /></div>
 	{#if touch}
-		<div id="vibration"><Switch label="Vibration on taps" checked={haptics} onchange={(v) => { haptics = v; save('pw.haptics', v ? '1' : '0'); if (v) buzz('success'); }} /></div>
+		<div id="vibration"><Switch label="Vibration on taps" hint={canVibrate() ? '' : 'This browser cannot vibrate. Chrome on Android can.'} checked={haptics} onchange={(v) => { haptics = v; save('pw.haptics', v ? '1' : '0'); if (v) buzz('success'); }} /></div>
 	{/if}
 </section>

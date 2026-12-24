@@ -323,19 +323,19 @@
 	.do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 	.do:not(:has(*)) { display: none; }
 	.trip { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 700; }
-	.trip:hover { background: var(--chip-hover); }
+	@media (hover: hover) { .trip:hover { background: var(--chip-hover); } }
 	.trip select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
 	.trip:has(select:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 	.ontrip { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
 	.ontrip a { min-width: 0; overflow-wrap: anywhere; }
 	.bills { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 	.bills button { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px; border-radius: var(--r-md); background: var(--chip); text-align: left; }
-	.bills button:hover { background: var(--chip-hover); }
+	@media (hover: hover) { .bills button:hover { background: var(--chip-hover); } }
 	.bills img { width: 40px; height: 40px; border-radius: var(--r-sm); object-fit: cover; flex: none; }
 	.mi { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
 	.other { width: 100%; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; text-align: left; }
 	.other > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.other:hover { background: var(--chip-hover); }
+	@media (hover: hover) { .other:hover { background: var(--chip-hover); } }
 	.offer { display: grid; gap: 6px; margin-top: 6px; padding: 10px 12px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13px; font-weight: 500; }
 	.offer.warn { margin: 0; background: var(--pending-container); color: var(--fg); }
 	.pair { font-weight: 600; }

@@ -382,7 +382,7 @@
 	h3 { margin: 0; padding: 0 28px; font-size: 17px; font-weight: 750; text-align: center; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 	.compact h3 { font-size: 15px; }
 	.tg { position: absolute; right: -6px; top: -6px; width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--r-md); color: var(--dim-1); }
-	.tg:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .tg:hover { background: var(--fill-hover); } }
 	.facts { margin: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 12.5px; color: var(--dim-1); }
 	.facts > span, .foot > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 	.facts :global(svg), .foot :global(svg) { color: var(--dim-3); }
@@ -400,7 +400,7 @@
 	.item.dim { opacity: 0.35; }
 	.d { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 	.pic { position: relative; flex: none; display: grid; border-radius: var(--r-sm); }
-	button.pic::after { content: ''; position: absolute; inset: -6px; }
+	button.pic::after { content: ''; position: absolute; inset: -8px; }
 	@media (hover: hover) { button.pic:hover { outline: 2px solid var(--fill-pressed); outline-offset: 2px; } }
 	.badge { position: absolute; right: -5px; bottom: -5px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
 	.nm { min-width: 0; display: grid; gap: 1px; justify-items: start; padding-top: 4px; font-weight: 550; }
@@ -419,7 +419,7 @@
 	.who i + i { margin-left: -4px; }
 	.who .fade { opacity: 0.3; }
 	.cut { width: 28px; height: 28px; margin-top: 1px; display: grid; place-items: center; border-radius: var(--r-sm); color: var(--dim-3); }
-	.cut:hover { background: var(--debit-container); color: var(--debit); }
+	@media (hover: hover) { .cut:hover { background: var(--debit-container); color: var(--debit); } }
 	.pick { padding: 10px 0 6px; display: grid; gap: 8px; }
 
 	.sums { display: grid; gap: 5px; }
@@ -442,7 +442,7 @@
 	.notes { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--dim-2); }
 	.none { margin: 4px 0; font-size: 13px; color: var(--dim-2); display: flex; align-items: center; gap: 6px; }
 	.link { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 10px; border-radius: var(--r-sm); background: var(--chip); color: var(--fg); font-family: var(--sans); font-size: 13px; font-weight: 650; }
-	.link:hover { background: var(--chip-hover); }
+	@media (hover: hover) { .link:hover { background: var(--chip-hover); } }
 	.link.sm { min-height: 26px; padding: 0 8px; font-size: 12px; }
 	.link.more, .link.addrow { justify-self: start; }
 	.adds { display: flex; gap: 6px; }
@@ -473,7 +473,8 @@
 		.under { display: block; }
 	}
 	@media (pointer: coarse) {
-		.link { min-height: 40px; }
+		.link { min-height: 44px; }
+		.under { margin-top: 10px; padding-bottom: 8px; } /* a finger hits the name or the price, not both */
 		.cut { width: 36px; height: 36px; margin: -3px -8px 0 0; }
 	}
 	@media (prefers-reduced-motion: reduce) { .item { transition: none; } }

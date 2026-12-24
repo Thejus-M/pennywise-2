@@ -2701,3 +2701,167 @@ fn linked_bill_with_a_name_and_its_other_name() {
     let p = pennywise_store::split::people(&v.v.main).unwrap();
     assert_eq!(p[0].owes_minor, 201_00);
 }
+
+// ---- a whole bill split by percent, amount or shares ----
+const TWO: &str =
+    r#"[{ "line": 0, "people": ["Asha"], "me": true }, { "line": 1, "people": [], "me": true }]"#;
+fn whole_bill(
+    whole: serde_json::Value,
+    linked_first: bool,
+) -> (V, Vec<(String, i64)>, i64, String) {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let id = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+        "details": { "items": [{ "description": "Dal", "qty": 1, "amount": 201.0 }, { "description": "Soap", "qty": 1, "amount": 190.0 }] } })).unwrap();
+    let picks: serde_json::Value = serde_json::from_str(TWO).unwrap();
+    let cmd = json!({ "id": id, "items": picks, "whole": whole });
+    if !linked_first {
+        let (_, r) = v.run("bill.assign", cmd.clone()).unwrap();
+        assert_eq!(r["pending"], true);
+    }
+    let mut p = pay(&mut v, &conn);
+    if linked_first {
+        v.run("bill.assign", cmd).unwrap();
+        p = shares_of(&v);
+    }
+    v.healthy();
+    let mine: i64 = v.v.main.query_row(
+        "SELECT coalesce(-sum(amount_minor), 0) FROM txn_alloc WHERE deleted_at IS NULL AND note = 'My part'", [], |r| r.get(0)).unwrap();
+    let detail: String =
+        v.v.main
+            .query_row(
+                "SELECT detail FROM split WHERE deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    (v, p, mine, detail)
+}
+fn shares_of(v: &V) -> Vec<(String, i64)> {
+    let mut st = v.v.main.prepare("SELECT p.name, s.amount_minor FROM split_share s JOIN person p ON p.id = s.person_id WHERE s.deleted_at IS NULL ORDER BY 1").unwrap();
+    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn a_bill_split_by_percent_amount_or_shares() {
+    for first in [false, true] {
+        let w = |mode: &str, values: serde_json::Value| json!({ "mode": mode, "people": ["Asha", "Ravi"], "values": values });
+        let (_, p, mine, d) = whole_bill(w("percent", json!({ "Asha": 50, "Ravi": 12.5 })), first);
+        assert_eq!(
+            (p, mine),
+            (
+                vec![("Asha".into(), 201_00), ("Ravi".into(), 50_25)],
+                150_75
+            )
+        );
+        let d: serde_json::Value = serde_json::from_str(&d).unwrap();
+        assert_eq!(
+            d["whole"],
+            json!({ "mode": "percent", "values": { "Asha": 50.0, "Ravi": 12.5 } })
+        );
+        assert_eq!(d["overrides"], json!({ "Asha": 201.0, "Ravi": 50.25 }));
+        assert_eq!(d["items"][0]["people"], json!(["You", "Asha"]));
+        // What is typed stays exact; the rest is shared equally.
+        let (_, p, mine, _) = whole_bill(w("amount", json!({ "Asha": 200 })), first);
+        assert_eq!(
+            (p, mine),
+            (
+                vec![("Asha".into(), 200_00), ("Ravi".into(), 101_00)],
+                101_00
+            )
+        );
+        let (_, p, mine, _) = whole_bill(w("shares", json!({ "Asha": 2 })), first);
+        assert_eq!(
+            (p, mine),
+            (
+                vec![("Asha".into(), 201_00), ("Ravi".into(), 100_50)],
+                100_50
+            )
+        );
+        // Not me: they pay all of it.
+        let (_, p, mine, _) = whole_bill(w("percent", json!({ "You": 0 })), first);
+        assert_eq!(
+            (p, mine),
+            (vec![("Asha".into(), 201_00), ("Ravi".into(), 201_00)], 0)
+        );
+    }
+}
+
+#[test]
+fn a_waiting_bill_split_by_percent_follows_a_new_name() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let a = v.run("person.add", json!({ "name": "Asha" })).unwrap().1["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = v.run("person.add", json!({ "name": "Ravi" })).unwrap().1["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let id = add_bill(&mut v, None);
+    // Read with another total: the percentages go by the real payment.
+    v.run(
+        "bill.read",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+        "details": { "items": [{ "description": "Dal", "qty": 1, "amount": 100.0 }] } }),
+    )
+    .unwrap();
+    let whole = json!({ "mode": "percent", "people": ["Asha", "Ravi"], "values": { "Asha": 25 , "Ravi": 25 } });
+    v.run(
+        "bill.assign",
+        json!({ "id": id, "items": [], "whole": whole }),
+    )
+    .unwrap();
+    // Both are on the bill: they cannot become one person now.
+    assert!(
+        v.run("person.merge", json!({ "from_id": r, "into_id": a }))
+            .is_err()
+    );
+    v.run("person.rename", json!({ "id": a, "name": "Asha Kumar" }))
+        .unwrap();
+    assert_eq!(
+        pay(&mut v, &conn),
+        vec![
+            ("Asha Kumar".to_string(), 100_50),
+            ("Ravi".to_string(), 100_50)
+        ]
+    );
+    v.healthy();
+}
+
+#[test]
+fn a_whole_split_that_does_not_add_up_is_refused() {
+    let mut v = vault();
+    let id = add_bill(&mut v, None);
+    v.run(
+        "bill.read",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+        "details": { "items": [{ "description": "Dal", "qty": 1, "amount": 402.0 }] } }),
+    )
+    .unwrap();
+    for (mode, values) in [
+        ("percent", json!({ "Asha": 101 })),
+        ("percent", json!({ "Asha": 40, "You": 50 })),
+        ("amount", json!({ "Asha": 402.01 })),
+        ("amount", json!({ "Asha": -1 })),
+        ("shares", json!({ "Asha": 0, "You": 0 })),
+    ] {
+        let w = json!({ "mode": mode, "people": ["Asha"], "values": values });
+        assert!(
+            v.run("bill.assign", json!({ "id": id, "items": [], "whole": w }))
+                .is_err(),
+            "{mode} {values}"
+        );
+    }
+}

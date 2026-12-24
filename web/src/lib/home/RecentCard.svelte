@@ -105,17 +105,17 @@
 		border: 1.5px solid var(--border-normal);
 		vertical-align: middle;
 	}
-	.tick:hover {
+	@media (hover: hover) { .tick:hover {
 		color: var(--credit);
 		border-color: var(--credit);
-	}
+	} }
 	.tick.on {
 		border-color: transparent;
 		color: var(--credit);
 	}
-	.tick.on:hover {
+	@media (hover: hover) { .tick.on:hover {
 		color: var(--dim-2);
-	}
+	} }
 	.empty {
 		margin: 4px 0;
 		font-size: 13px;

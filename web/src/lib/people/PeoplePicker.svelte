@@ -102,7 +102,8 @@
 	h3 { margin: 14px 0 2px; font-size: 12px; font-weight: 600; color: var(--dim-2); }
 	ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; }
 	.prow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 8px; border-radius: var(--r-md); color: var(--fg); font-size: 14px; text-align: left; cursor: pointer; }
-	.prow:hover, .prow.hi { background: var(--fill-hover); }
+	.prow.hi { background: var(--fill-hover); }
+	@media (hover: hover) { .prow:hover { background: var(--fill-hover); } }
 	.prow input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
 	.av { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--c); font-size: 11px; font-weight: 700; color: var(--fg); }
 	.prow.on .av { color: #fff; }

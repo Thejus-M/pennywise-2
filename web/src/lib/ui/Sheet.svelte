@@ -47,7 +47,7 @@
 	h2 { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.3; }
 	p { margin: 2px 0 0; color: var(--dim-2); font-size: 12px; }
 	.sh-x { display: grid; place-items: center; width: 44px; height: 44px; touch-action: manipulation; margin: -8px -12px 0 0; border: 0; border-radius: var(--r-md); background: none; color: var(--dim-2); cursor: pointer; }
-	.sh-x:hover { background: var(--fill-hover); color: var(--fg); }
+	@media (hover: hover) { .sh-x:hover { background: var(--fill-hover); color: var(--fg); } }
 	.sh-x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 	.body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 20px 12px; scrollbar-width: thin; }
 	footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--sep); }

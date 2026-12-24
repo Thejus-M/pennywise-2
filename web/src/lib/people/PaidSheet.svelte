@@ -41,7 +41,8 @@
 <style>
 	ul { list-style: none; margin: 0; padding: 0; display: grid; }
 	label { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 4px 8px; border-radius: var(--r-md); cursor: pointer; font-size: 14px; }
-	label:hover, label.on { background: var(--fill-hover); }
+	label.on { background: var(--fill-hover); }
+	@media (hover: hover) { label:hover { background: var(--fill-hover); } }
 	input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
 	.nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 	small { display: block; color: var(--dim-2); font-size: 12px; }

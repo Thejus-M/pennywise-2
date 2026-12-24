@@ -326,7 +326,7 @@
 	button.cmark { padding: 0; border: 0; background: none; cursor: pointer; border-radius: var(--r-sm); }
 	button.cmark::after { content: ''; position: absolute; inset: -10px; }
 	button.cmark { position: relative; }
-	button.cmark:hover { background: var(--fill-hover); }
+	@media (hover: hover) { button.cmark:hover { background: var(--fill-hover); } }
 	@media (prefers-reduced-motion: no-preference) { .cmark.busy svg { animation: cm-spin 900ms linear infinite; } }
 	@keyframes cm-spin { to { transform: rotate(360deg); } }
 	/* waiting: the arrows turn once when the row appears, then rest (secondary action, not a spinner) */
@@ -427,10 +427,12 @@
 	}
 	.rec { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--credit) 14%, transparent); color: var(--credit); font-size: 11px; font-weight: 600; line-height: 1.6; }
 	.cat.set { flex: none; color: var(--pending); font: inherit; font-weight: 600; }
-	button.cat.set:hover { text-decoration: underline; }
+	@media (hover: hover) { button.cat.set:hover { text-decoration: underline; } }
 	.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 	.rfd { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--mark-refund) 16%, transparent); color: var(--mark-refund); font-size: 11px; font-weight: 600; line-height: 1.6; }
 	.rfd.wait { background: color-mix(in srgb, var(--pending) 14%, transparent); color: var(--pending); }
 	.mark { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--chip); color: var(--dim-1); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+	/* A small link inside a row is easy to hit by accident: on touch the tap opens the payment, which has the trip. */
+	@media (pointer: coarse) { .trip { pointer-events: none; } }
 	.trip { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--accent-container); color: var(--accent-text); font-size: 11px; font-weight: 600; line-height: 1.6; text-decoration: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

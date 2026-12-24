@@ -478,9 +478,9 @@ p {
 .tbl tbody tr.click {
 	cursor: pointer;
 }
-.tbl tbody tr.click:hover {
+@media (hover: hover) { .tbl tbody tr.click:hover {
 	background: var(--fill-hover);
-}
+} }
 .tbl .sub {
 	color: var(--dim-2);
 	font-size: 12px;
@@ -765,10 +765,12 @@ p {
 	z-index: 1;
 }
 /* In a glide group the moving pill is the active background. */
-.glide-host .chip.active,
-.glide-host .chip.active:hover {
+.glide-host .chip.active {
 	background: transparent !important;
 }
+@media (hover: hover) { .glide-host .chip.active:hover {
+	background: transparent !important;
+} }
 .chip-wrap {
 	display: inline-flex;
 }

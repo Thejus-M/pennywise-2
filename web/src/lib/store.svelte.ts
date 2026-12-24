@@ -1,6 +1,7 @@
 // App state: the snapshot, the values worked out from it (with the widget's
 // own Model.js), optimistic edits, the write queue and the live events.
 
+import { buzzResult } from './motion.ts';
 import { money } from './format.ts';
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
@@ -1277,9 +1278,9 @@ class Store {
 		this.write(['receipt-confirm', id], this.patchReceipt(id, { state: 'linked', transactionId: txnId, suggestedTxn: null, needsReview: false }));
 	}
 	/** Category and people per bill item (bill.assign). picks: one per line, 1-based. */
-	assignReceipt(id: string, picks: { line: number; category: string; subcategory: string; people: string[]; me: boolean }[]) {
+	assignReceipt(id: string, picks: { line: number; category: string; subcategory: string; people: string[]; me: boolean }[], whole: Any = null) {
 		const assign = Object.fromEntries(picks.map((p) => [p.line, { category: p.category, subcategory: p.subcategory, people: p.people, me: p.me }]));
-		return this.write(['receipt-assign', id, JSON.stringify(picks)], this.patchReceipt(id, { assign, assignFresh: true }));
+		return this.write(['receipt-assign', id, JSON.stringify(picks), ...(whole ? [JSON.stringify(whole)] : [])], this.patchReceipt(id, { assign, assignWhole: whole, assignFresh: true }));
 	}
 	/** The payment's category, trip and note, set on the bill (all of it, each time). */
 	planReceipt(id: string, plan: { category: string; subcategory: string; tripId: string | null; note: string }) {
@@ -1678,6 +1679,8 @@ class Store {
 	/** `key`: a newer toast with the same key replaces the older one
 	 *  (QA R1-13: "Amounts hidden" then "Amounts shown"). */
 	toast(text: string, tone: Toast['tone'] = '', retry?: () => void, key?: string, undo?: () => void) {
+		if (tone === 'debit') buzzResult('warn');
+		else if (undo) buzzResult('success');
 		const id = ++this.toastNo;
 		const keep = key ? this.toasts.filter((t) => t.key !== key) : this.toasts;
 		this.toasts = [...keep, { id, text, tone, retry, undo, key }];

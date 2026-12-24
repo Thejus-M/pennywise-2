@@ -35,7 +35,7 @@ test('a bill that arrives while the split is typed does not change who pays what
 test('50% and 50% of an odd amount without me can be saved', () => {
 	const lines = S.billLines(null, 100.01);
 	let d = S.addPerson(S.addPerson(S.load(null, lines), 'Asha'), 'Ravi');
-	d = S.setBillPercent(d, 100.01, { Asha: 50, Ravi: 50 });
+	d = S.setWhole(d, { mode: 'percent', values: { Asha: 50, Ravi: 50 } });
 	expect(S.splitState(d, lines, 100.01).problem).toBeNull();
 });
 test('a discount, and me on a line with 0 rupees: it adds up and can be saved', () => {

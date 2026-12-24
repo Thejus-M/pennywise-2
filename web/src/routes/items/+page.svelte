@@ -545,7 +545,7 @@
 	.mini td:nth-child(2):not(.r), .mini td:first-child:not(.sub) { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
 	.hint { margin: 8px 0 0; font-size: 12px; }
 	.bill { color: var(--accent-text); font-weight: 600; font-size: 12px; min-height: 28px; }
-	.bill:hover { text-decoration: underline; text-underline-offset: 3px; }
+	@media (hover: hover) { .bill:hover { text-decoration: underline; text-underline-offset: 3px; } }
 	.trend { width: 100%; max-width: 460px; height: auto; display: block; }
 	.trend .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 	.trend .area { display: none; }
@@ -559,7 +559,7 @@
 
 	.found { list-style: none; margin: 8px 0 0; padding: 0; }
 	.found button { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 8px 10px; border-radius: var(--r-md); text-align: left; font-size: 14px; }
-	.found button:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .found button:hover { background: var(--fill-hover); } }
 	.found .sub { flex: none; font-size: 12px; }
 
 	/* Phone and tablet: two lines for each item, and the item as its own page. */

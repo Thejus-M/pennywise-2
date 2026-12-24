@@ -143,7 +143,7 @@
 	.main::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
 	.chev, button.thumb { z-index: 1; }
 	.chev { position: relative; width: 32px; height: 40px; display: grid; place-items: center; border-radius: var(--r-sm); color: var(--dim-3); }
-	.chev:hover { background: var(--fill-hover); color: var(--fg); }
+	@media (hover: hover) { .chev:hover { background: var(--fill-hover); color: var(--fg); } }
 	.chev :global(svg) { transition: transform var(--t-mid) var(--ease-out); }
 	.open .chev :global(svg) { transform: rotate(90deg); }
 	.thumb { position: relative; flex: none; display: grid; border-radius: var(--r-sm); }

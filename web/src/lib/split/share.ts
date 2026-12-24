@@ -58,11 +58,13 @@ export function shareModel(merchant: string, date: string, split: any, receipt: 
 	const order = ['You', ...others];
 	const bare = src.map((i: any) => ({ line: i.line, amount: Number(i.amount) }));
 	const d = detail ?? { people: others, items: [] };
+	/** Split as a whole (percent, amount, shares): no item belongs to one person. */
+	const byItem = !!detail && !detail.whole;
 	const res: any = splitShares(bare, d, paid);
 	const lines = src.map((i: any) => ({
 		description: String(i.description || 'Item'),
 		amount: Number(i.amount),
-		shares: detail ? lineShares(detail, i.line, Number(i.amount)) : []
+		shares: byItem ? lineShares(detail, i.line, Number(i.amount)) : []
 	}));
 	const sum = lines.reduce((a: number, l: ShareLine) => a + l.amount, 0);
 	const extras = r2(paid - sum);
@@ -81,7 +83,7 @@ export function shareModel(merchant: string, date: string, split: any, receipt: 
 		people: people.filter((p) => !p.you || !res.youOut),
 		extraOf: res.extraOf ?? {},
 		taxByItems: res.extrasMode === 'percent',
-		byItem: !!detail?.items?.length,
+		byItem: byItem && !!detail.items?.length,
 		extraLines: Object.fromEntries(order.map((n) => [n, extrasParts.length ? splitBreakdown(bare, d, paid, n, extrasParts).extras : []]))
 	};
 }

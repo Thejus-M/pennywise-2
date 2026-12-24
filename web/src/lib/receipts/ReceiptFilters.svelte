@@ -66,7 +66,7 @@
 	.search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; font-size: 14px; color: var(--fg); outline: none; }
 	.search input::-webkit-search-cancel-button { display: none; }
 	.search button { width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--r-sm); }
-	.search button:hover { background: var(--fill-hover); }
+	@media (hover: hover) { .search button:hover { background: var(--fill-hover); } }
 	.chips { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 	.wide .chips { flex-wrap: wrap; overflow: visible; }
 	/* The side with more chips fades out, so a cut chip reads as "scroll". */
@@ -86,7 +86,7 @@
 		100% { --fade-l: 28px; --fade-r: 0px; }
 	}
 	.chip { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px; border-radius: var(--r-md); background: var(--chip); color: var(--dim-1); font-size: 14px; font-weight: 650; transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
-	.bar:not(.wide) .chip { min-height: 44px; }
+	.bar:not(.wide) .chip { min-height: 44px; min-width: 44px; justify-content: center; }
 	@media (hover: hover) { .chip:hover { background: var(--chip-hover); } }
 	.chip[aria-pressed='true'] { background: var(--accent-container); color: var(--accent-text); }
 	.n { font-size: 12px; opacity: 0.8; }

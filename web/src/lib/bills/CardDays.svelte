@@ -44,7 +44,7 @@
 
 <style>
 	.open { min-height: 32px; padding: 0; background: none; border: 0; font: inherit; font-weight: 700; color: var(--accent-text); }
-	.open:hover { text-decoration: underline; text-underline-offset: 3px; }
+	@media (hover: hover) { .open:hover { text-decoration: underline; text-underline-offset: 3px; } }
 	.open:disabled { opacity: 0.5; }
 	form { display: grid; gap: 14px; }
 	label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
