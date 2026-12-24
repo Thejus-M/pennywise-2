@@ -161,22 +161,27 @@ const GROWTH_BPS: i64 = 800;
 pub fn net_worth(conn: &Connection, monthly_saving: i64) -> crate::Result<NetWorth> {
     let mut lines = Vec::new();
     let mut st = conn.prepare(
-        "SELECT a.id, a.name, a.kind, coalesce(b.ledger_minor, 0), b.last_txn_on FROM account a \
+        "SELECT a.id, a.name, a.kind, coalesce(b.ledger_minor, 0), b.last_txn_on, b.gap_minor FROM account a \
          LEFT JOIN d_balance b ON b.account_id = a.id WHERE a.deleted_at IS NULL AND a.archived_at IS NULL \
          ORDER BY a.sort, a.name",
     )?;
     for r in st.query_map([], |r| {
-        Ok(Line {
-            id: r.get(0)?,
-            name: r.get(1)?,
-            kind: r.get(2)?,
-            value_minor: r.get(3)?,
-            as_of: r.get(4)?,
-            rate_bps: None,
-            source: "account",
-        })
+        Ok((
+            Line {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                kind: r.get(2)?,
+                value_minor: r.get(3)?,
+                as_of: r.get(4)?,
+                rate_bps: None,
+                source: "account",
+            },
+            r.get::<_, Option<i64>>(5)?,
+        ))
     })? {
-        lines.push(r?);
+        let (mut l, gap) = r?;
+        l.value_minor = crate::card::balance_of(conn, &l.id, &l.kind, l.value_minor, gap)?;
+        lines.push(l);
     }
     let mut st = conn.prepare(
         "SELECT id, name, kind, value_minor, as_of, rate_bps FROM holding WHERE deleted_at IS NULL \

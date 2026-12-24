@@ -15,8 +15,9 @@ export function fmtMoney(text: string): string {
 	return (v < 0 ? '-' : '') + money(Math.abs(v));
 }
 
-/** "30th Oct 2026", "06 Nov 2026" → "30-Oct" (our one date format); else unchanged. */
+/** "30th Oct 2026", "06 Nov 2026", "2026-11-06" → "30-Oct" (our one date format); else unchanged. */
 export function fmtDate(text: string): string {
+	if (/^\d{4}-\d{2}-\d{2}$/.test(text || '')) return M.formatDate(text);
 	const m = /(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3})[a-z]*\.?,?\s+(\d{4})/.exec(text || '');
 	if (!m || !MONTHS[m[2].toLowerCase()]) return text || '';
 	return M.formatDate(`${m[3]}-${MONTHS[m[2].toLowerCase()]}-${m[1].padStart(2, '0')}`);
@@ -26,17 +27,41 @@ export function fmtDate(text: string): string {
 export function tidy(text: string): string {
 	return String(text || '')
 		.replace(/(?:-\s?)?₹\s?-?\s?[\d,]+(?:\.\d+)?/g, (x) => fmtMoney(x))
+		.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (x) => fmtDate(x))
 		.replace(/\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3}[a-z]*\.?,?\s+\d{4}/g, (x) => fmtDate(x));
+}
+
+const span = (from: string, to: string) => (from && to ? `${M.formatDate(from)} to ${M.formatDate(to)}` : '');
+const inDays = (iso: string) => {
+	const n = M.daysUntil(iso);
+	return n <= 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+};
+
+/** The days people ask for first: which days the bill covers, when to pay, which days run now. */
+export function billDays(c: any): { k: string; v: string }[] {
+	const p = c.p2 ?? {};
+	const owing = M.billParts(c).payNow > 0;
+	const cc = M.cycleClose(c);
+	const closed = c.statementDate || (cc.known ? cc.lastClosed : '');
+	const next = p.cycleTo || (cc.known ? cc.closesOn : '');
+	return [
+		{ k: 'Last bill', v: span(p.billFrom, c.statementDate) || (closed ? 'closed ' + M.formatDate(closed) : '') },
+		// A paid bill has no "due today" (QA R1-6), but its day is still known.
+		{ k: 'Pay by', v: c.dueDate ? M.formatDate(c.dueDate) + (owing ? '  ·  ' + M.dueCountdown(c.dueDate) : '') : '' },
+		{ k: 'This cycle', v: span(p.cycleFrom, p.cycleTo) },
+		{ k: 'Next bill closes', v: next ? M.formatDate(next) + '  ·  ' + inDays(next) : '' }
+	].filter((r) => r.v);
 }
 
 export function billDetails(c: any, pools: any[]): { k: string; v: string }[] {
 	const parts = M.billParts(c);
-	const cc = M.cycleClose(c);
+	const p = c.p2 ?? {};
 	const pool = pools.find((p: any) => (p.members ?? []).some((m: any) => (m.last4 ?? m) === c.last4));
 	const rows = [
-		{ k: 'Last bill', v: parts.hasBreakdown ? fmtMoney(c.last_statement_amount) : '' },
+		{ k: 'Bill amount', v: parts.hasBreakdown ? fmtMoney(c.last_statement_amount) : '' },
+		{ k: 'Minimum due', v: parts.payNow > 0 ? fmtMoney(c.minimum_due || '') : '' },
 		{
-			k: 'Paid into card',
+			k: 'Paid so far',
 			v: parts.paidIn > 0 ? money(parts.paidIn) : M.parseCurrencyString(c.credited_this_cycle) !== 0 ? fmtMoney(c.credited_this_cycle) : ''
 		},
 		{
@@ -45,14 +70,10 @@ export function billDetails(c: any, pools: any[]): { k: string; v: string }[] {
 		},
 		{ k: 'Left to pay', v: parts.payNow > 0 ? money(parts.payNow) : '' },
 		{ k: 'In credit', v: parts.inCredit ? money(Math.abs(parts.payNow)) : '' },
-		{ k: 'Last bill closed', v: cc.known ? M.formatShortDate(cc.lastClosed, true) : M.formatShortDate(c.statementDate, true) },
-		{ k: 'Minimum due', v: parts.payNow > 0 ? fmtMoney(c.minimum_due || '') : '' },
-		// A paid bill has no "due today" (QA R1-6).
-		{ k: 'Pay by', v: c.dueDate && parts.payNow > 0 && !parts.awaiting ? M.formatShortDate(c.dueDate, true) + '  ·  ' + M.dueCountdown(c.dueDate) : '' },
-		{ k: 'Next bill closes', v: cc.known ? M.formatShortDate(cc.closesOn, true) : '' },
-		{ k: 'Bill so far', v: Math.round(parts.nextBill) > 0 ? money(parts.nextBill) : '' },
-		{ k: 'Total outstanding', v: fmtMoney(c.total_outstanding) },
-		{ k: 'Unsettled / loans', v: fmtMoney(c.unsettled_amount || '') },
+		{ k: 'New spend this cycle', v: Math.round(parts.nextBill) > 0 ? money(parts.nextBill) : '' },
+		// Under one rupee is a rounding rest of the bank's page, not a spend.
+		{ k: 'Not settled yet', v: Math.abs(p.unsettled ?? 0) >= 1 ? fmtMoney(p.unsettled < 0 ? '- ₹' + -p.unsettled : '₹' + p.unsettled) : '' },
+		{ k: 'Total owed now', v: fmtMoney(c.total_outstanding) },
 		{
 			k: 'Limit',
 			v:
@@ -61,12 +82,31 @@ export function billDetails(c: any, pools: any[]): { k: string; v: string }[] {
 					? `  ·  shared with ${pool.cards - 1} other card${pool.cards > 2 ? 's' : ''}`
 					: '')
 		},
-		{ k: 'Available', v: fmtMoney(c.available_limit || '') },
-		{ k: 'Used', v: pool && pool.limit > 0 ? money(pool.used) : '' },
+		{ k: 'Limit used', v: pool && pool.limit > 0 ? money(pool.used) : '' },
+		{ k: 'Limit available', v: fmtMoney(c.available_limit || '') },
 		{ k: 'Last payment', v: fmtMoney(c.last_payment_amount || '') + (c.last_payment_date ? '  ·  ' + fmtDate(c.last_payment_date) : '') },
 		{ k: 'Status', v: String(c.payment_status || '').toLowerCase().replace(/^./, (x: string) => x.toUpperCase()) }
 	];
 	return rows.filter((r) => r.v);
+}
+
+/** The bank's own total against the payments, in plain words; '' when they agree. */
+export function differenceText(c: any): string {
+	const d = c?.p2?.difference;
+	if (!d) return '';
+	const by = money(Math.abs(d.more));
+	const since = d.since ? `, since ${M.formatDate(d.since)}` : '';
+	const why =
+		d.more > 0
+			? `The payments here are ${by} short of what ${c.bank} says you owe${since}. A payment may be missing.`
+			: `The payments here add up to ${by} more than ${c.bank} says you owe${since}. A payment may be counted twice, or a refund may be missing.`;
+	return why + (d.canBeUnsettled ? ' It can also be a payment the bank has not settled yet.' : '');
+}
+
+/** A bill that closed after the last fetch: its amount is not known, so it is said, not guessed. */
+export function unreadText(c: any): string {
+	const on = c?.p2?.unreadBillOn;
+	return on ? `The bill of ${M.formatDate(on)} is not read yet. Fetch ${c.bank} to see it.` : '';
 }
 
 /** The widget's bill row view, plus the part-paid state (BC2): money paid
@@ -76,6 +116,12 @@ export function billDetails(c: any, pools: any[]): { k: string; v: string }[] {
 export function billView(c: any, markedPaid: boolean, today = M.todayIso()) {
 	const v = M.billRowView(c, markedPaid);
 	const p = M.billParts(c);
+	if (p.payNow === 0 && !p.awaiting) {
+		// The widget's words for a card with nothing to pay: when the next bill comes.
+		const next = c.p2?.cycleTo ? 'next bill ' + M.formatDate(c.p2.cycleTo) : '';
+		if (!c.last_statement_amount && c.p2) return { ...v, pill: 'NO BILL YET', pillTone: 'muted', line2: next, partPaid: null };
+		if (next) v.line2 = [v.line2, next].filter(Boolean).join(' · ');
+	}
 	const paid = Number(c?.paidSinceBill) || 0;
 	if (markedPaid || p.awaiting || p.inCredit || p.payNow <= 0 || paid <= 0) return { ...v, partPaid: null };
 	const total = paid + p.payNow;

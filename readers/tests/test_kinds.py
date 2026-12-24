@@ -77,3 +77,17 @@ def test_the_trip_point(monkeypatch, trip, point, want):
     out = read(monkeypatch, "petrol", {"trip": trip, "trip_point": point, "fuel_bars": 7, "fuel_max": 6})
     assert (out["trip"]["trip_tenths"], out["trip"]["trip_sure"]) == want
     assert out["trip"]["fuel_bars"] is None and len(out["warnings"]) == (0 if want[1] else 1)
+
+
+def test_a_wrong_total_of_the_deductions_follows_its_lines(monkeypatch):
+    r = {"gross": 42000, "net": 38200, "total_deductions": 7600,
+         "deductions": [{"label": "Provident Fund", "amount": 3600}, {"label": "Professional Tax", "amount": 200}]}
+    assert read(monkeypatch, "salary", r)["salary"]["total_deductions"] == 380000
+    # Lines that do not explain the net change nothing: the page shows "Check".
+    assert read(monkeypatch, "salary", {**r, "net": 38000})["salary"]["total_deductions"] == 760000
+
+
+@pytest.mark.parametrize("merchant,want", [("INDIAN RAILWAYS", True), ("Indian Railway", True), ("IRCTC eCatering", False),
+                                           ("Demo Mart", False), (None, False)])
+def test_a_faint_train_ticket_is_known_by_its_seller(merchant, want):
+    assert kinds.is_train_bill(merchant) is want

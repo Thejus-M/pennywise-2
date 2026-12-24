@@ -343,6 +343,9 @@ pub struct Read {
     pub accounts: Vec<ReadAccount>,
     pub lines: Vec<ReadLine>,
     pub balances: Vec<ReadBalance>,
+    /// What each card's page said (figures, last bill).
+    #[serde(default)]
+    pub cards: Vec<crate::card::ReadCard>,
     /// What could not be read, in words for the user.
     #[serde(default)]
     pub notes: Vec<String>,
@@ -353,7 +356,8 @@ fn day(s: &str) -> R<Date> {
 }
 
 /// The account an ext_ref is tied to, made on first sight. Its opening
-/// balance is set so that opening + every line read = the bank's balance.
+/// balance is set so that opening + every line read = the bank's balance (for
+/// a card: its settled part).
 fn account_for(
     tx: &Transaction,
     connector_id: &str,
@@ -392,6 +396,19 @@ fn account_for(
         .filter(|l| l.ext_ref == a.ext_ref)
         .collect();
     let balance = read.balances.iter().find(|b| b.ext_ref == a.ext_ref);
+    // Spends the bank has not settled are in a card's total, but have no line
+    // yet. They stay out of the opening: their lines come later, and a spend in
+    // both would count twice.
+    let unsettled = read
+        .cards
+        .iter()
+        .find(|c| c.ext_ref == a.ext_ref)
+        .and_then(|c| c.figures.unsettled)
+        .unwrap_or(0);
+    let balance = balance.map(|b| ReadBalance {
+        amount_minor: b.amount_minor + unsettled,
+        ..b.clone()
+    });
     let sum: i64 = lines.iter().map(|l| l.amount_minor).sum();
     let oldest = lines.iter().map(|l| l.posted_on.as_str()).min();
     let (opening, opening_date) = match (oldest, balance) {
@@ -484,6 +501,25 @@ fn rewind_opening(tx: &Transaction, account_id: &str) -> R<()> {
         )?;
     }
     Ok(())
+}
+
+/// The hidden (void) bank lines from a day on: id, day, amount, text.
+fn hidden_lines(
+    tx: &Transaction,
+    account_id: &str,
+    from: Option<Date>,
+) -> R<Vec<(String, String, i64, String)>> {
+    let Some(from) = from else {
+        return Ok(Vec::new());
+    };
+    let mut st = tx.prepare(
+        "SELECT id, booked_on, amount_minor, text FROM txn WHERE account_id = ?1 AND origin = 'import' \
+         AND status = 'void' AND deleted_at IS NULL AND booked_on >= ?2 ORDER BY id",
+    )?;
+    let rows = st.query_map(params![account_id, from.to_string()], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Keep the card network the bank showed, on new and known cards alike. A page
@@ -620,7 +656,20 @@ pub fn import_commit(
         }
 
         let (mut a_new, mut a_linked, mut a_held) = (0i64, 0i64, 0i64);
+        let mut hidden = hidden_lines(tx, &account_id, from)?;
         for (l, decision) in lines.iter().zip(matcher::plan(&existing, &parsed)) {
+            // A line the user (or the twin pass) hid stays hidden when a read
+            // that overlaps brings it again.
+            let decision = match decision {
+                Decision::New => match hidden.iter().position(|(_, d, amt, t)| {
+                    (d.as_str(), *amt, t.as_str())
+                        == (l.posted_on.as_str(), l.amount_minor, l.text.as_str())
+                }) {
+                    Some(i) => Decision::Link(hidden.swap_remove(i).0),
+                    None => Decision::New,
+                },
+                other => other,
+            };
             let (txn_id, held_ids) = match decision {
                 Decision::Link(id) => {
                     matched += 1;
@@ -683,6 +732,9 @@ pub fn import_commit(
                 ),
                 params![new_id(), account_id, day(&b.as_of)?.to_string(), b.amount_minor],
             )?;
+            if let Some(c) = read.cards.iter().find(|c| c.ext_ref == a.ext_ref) {
+                crate::card::keep_read(tx, &account_id, is_new, started_at, &b.as_of, c)?;
+            }
         }
     }
 
