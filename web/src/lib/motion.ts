@@ -273,7 +273,7 @@ export function tweenArray(from: number[], to: number[], set: (v: number[]) => v
 }
 
 /** Order of the main pages, for direction-aware page transitions. */
-export const PAGE_ORDER = ['/', '/insights', '/transactions', '/bills', '/accounts', '/receipts', '/trips', '/settings'];
+export const PAGE_ORDER = ['/', '/insights', '/transactions', '/bills', '/accounts', '/receipts', '/people', '/trips', '/settings'];
 export function pageDirection(from: string | undefined, to: string | undefined): 'forward' | 'back' | 'none' {
 	const idx = (p?: string) => (p ? PAGE_ORDER.findIndex((x) => (x === '/' ? p === '/' : p.startsWith(x))) : -1);
 	const a = idx(from);

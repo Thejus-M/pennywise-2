@@ -609,6 +609,50 @@ fn a_bill_splits_and_files_by_item() {
     );
 }
 
+/// Two names of one friend on a waiting bill, joined before the payment comes.
+#[test]
+fn a_waiting_bill_follows_a_merge_of_names() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let id = add_bill(&mut v, None);
+    v.run(
+        "bill.read",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+                "details": { "items": [
+                    { "description": "Dal", "qty": 1, "amount": 201.0 },
+                    { "description": "Soap", "qty": 1, "amount": 201.0 } ] } }),
+    )
+    .unwrap();
+    v.run(
+        "bill.assign",
+        json!({ "id": id, "items": [{ "line": 0, "people": ["ASHA K"], "me": false }] }),
+    )
+    .unwrap();
+    let add = |v: &mut V, n: &str| -> String {
+        let (_, r) = v.run("person.add", json!({ "name": n })).unwrap();
+        r["id"].as_str().unwrap().to_string()
+    };
+    let (long, short) = (add(&mut v, "ASHA K"), add(&mut v, "Asha"));
+    v.run("person.merge", json!({ "from_id": long, "into_id": short }))
+        .unwrap();
+    v.import(
+        &conn,
+        &read(
+            vec![line("2026-12-09", -402_00, KIRANA, 99_598_00, 0)],
+            99_598_00,
+            "2026-12-09",
+        ),
+    )
+    .unwrap();
+    let p = pennywise_store::split::people(&v.v.main).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!((p[0].name.as_str(), p[0].owes_minor), ("Asha", 201_00));
+    v.healthy();
+}
+
 #[test]
 fn a_bill_set_before_its_payment_comes_carries_over() {
     let mut v = vault();
