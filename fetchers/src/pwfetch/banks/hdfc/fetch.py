@@ -9,8 +9,9 @@ Never `page.goto()` once logged in: HDFC logs out on any full page load
 from __future__ import annotations
 from ... import probe, screen
 
+import re
 from contextlib import suppress
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from playwright.sync_api import Error as PlaywrightError
@@ -20,7 +21,19 @@ from ...protocol import Channel, minor
 from ...qr import QrSender
 from ..guard import ActionNeeded, FetchError
 from . import history, savings_history, browser, config, fetch_creditcard, fetch_savings, login, navigate, password_login, popups
-from .parse_rows import normalize_row, parse_balance
+from .parse_rows import normalize_row, parse_balance, parse_date
+
+
+# A card spend gets its line only when it settles, days later, under its own (older) day. So a card is read
+# back this many days before the last saved day; the server drops the lines it has.
+LATE_DAYS = 10
+
+
+def _day(text: str) -> str | None:
+    """"1st Sept 2026" -> "2026-09-01"; None when there is no date in it."""
+    with suppress(ValueError):
+        return parse_date(re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", text or "").strip())
+    return None
 
 
 def _rows(raws: list[dict], account_type: str, last4: str) -> list[dict]:
@@ -88,7 +101,8 @@ def _card(ch: Channel, page, tile: dict, index: int, total: int, window_from: st
     overview = fetch_creditcard.fetch_creditcard_overview(page, debug_suffix=str(index))
     navigate.open_unbilled_tab(page)
     navigate.open_settled_tab(page)
-    raws = fetch_creditcard.fetch_creditcard_rows(page, last4=last4, cutoff_date=window_from)
+    # The whole unbilled list (one cycle), not only the new days: see LATE_DAYS.
+    raws = fetch_creditcard.fetch_creditcard_rows(page, last4=last4)
     probe.snap(page, "hdfc", f"card-{index}-list")
     rows = _rows(raws, "credit", last4)
     if not window_from:
@@ -101,14 +115,15 @@ def _card(ch: Channel, page, tile: dict, index: int, total: int, window_from: st
     billed = history.last_bill_day(overview.get("billing_cycle", ""), date.today())
     quiet = not rows  # HDFC said "no settled transactions" (else the read above stops)
     missed = ""
+    back_to = (date.fromisoformat(window_from) - timedelta(days=LATE_DAYS)).isoformat() if window_from else ""
     if window_from and (billed is None or window_from <= billed.isoformat()):
         try:
             past, complete = history.card_months(
                 page, lambda m: ch.send("progress", stage="card", msg=f"{label}: {m}"), ch.poll,
-                since=date.fromisoformat(window_from))
+                since=date.fromisoformat(back_to))
         except PlaywrightError:
             past, complete = [], False
-        older = [r for r in _rows(past, "credit", last4) if r["date"] >= window_from]
+        older = [r for r in _rows(past, "credit", last4) if r["date"] >= back_to]
         rows = sorted(rows + history.merge(rows, older), key=lambda r: r["date"])
         quiet = complete and not rows
         if not complete:
@@ -123,10 +138,17 @@ def _card(ch: Channel, page, tile: dict, index: int, total: int, window_from: st
     ch.send("account", ext_ref=ref, kind="credit_card", last4=last4, name=f"HDFC card ••{last4}", currency="INR",
             network=card_network(tile.get("name")), quiet=quiet)
     outstanding = fig("total_outstanding")
+    bill = history.last_bill(overview.get("billing_cycle", ""), overview.get("due_text", ""), date.today())
     ch.send("card_state", ext_ref=ref, as_of=date.today().isoformat(), outstanding=outstanding,
-            unbilled=fig("unbilled_amount"), unsettled=fig("unsettled_amount"),
+            unbilled=fig("unbilled_amount"), unsettled=fig("unsettled_amount"), purchases=fig("unbilled_purchases"),
             credits=fig("unbilled_credits"), available=fig("available_limit"),
-            limit=fig("credit_limit_total"), status_text=overview.get("payment_status", ""))
+            limit=fig("credit_limit_total"), status_text=overview.get("payment_status", ""),
+            last_payment=fig("last_payment_amount"), last_payment_on=_day(overview.get("last_payment_date", "")),
+            statement_day=bill["statement_day"])
+    if fig("last_statement_amount") is not None:
+        iso = {k: bill[k].isoformat() if bill[k] else None for k in ("opens", "closes", "due")}
+        ch.send("card_cycle", ext_ref=ref, period_from=iso["opens"], period_to=iso["closes"], due_on=iso["due"],
+                statement_minor=fig("last_statement_amount"), min_due_minor=None)
     for i, r in enumerate(rows):
         ch.send("line", ext_ref=ref, posted_on=r["date"], text=r["merchant"], amount_minor=minor(r["amount"]),
                 status_hint="settled", ordinal=i, raw=r["raw"])

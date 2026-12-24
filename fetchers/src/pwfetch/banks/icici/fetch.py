@@ -139,7 +139,8 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
     owed = card_balance(card)
     ch.send("card_state", ext_ref=ref, as_of=date.today().isoformat(), outstanding=owed,
             unbilled=fig("spentThisCycle"), unsettled=None, credits=None,
-            available=fig("availableLimit"), limit=fig("totalLimit"), status_text=card.get("dueText", ""))
+            available=fig("availableLimit"), limit=fig("totalLimit"), status_text=card.get("dueText", ""),
+            estimated=True)  # ICICI prints no total, so the payments are not checked against it
     for i, ln in enumerate(lines):
         ch.send("line", ext_ref=ref, posted_on=ln["date"], text=ln["text"], amount_minor=minor(ln["amount"]),
                 status_hint="settled", ordinal=i, raw=ln["raw"])

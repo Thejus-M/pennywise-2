@@ -1,10 +1,17 @@
-//! Credit card bills: the bill from the statement, the payments to the card
-//! found in the bank lines, and the state worked out from the numbers
-//! (paid, part paid, not paid, overdue, in credit).
+//! Credit card bills: the bill from the bank's page (or typed in), the payments
+//! to the card found in the bank lines, and the state worked out from the
+//! numbers (paid, part paid, not paid, overdue, in credit). The rules are in
+//! `pennywise_core::card`.
+//!
+//! What the bank's card page said last is kept in the setting
+//! `card.state.<account id>`. A user cannot write that key (`settings::set`
+//! refuses the hyphens of an id); a fetch writes it inside `import.commit`, so
+//! it has history and undo.
 
 use crate::command::CmdError;
 use crate::{NOW_SQL, new_id};
-use pennywise_core::calendar::{Date, days_in_month};
+use pennywise_core::calendar::Date;
+use pennywise_core::card::{self as rule, BankFigures, on_day};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -112,6 +119,290 @@ pub fn mark_paid(tx: &Transaction, a: &MarkPaid) -> R<Value> {
     Ok(json!({ "id": a.id }))
 }
 
+// ------------------------------------------------------------------ the bank's page
+
+/// One card as a fetch read it (`card_state` and `card_cycle` in docs/PROTOCOL.md).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ReadCard {
+    pub ext_ref: String,
+    #[serde(flatten)]
+    pub figures: BankFigures,
+    /// The total is worked out, not printed by the bank: shown, never compared.
+    pub estimated: bool,
+    pub status: String,
+    pub last_payment: Option<i64>,
+    pub last_payment_on: Option<String>,
+    /// The day of the month a bill closes.
+    pub statement_day: Option<i64>,
+    /// The last bill's own days and minimum.
+    pub closes_on: Option<String>,
+    pub due_on: Option<String>,
+    pub min_due: Option<i64>,
+}
+
+/// What the bank said last about a card, and since when the payments differ.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct State {
+    /// The day of the figures.
+    pub as_of: String,
+    /// When the fetch ran.
+    pub fetched_at: String,
+    #[serde(flatten)]
+    pub read: ReadCard,
+    /// The opening balance holds no unsettled spends (see `settle_opening`).
+    pub opening_settled: bool,
+    /// The fetch that first showed the difference there is now.
+    pub gap_since: Option<String>,
+}
+
+fn state_key(account_id: &str) -> String {
+    format!("card.state.{account_id}")
+}
+
+pub fn state(conn: &Connection, account_id: &str) -> crate::Result<Option<State>> {
+    let v: Option<String> = conn
+        .prepare_cached("SELECT value FROM setting WHERE key = ?1 AND deleted_at IS NULL")?
+        .query_row([state_key(account_id)], |r| r.get(0))
+        .optional()?;
+    Ok(v.and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+fn save_state(tx: &Transaction, account_id: &str, s: &State) -> R<()> {
+    tx.execute(
+        &format!(
+            "INSERT INTO setting (key, value, updated_at) VALUES (?1, ?2, {NOW_SQL}) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, deleted_at = NULL"
+        ),
+        params![state_key(account_id), serde_json::to_string(s)?],
+    )?;
+    Ok(())
+}
+
+/// The balance to show for a card (`rule::shown_balance`). `ledger` and `gap`
+/// come from `d_balance`. Every screen and total uses this, so a card has one
+/// figure everywhere.
+pub fn balance(
+    conn: &Connection,
+    account_id: &str,
+    ledger: i64,
+    gap: Option<i64>,
+) -> crate::Result<i64> {
+    let st = state(conn, account_id)?;
+    let shown = rule::shown_balance(ledger, gap, st.as_ref().map(|s| &s.read.figures));
+    // ICICI prints no total and shows ₹0 for money the card holds. Until a
+    // fetch has kept its limit figures, the payments tell the credit.
+    if st.is_none() && shown == 0 && ledger > 0 {
+        let icici: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM connector_account WHERE account_id = ?1 AND deleted_at IS NULL \
+             AND ext_ref LIKE 'icici:card:%')",
+            [account_id],
+            |r| r.get(0),
+        )?;
+        if icici {
+            return Ok(ledger);
+        }
+    }
+    Ok(shown)
+}
+
+/// `balance` for any account: another kind than a card keeps its ledger.
+pub fn balance_of(
+    conn: &Connection,
+    account_id: &str,
+    kind: &str,
+    ledger: i64,
+    gap: Option<i64>,
+) -> crate::Result<i64> {
+    if kind == "credit_card" {
+        balance(conn, account_id, ledger, gap)
+    } else {
+        Ok(ledger)
+    }
+}
+
+/// How much more the bank says is owed than the payments up to its figure add
+/// up to (`rule::compare`). `None` too when the bank printed no total.
+fn difference(conn: &Connection, account_id: &str, s: &State) -> crate::Result<Option<i64>> {
+    if s.read.estimated {
+        return Ok(None);
+    }
+    let ledger = crate::lock::balance_at(conn, account_id, &s.as_of)?;
+    Ok(rule::compare(ledger, &s.read.figures))
+}
+
+fn shift_opening(tx: &Transaction, account_id: &str, opening: i64) -> R<()> {
+    tx.execute(
+        &format!("UPDATE account SET opening_minor = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
+        params![account_id, opening],
+    )?;
+    Ok(())
+}
+
+/// Once per card: take the unsettled spends out of an opening balance that an
+/// older version worked out from the card's whole total (`rule::repair_opening`).
+fn settle_opening(tx: &Transaction, account_id: &str, s: &State) -> R<()> {
+    let first: Option<(i64, String)> = tx
+        .query_row(
+            "SELECT amount_minor, as_of FROM balance_reading WHERE account_id = ?1 AND deleted_at IS NULL \
+             AND source = 'import' ORDER BY as_of, created_at LIMIT 1",
+            [account_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((bank, day)) = first else {
+        return Ok(());
+    };
+    let opening: Option<i64> = tx
+        .query_row(
+            "SELECT opening_minor FROM account WHERE id = ?1 AND opening_date <= ?2",
+            params![account_id, day],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(opening) = opening else {
+        return Ok(()); // the opening is newer than that figure
+    };
+    let gap_then = crate::lock::balance_at(tx, account_id, &day)? - bank;
+    if gap_then == 0 {
+        return Ok(());
+    }
+    // Payments dated on that very day that only a later fetch brought.
+    let new_that_day: i64 = tx.query_row(
+        "SELECT coalesce(sum(t.amount_minor), 0) FROM txn t WHERE t.account_id = ?1 AND t.booked_on = ?2 \
+         AND t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
+         AND (SELECT min(r.started_at) FROM observation o JOIN import_run r ON r.id = o.run_id WHERE o.txn_id = t.id) \
+           > (SELECT min(r.started_at) FROM observation o JOIN import_run r ON r.id = o.run_id WHERE o.account_id = ?1)",
+        params![account_id, day],
+        |r| r.get(0),
+    )?;
+    let more_now = difference(tx, account_id, s)?.unwrap_or(0);
+    let fixed = rule::repair_opening(opening, gap_then, new_that_day, more_now);
+    shift_opening(tx, account_id, fixed)
+}
+
+/// Keep what this read says about a card: its terms, its last bill and its
+/// figures. Runs after the read's payments and its balance are in the ledger.
+/// An older read never replaces a newer one.
+pub(crate) fn keep_read(
+    tx: &Transaction,
+    account_id: &str,
+    is_new: bool,
+    fetched_at: &str,
+    as_of: &str,
+    r: &ReadCard,
+) -> R<()> {
+    let before = state(tx, account_id)?;
+    if before
+        .as_ref()
+        .is_some_and(|b| (b.as_of.as_str(), b.fetched_at.as_str()) > (as_of, fetched_at))
+    {
+        return Ok(());
+    }
+    let day = |s: &Option<String>| s.as_deref().and_then(Date::parse);
+    let (closes, due) = (day(&r.closes_on), day(&r.due_on));
+    let statement_day = r.statement_day.filter(|d| (1..=31).contains(d));
+    let limit = r.figures.limit.filter(|l| *l > 0);
+    if statement_day.is_some() || limit.is_some() {
+        tx.execute(
+            &format!(
+                "INSERT INTO card_terms (account_id, limit_minor, statement_day, due_day, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, {NOW_SQL}, {NOW_SQL}) \
+                 ON CONFLICT (account_id) DO UPDATE SET limit_minor = coalesce(excluded.limit_minor, limit_minor), \
+                 statement_day = coalesce(excluded.statement_day, statement_day), \
+                 due_day = coalesce(excluded.due_day, due_day), updated_at = excluded.updated_at, deleted_at = NULL"
+            ),
+            params![account_id, limit, statement_day, due.map(|d| d.day() as i64)],
+        )?;
+    }
+    if let (Some(c), Some(d), Some(amount)) = (closes, due, r.figures.statement)
+        && d >= c
+        && amount > 0
+    {
+        keep_statement(tx, account_id, c, d, amount, r.min_due)?;
+    }
+    let mut s = State {
+        as_of: as_of.into(),
+        fetched_at: fetched_at.into(),
+        read: r.clone(),
+        opening_settled: before.as_ref().is_some_and(|b| b.opening_settled),
+        gap_since: None,
+    };
+    if !s.opening_settled && r.figures.unsettled.is_some() && r.figures.outstanding.is_some() {
+        // A card first read now got a settled opening (`bank::account_for`).
+        if !is_new {
+            settle_opening(tx, account_id, &s)?;
+        }
+        s.opening_settled = true;
+    }
+    if difference(tx, account_id, &s)?.is_some() {
+        s.gap_since = before
+            .and_then(|b| b.gap_since)
+            .or_else(|| Some(as_of.into()));
+    }
+    save_state(tx, account_id, &s)
+}
+
+/// The bank's own bill, kept in the list of bills. A bill already there for
+/// the same day keeps the user's mark and a minimum the page does not show.
+fn keep_statement(
+    tx: &Transaction,
+    account_id: &str,
+    closes: Date,
+    due: Date,
+    amount: i64,
+    min_due: Option<i64>,
+) -> R<()> {
+    let min_due = min_due.filter(|m| (0..=amount).contains(m));
+    let n = tx.execute(
+        &format!(
+            "UPDATE card_statement SET due_on = ?3, amount_minor = ?4, min_due_minor = coalesce(?5, min_due_minor), \
+             updated_at = {NOW_SQL} WHERE account_id = ?1 AND closes_on = ?2 AND deleted_at IS NULL"
+        ),
+        params![account_id, closes.to_string(), due.to_string(), amount, min_due],
+    )?;
+    if n == 0 {
+        statement_set(
+            tx,
+            &StatementSet {
+                account_id: account_id.into(),
+                closes_on: closes.to_string(),
+                due_on: due.to_string(),
+                amount_minor: amount,
+                min_due_minor: min_due,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountId {
+    pub account_id: String,
+}
+
+/// `card.accept_bank`: the user looked at the difference and takes the bank's
+/// figure. The opening balance moves by it; no payment changes.
+pub fn accept_bank(tx: &Transaction, a: &AccountId) -> R<Value> {
+    card(tx, &a.account_id)?;
+    let more = match state(tx, &a.account_id)? {
+        Some(s) => difference(tx, &a.account_id, &s)?,
+        None => None,
+    };
+    let Some(more) = more else {
+        return Err(rejected("the payments already agree with the bank"));
+    };
+    let opening: i64 = tx.query_row(
+        "SELECT opening_minor FROM account WHERE id = ?1",
+        [&a.account_id],
+        |r| r.get(0),
+    )?;
+    shift_opening(tx, &a.account_id, opening - more)?;
+    Ok(json!({ "account_id": a.account_id }))
+}
+
 #[derive(Debug, Serialize)]
 pub struct Payment {
     pub txn_id: String,
@@ -136,7 +427,7 @@ pub struct StatementView {
     pub payments: Vec<Payment>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct CardView {
     pub account_id: String,
     pub name: String,
@@ -149,22 +440,63 @@ pub struct CardView {
     pub next_due_on: Option<String>,
     /// The newest bill first.
     pub statements: Vec<StatementView>,
+    /// What the card owes now (negative: it holds money), the last bill's rest
+    /// and this cycle so far. One rule: `pennywise_core::card::parts`.
+    #[serde(flatten)]
+    pub parts: rule::Parts,
+    /// The last bill as far as it is known.
+    pub bill: Option<BillView>,
+    /// The cycle that runs now, first and last day.
+    pub cycle_from: Option<String>,
+    pub cycle_to: Option<String>,
+    /// A bill closed on this day and no fetch has read it yet.
+    pub unread_bill_on: Option<String>,
+    /// What the bank's page said last (`None` until a fetch reads it).
+    pub bank: Option<PageView>,
+    /// The bank's figure against the payments, when they differ.
+    pub difference: Option<DifferenceView>,
 }
 
-/// The day `day` in the month of `d` (clamped), moved by `months`.
-fn on_day(d: Date, day: i64, months: i64) -> Option<Date> {
-    let total = d.year() as i64 * 12 + (d.month() as i64 - 1) + months;
-    let y = total.div_euclid(12) as i32;
-    let m = (total.rem_euclid(12) + 1) as u8;
-    Date::new(y, m, (day.clamp(1, 31) as u8).min(days_in_month(y, m)))
+#[derive(Debug, Serialize)]
+pub struct BillView {
+    /// The bill in `statements`, when it is there.
+    pub statement_id: Option<String>,
+    /// The days it covers.
+    pub from: Option<String>,
+    pub closes_on: Option<String>,
+    pub due_on: Option<String>,
+    pub days_left: Option<i64>,
+    pub amount_minor: Option<i64>,
+    pub min_due_minor: Option<i64>,
+    /// Paid (or refunded) into the card since the bill.
+    pub paid_minor: i64,
+    pub paid_marked: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PageView {
+    pub as_of: String,
+    pub fetched_at: String,
+    pub unsettled_minor: Option<i64>,
+    pub available_minor: Option<i64>,
+    pub status: String,
+    pub last_payment_minor: Option<i64>,
+    pub last_payment_on: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DifferenceView {
+    /// How much more the bank says is owed (negative: less).
+    pub more_minor: i64,
+    /// The fetch that showed it first.
+    pub since: String,
+    /// The page does not say what is unsettled, so that can be the reason.
+    pub can_be_unsettled: bool,
 }
 
 /// The last bill day on or before today, and its due day.
 fn cycle(today: Date, statement_day: i64, due_day: Option<i64>) -> Option<(Date, Date)> {
-    let mut c = on_day(today, statement_day, 0)?;
-    if c > today {
-        c = on_day(today, statement_day, -1)?;
-    }
+    let c = rule::last_close(today, statement_day)?;
     let due = match due_day {
         Some(dd) => {
             let same = on_day(c, dd, 0)?;
@@ -190,9 +522,7 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
                 limit_minor: r.get(3)?,
                 statement_day: r.get(4)?,
                 due_day: r.get(5)?,
-                next_closes_on: None,
-                next_due_on: None,
-                statements: vec![],
+                ..Default::default()
             })
         })?
         .collect::<std::result::Result<_, _>>()?;
@@ -280,8 +610,164 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
             });
             later = Some(closes);
         }
+        now(conn, c, today)?;
     }
     Ok(out)
+}
+
+/// The demo's card page: figures that agree with the demo's own payments.
+pub(crate) fn demo_page(
+    conn: &Connection,
+    account_id: &str,
+    today: Date,
+    closes: Date,
+    due: Date,
+) -> crate::Result<()> {
+    let all = cards(conn, today)?;
+    let Some(c) = all.iter().find(|c| c.account_id == account_id) else {
+        return Ok(());
+    };
+    let Some(bill) = c.statements.first() else {
+        return Ok(());
+    };
+    let (owed, limit) = (c.parts.owed_minor, c.limit_minor);
+    let last = bill.payments.last();
+    let s = State {
+        as_of: today.to_string(),
+        fetched_at: format!("{today}T03:30:00Z"),
+        read: ReadCard {
+            figures: BankFigures {
+                outstanding: Some(owed),
+                purchases: Some(owed - bill.amount_minor + bill.paid_minor),
+                credits: Some(bill.paid_minor),
+                statement: Some(bill.amount_minor),
+                limit,
+                available: limit.map(|l| l - owed.max(0)),
+                ..Default::default()
+            },
+            last_payment: last.map(|p| p.amount_minor),
+            last_payment_on: last.map(|p| p.booked_on.clone()),
+            statement_day: c.statement_day,
+            closes_on: Some(closes.to_string()),
+            due_on: Some(due.to_string()),
+            min_due: bill.min_due_minor,
+            ..Default::default()
+        },
+        opening_settled: true,
+        gap_since: None,
+    };
+    conn.execute(
+        &format!("INSERT INTO setting (key, value, updated_at) VALUES (?1, ?2, {NOW_SQL})"),
+        params![state_key(account_id), serde_json::to_string(&s)?],
+    )?;
+    Ok(())
+}
+
+/// What the card owes now, split into the last bill and this cycle, with the
+/// days and the bank's page behind it.
+fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
+    let (ledger, gap, reading_on): (i64, Option<i64>, Option<String>) = conn.query_row(
+        "SELECT coalesce(b.ledger_minor, a.opening_minor), b.gap_minor, b.reading_on \
+             FROM account a LEFT JOIN d_balance b ON b.account_id = a.id WHERE a.id = ?1",
+        [&c.account_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let owed = -balance(conn, &c.account_id, ledger, gap)?;
+    let state = state(conn, &c.account_id)?;
+    let page = state.as_ref().map(|s| &s.read);
+    let str_day = |s: &Option<String>| s.as_deref().and_then(Date::parse);
+
+    // The page is about the last bill unless a newer one is typed in.
+    let newest = c.statements.first();
+    let page_closes = page.and_then(|p| str_day(&p.closes_on));
+    let page_is_newest = match (page_closes, newest.and_then(|n| Date::parse(&n.closes_on))) {
+        (Some(p), Some(n)) => p >= n,
+        (None, Some(_)) => false,
+        _ => page.is_some(),
+    };
+    let same = newest
+        .filter(|n| !page_is_newest || page_closes.is_some_and(|p| p.to_string() == n.closes_on));
+    let page = page.filter(|_| page_is_newest);
+
+    let credits_after: i64 = match &reading_on {
+        Some(on) if page.is_some() => conn.query_row(
+            "SELECT coalesce(sum(amount_minor), 0) FROM d_txn WHERE account_id = ?1 AND booked_on > ?2 AND amount_minor > 0",
+            params![c.account_id, on],
+            |r| r.get(0),
+        )?,
+        _ => 0,
+    };
+    c.parts = rule::parts(
+        owed,
+        same.map(|b| rule::Bill {
+            amount: b.amount_minor,
+            paid: b.paid_minor,
+        }),
+        page.map(|p| &p.figures),
+        page.is_some_and(|p| rule::says_paid(&p.status)),
+        credits_after,
+    );
+
+    if same.is_some() || page.is_some_and(|p| p.figures.statement.is_some()) {
+        let closes = page_closes
+            .filter(|_| page.is_some())
+            .or_else(|| same.and_then(|b| Date::parse(&b.closes_on)));
+        let due = page
+            .and_then(|p| str_day(&p.due_on))
+            .or_else(|| same.and_then(|b| Date::parse(&b.due_on)));
+        let found = same.map_or(0, |b| b.paid_minor);
+        c.bill = Some(BillView {
+            statement_id: same.map(|b| b.id.clone()),
+            from: closes
+                .zip(c.statement_day)
+                .and_then(|(d, day)| rule::cycle_of(d, day))
+                .map(|(from, _)| from.to_string()),
+            closes_on: closes.map(|d| d.to_string()),
+            due_on: due.map(|d| d.to_string()),
+            days_left: due.map(|d| today.days_until(d)),
+            amount_minor: page
+                .and_then(|p| p.figures.statement)
+                .or_else(|| same.map(|b| b.amount_minor)),
+            min_due_minor: page
+                .and_then(|p| p.min_due)
+                .or_else(|| same.and_then(|b| b.min_due_minor)),
+            paid_minor: page
+                .and_then(|p| p.figures.credits)
+                .map_or(found, |k| k + credits_after),
+            paid_marked: same.is_some_and(|b| b.paid_marked),
+        });
+    }
+    if let Some((from, to)) = c.statement_day.and_then(|d| rule::cycle_now(today, d)) {
+        c.cycle_from = Some(from.to_string());
+        c.cycle_to = Some(to.to_string());
+    }
+    let Some(s) = state else { return Ok(()) };
+    // The page was read before (or on) the last bill day: that bill is not in it.
+    if let Some(last) = c.statement_day.and_then(|d| rule::last_close(today, d))
+        && last < today
+        && s.as_of < last.to_string()
+        && c.bill
+            .as_ref()
+            .and_then(|b| b.closes_on.as_ref())
+            .is_none_or(|x| *x < last.to_string())
+    {
+        c.unread_bill_on = Some(last.to_string());
+    }
+    c.difference = difference(conn, &c.account_id, &s)?.map(|more| DifferenceView {
+        more_minor: more,
+        since: s.gap_since.clone().unwrap_or_else(|| s.as_of.clone()),
+        can_be_unsettled: s.read.figures.unsettled.is_none(),
+    });
+    c.bank = Some(PageView {
+        as_of: s.as_of,
+        fetched_at: s.fetched_at,
+        unsettled_minor: s.read.figures.unsettled,
+        available_minor: s.read.figures.available,
+        status: s.read.status,
+        last_payment_minor: s.read.last_payment,
+        last_payment_on: s.read.last_payment_on,
+    });
+    Ok(())
 }
 
 #[cfg(test)]

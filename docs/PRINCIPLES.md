@@ -72,6 +72,11 @@ unlock and in CI.
 - Every bank balance reading (`balance_reading`, statement opening and closing,
   card `card_state`) is compared with `d_balance`. A gap is shown on the account
   and goes to the review queue. It is never hidden or auto-corrected.
+- What a card owes is the bank's own total plus the payments after it, never the
+  payments alone (`pennywise_core::card`). The one correction made by itself:
+  once per card, unsettled spends leave an opening balance that an older version
+  worked out from the whole total. The user can accept a difference
+  (`card.accept_bank`); it is undoable and changes no payment.
 - An import whose opening + lines ≠ closing is flagged and held.
 - A card's unbilled total must equal its unbilled txns.
 

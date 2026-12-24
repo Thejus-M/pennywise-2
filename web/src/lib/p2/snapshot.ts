@@ -89,6 +89,80 @@ const otherBank = (text: string): string => {
 };
 const bankOf = (a: Any) => String(a?.institution || a?.name || 'Other').toUpperCase();
 
+/** One card of `/views/cards` in the shape the bill screens read. The figures (owed, left of the bill, this
+ *  cycle) are the server's (`pennywise_core::card`); nothing is worked out here. */
+export function cardOverview(c: Any, a: Any, bank: string): { overview: Any; markedPaid: boolean } {
+	const bill = c.bill ?? null;
+	const page = c.bank ?? null;
+	const left = c.left_minor ?? 0;
+	const some = (m: number | null | undefined) => (m != null ? money(m) : '');
+	const lastPay = (c.statements ?? []).find((s: Any) => s.id === bill?.statement_id)?.payments?.at(-1);
+	return {
+		markedPaid: !!bill?.paid_marked,
+		overview: {
+			accountId: c.account_id,
+			last4: c.last4,
+			bank,
+			name: c.name || a.name,
+			network: a.network ? String(a.network).toUpperCase() : '',
+			total_outstanding: money(c.owed_minor),
+			last_statement_amount: some(bill?.amount_minor),
+			// This cycle so far, unsettled spends included: the server took them in, so none are added again.
+			unbilled_purchases: money(c.cycle_minor),
+			unbilled_amount: money(c.cycle_minor),
+			unsettled_amount: '',
+			unbilled_credits: bill?.paid_minor ? money(-bill.paid_minor) : '',
+			paidSinceBill: bill?.amount_minor > 0 ? rupees(Math.min(bill.paid_minor, bill.amount_minor)) : 0,
+			minimum_due: bill?.min_due_minor ? money(bill.min_due_minor) : '',
+			// A mark by hand is not the bank's word: it stays in `bills`, and the figures keep the bill.
+			payment_status: bill && left <= 0 ? 'PAID' : '',
+			statementDate: bill?.closes_on ?? '',
+			dueDate: bill?.due_on ?? '',
+			billingDay: c.statement_day ?? null,
+			credit_limit_total: c.limit_minor ? money(c.limit_minor) : '',
+			available_limit: some(page?.available_minor),
+			last_payment_amount: some(page?.last_payment_minor ?? lastPay?.amount_minor),
+			last_payment_date: page?.last_payment_minor != null ? (page.last_payment_on ?? '') : (lastPay?.booked_on ?? ''),
+			p2: {
+				owed: rupees(c.owed_minor),
+				statementId: bill?.statement_id ?? null,
+				billFrom: bill?.from ?? '',
+				cycleFrom: c.cycle_from ?? '',
+				cycleTo: c.cycle_to ?? '',
+				unreadBillOn: c.unread_bill_on ?? '',
+				unsettled: page?.unsettled_minor != null ? rupees(page.unsettled_minor) : null,
+				asOf: page?.as_of ?? a.reading_on ?? '',
+				fetchedAt: page?.fetched_at ?? a.fetched_at ?? '',
+				difference: c.difference
+					? { more: rupees(c.difference.more_minor), since: c.difference.since, canBeUnsettled: !!c.difference.can_be_unsettled }
+					: null
+			}
+		}
+	};
+}
+
+/** Accounts whose payments do not add up to the bank's own figure: a card from its page's figures, another
+ *  account from its balance. By account id: how much (rupees), since when, and the key of its filter. */
+export function checksOf(accounts: Any[], cards: Any[]): Record<string, Any> {
+	const out: Record<string, Any> = {};
+	for (const a of accounts) {
+		if (a.archived) continue;
+		const isCard = a.kind === 'credit_card';
+		const d = isCard ? cards.find((c: Any) => c.account_id === a.id)?.difference : null;
+		// Less than one rupee is rounding, as in the server's rule for cards.
+		const gap = isCard ? (d?.more_minor ?? 0) : Math.abs(a.gap_minor ?? 0) >= 100 ? a.gap_minor : 0;
+		if (!gap) continue;
+		out[a.id] = {
+			problems: 1,
+			gap: rupees(gap),
+			firstDate: d?.since ?? a.reading_on ?? '',
+			bank: bankOf(a),
+			key: `${bankOf(a)}|${accountType(a)}|${a.last4 ?? ''}`
+		};
+	}
+	return out;
+}
+
 export type Lookups = {
 	accounts: Map<string, Any>;
 	cats: Map<string, Any>;
@@ -240,7 +314,7 @@ export function buildSnapshot(v: Views): Any {
 	for (const a of accountList) {
 		if (a.last4) accountNames[a.last4] = bareName(a.name, a.last4);
 		const bank = bankOf(a);
-		if (a.last_txn_on && (!lastFetched[bank] || a.updated_at > lastFetched[bank])) lastFetched[bank] = a.updated_at;
+		if (a.fetched_at && (!lastFetched[bank] || a.fetched_at > lastFetched[bank])) lastFetched[bank] = a.fetched_at;
 		if (a.lock?.up_to) locks[a.id] = a.lock.up_to;
 		if (a.kind === 'credit_card' || a.archived) continue;
 		balances.push({
@@ -276,34 +350,11 @@ export function buildSnapshot(v: Views): Any {
 	for (const c of v.cards.cards ?? []) {
 		const a = L.accounts.get(c.account_id);
 		if (!a || a.archived) continue;
-		const owed = Math.max(0, -(a.balance_minor ?? 0));
-		const st = (c.statements ?? [])[0] ?? null;
-		const left = st ? Math.max(0, st.left_minor ?? 0) : 0;
-		const unbilled = Math.max(0, owed - left);
-		const lastPay = st?.payments?.[st.payments.length - 1];
-		cardOverviews.push({
-			accountId: c.account_id,
-			last4: c.last4,
-			bank: bankOf(a),
-			name: c.name || a.name,
-			network: a.network ? String(a.network).toUpperCase() : '',
-			total_outstanding: money(owed - (a.balance_minor > 0 ? a.balance_minor : 0)),
-			last_statement_amount: st ? money(st.amount_minor) : '',
-			unbilled_purchases: money(unbilled),
-			unbilled_credits: '',
-			unsettled_amount: '',
-			minimum_due: st?.min_due_minor ? money(st.min_due_minor) : '',
-			payment_status: st && (st.state === 'paid' || left <= 0) ? 'PAID' : '',
-			statementDate: st?.closes_on ?? '',
-			dueDate: st?.due_on ?? '',
-			billingDay: c.statement_day ?? null,
-			credit_limit_total: c.limit_minor ? money(c.limit_minor) : '',
-			last_payment_amount: lastPay ? money(lastPay.amount_minor) : '',
-			last_payment_date: lastPay?.booked_on ?? '',
-			p2: { statementId: st?.id ?? null, state: st?.state ?? null }
-		});
-		if (st?.paid_marked) bills[c.last4] = { markedPaid: true };
+		const { overview, markedPaid } = cardOverview(c, a, bankOf(a));
+		cardOverviews.push(overview);
+		if (markedPaid) bills[c.last4] = { markedPaid: true };
 	}
+	const balanceChecks = checksOf(accountList, v.cards.cards ?? []);
 
 	// ---- categories --------------------------------------------------------
 	const cats: Any[] = v.categories.categories ?? [];
@@ -502,7 +553,7 @@ export function buildSnapshot(v: Views): Any {
 		merchantNames: {},
 		accountNames,
 		balances,
-		balanceChecks: {},
+		balanceChecks,
 		locks,
 		lastFetched,
 		cardOverviews,

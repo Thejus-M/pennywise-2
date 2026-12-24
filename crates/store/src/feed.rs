@@ -167,17 +167,13 @@ mod tests {
             account_id: "a".into(),
             name: "HDFC Millennia".into(),
             last4: Some("0220".into()),
-            limit_minor: None,
-            statement_day: None,
-            due_day: None,
-            next_closes_on: None,
-            next_due_on: None,
             statements: vec![
                 st("s1", "2026-12-02", 1_093_000, false, 5),
                 st("s2", "2026-11-02", 50_000, true, -25),
                 st("s3", "2026-10-02", 0, false, -55),
                 st("s4", "2026-06-02", 900, false, -180),
             ],
+            ..Default::default()
         }]
     }
 

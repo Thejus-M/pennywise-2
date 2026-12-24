@@ -8,7 +8,9 @@
 	// Bills: one card per credit card with every detail, and the credit
 	// limit pools. FEATURES §5.
 	import { store, M } from '#lib/store.svelte.ts';
-	import { billDetails, tidy, billView, canMarkPaid } from '#lib/bills.ts';
+	import { billDays, billDetails, tidy, billView, canMarkPaid } from '#lib/bills.ts';
+	import CardNotes from '#lib/bills/CardNotes.svelte';
+	import { ago } from '#lib/insights.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import Header from '#lib/sections/Header.svelte';
@@ -24,12 +26,14 @@
 	const cols = $derived(
 		store.cardList.map((c: any) => {
 			const v = billView(c, M.isBillPaid(c, store.bills[c.last4]), store.today);
-			const map = new Map(billDetails(c, store.creditPools).map((r) => [r.k, r.v]));
+			const map = new Map([...billDays(c), ...billDetails(c, store.creditPools)].map((r) => [r.k, r.v]));
+			if (c.p2?.fetchedAt) map.set('Last fetched', ago(c.p2.fetchedAt, store.now));
 			return { c, v, map };
 		})
 	);
-	// Fields already shown in the State, Bill, So far and Summary rows.
-	const SAME = new Set(['Status', 'Bill so far', 'Last bill', 'Left to pay', 'Pay by']);
+	// Fields already shown in the State, Bill and New spend rows.
+	const SAME = new Set(['Status', 'New spend this cycle', 'Left to pay']);
+	const noted = $derived(store.cardList.filter((c: any) => c.p2?.difference || c.p2?.unreadBillOn));
 	const fields = $derived.by(() => {
 		const order: string[] = [];
 		for (const col of cols) for (const k of col.map.keys()) if (!order.includes(k) && !SAME.has(k)) order.push(k);
@@ -67,6 +71,9 @@
 	{#if store.wide && cols.length > 0}
 		<div class="wide-grid">
 			<section class="card cmp-card">
+				{#each noted as c (c.last4)}
+					<div class="noted"><b>{c.bank} ••{c.last4}</b><CardNotes card={c} /></div>
+				{/each}
 				<table class="tbl cmp">
 					<thead>
 						<tr>
@@ -88,7 +95,7 @@
 							{#each cols as col (col.c.last4)}<td class="r num big-cell" style="color: {tone(col.v.bill.tone)}">{col.v.bill.text}</td>{/each}
 						</tr>
 						<tr class="key">
-							<td>This cycle</td>
+							<td>New spend</td>
 							{#each cols as col (col.c.last4)}<td class="r num" style="color: {tone(col.v.soFar.tone)}">{col.v.soFar.text}</td>{/each}
 						</tr>
 						<tr>
@@ -154,9 +161,16 @@
 				</header>
 				<div class="amounts">
 					<div><span class="lbl">Bill</span><span class="num big" style="color: {tone(v.bill.tone)}">{v.bill.text}</span></div>
-					<div><span class="lbl">This cycle</span><span class="num mid" style="color: {tone(v.soFar.tone)}">{v.soFar.text}</span></div>
+					<div><span class="lbl">New spend</span><span class="num mid" style="color: {tone(v.soFar.tone)}">{v.soFar.text}</span></div>
 				</div>
 				<p class="line2" class:debit={v.rightUrgent}><Money text={tidy(v.line2)} /></p>
+				<CardNotes card={c} />
+				<dl class="days">
+					{#each billDays(c) as r (r.k)}
+						<dt>{r.k}</dt>
+						<dd>{r.v}</dd>
+					{/each}
+				</dl>
 				<button class="more" aria-expanded={!!openDetails[c.last4]} onclick={() => (openDetails[c.last4] = !openDetails[c.last4])}>
 					{openDetails[c.last4] ? 'Hide details' : 'Details'}
 				</button>
@@ -166,6 +180,7 @@
 							<dt>{r.k}</dt>
 							<dd><Money text={r.v} /></dd>
 						{/each}
+						{#if c.p2?.fetchedAt}<dt>Last fetched</dt><dd>{ago(c.p2.fetchedAt, store.now)}</dd>{/if}
 					</dl>
 				{/if}
 				{#if canMarkPaid(c, store.bills[c.last4])}
@@ -202,10 +217,20 @@
 </main>
 
 <style>
+	.noted {
+		display: grid;
+		gap: 6px;
+		margin-bottom: 14px;
+		font-size: 13px;
+	}
+	dl.days {
+		margin: 12px 0 4px;
+	}
 	.more {
 		background: none;
 		border: 0;
-		padding: 4px 0;
+		min-height: 44px;
+		padding: 4px 12px 4px 0;
 		color: var(--muted);
 		font: inherit;
 		font-size: 0.8em;
@@ -262,7 +287,7 @@
 	.grid {
 		display: grid;
 		gap: 18px;
-		grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
 		align-items: start;
 	}
 	.bill header {

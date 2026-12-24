@@ -244,17 +244,25 @@ pub struct BalanceLine {
 pub fn balance_lines(conn: &Connection, today: Date) -> Result<Vec<BalanceLine>> {
     let from = today.add_days(-90).unwrap_or(today);
     let mut accs = conn.prepare(
-        "SELECT b.account_id, b.ledger_minor FROM d_balance b JOIN account a ON a.id = b.account_id \
+        "SELECT b.account_id, b.ledger_minor, a.kind, b.gap_minor FROM d_balance b JOIN account a ON a.id = b.account_id \
          WHERE a.archived_at IS NULL AND a.deleted_at IS NULL",
     )?;
     let accs = accs
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+            ))
+        })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut st = conn.prepare_cached(
         "SELECT booked_on, sum(amount_minor) FROM d_txn WHERE account_id = ?1 AND booked_on > ?2 GROUP BY 1",
     )?;
     let mut out = vec![];
-    for (id, ledger) in accs {
+    for (id, ledger, kind, gap) in accs {
+        let ledger = crate::card::balance_of(conn, &id, &kind, ledger, gap)?;
         let moves: std::collections::HashMap<String, i64> = st
             .query_map(params![id, from.to_string()], |r| {
                 Ok((r.get(0)?, r.get(1)?))

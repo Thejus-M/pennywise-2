@@ -171,7 +171,8 @@ def _send_card(ch: Channel, last4: str, network: str, overview: dict, rows: list
         # What you owe is a negative balance on a card account.
         ch.send("balance", ext_ref=ref, as_of=today, amount_minor=-overview["outstanding"])
     else:
-        warnings.append(f"Axis card ••{last4}: the amount owed could not be read.")
+        why = overview.get("why_no_owed") or "the page did not show it"
+        warnings.append(f"Axis card ••{last4}: the amount owed could not be read ({why}).")
     if rows:
         complete = announced is not None and announced == len(rows)
         days = sorted(r["iso"] for r in rows)

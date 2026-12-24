@@ -78,7 +78,7 @@ class _Ch:
         return [m for m in self.sent if m["t"] == t]
 
 
-def _read_card(monkeypatch, settled, past, window, complete=True, day=None):
+def _read_card(monkeypatch, settled, past, window, complete=True, day=None, overview=None):
     from pwfetch.banks.hdfc import fetch
     asked = []
     for n in ("open_creditcard_tile", "open_overview_tab", "open_unbilled_tab", "open_settled_tab"):
@@ -86,8 +86,13 @@ def _read_card(monkeypatch, settled, past, window, complete=True, day=None):
     monkeypatch.setattr(fetch.popups, "ensure_logged_in_still", lambda *a: None)
     monkeypatch.setattr(fetch.probe, "snap", lambda *a: None)
     monkeypatch.setattr(fetch.fetch_creditcard, "fetch_creditcard_overview",
-                        lambda *a, **k: {"billing_cycle": f"Billing cycle : {(day or date.today().day)}th of every month"})
-    monkeypatch.setattr(fetch.fetch_creditcard, "fetch_creditcard_rows", lambda *a, **k: settled)
+                        lambda *a, **k: {"billing_cycle": f"Billing cycle : {(day or date.today().day)}th of every month",
+                                         **(overview or {})})
+
+    def unbilled(*a, cutoff_date=None, **k):
+        assert cutoff_date is None, "the whole unbilled list is read: a spend settles days late, under its old day"
+        return settled
+    monkeypatch.setattr(fetch.fetch_creditcard, "fetch_creditcard_rows", unbilled)
 
     def months(page, say, poll, since=None):
         asked.append(since)
@@ -107,10 +112,10 @@ def test_after_the_bill_day_the_billed_payments_are_read_too(monkeypatch):
     t = date.today()
     last = t - timedelta(days=8)
     past = [_raw(t - timedelta(days=3), "NEW SHOP", "20.00"), _raw(last, "SAVED SHOP", "10.00"),
-            _raw(last - timedelta(days=4), "OLD SHOP", "5.00")]
+            _raw(last - timedelta(days=4), "SETTLED LATE SHOP", "5.00"), _raw(last - timedelta(days=30), "OLD SHOP", "1.00")]
     ch, n, warning, asked = _read_card(monkeypatch, [], past, last.isoformat())
-    assert asked == [last] and n == 2 and warning == ""
-    assert [m["text"] for m in ch.of("line")] == ["SAVED SHOP", "NEW SHOP"]
+    assert asked == [last - timedelta(days=10)] and n == 3 and warning == ""
+    assert [m["text"] for m in ch.of("line")] == ["SETTLED LATE SHOP", "SAVED SHOP", "NEW SHOP"]
     assert ch.of("account")[0]["quiet"] is False
 
 
@@ -129,6 +134,36 @@ def test_before_the_bill_day_no_statement_is_opened(monkeypatch):
     since = t - timedelta(days=1)
     ch, n, _, asked = _read_card(monkeypatch, [], [], since.isoformat(), day=(t - timedelta(days=2)).day)
     assert asked == [] and n == 0 and ch.of("account")[0]["quiet"] is True
+
+
+def test_the_page_figures_and_the_bill_are_sent(monkeypatch):
+    from datetime import timedelta
+    t = date.today()
+    due = t + timedelta(days=18)
+    ch, _, _, _ = _read_card(monkeypatch, [], [], (t - timedelta(days=1)).isoformat(), day=t.day, overview={
+        "total_outstanding": "\u20b91,500.00", "last_statement_amount": "\u20b91,200.00", "unbilled_credits": "- \u20b9200.00",
+        "unbilled_purchases": "\u20b9400.00", "unsettled_amount": "\u20b9100.00", "credit_limit_total": "\u20b910,000.00",
+        "available_limit": "\u20b98,500.00", "payment_status": "Partially Paid", "last_payment_amount": "\u20b9200.00",
+        "last_payment_date": "1st Sept 2026", "due_text": f"Due on {due.day}th {due:%b}"})
+    state, cycle = ch.of("card_state")[0], ch.of("card_cycle")[0]
+    assert (state["outstanding"], state["unsettled"], state["purchases"]) == (150000, 10000, 40000)
+    assert (state["limit"], state["available"], state["statement_day"]) == (1000000, 850000, t.day)
+    assert (state["last_payment"], state["last_payment_on"]) == (20000, "2026-09-01")
+    assert (cycle["statement_minor"], cycle["period_to"], cycle["due_on"]) == (120000, t.isoformat(), due.isoformat())
+
+
+def test_last_bill_dates():
+    f = history.last_bill
+    twelfth = "Billing cycle : 12th of every month"
+    b = f(twelfth, "Due on 1st Jan", date(2026, 12, 23))
+    assert (b["opens"], b["closes"], b["due"]) == (date(2026, 11, 13), date(2026, 12, 12), date(2027, 1, 1))
+    # The bill day itself: the page still shows the bill before, due in the past.
+    b = f(twelfth, "Due on 1st Dec", date(2026, 12, 12))
+    assert (b["closes"], b["due"]) == (date(2026, 11, 12), date(2026, 12, 1))
+    # Nothing to pay: the page prints no due day, and none is made up.
+    b = f(twelfth, "", date(2026, 12, 23))
+    assert (b["closes"], b["due"]) == (date(2026, 12, 12), None)
+    assert f("", "Due on 1st Jan", date(2026, 12, 23)) == {"statement_day": None, "closes": None, "opens": None, "due": None}
 
 
 # ------------------------------------------------------------- opening a page

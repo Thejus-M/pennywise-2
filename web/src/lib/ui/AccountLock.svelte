@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Reconcile and lock (AN2): lock a savings account up to the last day its
-	// running balances add up. A fetch then leaves those rows alone.
+	// Reconcile and lock (AN2): lock a savings account up to the day of the
+	// bank's last balance, when the payments add up to it. A fetch then leaves those rows alone.
 	import { store, M } from '#lib/store.svelte.ts';
 
 	let { accountId }: { accountId: string } = $props();
@@ -9,7 +9,7 @@
 
 	function lock() {
 		store.write(['account-lock', accountId]);
-		store.toast('Locking the rows whose balances check out…');
+		store.toast('Checking against the bank’s balance…');
 	}
 	function unlock() {
 		if (!confirm(`Unlock this account? A fetch can then change or remove rows up to ${M.formatDate(through)}.`)) return;
@@ -23,7 +23,7 @@
 		<span>locked to {M.formatDate(through)}</span>
 	</button>
 {:else}
-	<button class="lock" title={problems ? 'Lock the rows before the first balance mismatch' : 'Lock every row whose running balance checks out'} onclick={lock}>
+	<button class="lock" title={problems ? 'The payments do not add up to the bank’s balance yet, so this account cannot be locked' : 'Check the payments against the bank’s last balance, then lock them'} onclick={lock}>
 		<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0" /></svg>
 		<span>lock</span>
 	</button>
