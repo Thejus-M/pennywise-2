@@ -254,27 +254,57 @@ export const freshnessText: Record<Freshness, string> = {
 	never: 'Never fetched'
 };
 
-/** Median of the last `months` months' spend for each category (before `ym`). */
-export function categoryUsual(rows: Txn[], ym: string, months = 3): Map<string, number> {
-	const per: Map<string, number[]> = new Map();
-	for (let k = 1; k <= months; k++) {
-		const m = shiftPeriod(ym, -k);
-		const seen = new Set<string>();
-		for (const c of categorySpend(rows, m)) {
-			if (!per.has(c.name)) per.set(c.name, []);
-			per.get(c.name)!.push(c.amount);
-			seen.add(c.name);
-		}
-		for (const [name, arr] of per) if (!seen.has(name) && arr.length < k) arr.push(0);
+const median = (list: number[]): number => {
+	const s = [...list].sort((a, b) => a - b);
+	const mid = Math.floor(s.length / 2);
+	return !s.length ? 0 : s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+
+/** The period `k` before `p`, cut at the same day as today when `p` still runs: a part of a month is
+ *  compared with the same part of the months before, never with whole ones. */
+export function sameSpan(p: string, k: number, today: string): string {
+	const [from, to] = periodRange(p);
+	const [a, b] = periodRange(shiftPeriod(p, -k));
+	if (today < from || today >= to) return rangeOf(a, b);
+	if (isRange(p)) return rangeOf(a, addDays(a, daysBetween(from, today)));
+	const m = shiftYm(today.slice(0, 7), isFy(p) ? -12 * k : -k);
+	return rangeOf(a, `${m}-${String(Math.min(Number(today.slice(8, 10)), daysInMonth(m))).padStart(2, '0')}`);
+}
+
+export type Usual = {
+	/** Median for each category over the periods that have any spending. */
+	by: Map<string, number>;
+	/** How many earlier periods there are to compare with. */
+	periods: number;
+	/** Categories with a payment before this period, at any time. */
+	seen: Set<string>;
+};
+
+/** What each category usually costs by this day of the period, from the `count` periods before. */
+export function categoryUsual(rows: Txn[], p: string, today: string, count = 3): Usual {
+	const spans: Map<string, number>[] = [];
+	for (let k = 1; k <= count; k++) {
+		// A period with no spending at all is one with no data.
+		if (!categorySpend(rows, shiftPeriod(p, -k)).length) continue;
+		spans.push(new Map(categorySpend(rows, sameSpan(p, k, today)).map((c) => [c.name, c.amount])));
 	}
-	const out = new Map<string, number>();
-	for (const [name, arr] of per) {
-		while (arr.length < months) arr.push(0);
-		const s = [...arr].sort((a, b) => a - b);
-		const mid = Math.floor(s.length / 2);
-		out.set(name, s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2);
-	}
-	return out;
+	const by = new Map<string, number>();
+	for (const name of new Set(spans.flatMap((m) => [...m.keys()]))) by.set(name, Math.round(median(spans.map((m) => m.get(name) ?? 0)) * 100) / 100);
+	const before = addDays(periodRange(p)[0], -1);
+	const seen = new Set(categorySpend(rows, rangeOf('0000-01-01', before)).map((c) => c.name));
+	return { by, periods: spans.length, seen };
+}
+
+/** How an amount stands to the usual one: within 10% or ₹100 it is as usual. */
+export function against(amount: number, usual: number): 'same' | 'more' | 'less' {
+	const d = amount - usual;
+	return Math.abs(d) <= Math.max(100, usual * 0.1) ? 'same' : d > 0 ? 'more' : 'less';
+}
+
+/** The period in words, for a sentence: "this month", "in September 2025", "in FY 25-26", "in this period". */
+export function periodWords(p: string, today: string): string {
+	if (isRange(p)) return 'in this period';
+	return inPeriod(today, p) ? (isFy(p) ? 'this year' : 'this month') : `in ${periodName(p)}`;
 }
 
 export type Payee = { key: string; name: string; amount: number; count: number; category: string };
@@ -313,52 +343,42 @@ export function dailyIncome(rows: Txn[], ym: string): number[] {
 	return out.map((v) => Math.round(v * 100) / 100);
 }
 
-/** Spend of the Monday-to-Sunday week that holds day `i` (0-based), inside
- *  the month. */
-export function weekSpend(days: number[], ym: string, i: number): number {
-	const [y, m] = ym.split('-').map(Number);
-	const dow = (new Date(y, m - 1, i + 1).getDay() + 6) % 7; // Monday = 0
-	let s = 0;
-	for (let k = Math.max(0, i - dow); k <= Math.min(days.length - 1, i - dow + 6); k++) s += days[k] ?? 0;
-	return Math.round(s * 100) / 100;
-}
-
 export type HeatDay = { day: number; date: string; spend: number; income: number; level: number; due: boolean };
 
 /** One cell per day of the month: spend, money in, a 0..4 level for colour
- *  (share of the month's biggest day), and whether a card bill falls due
+ *  (four equal groups of the days with spending, so one rent day does not hide the rest), and whether a card bill falls due
  *  that day. */
 export function heatDays(rows: Txn[], ym: string, dueDates: string[] = []): HeatDay[] {
 	const days = dailySpend(rows, ym);
 	const income = dailyIncome(rows, ym);
-	const max = Math.max(0, ...days);
+	const spent = days.filter((v) => v > 0).sort((a, b) => a - b);
 	const due = new Set(dueDates);
 	return days.map((v, i) => {
 		const date = `${ym}-${String(i + 1).padStart(2, '0')}`;
-		const level = v <= 0 || max <= 0 ? 0 : Math.max(1, Math.ceil((4 * v) / max));
+		const level = v <= 0 ? 0 : Math.ceil((4 * (spent.lastIndexOf(v) + 1)) / spent.length);
 		return { day: i + 1, date, spend: v, income: income[i], level, due: due.has(date) };
 	});
 }
 
-/** The usual month's spend: the median of the `months` whole months before
- *  `ym` (a month with no spend at all is left out, so a new install does not
- *  read as "usual is zero"). 0 when there is no history. */
-export function usualMonthSpend(rows: Txn[], ym: string, months = 3): number {
-	const totals: number[] = [];
-	for (let k = 1; k <= months; k++) {
-		const v = dailySpend(rows, shiftYm(ym, -k)).reduce((s, x) => s + x, 0);
-		if (v > 0) totals.push(v);
+/** The usual running total for each day of `ym`: the median, day by day, of the `count` months before. So
+ *  the rent of day 3 is in it from day 3. A shorter month keeps its last value, and the last day has the
+ *  whole month. A month with no spending does not count; `months` says how many did. */
+export function usualPace(rows: Txn[], ym: string, count = 3): { pace: number[]; months: number } {
+	const runs: number[][] = [];
+	for (let k = 1; k <= count; k++) {
+		const run = cumulative(dailySpend(rows, shiftYm(ym, -k)));
+		if (run[run.length - 1] > 0) runs.push(run);
 	}
-	if (totals.length === 0) return 0;
-	const s = totals.sort((a, b) => a - b);
-	const mid = Math.floor(s.length / 2);
-	return Math.round((s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2) * 100) / 100;
+	if (!runs.length) return { pace: [], months: 0 };
+	const n = daysInMonth(ym);
+	const pace = Array.from({ length: n }, (_, i) => Math.round(median(runs.map((r) => (i === n - 1 ? r[r.length - 1] : (r[i] ?? r[r.length - 1])))) * 100) / 100);
+	return { pace, months: runs.length };
 }
 
-/** The ideal pace: the usual month spread evenly over the days of `ym`
- *  (index 0 = day 1, the last day = the whole usual month). */
-export function idealPace(usual: number, days: number): number[] {
-	return Array.from({ length: days }, (_, i) => Math.round(((usual * (i + 1)) / days) * 100) / 100);
+/** "₹1,200 above usual": how a running total stands to the usual one. Within 5% it is about usual. */
+export function paceWords(now: number, usual: number, money: (n: number) => string): string {
+	if (Math.abs(now - usual) <= usual * 0.05) return 'About usual';
+	return `${money(Math.abs(now - usual))} ${now > usual ? 'above' : 'below'} usual`;
 }
 
 /** Spent, money in and net for a month or an FY. Transfers between your own
