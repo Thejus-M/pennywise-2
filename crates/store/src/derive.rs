@@ -829,7 +829,11 @@ fn refresh_balance(tx: &Transaction, account: &str) -> Result<()> {
         Some((value, on, at)) if on.as_str() >= opening_date.as_str() => {
             // One rule for what the bank's figure can hold (`opening::balance_when`),
             // so this gap and a card's difference always agree.
-            let ours = crate::opening::balance_when(tx, account, on, at)?;
+            let page = crate::card::state(tx, account)?.filter(|s| s.as_of == *on);
+            let ours = match page {
+                Some(s) => crate::card::balance_then(tx, account, on, &s.read.figures)?,
+                None => crate::opening::balance_for(tx, account, on, at, |b| b == *value)?,
+            };
             Some(ours - value)
         }
         _ => None,

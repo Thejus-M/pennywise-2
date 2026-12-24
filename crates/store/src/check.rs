@@ -53,6 +53,34 @@ fn foreign_keys(conn: &Connection) -> crate::Result<Vec<Fk>> {
     Ok(out)
 }
 
+/// The table that still uses this row, if any does.
+fn used_by(tx: &Transaction, fks: &[Fk], tbl: &str, key: &str) -> Result<Option<String>, CmdError> {
+    let m = row_key_match(&columns(tx, tbl)?, 1);
+    for fk in fks.iter().filter(|f| f.parent == tbl) {
+        let n: i64 = tx.query_row(
+            &format!(
+                "SELECT count(*) FROM {c} WHERE {from} = (SELECT {to} FROM {p} WHERE {m}) \
+                 AND deleted_at IS NULL",
+                c = ident(&fk.child),
+                from = ident(&fk.from),
+                to = ident(&fk.to),
+                p = ident(&fk.parent),
+            ),
+            [key],
+            |r| r.get(0),
+        )?;
+        if n > 0 {
+            return Ok(Some(fk.child.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// Does anything still use this row?
+pub(crate) fn is_used(tx: &Transaction, tbl: &str, key: &str) -> Result<bool, CmdError> {
+    Ok(used_by(tx, &foreign_keys(tx)?, tbl, key)?.is_some())
+}
+
 /// Check the rows that the current command changed (history after `before`).
 pub fn refs(tx: &Transaction, before: i64) -> Result<(), CmdError> {
     let mut st = tx.prepare("SELECT DISTINCT tbl, row_key FROM history WHERE seq > ?1")?;
@@ -106,22 +134,8 @@ pub fn refs(tx: &Transaction, before: i64) -> Result<(), CmdError> {
                 }
             }
             Some(Some(_)) => {
-                for fk in fks.iter().filter(|f| f.parent == tbl) {
-                    let n: i64 = tx.query_row(
-                        &format!(
-                            "SELECT count(*) FROM {c} WHERE {from} = (SELECT {to} FROM {p} WHERE {m}) \
-                             AND deleted_at IS NULL",
-                            c = ident(&fk.child),
-                            from = ident(&fk.from),
-                            to = ident(&fk.to),
-                            p = ident(&fk.parent),
-                        ),
-                        [&key],
-                        |r| r.get(0),
-                    )?;
-                    if n > 0 {
-                        return Err(CmdError::Rejected(in_use(&fk.child)));
-                    }
+                if let Some(child) = used_by(tx, &fks, &tbl, &key)? {
+                    return Err(CmdError::Rejected(in_use(&child)));
                 }
             }
         }

@@ -345,6 +345,13 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                         c.tbl
                     )));
                 }
+                // A name made along the way (a new person in a split) can have more
+                // uses by now: it stays, the rest goes back.
+                if matches!(c.tbl.as_str(), "person" | "payee")
+                    && crate::check::is_used(tx, &c.tbl, &c.row_key)?
+                {
+                    continue;
+                }
                 tx.execute(
                     &format!(
                         "UPDATE {q} SET deleted_at = {} WHERE {}",

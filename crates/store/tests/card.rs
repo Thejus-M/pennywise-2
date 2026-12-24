@@ -1146,3 +1146,323 @@ fn late_history_in_any_order_keeps_the_balance() {
         }
     }
 }
+
+// ----- found by the second bug hunt -----
+fn pg(ext: &str, owed: i64, unsettled: Option<i64>) -> Option<ReadCard> {
+    Some(ReadCard {
+        ext_ref: ext.into(),
+        figures: BankFigures {
+            outstanding: Some(owed),
+            unsettled,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+fn cd<'a>(ext: &'a str, lines: Lines<'a>, owed: i64) -> Card<'a> {
+    Card {
+        ext_ref: ext,
+        lines,
+        owed,
+        page: pg(ext, owed, None),
+    }
+}
+const IC: &str = "icici:card:9001";
+
+// savings: missing history comes in two parts of opposite sign
+#[test]
+fn parts_of_opposite_sign() {
+    for (a, b) in [
+        ((-100_00, "RENT PART"), (1100_00, "SALARY")),
+        ((1100_00, "SALARY"), (-100_00, "RENT PART")),
+    ] {
+        let mut v = vault("hdfc");
+        v.raw(
+            "2026-12-01",
+            "savings",
+            SAV,
+            &[
+                ("2026-10-01", 500_00, "PAY", None),
+                ("2026-12-01", -100_00, "TEA", None),
+            ],
+            None,
+            true,
+        );
+        let bus = ("2026-12-09", -50_00, "BUS", None);
+        v.raw(
+            "2026-12-10",
+            "savings",
+            SAV,
+            &[bus],
+            Some(("2026-12-09", 1350_00)),
+            false,
+        );
+        v.raw(
+            "2026-12-11",
+            "savings",
+            SAV,
+            &[("2026-11-01", a.0, a.1, None)],
+            None,
+            false,
+        );
+        v.raw(
+            "2026-12-12",
+            "savings",
+            SAV,
+            &[("2026-11-05", b.0, b.1, None)],
+            None,
+            false,
+        );
+        assert_eq!(v.acc(), (1350_00, Some(0)), "{} first", a.1);
+    }
+}
+// card: a real missing payment, then an old one of the same amount (a subscription)
+#[test]
+fn old_subscription_hides_a_missing_one() {
+    let mut v = vault("hdfc");
+    let c: Lines = &[("2026-09-01", -900_00, "CHAIR")];
+    v.fetch("2026-12-11", &[one(c, 900_00, 0)]);
+    v.fetch("2026-12-20", &[one(c, 1099_00, 0)]); // the December subscription has no line
+    assert_eq!(v.first("2026-12-20"), (1099_00, Some(199_00)));
+    v.raw(
+        "2026-12-20",
+        "credit_card",
+        ONE,
+        &[("2026-10-05", -199_00, "NETFLIX", None)],
+        None,
+        true,
+    );
+    assert_eq!(
+        v.first("2026-12-20"),
+        (1099_00, Some(199_00)),
+        "October was in the first figure already"
+    );
+}
+// card: a copy within ten days before the first figure
+#[test]
+fn copy_near_the_first_figure() {
+    let mut v = vault("hdfc");
+    let a = ("2026-12-01", -900_00, "CHAIR");
+    v.fetch("2026-12-05", &[one(&[a], 950_00, 50_00)]);
+    v.fetch(
+        "2026-12-08",
+        &[one(&[a, ("2026-12-04", -50_00, "TEA")], 950_00, 0)],
+    );
+    assert_eq!(v.first("2026-12-08"), (950_00, None));
+    v.fetch(
+        "2026-12-10",
+        &[one(
+            &[
+                a,
+                ("2026-12-04", -50_00, "TEA"),
+                ("2026-12-04", -50_00, "CHAAYOS KORAMANGALA"),
+            ],
+            950_00,
+            0,
+        )],
+    );
+    assert_eq!(
+        v.first("2026-12-10"),
+        (950_00, Some(-50_00)),
+        "counted twice"
+    );
+}
+// icici: the unsettled spend settles together with a spend made after the first fetch that day
+#[test]
+fn icici_two_lines_one_in() {
+    let mut v = vault("icici");
+    let l = ("2026-12-08", -100_00, "LAMP");
+    v.fetch("2026-12-12", &[cd(IC, &[l], 150_00)]);
+    v.fetch(
+        "2026-12-16",
+        &[cd(
+            IC,
+            &[
+                l,
+                ("2026-12-11", -50_00, "TEA"),
+                ("2026-12-12", -30_00, "BUS"),
+            ],
+            180_00,
+        )],
+    );
+    assert_eq!(v.first("2026-12-16"), (180_00, None));
+}
+// icici: another spend is pending at the time the first one settles
+#[test]
+fn icici_always_something_pending() {
+    let mut v = vault("icici");
+    let l = ("2026-12-08", -100_00, "LAMP");
+    let t = ("2026-12-11", -50_00, "TEA");
+    v.fetch("2026-12-12", &[cd(IC, &[l], 150_00)]);
+    v.fetch("2026-12-16", &[cd(IC, &[l, t], 220_00)]); // 70 is pending
+    v.fetch(
+        "2026-12-20",
+        &[cd(IC, &[l, t, ("2026-12-15", -70_00, "SHOES")], 220_00)],
+    );
+    assert_eq!(v.first("2026-12-20"), (220_00, None));
+}
+// old vault: the opening is repaired and held in the same import
+#[test]
+fn repair_and_hold_together() {
+    let mut v = vault("hdfc");
+    v.fetch(
+        "2026-12-05",
+        &[old(
+            &[
+                ("2026-11-01", -100_00, "Z"),
+                ("2026-12-01", -700_00, "BOOKS"),
+            ],
+            1300_00,
+        )],
+    );
+    let l: Lines = &[
+        ("2026-11-01", -100_00, "Z"),
+        ("2026-11-22", -200_00, "OLD"),
+        ("2026-12-01", -700_00, "BOOKS"),
+        ("2026-12-04", -300_00, "SHOES"),
+    ];
+    v.fetch("2026-12-09", &[one(l, 1410_00, 80_00)]); // 30 is really missing
+    assert_eq!(v.first("2026-12-09"), (1410_00, Some(30_00)));
+}
+// axis: rewind and hold in the same import
+#[test]
+fn axis_rewind_and_hold() {
+    let e = "axis:card:9001";
+    let mut v = vault("axis");
+    let a = ("2026-12-01", -300_00, "TEA");
+    v.fetch("2026-12-05", &[cd(e, &[a], 300_00)]);
+    v.fetch(
+        "2026-12-20",
+        &[cd(e, &[("2026-10-01", -200_00, "OLD"), a], 350_00)],
+    );
+    assert_eq!(v.first("2026-12-20"), (350_00, Some(50_00)));
+}
+// bill paid from the savings account, card not fetched since
+#[test]
+fn feed_after_a_payment_from_savings() {
+    let mut v = vault("hdfc");
+    let mut c = one(&[("2026-12-01", -1200_00, "F")], 1200_00, 0);
+    c.page = page(ONE, 1200_00, 0, 0, 1200_00);
+    v.fetch("2026-12-20", &[c]);
+    v.raw(
+        "2026-12-22",
+        "savings",
+        SAV,
+        &[("2026-12-22", -1200_00, "CREDIT CARD BILL 9001", None)],
+        Some(("2026-12-22", 100_00)),
+        false,
+    );
+    let id = v.id("SELECT id FROM txn WHERE booked_on = '2026-12-22'");
+    v.v.main
+        .execute_batch(&format!(
+            "UPDATE transfer_link SET deleted_at = '2026-12-22T00:00:00Z' WHERE out_txn_id = '{id}'"
+        ))
+        .unwrap();
+    v.run(
+        "transfer.link",
+        json!({"out_txn_id": id, "kind": "card_bill"}),
+    )
+    .unwrap();
+    let c = v.cards("2026-12-23").remove(0);
+    assert_eq!(c.statements[0].paid_minor, 1200_00, "the payment is found");
+    let f = pennywise_store::feed::ics(&[c], true, "20261223T000000Z");
+    assert!(!f.contains("card bill due"), "state must be paid");
+}
+// legacy copy of a payment of the reading's own day
+#[test]
+fn legacy_line_on_the_reading_day() {
+    let mut v = vault("hdfc");
+    let c: Lines = &[("2026-12-01", -900_00, "CHAIR")];
+    v.fetch("2026-12-11", &[one(c, 900_00, 0)]);
+    v.fetch("2026-12-20", &[one(c, 950_00, 0)]);
+    assert_eq!(v.first("2026-12-20"), (950_00, Some(50_00)));
+    v.raw(
+        "2026-12-21",
+        "credit_card",
+        ONE,
+        &[("2026-12-20", -50_00, "TEA", None)],
+        None,
+        true,
+    );
+    assert_eq!(v.first("2026-12-20"), (950_00, None));
+}
+
+use pennywise_store::activity::list;
+fn entry(v: &V, id: &str) -> pennywise_store::activity::Entry {
+    list(&v.v.main, None, 200, None, "all", None)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.cmd_id == id)
+        .unwrap()
+}
+fn two_txns() -> (V, String, String) {
+    let mut v = vault("hdfc");
+    v.raw(
+        "2026-12-10",
+        "savings",
+        SAV,
+        &[
+            ("2026-12-01", -100_00, "SHOP A", None),
+            ("2026-12-02", -200_00, "SHOP B", None),
+            ("2026-12-03", 100_00, "SHOP A REFUND", None),
+        ],
+        Some(("2026-12-03", 0)),
+        false,
+    );
+    let (a, b) = (
+        v.id("SELECT id FROM txn WHERE text = 'SHOP A'"),
+        v.id("SELECT id FROM txn WHERE text = 'SHOP B'"),
+    );
+    (v, a, b)
+}
+#[test]
+fn split_with_a_new_person() {
+    let (mut v, a, b) = two_txns();
+    let s = |t: &str| json!({"txn_id": t, "shares": [{"name": "Asha", "amount_minor": 5000}]});
+    let (c1, _) = v.run("split.set", s(&a)).unwrap();
+    v.run("split.set", s(&b)).unwrap();
+    let e = entry(&v, &c1);
+    let r = v.run("undo", json!({"target": c1}));
+    assert_eq!(e.can_undo && !e.changed_later, r.is_ok(), "{r:?}");
+}
+#[test]
+fn words_of_a_taken_back_refund() {
+    let (mut v, a, _) = two_txns();
+    let r = v.id("SELECT id FROM txn WHERE amount_minor > 0");
+    v.v.main
+        .execute_batch("UPDATE refund_link SET deleted_at = '2026-12-10T00:00:00Z'")
+        .unwrap();
+    let (c, _) = v
+        .run(
+            "refund.link",
+            json!({"purchase_txn_id": a, "refund_txn_id": r}),
+        )
+        .unwrap();
+    let (u, _) = v.run("undo", json!({"target": c})).unwrap();
+    let e = entry(&v, &u);
+    let said: Vec<String> = e
+        .items
+        .iter()
+        .flat_map(|i| i.changes.iter())
+        .filter_map(|c| c.text.clone())
+        .collect();
+    assert!(
+        !said.iter().any(|s| s.starts_with("Matched with")),
+        "{}: {said:?}",
+        e.title
+    );
+}
+#[test]
+fn words_of_a_split_put_again() {
+    let (mut v, a, _) = two_txns();
+    let (c, _) = v
+        .run(
+            "split.set",
+            json!({"txn_id": a, "shares": [{"name": "Asha", "amount_minor": 5000}]}),
+        )
+        .unwrap();
+    let (u, _) = v.run("undo", json!({"target": c})).unwrap();
+    let (u2, _) = v.run("undo", json!({"target": u})).unwrap();
+    let e = entry(&v, &u2);
+    assert!(!e.items[0].changes.is_empty(), "{}: no words", e.title);
+}

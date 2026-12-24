@@ -829,6 +829,7 @@ pub fn list(
                             "Refund"
                         };
                         let verb = match state.as_str() {
+                            _ if gone => "No longer matched with",
                             "linked" => "Matched with",
                             "suggested" => "Might match",
                             _ => "Not a match with",
