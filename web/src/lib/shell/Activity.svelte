@@ -13,13 +13,24 @@
 	let dismissed = $state('');
 	const errorKey = $derived(errorBank ? errorBank.id + (store.fetchStatus[errorBank.id]?.updated ?? '') : '');
 	let watching = $state(false);
+	let why = $state(false);
+	const NAMES: Record<string, string> = { cards: 'Cards', bills: 'Receipts', people: 'People', trips: 'Trips', recurring: 'Recurring payments', goods: 'Items', guesses: 'AI answers' };
+	const partNames = $derived(store.failed.map((f) => NAMES[f] ?? f).join(', '));
 </script>
 
-{#if !runBank && !(errorBank && errorKey !== dismissed) && store.snap && (store.partial || store.offline || (store.refreshing && store.cachedAt))}
-	<div class="line" role="status" aria-live="polite" transition:rise={{ y: 10, scale: 0.96, duration: 260 }}>
+{#if !runBank && !(errorBank && errorKey !== dismissed) && (store.snap || store.offline || store.refreshError) && (store.partial || store.offline || store.refreshError || store.failed.length || (store.refreshing && store.cachedAt))}
+	<div class="line" class:room={store.offline || !!store.refreshError || store.failed.length > 0} role="status" aria-live="polite" transition:rise={{ y: 10, scale: 0.96, duration: 260 }}>
 		<span class="pulse" class:still={store.offline}></span>
 		{#if store.offline}
-			Can't reach pennywise at {location.host} · showing data saved {ago(store.cachedAt, store.now)}. Changes and photo uploads do not work until it is back.
+			<span>Offline{#if store.snap}&nbsp;· saved {ago(store.cachedAt, store.now)}{/if}</span>
+			<button class="why" aria-expanded={why} onclick={() => (why = !why)}>Why?</button>
+			{#if why}<span class="full">Pennywise does not answer at {location.host}. {store.snap ? 'You see the saved data. ' : ''}Changes and photos do not work until it is back.</span>{/if}
+		{:else if store.refreshError}
+			<span title={store.refreshError}>Your payments did not {store.snap ? 'refresh' : 'load'}.</span>
+			<button class="why" onclick={() => store.refresh()}>Try again</button>
+		{:else if store.failed.length}
+			<span>{partNames} did not load.</span>
+			<button class="why" onclick={() => store.refresh()}>Try again</button>
 		{:else if store.partial}
 			Showing the last 60 days · loading the rest…
 		{:else}
@@ -83,6 +94,34 @@
 			bottom: calc(65px + 10px + env(safe-area-inset-bottom));
 		}
 	}
+	/* The user has to read and use this one: it stands in the page and wraps. */
+	.line.room {
+		position: static;
+		transform: none;
+		pointer-events: auto;
+		white-space: normal;
+		flex-wrap: wrap;
+		width: auto;
+		margin: 8px 4px 0;
+		padding: 4px 6px 4px 14px;
+		border-radius: var(--r-md);
+		color: var(--fg);
+		font-size: 13px;
+		min-height: 40px;
+	}
+	.why {
+		min-height: 36px;
+		padding: 0 10px;
+		margin-left: auto;
+		color: var(--accent-text);
+		font-weight: 700;
+	}
+	.full {
+		flex-basis: 100%;
+		padding: 0 8px 8px 0;
+		font-weight: 400;
+		color: var(--dim-1);
+	}
 	.pulse {
 		width: 7px;
 		height: 7px;
@@ -122,8 +161,15 @@
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow-wrap: anywhere;
+	}
+	.bar.error .msg {
+		-webkit-line-clamp: 4;
+		line-clamp: 4;
 	}
 	.progress {
 		position: absolute;

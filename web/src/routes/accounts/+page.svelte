@@ -7,7 +7,7 @@
 	import { ago, freshnessText as stateText } from '#lib/insights.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
-	import Header from '#lib/sections/Header.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import AccountLock from '#lib/ui/AccountLock.svelte';
 	import Sparkline from '#lib/ui/Sparkline.svelte';
@@ -63,24 +63,20 @@
 	</span>
 {/snippet}
 
-<svelte:head><title>Accounts · pennywise</title></svelte:head>
-
 <main class="page" class:wide={store.wide}>
-	{#if !store.wide}<Header back />{/if}
-	<header class="top">
-		<h1>Accounts</h1>
-		<div class="actions">
+	<PageHeader title="Accounts">
+		{#snippet actions()}
 			<button class="btn ghost" aria-pressed={arranging} onclick={() => (arranging = !arranging)}>{arranging ? 'Done' : 'Arrange'}</button>
 			<a class="btn ghost" href="/settings">Set up banks</a>
 			<button class="btn" disabled={!!store.running} onclick={() => store.fetchAll()}>{store.running ? 'Fetching…' : 'Fetch all'}</button>
-		</div>
-	</header>
+		{/snippet}
+	</PageHeader>
 
 	{#if store.wide}
 		<section class="card">
 			<table class="tbl acc">
 				<thead>
-					<tr><th>Bank</th><th>Account</th><th class="r">Balance or owed</th><th>90 days</th><th>Last fetch</th><th class="grow">Result</th><th class="r"></th></tr>
+					<tr><th>Bank</th><th>Account</th><th class="r">Balance or owed</th><th>90 days</th><th>Last fetch</th><th class="r"></th></tr>
 				</thead>
 					{#each store.banks as b (b.id)}
 						{@const st = store.fetchStatus[b.id]}
@@ -101,7 +97,6 @@
 								<td class="r" class:debit={l.tone === 'debit'} class:credit={l.tone === 'credit'}>{#if l.amount}<span class="num">{l.amount}</span>{/if}{#if l.word}<span class="sub gap">{l.word}</span>{/if}</td>
 								<td>{#if l.lockable}<Sparkline accountId={l.id} />{/if}</td>
 								<td>{#if i === 0}<span class="st {f}"><span class="dot"></span>{store.running === b.id ? 'fetching now' : ago(store.lastFetched[b.txdb], store.now)}</span>{/if}</td>
-								<td class="grow sub">{#if i === 0}{#if st?.message}{summary(st.message)}{/if}{#if f === 'mismatch'}{#each checksOf(b.txdb) as c (c.key)}<span class="note">{checkText(c)}</span>{/each}<a class="mm" href={checkHref(b.txdb)}>Check the rows in Transactions</a>{/if}{#each b.notes ?? [] as n (n)}<span class="note">{n}</span>{/each}{/if}</td>
 								<td class="r act">
 									{#if i === 0}
 										{#if st?.message}<details class="log inline"><summary>Log <Icon name="down" size={12} /></summary><pre>{st.message}</pre></details>{/if}
@@ -116,6 +111,13 @@
 								</td>
 							</tr>
 						{/each}
+						{#if st?.message || f === 'mismatch' || b.notes?.length}
+							<tr class="says"><td></td><td colspan="5">
+								{#if st?.message}<span class="sub">{summary(st.message)}</span>{/if}
+								{#if f === 'mismatch'}{#each checksOf(b.txdb) as c (c.key)}<span class="note">{checkText(c)}</span>{/each}<a class="mm" href={checkHref(b.txdb)}>Check the rows in Transactions</a>{/if}
+								{#each b.notes ?? [] as n (n)}<span class="note">{n}</span>{/each}
+							</td></tr>
+						{/if}
 					</tbody>
 					{/each}
 			</table>
@@ -209,27 +211,10 @@
 		max-width: var(--page-max);
 		padding: 24px 28px 48px;
 	}
-	.top {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-	}
-	h1 {
-		margin: 0;
-		font-size: var(--t-xl);
-	}
-	/* Phone: the buttons go under the title, each on one line (QA R1-17). */
-	.actions {
-		display: flex;
-		gap: 8px;
-		white-space: nowrap;
-	}
 	.grid {
 		display: grid;
 		gap: 18px;
-		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
 	}
 	.bank.off {
 		opacity: 0.7;
@@ -364,6 +349,8 @@
 		justify-content: space-between;
 		font-size: 14px;
 	}
+	/* What the last fetch said has the whole width, under the bank it is about. */
+	.acc .says td { height: auto; white-space: normal; padding-top: 0; padding-bottom: 10px; }
 	.acc .act {
 		white-space: nowrap;
 	}

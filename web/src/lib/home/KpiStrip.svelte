@@ -290,7 +290,8 @@
 			grid-template-columns: repeat(5, minmax(0, 1fr));
 		}
 		.month {
-			grid-column: span 1;
+			grid-column: span 2;
+			justify-content: center;
 		}
 	}
 	/* Phones (Insights page): two figures a row, the month switcher on top. */

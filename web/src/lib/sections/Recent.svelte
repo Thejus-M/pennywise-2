@@ -69,8 +69,9 @@
 	}
 	.head {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px;
+		gap: 4px 10px;
 		padding: 4px 4px 0;
 	}
 	h2 {
@@ -79,6 +80,7 @@
 		font-weight: 700;
 	}
 	.review {
+		white-space: nowrap;
 		padding: 4px 10px;
 		border-radius: var(--r-md);
 		background: var(--accent-container);

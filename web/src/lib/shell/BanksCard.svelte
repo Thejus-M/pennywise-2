@@ -82,10 +82,16 @@
 	}
 	const fail = (e: unknown) => store.toast((e as Error).message, 'debit');
 
+	let notLoaded = $state('');
 	async function load() {
-		const v = await p2('/views/banks').catch(() => ({ banks: [] }));
-		banks = v.banks ?? [];
-		canPaste = !!v.clipboard;
+		try {
+			const v = await p2('/views/banks');
+			banks = v.banks ?? [];
+			canPaste = !!v.clipboard;
+			notLoaded = '';
+		} catch (e) {
+			notLoaded = (e as Error).message || 'no answer from the server';
+		}
 	}
 	onMount(load);
 	function reset() {
@@ -246,7 +252,7 @@
 			</li>
 		{/each}
 	</ul>
-	{#if banks.length === 0 && !adding}<p class="cap dim2">No bank yet.</p>{/if}
+	{#if notLoaded}<p class="cap debit" role="alert">Your banks did not load ({notLoaded}). <button class="btn small" onclick={load}>Try again</button></p>{:else if banks.length === 0 && !adding}<p class="cap dim2">No bank yet.</p>{/if}
 
 	{#if adding}
 		<form class="stack" onsubmit={(e) => (e.preventDefault(), add())}>

@@ -9,7 +9,6 @@
 	import { untrack } from 'svelte';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { press } from '#lib/motion.ts';
-	import Header from '#lib/sections/Header.svelte';
 	import Sheet from '#lib/split/Sheet.svelte';
 	import ShareSheet from '#lib/split/ShareSheet.svelte';
 	import { billExtras, shareModel } from '#lib/split/share.ts';
@@ -245,12 +244,11 @@
 {/snippet}
 
 <main class="page" class:wide={store.wide}>
-	{#if !store.wide}<Header back />{/if}
 	{#if !t}
 		<p class="empty">{store.snap ? 'This payment is not in the list.' : 'Loading…'}</p>
 	{:else}
 		<header class="top">
-			{#if store.wide}<button class="icon-btn" onclick={() => history.back()} aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>{/if}
+			<button class="icon-btn" onclick={() => history.back()} aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
 			<div class="ttl">
 				<h1>{M.transactionDisplayName(t, store.merchantNames)}</h1>
 				<p class="meta">{t.split ? 'Edit split' : 'Split with friends'} · {M.formatFullDate(t.date)}</p>

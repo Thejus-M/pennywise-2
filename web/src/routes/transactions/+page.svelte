@@ -39,7 +39,7 @@
 	import FilterBar from '#lib/sections/FilterBar.svelte';
 	import TxnList from '#lib/sections/TxnList.svelte';
 	import RowPanel from '#lib/sections/RowPanel.svelte';
-	import Header from '#lib/sections/Header.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import AiBar from '#lib/sections/AiBar.svelte';
 	import ReviewBar from '#lib/sections/ReviewBar.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
@@ -188,8 +188,7 @@
 	</div>
 {:else}
 	<main class="feed">
-		<Header back />
-		<h1 class="ptitle">Transactions</h1>
+		<PageHeader title="Transactions" back="" />
 		<ReviewBar />
 		<AiBar />
 		<FilterBar bind:searchEl showCount={false} />
@@ -368,10 +367,6 @@
 	}
 	.count .btn {
 		margin-left: 8px;
-	}
-	.ptitle {
-		margin: 0 4px;
-		font-size: var(--t-xl);
 	}
 	.phone-count {
 		display: flex;

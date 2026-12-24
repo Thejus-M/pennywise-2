@@ -3,7 +3,7 @@
 	// column. Big screens already show these on Home, so they go there.
 	import { goto } from '$app/navigation';
 	import { store } from '#lib/store.svelte.ts';
-	import Header from '#lib/sections/Header.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import KpiStrip from '#lib/home/KpiStrip.svelte';
 	import SpendingCard from '#lib/home/SpendingCard.svelte';
 	import AccountsCard from '#lib/home/AccountsCard.svelte';
@@ -12,15 +12,12 @@
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 
 	$effect(() => {
-		if (store.wide) goto('/', { replaceState: true });
+		if (store.wide) goto('/', { replace: true });
 	});
 </script>
 
-<svelte:head><title>Insights · pennywise</title></svelte:head>
-
 <main class="feed">
-	<Header />
-	<h1>Insights</h1>
+	<PageHeader title="Insights" back="" />
 	{#if store.snap}
 		<div class="stagger-in" style="--i: 0"><KpiStrip /></div>
 		<div class="stagger-in" style="--i: 1"><SpendingCard /></div>
@@ -41,11 +38,7 @@
 		margin: 0 auto;
 		padding: max(12px, env(safe-area-inset-top)) 12px 24px;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 12px;
-	}
-	h1 {
-		margin: 4px 4px 0;
-		font-size: 24px;
-		font-weight: 700;
 	}
 </style>
