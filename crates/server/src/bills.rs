@@ -269,7 +269,7 @@ pub async fn categories(
                 .await
                 .map_err(|_| "the server is stopping".to_string())?;
             live_set(&st, &id, |l| l.stage = "categories");
-            let found = run_reader(&st, &id, format!("{req}\n"), "categories").await?;
+            let found = run_reader(&st, &db, &id, format!("{req}\n"), "categories").await?;
             let args = json!({
                 "id": id, "names": req["items"], "category": found["category"], "items": found["items"],
             });
@@ -676,11 +676,17 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
     .to_string();
     req.push('\n');
     drop(photo);
-    run_reader(st, id, req, "bill").await
+    run_reader(st, db, id, req, "bill").await
 }
 
 /// Run the reader on one request line. Its answer is the line of kind `want`.
-async fn run_reader(st: &AppState, id: &str, req: String, want: &str) -> Result<Value, String> {
+async fn run_reader(
+    st: &AppState,
+    db: &UserDb,
+    id: &str,
+    req: String,
+    want: &str,
+) -> Result<Value, String> {
     let argv = &st.cfg().reader;
     let Some((prog, args)) = argv.split_first() else {
         return Err("bill reading is not set up on this server".into());
@@ -738,6 +744,14 @@ async fn run_reader(st: &AppState, id: &str, req: String, want: &str) -> Result<
                             }
                         });
                     }
+                }
+                Some("timing") => {
+                    let bill = id.to_string();
+                    let _ = db
+                        .with(move |v| {
+                            Ok(pennywise_store::model_time::add(&v.main, &m, Some(&bill))?)
+                        })
+                        .await;
                 }
                 Some("error") => {
                     let msg = m

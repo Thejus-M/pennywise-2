@@ -372,6 +372,7 @@ _STATS = ("total_duration", "load_duration", "prompt_eval_count", "prompt_eval_d
 # here, and the list of a bill's calls in its image_meta["model_timing"].
 TIMINGS_LOG = Path(__file__).resolve().parent.parent / "output" / "model-timings.jsonl"
 CURRENT_RECEIPT: str | None = None            # set by ingest while it reads a stored bill
+ON_TIMING = None                              # called with the time of every model call (run.py)
 _TIMING: dict | None = None                   # the bill being read: {"file", "calls"}
 
 
@@ -394,6 +395,16 @@ class timing:
 
 def _seconds(ns) -> float | None:
     return round(ns / 1e9, 2) if isinstance(ns, (int, float)) else None
+
+
+def tell_timing(job: str, model: str, seconds: float, stats: dict, ok: bool = True) -> None:
+    """One model call for the user's list of times: numbers only, no text of the bill."""
+    if ON_TIMING is None:
+        return
+    ON_TIMING({"job": job, "model": model, "seconds": round(seconds, 2), "ok": ok,
+               "load_s": _seconds(stats.get("load_duration")), "prompt_s": _seconds(stats.get("prompt_eval_duration")),
+               "answer_s": _seconds(stats.get("eval_duration")), "prompt_tokens": stats.get("prompt_eval_count"),
+               "answer_tokens": stats.get("eval_count")})
 
 
 def record_timing(model: str, kind: str, seconds: float, stats: dict,
@@ -649,6 +660,7 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
         started = time.monotonic()
         reply = _call(payload, timeout, on_chunk)
         out = _wrap(reply.text)
+        tell_timing("retry" if attempt > 1 else kind, model, time.monotonic() - started, reply.stats or {}, bool(out))
         if out:
             _LAST_CTX[model] = payload["options"]["num_ctx"]
             out.stats = dict(reply.stats, num_ctx=payload["options"]["num_ctx"], attempts=attempt)

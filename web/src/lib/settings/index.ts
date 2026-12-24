@@ -2,13 +2,14 @@
 // the page and Ctrl+K read this one list.
 import type { IconName } from '#lib/ui/Icon.svelte';
 
-export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'calendar' | 'app' | 'security' | 'people' | 'about' | 'developer';
+export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'calendar' | 'app' | 'security' | 'people' | 'about' | 'developer';
 export type Section = { id: SectionId; name: string; icon: IconName; only?: 'admin' | 'developer' };
 export const SECTIONS: Section[] = [
 	{ id: 'look', name: 'Look', icon: 'eye' },
 	{ id: 'banks', name: 'Banks', icon: 'bank' },
 	{ id: 'rules', name: 'Rules', icon: 'rule' },
 	{ id: 'cleanup', name: 'Clean up', icon: 'sparkle' },
+	{ id: 'ai', name: 'Local AI', icon: 'clock' },
 	{ id: 'calendar', name: 'Calendar', icon: 'calendar' },
 	{ id: 'app', name: 'App and offline', icon: 'phone' },
 	{ id: 'security', name: 'Security', icon: 'lock' },
@@ -36,6 +37,7 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Add a rule', section: 'rules', at: 'add-rule', words: 'new automatic category trip reviewed' },
 	{ name: 'Payments saved twice', section: 'cleanup', at: 'copies', words: 'duplicate copy double same fix' },
 	{ name: 'Find transfers', section: 'cleanup', at: 'transfers', words: 'own accounts moved money between' },
+	{ name: 'How long the AI takes', section: 'ai', at: 'usual', words: 'time seconds minutes model llm gemma ollama speed slow list log reader generate' },
 	{ name: 'Card due dates in your calendar', section: 'calendar', words: 'feed google iphone reminder subscribe ics link bill' },
 	{ name: 'Install the app', section: 'app', words: 'home screen icon pwa phone window' },
 	{ name: 'Saved for offline use', section: 'app', words: 'no internet photos cache storage' },

@@ -99,6 +99,9 @@ def find_categories(req: dict) -> int:
 
 
 def main() -> int:
+    from . import llm
+
+    llm.ON_TIMING = lambda t: out(t="timing", **t)
     line = sys.stdin.readline()
     try:
         req = json.loads(line)

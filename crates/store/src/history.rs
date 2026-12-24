@@ -18,9 +18,16 @@ use crate::{Error, Result};
 use rusqlite::Connection;
 
 /// Tables that never get history triggers.
-/// Tables with no history: the log itself, and `category_guess` (a cache of the
-/// local model's suggestions, replaced freely, never counted).
-pub const INFRA: &[&str] = &["command_log", "history", "vault_meta", "category_guess"];
+/// Tables with no history: the log itself, `category_guess` (a cache of the
+/// local model's suggestions, replaced freely, never counted) and `model_time`
+/// (how long the model took).
+pub const INFRA: &[&str] = &[
+    "command_log",
+    "history",
+    "vault_meta",
+    "category_guess",
+    "model_time",
+];
 
 pub fn is_infra(table: &str) -> bool {
     table.starts_with('_')

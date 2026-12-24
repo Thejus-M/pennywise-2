@@ -201,7 +201,8 @@ def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
         payload["think"] = True
     req = urllib.request.Request(f"{llm.OLLAMA_URL}/api/generate", data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"})
-    answer, reason = [], ""
+    answer, reason, stats = [], "", {}
+    started = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             for raw in resp:
@@ -213,11 +214,14 @@ def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
                     answer.append(chunk["response"])
                 if chunk.get("done"):
                     reason = chunk.get("done_reason") or ""
+                    stats = chunk
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"the model {MODEL} is not installed" if e.code in (400, 404) else f"Ollama answered {e.code}")
     except (TimeoutError, OSError, ValueError) as e:
+        llm.tell_timing("guess", MODEL, time.monotonic() - started, stats, ok=False)
         raise GuessError(type(e).__name__)
     text = "".join(answer)
+    llm.tell_timing("guess", MODEL, time.monotonic() - started, stats, ok=bool(text.strip()))
     if not text.strip() and reason == "length":
         raise Capped("thinking used the whole budget")
     return text

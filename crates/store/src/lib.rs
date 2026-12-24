@@ -44,6 +44,7 @@ pub mod items;
 pub mod ledger;
 pub mod lock;
 pub mod migrate;
+pub mod model_time;
 pub mod opening;
 pub mod payee;
 pub mod person;

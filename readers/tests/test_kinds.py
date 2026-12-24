@@ -15,13 +15,17 @@ TRAIN = "INDIAN RAILWAYS\nUTS No. XDEMO12345\nJourney DEMO A TO DEMO B\nSecond C
 MOVIE = "DEMO CINEMAS Screen 2\nSeats F7 F8  Show time 09:30 PM"
 SHOP = "DEMO MART GSTIN 00AAAAA0000A0Z0\nQty Rate\nTotal 120.00\nPaid by UPI Transaction ID 000011112222 demo@okaxis"
 
+DARK_UPI = "Paid\nRs 240\nto DEMO NAME\ndemo.name@okaxis\nBank reference 000011112222\nNote: 1kg chicken"
+PHONEPE = "Transaction Successful\nPaid to\nDEMO STORE Rs 85\ndemostore @ybl\nTransaction ID T2600\nUTR: 000011113333"
 
-@pytest.mark.parametrize("text,kind", [(SLIP, "salary"), (UPI, "upi"), (TRAIN, "train"), (MOVIE, "movie"), (SHOP, "bill")])
+
+@pytest.mark.parametrize("text,kind", [(SLIP, "salary"), (UPI, "upi"), (TRAIN, "train"), (MOVIE, "movie"), (SHOP, "bill"),
+                                       (DARK_UPI, "upi"), (PHONEPE, "upi"), ("82 km/h TRIP 157", "petrol")])
 def test_sure_from_the_words(text, kind):
     assert kinds.detect(text) == (kind, True)
 
 
-@pytest.mark.parametrize("text", ["", "82 km/h TRIP 157", "Total 45.00"])
+@pytest.mark.parametrize("text", ["", "TRIP 157", "Total 45.00", "demo@okaxis"])
 def test_unsure(text):
     assert kinds.detect(text) == ("bill", False)
 
@@ -34,6 +38,27 @@ def test_the_model_is_asked_only_when_the_words_are_not_sure(monkeypatch):
     assert kinds.find("", object(), "m") == ("petrol", True) and asked == [False]
     monkeypatch.setattr(kinds.llm, "generate_json", lambda *a, **k: {})
     assert kinds.find("", object(), "m") == ("bill", False)
+
+
+def test_a_model_the_words_do_not_agree_with_is_not_sure(monkeypatch):
+    said = {}
+    monkeypatch.setattr(kinds.llm, "generate_json", lambda m, ask, **k: said.update(ask=ask) or {"kind": said["kind"]})
+    monkeypatch.setattr(kinds.llm, "_encode", lambda *a: (b"", (1, 1)))
+    for kind, text, sure in [("bill", "demo@okaxis", False), ("upi", "demo@okaxis", True), ("bill", "Tea 24", True),
+                             ("movie", "GSTIN Qty HSN", False), ("upi", "", True)]:
+        said["kind"] = kind
+        assert kinds.ask_kind(object(), "m", None, text) == (kind, sure), (kind, text)
+        assert text in said["ask"]
+
+
+def test_each_model_call_is_timed(monkeypatch):
+    got = []
+    monkeypatch.setattr(kinds.llm, "ON_TIMING", got.append)
+    replies = iter([kinds.llm._Reply(text="no json"), kinds.llm._Reply(text='{"kind": "upi"}', stats={"eval_count": 7, "eval_duration": 2e9})])
+    monkeypatch.setattr(kinds.llm, "_call", lambda *a: next(replies))
+    assert kinds.llm.generate_json("m", "what is it", kind="kind", think=False) == {"kind": "upi"}
+    assert [(t["job"], t["ok"], t["answer_tokens"], t["answer_s"]) for t in got] == [("kind", False, None, None), ("retry", True, 7, 2.0)]
+    assert all("what" not in str(t) and "upi" not in str(t) for t in got)
 
 
 def read(monkeypatch, kind, reply, text=""):

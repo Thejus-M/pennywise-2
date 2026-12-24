@@ -37,9 +37,12 @@ _SIGNS: tuple[tuple[str, str, int], ...] = (
     (MOVIE, r"\b(?:cinemas?|cinepolis|multiplex|theatre|screen\s*\d|audi\s*\d|bookmyshow)\b", 2),
     (MOVIE, r"\b(?:seats?|show\s*time|movie|film|ua\s*1[36]\+?|2d|3d|imax)\b", 1),
     (UPI, r"\bupi\s*(?:transaction|ref(?:erence)?|txn|id|lite)\b", 2),
-    (UPI, r"\b(?:utr|google\s*pay|phonepe|bhim|transaction\s*id)\b", 1),
-    (UPI, r"[\w.\-]{2,}@(?:ok\w+|ybl|ibl|axl|upi|paytm|pt\w+|sbi|apl)\b", 2),
-    (UPI, r"\b(?:paid\s*to|paid\s*successfully|payment\s*successful|transaction\s*successful|money\s*sent)\b", 1),
+    (UPI, r"\b(?:google\s*pay|gpay|phonepe|bhim|paytm|transaction\s*id)\b", 1),
+    (UPI, r"\b(?:utr|bank\s*ref(?:erence)?|rrn)\b[^\n]{0,16}\d{12}\b", 2),
+    (UPI, r"[\w.\-]{2,}\s?@\s?(?:ok\w+|ybl|ibl|axl|upi|paytm|pt\w+|sbi|apl|icici|axisbank|hdfcbank|yes\w*)\b", 2),
+    (UPI, r"\b(?:paid\s*to|payment\s*to|paid\s*successfully|payment\s*successful|transaction\s*successful|money\s*sent|debited\s*from)\b", 1),
+    (PETROL, r"\bkm\s*/\s*h\b", 2),
+    (PETROL, r"\b(?:trip|odo(?:meter)?)\b", 1),
 )
 # Words only a shop's own bill prints. A bill that shows how it was paid also
 # prints a UPI number, so these beat the UPI signs.
@@ -56,10 +59,8 @@ def is_pump_slip(text: str) -> bool:
     return sum(bool(re.search(p, text or "", re.I)) for p in _PUMP_SIGNS) >= 3
 
 
-def detect(text: str) -> tuple[str, bool]:
-    """(kind, sure) from the quick OCR text alone."""
-    if is_pump_slip(text):
-        return BILL, True
+def _points(text: str) -> tuple[dict[str, int], int]:
+    """The points of each kind, and how many words only a shop's bill prints."""
     points: dict[str, int] = {}
     for kind, pattern, worth in _SIGNS:
         if re.search(pattern, text or "", re.I):
@@ -67,6 +68,14 @@ def detect(text: str) -> tuple[str, bool]:
     marks = len({m.group(0).lower() for m in _BILL_SIGNS.finditer(text or "")})
     if marks:
         points.pop(UPI, None)
+    return points, marks
+
+
+def detect(text: str) -> tuple[str, bool]:
+    """(kind, sure) from the quick OCR text alone."""
+    if is_pump_slip(text):
+        return BILL, True
+    points, marks = _points(text)
     ranked = sorted(points.items(), key=lambda p: -p[1])
     if ranked and ranked[0][1] >= 3 and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]):
         kind = ranked[0][0]
@@ -80,23 +89,31 @@ def detect(text: str) -> tuple[str, bool]:
 
 KIND_PROMPT = """What is this photo? Choose one:
 "petrol": the instrument panel of a scooter, motorcycle or car (speed, km, fuel bars, clock)
-"upi": a phone screen of one UPI payment (paid to a name or UPI ID, a transaction ID)
+"upi": a phone screen of one payment that was made (Google Pay, PhonePe, Paytm, BHIM, a bank app): an amount, who was paid, a UPI ID or a reference number, and no list of things bought
 "salary": a salary slip (earnings, deductions, net pay)
 "train": a train ticket (a printed slip that says INDIAN RAILWAYS or HAPPY JOURNEY, or an IRCTC ticket)
-"movie": a cinema ticket or its booking
-"bill": a shop, restaurant or online order bill, or anything else
+"movie": a cinema ticket or its booking (a film, a show time, a screen, seats)
+"bill": a shop, restaurant, petrol pump or online order bill with things bought and prices, or anything else
 Reply with only JSON: {"kind": "..."}"""
 
 
-def ask_kind(image, model: str, on_chunk=None) -> tuple[str, bool]:
-    """One short question with a small picture. (bill, False) when unanswered."""
+def ask_kind(image, model: str, on_chunk=None, text: str = "") -> tuple[str, bool]:
+    """One short question with a small picture and the words the OCR found.
+    (bill, False) when unanswered. Not sure when the words point to another kind:
+    the app then asks the user."""
     if image is None:
         return BILL, False
     data, size = llm._encode(image, 512, 300_000)
-    reply = llm.generate_json(model, KIND_PROMPT, images=[data], image_sizes=[size], num_predict=300,
+    words = " ".join((text or "").split())[:600]
+    ask = KIND_PROMPT + (f"\nWords found in the photo (some may be wrong): {words}" if words else "")
+    reply = llm.generate_json(model, ask, images=[data], image_sizes=[size], num_predict=300,
                               retries=0, kind="kind", think=False)
     kind = str(reply.get("kind") or "").strip().lower()
-    return (kind, True) if kind in KINDS else (BILL, False)
+    if kind not in KINDS:
+        return BILL, False
+    points, marks = _points(text)
+    other = max((n for k, n in points.items() if k != kind), default=0)
+    return kind, not (other >= 2 and other > points.get(kind, 0)) and not (kind != BILL and marks >= 2)
 
 
 def is_train_bill(merchant: str | None) -> bool:
@@ -108,7 +125,7 @@ def find(text: str, image, model: str, on_chunk=None) -> tuple[str, bool]:
     kind, sure = detect(text)
     if sure:
         return kind, True
-    return ask_kind(image, model, on_chunk)
+    return ask_kind(image, model, on_chunk, text)
 
 
 # ---------------------------------------------------------------- questions
@@ -344,7 +361,7 @@ def display(image, model: str) -> list:
     the photo: in the whole one the clock and the fuel blocks are too small to read."""
     data, size = llm._encode(image, 768, 500_000)
     box = llm.generate_json(model, DISPLAY_PROMPT, images=[data], image_sizes=[size], num_predict=200, retries=0,
-                            kind="kind", think=False).get("box_2d")
+                            kind="display", think=False).get("box_2d")
     if not (isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) and 0 <= v <= 1000 for v in box)):
         return []
     y1, x1, y2, x2 = box
