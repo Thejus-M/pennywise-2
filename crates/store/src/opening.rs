@@ -15,6 +15,7 @@ use crate::card;
 use crate::command::CmdError;
 use pennywise_core::calendar::Date;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
 
 type R<T> = Result<T, CmdError>;
 
@@ -24,6 +25,15 @@ pub const UNSETTLED_DAYS: i64 = 10;
 
 /// A payment that came in or went out of an account's list.
 pub struct Moved {
+    pub txn_id: String,
+    pub booked_on: String,
+    pub amount_minor: i64,
+}
+
+/// A card's payment from the days before its first figure: the figure can hold it or
+/// not. Kept with the card until the bank's own figures tell (`card::explain`).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct Unsure {
     pub txn_id: String,
     pub booked_on: String,
     pub amount_minor: i64,
@@ -83,6 +93,34 @@ pub fn balance_when(
     Ok(crate::lock::balance_at(conn, account_id, day)? - later)
 }
 
+/// `balance_when`, unless what was made later that day explains the bank's figure to
+/// the paisa: then the figure held it already, and only the fetch was late (a copy
+/// of an old list brings such lines).
+pub fn balance_for(
+    conn: &Connection,
+    account_id: &str,
+    day: &str,
+    at: &str,
+    agrees: impl Fn(i64) -> bool,
+) -> crate::Result<i64> {
+    let ours = balance_when(conn, account_id, day, at)?;
+    if agrees(ours) {
+        return Ok(ours);
+    }
+    let whole = crate::lock::balance_at(conn, account_id, day)?;
+    Ok(if agrees(whole) { whole } else { ours })
+}
+
+/// Did the opening come from the bank's first figure? Not when payments were there
+/// before it (an old copy with no balance): that opening holds nothing.
+fn from_figure(tx: &Transaction, account_id: &str, a: &Anchor) -> R<bool> {
+    Ok(tx.query_row(
+        "SELECT count(DISTINCT run_id) <= 1 FROM observation WHERE account_id = ?1 AND created_at <= ?2",
+        params![account_id, a.at],
+        |r| r.get(0),
+    )?)
+}
+
 /// Did the bank give a figure yet? Before that the opening holds nothing.
 pub fn has_figure(tx: &Transaction, account_id: &str) -> R<bool> {
     Ok(anchor(tx, account_id)?.is_some())
@@ -115,7 +153,8 @@ pub fn hold(tx: &Transaction, account_id: &str, moved: &[Moved], added: bool) ->
     };
     // `inside`: the opening holds it, by its day or because it was there at the
     // time. `unsure`: a card's payment that may not have been settled then.
-    let (mut inside, mut unsure) = (0i64, 0i64);
+    let mut inside = 0i64;
+    let mut unsure: Vec<Unsure> = Vec::new();
     for m in moved {
         // On or before the opening day a payment is in no balance at all.
         if m.booked_on <= a.opening_date || m.booked_on > a.as_of {
@@ -134,17 +173,27 @@ pub fn hold(tx: &Transaction, account_id: &str, moved: &[Moved], added: bool) ->
         if there || parse(&m.booked_on)? < sure_before {
             inside += amount;
         } else if a.is_card {
-            unsure += amount;
+            unsure.push(Unsure {
+                txn_id: m.txn_id.clone(),
+                booked_on: m.booked_on.clone(),
+                amount_minor: amount,
+            });
         }
     }
     if a.is_card {
         shift(tx, account_id, -inside)?;
-        return card::explain(tx, account_id, inside, unsure);
+        let gap = balance_when(tx, account_id, &a.as_of, &a.at)? - a.bank;
+        // Only a card that agrees better with its FIRST figure without the move can
+        // take the move back.
+        let back = (inside != 0 && (gap + inside).abs() < gap.abs()).then_some(inside);
+        return card::explain(tx, account_id, back, unsure, added);
     }
-    // A savings account agreed with its first figure, unless its opening came from
-    // somewhere else (an old copy) and a payment was missing: this may be it.
+    // An account that agreed with its first figure until now must agree again. One
+    // that did not agree misses payments, and these may be some of them: nothing
+    // moves when the opening came from no figure of the bank.
     let gap = balance_when(tx, account_id, &a.as_of, &a.at)? - a.bank;
-    if (gap - inside).abs() < gap.abs() {
+    let before = gap - inside;
+    if before == 0 || (before.abs() < gap.abs() && from_figure(tx, account_id, &a)?) {
         shift(tx, account_id, -inside)?;
     }
     Ok(())

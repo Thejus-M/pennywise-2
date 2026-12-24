@@ -759,10 +759,17 @@ pub fn import_commit(
             "from": lines.first().map(|l| l.posted_on.clone()), "to": lines.last().map(|l| l.posted_on.clone()),
         }));
         if is_read_card(&a.ext_ref) && !lines.is_empty() {
+            // The payments the rewind takes are in the new opening: no second move.
+            let was: String = tx.query_row(
+                "SELECT opening_date FROM account WHERE id = ?1",
+                [&account_id],
+                |r| r.get(0),
+            )?;
             rewind_opening(tx, &account_id)?;
+            fresh.retain(|m| m.booked_on > was);
         }
         // The opening came from an earlier read, not from this one.
-        let older_figure = !opening_set && opening::has_figure(tx, &account_id)?;
+        let mut older_figure = !opening_set && opening::has_figure(tx, &account_id)?;
         if let Some(b) = read.balances.iter().find(|b| b.ext_ref == a.ext_ref) {
             tx.execute(
                 &format!(
@@ -772,7 +779,10 @@ pub fn import_commit(
                 params![new_id(), account_id, day(&b.as_of)?.to_string(), b.amount_minor],
             )?;
             if let Some(c) = read.cards.iter().find(|c| c.ext_ref == a.ext_ref) {
-                crate::card::keep_read(tx, &account_id, is_new, started_at, &b.as_of, c)?;
+                // The opening was just worked out from all payments, these too.
+                if crate::card::keep_read(tx, &account_id, is_new, started_at, &b.as_of, c)? {
+                    older_figure = false;
+                }
             }
         }
         // After the figures of this read: they help to tell which payments the

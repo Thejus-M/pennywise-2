@@ -280,7 +280,8 @@ pub fn paid(conn: &Connection) -> crate::Result<std::collections::HashSet<String
     let mut series = conn.prepare(
         "SELECT name, payee_id, account_id, amount_minor, tolerance_pct FROM recurring WHERE deleted_at IS NULL",
     )?;
-    let series: Vec<(String, Option<String>, Option<String>, i64, i64)> = series
+    type Series = (String, Option<String>, Option<String>, i64, i64);
+    let series: Vec<Series> = series
         .query_map([], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
