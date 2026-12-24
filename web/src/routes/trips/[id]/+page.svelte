@@ -324,7 +324,7 @@
 {/if}
 
 <style>
-	.page.wide { padding-right: 28px; box-sizing: border-box; max-width: 1240px; }
+	.page.wide { padding: 8px var(--page-pad) 96px; box-sizing: border-box; max-width: 1240px; }
 	.page:not(.wide) { padding: 0 12px 96px; box-sizing: border-box; }
 	svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 	.empty { color: var(--dim-2); padding: 24px 0; }

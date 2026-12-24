@@ -3,7 +3,7 @@
 	// What opens for one transaction: the details, the "Explain" card, or the
 	// edit panel (name, category, note). Under the row on narrow screens, in
 	// the side panel on wide ones. FEATURES §10.4, §10.7, §10.9.
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { store, M } from '#lib/store.svelte.ts';
 	import AiLine from './AiLine.svelte';
 	import CategoryPicker from './CategoryPicker.svelte';
@@ -124,9 +124,42 @@
 	}
 	// The note is edited in the Edit panel (with the name and category), not here.
 
+	let nameEl = $state<HTMLInputElement>();
+	let thrown = false; // Cancel or Esc: what was typed goes away
+	/** Saves what was typed, for the payment the form was opened for. */
+	function saveTyped(own: { id: string; group: string; name: string; note: string }): boolean {
+		const [nm, nt] = [nameText.trim(), noteText.trim()];
+		const [newName, newNote] = [!!own.group && nm !== own.name.trim(), nt !== own.note.trim()];
+		if (newName) store.rename(own.group, nm);
+		if (newNote) store.setNote(own.id, nt);
+		return newName || newNote;
+	}
+	const typedFor = () => ({ id: t.id, group: t.groupKey ?? '', name: store.merchantNames[t.groupKey] || '', note: store.txnNotes[t.id] || M.transactionNote(t) || '' });
+	let form: ReturnType<typeof typedFor> | null = null;
+	// Another row, the next one of a review, or the panel closing: nothing typed is lost.
+	$effect(() => {
+		if (!editing) return;
+		untrack(() => {
+			thrown = false;
+			form = typedFor();
+			nameText = form.name;
+			noteText = form.note;
+		});
+		// Set by hand once the panel is drawn: until then the row has the keys.
+		void tick().then(() => nameEl?.focus());
+		return () => {
+			const own = form;
+			form = null;
+			if (own && !thrown && saveTyped(own)) store.toast('Saved what you typed.', 'credit', undefined, 'edit');
+		};
+	});
 	function saveEdit() {
-		if ((store.merchantNames[t.groupKey] || '') !== nameText.trim() && t.groupKey) store.rename(t.groupKey, nameText);
-		if (noteText.trim() !== (note || remark || '').trim()) store.setNote(t.id, noteText);
+		if (form) saveTyped(form);
+		form = null;
+		store.editId = null;
+	}
+	function cancelEdit() {
+		thrown = true;
 		store.editId = null;
 	}
 	// TR10: names you used before, as you type. TR16: a name that already
@@ -147,6 +180,7 @@
 	function merge() {
 		if (!sameName) return;
 		store.mergePayee(t.groupKey, sameName);
+		if (form) form.name = nameText; // the merge gives the name
 		store.editId = null;
 	}
 
@@ -223,16 +257,15 @@
 		<div class="edit" role="group" aria-label="Edit {name}">
 			<label class="field">
 				<span class="label">Name</span>
-				<!-- svelte-ignore a11y_autofocus -->
 				<input
+					bind:this={nameEl}
 					bind:value={nameText}
 					list={listId}
 					placeholder={t.counterparty || t.merchant}
 					autocomplete="off"
-					autofocus
 					onkeydown={(e) => {
 						if (e.key === 'Enter') saveEdit();
-						if (e.key === 'Escape') store.editId = null;
+						if (e.key === 'Escape') cancelEdit();
 					}}
 				/>
 				<datalist id={listId}>{#each knownNames as n (n)}<option value={n}></option>{/each}</datalist>
@@ -267,6 +300,7 @@
 					maxlength="500"
 					onkeydown={(e) => {
 						if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveEdit();
+						if (e.key === 'Escape') cancelEdit();
 					}}
 				></textarea>
 			</label>
@@ -280,7 +314,7 @@
 			{/if}
 			<div class="buttons">
 				<button class="btn primary" onclick={saveEdit}>Save</button>
-				<button class="btn" onclick={() => (store.editId = null)}>Cancel</button>
+				<button class="btn" onclick={cancelEdit}>Cancel</button>
 			</div>
 		</div>
 	{:else if info}
@@ -521,6 +555,10 @@
 		white-space: nowrap;
 	}
 	.when {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 6px;
 		font-size: 13px;
 		color: var(--dim-2);
 	}

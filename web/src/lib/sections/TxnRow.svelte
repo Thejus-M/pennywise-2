@@ -98,6 +98,9 @@
 	function keys(e: KeyboardEvent) {
 		if (e.target !== e.currentTarget) return;
 		const k = e.key;
+		// The edit form of this row is open: letters belong to it, not to the row.
+		if (store.editId === t.id && k !== 'Escape') return;
+		if (e.ctrlKey || e.metaKey || e.altKey) return;
 		if (k === 'ArrowRight') store.openId = t.id;
 		else if (k === 'ArrowLeft') store.closeRow();
 		else if (k === 'F2') store.edit(t.id);
