@@ -605,11 +605,14 @@ class Store {
 		else this.fetchQueueFull = false;
 	}
 
-	async sendOtp(code: string) {
+	/** Sends the answer to the bank's question. Gives back what went wrong, for the dialog
+	 *  to show: a toast would lie under it. The answer itself is kept nowhere. */
+	async answerBank(code: string): Promise<string> {
 		try {
 			await api.post('/fetch/otp', { code });
+			return '';
 		} catch (e) {
-			this.toast((e as Error).message, 'debit');
+			return (e as Error).message;
 		}
 	}
 

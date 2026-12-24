@@ -5,6 +5,8 @@
 	import { p2, setCsrf } from '#lib/p2/client.ts';
 	import { invalidate } from '#lib/p2/bridge.ts';
 	import { onMount } from 'svelte';
+	import RecoveryCode from '#lib/auth/RecoveryCode.svelte';
+	import { codeFrom } from '#lib/shell/ask.ts';
 	let formEl = $state<HTMLFormElement>();
 	let { onlogin }: { onlogin: () => void } = $props();
 	let username = $state('');
@@ -18,7 +20,7 @@
 	let code = $state('');
 	let password2 = $state('');
 	let recovery = $state('');
-	let signedIn = false;
+	let renewed = $state(false);
 	onMount(async () => {
 		if (location.pathname === '/signup' && location.hash.length > 1) {
 			invite = location.hash.slice(1);
@@ -41,6 +43,25 @@
 	let error = $state('');
 	let busy = $state(false);
 
+	/** Another form: no password stays in a box that means something else. */
+	function go(to: 'login' | 'signup' | 'recover') {
+		mode = to;
+		password = password2 = code = totp = error = '';
+		needCode = false;
+	}
+	/** The recovery code is kept. After a sign-up, log in with the password that was just made. */
+	async function kept() {
+		recovery = '';
+		if (renewed) return onlogin();
+		try {
+			await api.post('/login', { username, password });
+			onlogin();
+		} catch (err) {
+			go('login');
+			error = (err as Error).message;
+		}
+	}
+
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		busy = true;
@@ -51,8 +72,8 @@
 			if (mode === 'signup') {
 				const r = await p2('/auth/signup', { body: { invite, username, password } });
 				recovery = r.recovery;
+				renewed = false;
 				history.replaceState(null, '', '/');
-				mode = 'login';
 				return;
 			}
 			if (mode === 'recover') {
@@ -60,8 +81,7 @@
 				setCsrf(r.csrf);
 				invalidate();
 				recovery = r.recovery;
-				signedIn = true;
-				mode = 'login';
+				renewed = true;
 				return;
 			}
 			await api.post('/login', { username, password, ...(totp ? { totp } : {}) });
@@ -80,16 +100,17 @@
 </script>
 
 <main>
-	<form onsubmit={submit} bind:this={formEl} class="enter">
+	<div class="brand">
 		<img src="/icon.svg" alt="" width="48" height="48" />
 		<h1>pennywise</h1>
-		{#if recovery}
-			<p class="cap">Your recovery code. Write it down and keep it safe: it is the only way back in if you forget the password.</p>
-			<pre class="code">{recovery}</pre>
-			<button type="button" class="btn" onclick={() => ((recovery = ''), signedIn && onlogin())}>I wrote it down</button>
-		{:else}
+	</div>
+	{#if recovery}
+		<div class="col enter"><RecoveryCode code={recovery} {username} {renewed} ondone={kept} /></div>
+	{:else}
+	<form onsubmit={submit} bind:this={formEl} class="col enter">
+
 			{#if mode === 'signup'}<p class="cap dim2">Make your account. Your payments stay in your own locked vault.</p>{/if}
-			{#if mode === 'recover'}<p class="cap dim2">Set a new password with your recovery code.</p>{/if}
+			{#if mode === 'recover'}<p class="cap dim2">You need the recovery code that you got when you made the account. Without it nobody can open this vault, also not the admin.</p>{/if}
 			<label>
 				<span class="label">Username</span>
 				<!-- svelte-ignore a11y_autofocus -->
@@ -111,10 +132,10 @@
 					<input type="password" bind:value={password2} autocomplete="new-password" required />
 				</label>
 			{/if}
-			{#if needCode || mode === 'recover'}
+			{#if needCode}
 				<label>
-					<span class="label">Code from your authenticator app{mode === 'recover' ? ' (if on)' : ''}</span>
-					<input bind:value={totp} inputmode="numeric" autocomplete="one-time-code" />
+					<span class="label">Code from your authenticator app</span>
+					<input bind:value={totp} inputmode="numeric" autocomplete="one-time-code" onpaste={(e) => { e.preventDefault(); totp = codeFrom(e.clipboardData?.getData('text') ?? '', 6); }} />
 				</label>
 			{/if}
 			{#if error}<p class="cap debit" role="alert">{error}</p>{/if}
@@ -123,81 +144,28 @@
 			</button>
 			{#if mode === 'login'}
 				{#if demo}<button type="button" class="btn ghost" disabled={busy} onclick={tryDemo}>Try the demo</button>{/if}
-				<button type="button" class="link cap dim2" onclick={() => ((mode = 'recover'), (error = ''))}>Forgot the password?</button>
+				<button type="button" class="link cap dim2" onclick={() => go('recover')}>Forgot the password?</button>
 			{:else}
-				<button type="button" class="link cap dim2" onclick={() => ((mode = 'login'), (error = ''))}>Back to log in</button>
+				<button type="button" class="link cap dim2" onclick={() => go('login')}>Back to log in</button>
 			{/if}
-		{/if}
 	</form>
+	{/if}
 </main>
 
 <style>
-	main {
-		min-height: 100dvh;
-		display: grid;
-		place-items: center;
-		padding: 16px;
-	}
-	form {
-		width: min(100%, calc(260 * var(--dp)));
-		display: grid;
-		gap: calc(10 * var(--dp));
-	}
-	h1 {
-		margin: 0 0 calc(6 * var(--dp));
-		font-size: var(--fs-title);
-	}
-	label {
-		display: grid;
-		gap: calc(4 * var(--dp));
-	}
-	.label {
-		font-size: var(--fs-caption);
-		font-weight: 700;
-		color: var(--dim-2);
-	}
-	input {
-		height: calc(30 * var(--dp));
-		padding: 0 calc(10 * var(--dp));
-		border-radius: calc(8 * var(--dp));
-		background: var(--chip);
-		border: 1px solid transparent;
-	}
-	input:focus {
-		border-color: var(--accent);
-	}
-	.btn {
-		height: calc(28 * var(--dp));
-		border-radius: var(--radius);
-		color: var(--accent);
-		font-weight: 700;
-		background: rgb(var(--accent-rgb) / 0.06);
-		border: 1px solid rgb(var(--accent-rgb) / 0.4);
-	}
-	.btn.ghost {
-		color: var(--dim-2);
-		background: none;
-		border-color: var(--chip);
-	}
-	.btn:disabled {
-		opacity: 0.5;
-	}
-	p {
-		margin: 0;
-	}
-	.link {
-		background: none;
-		border: 0;
-		justify-self: center;
-		text-decoration: underline;
-	}
-	.code {
-		margin: 0;
-		padding: 10px;
-		border-radius: var(--radius);
-		background: var(--chip);
-		font-family: ui-monospace, monospace;
-		white-space: pre-wrap;
-		word-break: break-all;
-	}
+	main { min-height: 100dvh; display: grid; align-content: center; justify-items: center; gap: 16px; padding: 24px 16px; }
+	.brand { display: flex; align-items: center; gap: 12px; width: min(100%, 360px); }
+	h1 { margin: 0; font-size: 22px; }
+	.col { width: min(100%, 360px); display: grid; gap: 14px; }
+	label { display: grid; gap: 6px; }
+	.label { font-size: 13px; font-weight: 600; color: var(--dim-1); }
+	/* 16 px: a phone does not zoom into the field. */
+	input { height: 46px; padding: 0 14px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border-normal); color: var(--fg); font-size: 16px; }
+	input:focus { outline: 2px solid var(--focus); border-color: transparent; }
+	.btn { height: 46px; border-radius: var(--r-md); font-size: 15px; font-weight: 700; color: var(--accent-text); background: var(--accent-container); }
+	.btn.ghost { color: var(--fg); background: var(--chip); }
+	.btn:disabled { opacity: 0.5; }
+	p { margin: 0; line-height: 1.45; }
+	.cap { font-size: 13px; }
+	.link { min-height: 44px; padding: 0 12px; background: none; border: 0; justify-self: center; text-decoration: underline; }
 </style>

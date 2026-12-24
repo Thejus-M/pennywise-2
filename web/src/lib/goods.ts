@@ -6,6 +6,8 @@ export type ShopStat = { shop: string; count: number; avg: number; min: number; 
 export type PricePoint = { shop: string; date: string | null; price: number; receipt: string; line: number; qty?: number | null; amount?: number | null };
 /** The fields after `history` come from newer snapshots; older ones lack them, so each is optional. */
 export type Good = {
+	/** Names that the user joined with this item. */
+	joined?: string[];
 	key: string;
 	name: string;
 	category: string | null;

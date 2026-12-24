@@ -590,6 +590,9 @@ export function buildSnapshot(v: Views): Any {
  *  history points, per-shop figures and the cheapest shop. Prices are per base unit. */
 function goodsOf(v: Views): Any[] {
 	const bills = new Map<string, Any>((v.bills.bills ?? []).map((b: Any) => [b.id, b]));
+	const joins = Object.entries((v.settings.settings?.['goods.merge'] ?? {}) as Record<string, string>);
+	// The same item twice on one bill: the first price is the first such line, the next one the next.
+	const taken = new Set<string>();
 	return (v.goods.goods ?? []).map((g: Any) => {
 		const shopNames: Record<string, string> = {};
 		const history = (g.prices ?? []).map((p: Any) => {
@@ -598,7 +601,8 @@ function goodsOf(v: Views): Any[] {
 			const price = rupees(p.unit_minor);
 			const amount = p.amount_minor == null ? null : rupees(p.amount_minor);
 			const items: Any[] = bills.get(p.bill_id)?.details?.items ?? [];
-			const line = items.findIndex((it: Any) => (it.description ?? it.name) === p.printed) + 1;
+			const line = items.findIndex((it: Any, i: number) => (it.description ?? it.name) === p.printed && !taken.has(`${p.bill_id}:${i}`)) + 1;
+			if (line) taken.add(`${p.bill_id}:${line - 1}`);
 			return { shop, date: p.date ?? null, price, receipt: p.bill_id, line: line || 1, qty: amount != null && price ? amount / price : null, amount };
 		});
 		history.sort((a: Any, b: Any) => String(a.date ?? '').localeCompare(String(b.date ?? '')));
@@ -615,6 +619,7 @@ function goodsOf(v: Views): Any[] {
 		return {
 			key: g.key,
 			name: g.name,
+			joined: joins.filter(([, to]) => to === g.key).map(([from]) => from),
 			category: g.category ?? null,
 			unit: g.prices?.[0]?.unit ?? null,
 			cheapest: cheapest?.shop ?? null,

@@ -7,9 +7,14 @@ export interface Ask {
 	digits: number;
 	/** The CAPTCHA as a data: URL. */
 	picture: string;
+	/** The bank's own question (`text`). */
+	prompt: string;
+	/** The sign-in page to open (`oauth`). */
 	url: string;
 	/** The server sends a code copied on its PC by itself (`otp`). */
 	clipboard: boolean;
+	/** What the bank said about the last answer, when it asks again. */
+	why: string;
 }
 
 /** The one-time code in a typed or pasted text: "123456", "123 456" or a whole
@@ -19,4 +24,25 @@ export function codeFrom(text: string, len: number): string {
 	if (exact) return exact[0];
 	const split = text.match(new RegExp(`(?<!\\d)\\d(?:[ -]?\\d){${len - 1}}(?!\\d)`));
 	return (split ? split[0] : text).replace(/\D/g, '').slice(0, len);
+}
+
+/** The question of a running fetch, from the server's job (crates/server/src/jobs.rs). */
+export function askOf(job: { asks?: number; status: string; progress?: string[]; need?: Record<string, unknown> | null }): Ask {
+	const need = job.need ?? {};
+	const text = (k: string) => (typeof need[k] === 'string' ? (need[k] as string) : '');
+	const kind = need.kind === 'captcha' || need.kind === 'text' || need.kind === 'oauth' ? need.kind : job.status === 'need_input' ? 'text' : 'otp';
+	const digits = Math.round(Number(need.digits) || 6);
+	const n = Number(job.asks) || 1;
+	const png = text('png_b64');
+	return {
+		n,
+		kind,
+		digits: Math.min(8, Math.max(4, digits)),
+		picture: png ? `data:image/png;base64,${png}` : '',
+		prompt: text('prompt'),
+		url: text('url').startsWith('https://') ? text('url') : '',
+		clipboard: need.clipboard === true,
+		// Asked again: the fetcher's last step says why.
+		why: n > 1 && kind === 'otp' ? (job.progress?.at(-1) ?? '') : ''
+	};
 }
