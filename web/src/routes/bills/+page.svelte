@@ -13,7 +13,7 @@
 	import { ago } from '#lib/insights.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
-	import Header from '#lib/sections/Header.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import RecurringList from '#lib/home/RecurringList.svelte';
 	import { press } from '#lib/motion.ts';
 
@@ -47,12 +47,9 @@
 		});
 </script>
 
-<svelte:head><title>Bills · pennywise</title></svelte:head>
-
 <main class="page" class:wide={store.wide}>
-	{#if !store.wide}<Header back />{/if}
-	<header class="top">
-		<h1>Bills</h1>
+	<div class="top">
+		<PageHeader title="Bills" back="" />
 		<div class="figs">
 			<div><span class="lbl">To pay</span><span class="num big" class:debit={store.billsDue > 0} class:credit={store.billsDue <= 0}>{store.billsDue > 0 ? rupees(store.billsDue) : 'All paid'}</span></div>
 			<div><span class="lbl">This cycle</span><span class="num mid">{rupees(store.billsNext)}</span></div>
@@ -60,11 +57,11 @@
 				<div><span class="lbl">Credit used</span><span class="num mid" style="color: {limitTone(total.percent)}">{Math.round(total.percent)}%</span></div>
 			{/if}
 		</div>
-	</header>
+	</div>
 
 	{#if !store.snap}
 		<Skeleton rows={6} height={220} />
-	{:else if store.cardList.length === 0}
+	{:else if store.cardList.length === 0 && !store.failed.includes('cards')}
 		<p class="empty">No credit cards yet. They appear after a bank fetch that reads a card.</p>
 	{/if}
 
@@ -258,14 +255,10 @@
 		justify-content: space-between;
 		gap: 12px 32px;
 	}
-	h1 {
-		margin: 0;
-		font-size: var(--t-xl);
-	}
 	.figs {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 12px 36px;
+		gap: 8px clamp(20px, 6vw, 36px);
 	}
 	.figs > div,
 	.amounts > div {
@@ -402,6 +395,13 @@
 		gap: var(--s-3);
 		align-items: start;
 	}
+	@media (max-width: 1240px) {
+		.wide-grid { grid-template-columns: minmax(0, 1fr); }
+		.wide-grid .pools { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 32px; }
+		.wide-grid .pools h2 { grid-column: 1 / -1; }
+	}
+	/* The names of the rows stay when many cards make the table scroll. */
+	.cmp tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 	.cmp-card {
 		overflow-x: auto;
 	}

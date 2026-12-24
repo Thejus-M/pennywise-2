@@ -282,4 +282,10 @@
 	.empty a {
 		color: var(--accent-text);
 	}
+	/* The tap area of the button stays 44 px (.hit). */
+	@media (max-width: 340px) {
+		.go {
+			width: 32px;
+		}
+	}
 </style>

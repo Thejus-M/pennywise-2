@@ -8,7 +8,7 @@
 	import RulesCard from '#lib/shell/RulesCard.svelte';
 	import { api } from '#lib/api.ts';
 	import { getPref, setPref, setThemeAnimated } from '#lib/prefs.ts';
-	import Header from '#lib/sections/Header.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
 	import SecurityCard from '#lib/shell/SecurityCard.svelte';
 	import BanksCard from '#lib/shell/BanksCard.svelte';
@@ -85,8 +85,7 @@
 </script>
 
 <main class="page" class:wide={store.wide}>
-	{#if !store.wide}<Header back />{/if}
-	<h1>Settings</h1>
+	<PageHeader title="Settings" />
 	<div class="cards">
 
 	<section class="card stagger-in" style="--i: 0">
@@ -212,10 +211,6 @@
 		margin: 0 auto;
 		max-width: var(--page-max);
 		padding: 24px 28px 64px;
-	}
-	h1 {
-		margin: 0;
-		font-size: var(--t-xl);
 	}
 	.cards {
 		display: grid;

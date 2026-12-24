@@ -237,6 +237,11 @@ pub fn is_source(name: &str) -> bool {
     name == "import.commit" || name.starts_with("seed.")
 }
 
+/// The setting `card.state.<account id>` (`card::State`).
+fn is_card_state(tbl: &str, row_key: &str) -> bool {
+    tbl == "setting" && row_key.contains("card.state.")
+}
+
 pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdError> {
     execute(db, meta, |tx| {
         let status: Option<(String, String)> = tx
@@ -331,6 +336,11 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                 .transpose()?;
             let now: Option<Value> = current.as_deref().map(serde_json::from_str).transpose()?;
             if now != expected {
+                // What a card's page said last is written again by each fetch. It is no
+                // choice of the user, so it cannot stand in the way of an undo.
+                if is_card_state(&c.tbl, &c.row_key) {
+                    continue;
+                }
                 return Err(CmdError::Conflict(json!({
                     "table": c.tbl,
                     "row": serde_json::from_str::<Value>(&c.row_key)?,
@@ -381,6 +391,9 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                 )?;
             }
             undone += 1;
+        }
+        if undone == 0 {
+            return Err(CmdError::Rejected("it is in use, so it stays".into()));
         }
         Ok(json!({ "undone": target, "rows": undone }))
     })

@@ -9,7 +9,7 @@
 	import { api } from '#lib/api.ts';
 	import { press, swipeRow, collapse, fadeQuick } from '#lib/motion.ts';
 	import { portal } from '#lib/portal.ts';
-	import Header from '#lib/sections/Header.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import Sheet from '#lib/split/Sheet.svelte';
 	import BillMachine from '#lib/receipts/BillMachine.svelte';
@@ -134,16 +134,13 @@
 	};
 </script>
 
-<svelte:head><title>Receipts · pennywise</title></svelte:head>
 <svelte:window onkeydown={keys} onscroll={() => (photo = null)} ondragover={over} ondragleave={(e) => { if (!e.relatedTarget) dropping = false; }} ondrop={drop} />
 
 <main class="page" class:wide={store.wide}>
-	{#if !store.wide}<Header back />{/if}
-	<header class="top">
-		<h1>Receipts</h1>
+	<PageHeader title="Receipts">
+		{#snippet actions()}<button class="btn primary" use:press onclick={pick}><Icon name="camera" size={18} /> Add a bill</button>{/snippet}
+	</PageHeader>
 		<input bind:this={fileEl} type="file" accept="image/*" multiple hidden onchange={(e) => add([...(e.currentTarget.files ?? [])])} />
-		<button class="btn primary" use:press onclick={pick}><Icon name="camera" size={18} /> Add a bill</button>
-	</header>
 
 	{#if store.scanning || (scanLines.length && !machineHidden)}
 		<BillMachine lines={scanLines} scanning={store.scanning} onclose={() => (machineHidden = true)} />
@@ -151,7 +148,7 @@
 		<p class="note">Photos are saved, but the receipt reader is not set up on this PC, so nothing is read yet. You can still link a bill by hand.</p>
 	{/if}
 
-	{#if store.snap && !store.receipts.length}
+	{#if store.snap && !store.receipts.length && !store.failed.includes('bills')}
 		<section class="first">
 			<Icon name="receipt" size={40} />
 			<p>Take a photo of a shop bill. Pennywise reads it and finds the payment it was for.</p>
@@ -210,8 +207,6 @@
 	@media (min-width: 600px) { .page:not(.wide) { max-width: 860px; width: 100%; padding-inline: 20px; } }
 	.page > :global(*) { min-width: 0; }
 	.page.wide { width: 100%; max-width: var(--page-max); padding: var(--s-4) 28px var(--s-8); }
-	.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-	h1 { margin: 0; font-size: var(--t-xl); }
 	.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: var(--r-md); font-size: 14px; font-weight: 700; background: var(--chip); }
 	.btn:hover { background: var(--chip-hover); }
 	.btn.primary { background: var(--accent-container); color: var(--accent-text); }

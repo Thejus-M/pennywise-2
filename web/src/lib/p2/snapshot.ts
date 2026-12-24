@@ -5,7 +5,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { p2 } from './client.ts';
+import { p2, P2Error } from './client.ts';
 import { catIconName, seedIcons, spareIcons } from './catIcons.ts';
 import { billLines, itemDetail } from '../split/state.ts';
 import { mainBill } from '../receipts/kinds.ts';
@@ -40,7 +40,15 @@ async function allTxns(): Promise<Any[]> {
 	return out;
 }
 
-const soft = <T>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
+/** A part that did not load keeps what it showed before, and the page says so: an empty
+ *  list would look like lost data. */
+export let failedParts: string[] = [];
+let lastGood: Partial<Views> = {};
+/** At a log out: the next user must not see a part of this one. */
+export function forgetViews() {
+	lastGood = {};
+	failedParts = [];
+}
 
 export type Views = {
 	accounts: Any;
@@ -57,21 +65,30 @@ export type Views = {
 };
 
 export async function loadViews(): Promise<Views> {
+	const failed: string[] = [];
+	const soft = <T>(name: keyof Views, p: Promise<T>, fallback: T): Promise<T> =>
+		p.catch((e) => {
+			if (e instanceof P2Error && (e.status === 401 || e.status === 423)) throw e;
+			failed.push(name);
+			return (lastGood[name] as T | undefined) ?? fallback;
+		});
 	const today = todayIso();
 	const [accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses] = await Promise.all([
 		p2('/views/accounts'),
-		soft(p2(`/views/cards?today=${today}`), { cards: [] }),
+		soft('cards', p2(`/views/cards?today=${today}`), { cards: [] }),
 		p2('/views/categories'),
 		allTxns(),
-		soft(p2('/views/bills'), { bills: [] }),
-		soft(p2('/views/people'), { people: [], names: [] }),
-		soft(p2(`/views/trips?today=${today}`), { trips: [], never: [] }),
-		soft(p2(`/views/recurring?today=${today}`), { series: [], suggestions: [] }),
-		soft(p2('/views/settings'), { settings: {} }),
-		soft(p2('/views/goods'), { goods: [] }),
-		soft(p2('/views/guesses'), { guesses: [] })
+		soft('bills', p2('/views/bills'), { bills: [] }),
+		soft('people', p2('/views/people'), { people: [], names: [] }),
+		soft('trips', p2(`/views/trips?today=${today}`), { trips: [], never: [] }),
+		soft('recurring', p2(`/views/recurring?today=${today}`), { series: [], suggestions: [] }),
+		p2('/views/settings') /* never made up: a write sends whole maps back */,
+		soft('goods', p2('/views/goods'), { goods: [] }),
+		soft('guesses', p2('/views/guesses'), { guesses: [] })
 	]);
-	return { accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses };
+	lastGood = { accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses };
+	failedParts = failed;
+	return lastGood as Views;
 }
 
 /** Pennywise 1's account type: a credit card is "credit", every other account is "checking". */
@@ -580,6 +597,7 @@ export function buildSnapshot(v: Views): Any {
 		groups,
 		trips,
 		tripNever,
+		failed: failedParts,
 		tripCountsRecurring,
 		recurring,
 		dupes

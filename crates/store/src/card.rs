@@ -159,9 +159,31 @@ pub struct State {
     /// A read once gave a total the bank printed, so the opening came from one.
     #[serde(default)]
     had_total: bool,
+    /// The reading the opening was worked out from (day, when it was saved), when that is
+    /// not the first one: the first total ICICI prints, or a figure the user accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) opened_by: Option<(String, String)>,
     /// Payments the opening may hold too; no figure told yet (`opening::hold`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unsure: Vec<Unsure>,
+}
+
+/// Days a payment waits for a figure that tells whether the opening holds it: the days
+/// before the first figure, and two weeks for its line to come.
+const WAIT_DAYS: i64 = crate::opening::UNSETTLED_DAYS + 15;
+
+/// The newest reading of a day, as `opened_by` keeps it.
+fn reading_of(
+    conn: &Connection,
+    account_id: &str,
+    as_of: &str,
+) -> crate::Result<Option<(String, String)>> {
+    let at: Option<String> = conn.query_row(
+        "SELECT max(created_at) FROM balance_reading WHERE account_id = ?1 AND as_of = ?2 AND deleted_at IS NULL",
+        params![account_id, as_of],
+        |r| r.get(0),
+    )?;
+    Ok(at.map(|at| (as_of.to_string(), at)))
 }
 
 fn state_key(account_id: &str) -> String {
@@ -313,7 +335,19 @@ pub(crate) fn explain(
                     sure.push(u.clone());
                 }
             }
-            if let Some(held) = held_ones(&sure, more) {
+            // But an opening that holds exactly this and nothing else says that it was
+            // waiting for these payments, twins or not.
+            let opening: i64 = tx.query_row(
+                "SELECT opening_minor FROM account WHERE id = ?1",
+                [account_id],
+                |r| r.get(0),
+            )?;
+            let held = held_ones(&sure, more).or_else(|| {
+                (opening == more)
+                    .then(|| held_ones(&waiting, more))
+                    .flatten()
+            });
+            if let Some(held) = held {
                 move_opening(tx, account_id, -more)?;
                 waiting.retain(|w| !held.contains(&w.txn_id));
             }
@@ -471,7 +505,14 @@ pub(crate) fn keep_read(
             .as_ref()
             .map(|b| b.unsure.clone())
             .unwrap_or_default(),
+        opened_by: before.as_ref().and_then(|b| b.opened_by.clone()),
     };
+    // An unsettled spend gets its line within days. One that still waits after that must
+    // not take the blame for a new difference.
+    if let Some(d) = Date::parse(as_of) {
+        s.unsure
+            .retain(|u| Date::parse(&u.booked_on).is_none_or(|b| b.days_until(d) <= WAIT_DAYS));
+    }
     let mut opening_set = false;
     if !s.opening_settled && r.figures.unsettled.is_some() && r.figures.outstanding.is_some() {
         // A card first read now got a settled opening (`bank::account_for`).
@@ -498,6 +539,7 @@ pub(crate) fn keep_read(
             |x| x.get(0),
         )?;
         shift_opening(tx, account_id, opening - more)?;
+        s.opened_by = reading_of(tx, account_id, as_of)?;
         opening_set = true;
     }
     if opening_set {
@@ -569,10 +611,11 @@ pub fn accept_bank(tx: &Transaction, a: &AccountId) -> R<Value> {
         |r| r.get(0),
     )?;
     shift_opening(tx, &a.account_id, opening - more)?;
-    if !page.unsure.is_empty() {
-        page.unsure.clear(); // the user decided
-        save_state(tx, &a.account_id, &page)?;
-    }
+    // The user decided. From now on the opening holds what this figure held.
+    page.unsure.clear();
+    page.gap_since = None;
+    page.opened_by = reading_of(tx, &a.account_id, &page.as_of)?;
+    save_state(tx, &a.account_id, &page)?;
     Ok(json!({ "account_id": a.account_id }))
 }
 
@@ -829,6 +872,7 @@ pub(crate) fn demo_page(
         opening_settled: true,
         gap_since: None,
         had_total: true,
+        opened_by: None,
         unsure: Vec::new(),
     };
     conn.execute(

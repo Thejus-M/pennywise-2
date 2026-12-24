@@ -84,9 +84,7 @@
 	.sub {
 		font-size: 12px;
 		color: var(--dim-2);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		text-wrap: balance;
 	}
 	.sub.differs {
 		color: var(--pending);

@@ -16,7 +16,7 @@
 <svelte:head><title>{title} · pennywise</title></svelte:head>
 
 <header>
-	{#if !store.wide}
+	{#if !store.wide && back}
 		<a class="back" href={back} aria-label={store.navigated ? 'Back' : backLabel} onclick={goBack}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></a>
 	{/if}
 	<h1>{title}</h1>

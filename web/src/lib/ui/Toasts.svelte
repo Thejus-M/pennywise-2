@@ -25,7 +25,7 @@
 		position: fixed;
 		left: 50%;
 		/* A page with its own bar at the bottom (the bill viewer on a phone) lifts the toasts over it. */
-		bottom: calc(16px + var(--toast-lift, 0px) + env(safe-area-inset-bottom));
+		bottom: calc(16px + var(--toast-lift, 0px) + var(--toast-base, 0px) + env(safe-area-inset-bottom));
 		transform: translateX(-50%);
 		display: grid;
 		z-index: 100;
@@ -51,6 +51,8 @@
 		box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
 		animation: in var(--t-slow) var(--ease-settle);
 	}
+	/* Over the tab bar of the phone, never on it. */
+	@media (max-width: 899px) { .toasts { --toast-base: 60px; } }
 	.toast.back { opacity: calc(1 - var(--i) * 0.22); }
 	.toasts:hover .toast, .toasts:focus-within .toast {
 		transform: translateY(calc(var(--i) * -50px));
@@ -67,13 +69,17 @@
 		border-color: color-mix(in srgb, var(--credit) 60%, transparent);
 	}
 	.act {
-		color: var(--accent);
+		min-height: 36px;
+		padding: 0 8px;
+		color: var(--accent-text);
 		font-weight: 700;
 	}
 	.x {
 		display: inline-grid;
 		place-items: center;
 		color: var(--dim-2);
+		min-width: 36px;
+		min-height: 36px;
 		padding: 0 4px;
 	}
 	/* Follow through on a slight arc: in from below-left, a small overshoot. */
