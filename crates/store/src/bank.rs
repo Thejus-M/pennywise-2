@@ -503,6 +503,50 @@ fn rewind_opening(tx: &Transaction, account_id: &str) -> R<()> {
     Ok(())
 }
 
+/// Days before the first bank balance in which a card's payment can still have
+/// been unsettled, so not in the opening (`account_for`).
+const UNSETTLED_DAYS: i64 = 10;
+
+/// The first bank balance of an account already held every payment before its
+/// day, and the opening balance was worked out from it. So when such an old
+/// payment turns up later (`added`) or proves to be a copy (`!added`), the
+/// opening moves the other way and the balance stays the bank's. Without this,
+/// history copied in later counts twice.
+pub(crate) fn hold_balance(
+    tx: &Transaction,
+    account_id: &str,
+    booked_on: &str,
+    amount_minor: i64,
+    added: bool,
+) -> R<()> {
+    let first: Option<(String, String, i64, String)> = tx
+        .query_row(
+            "SELECT b.as_of, a.kind, a.opening_minor, a.opening_date FROM balance_reading b \
+             JOIN account a ON a.id = b.account_id WHERE b.account_id = ?1 AND b.deleted_at IS NULL \
+             AND b.source = 'import' ORDER BY b.as_of, b.created_at LIMIT 1",
+            [account_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((as_of, kind, opening, opening_date)) = first else {
+        return Ok(());
+    };
+    let margin = if kind == "credit_card" {
+        UNSETTLED_DAYS
+    } else {
+        0
+    };
+    let Some(held_before) = day(&as_of)?.add_days(-margin) else {
+        return Ok(());
+    };
+    // On or before the opening day a payment is not in the balance at all.
+    if day(booked_on)? >= held_before || booked_on <= opening_date.as_str() {
+        return Ok(());
+    }
+    let by = if added { -amount_minor } else { amount_minor };
+    crate::card::shift_opening(tx, account_id, opening + by)
+}
+
 /// The hidden (void) bank lines from a day on: id, day, amount, text.
 fn hidden_lines(
     tx: &Transaction,
@@ -688,6 +732,7 @@ pub fn import_commit(
                         ),
                         params![id, account_id, l.posted_on, l.amount_minor, l.text],
                     )?;
+                    hold_balance(tx, &account_id, &l.posted_on, l.amount_minor, true)?;
                     (Some(id), None)
                 }
                 Decision::Hold(ids) => {

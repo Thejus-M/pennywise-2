@@ -472,3 +472,68 @@ fn a_hidden_line_stays_hidden_when_a_read_brings_it_again() {
         "and the bank's figure is still shown"
     );
 }
+
+/// The fault of 2026-12-21: history the bank's site had left out was copied in
+/// after the first fetch. The bank's total already held it, so it counted twice.
+#[test]
+fn old_payments_that_turn_up_later_do_not_change_the_balance() {
+    let mut v = vault("hdfc");
+    let recent: Lines = &[
+        ("2026-09-01", -500_00, "LAMP"),
+        ("2026-12-01", -900_00, "CHAIR"),
+    ];
+    v.fetch("2026-12-11", &[one(recent, 1500_00, 0)]);
+    assert_eq!(v.first("2026-12-11"), (1500_00, None));
+    let all: Lines = &[
+        ("2026-09-01", -500_00, "LAMP"),
+        ("2026-10-14", 1009_00, "REFUND OF OCTOBER"),
+        ("2026-10-15", -40_00, "TEA"),
+        ("2026-12-01", -900_00, "CHAIR"),
+    ];
+    let (_, r) = v.fetch("2026-12-21", &[one(all, 1500_00, 0)]);
+    assert_eq!(r["added"], 2);
+    assert_eq!(v.first("2026-12-21"), (1500_00, None));
+    let a = &views::accounts(&v.v.main).unwrap()[0];
+    assert_eq!(a.gap_minor, Some(0), "the payments still add up themselves");
+    // A spend dated close to the first fetch can have been unsettled then.
+    let late: Lines = &[("2026-12-10", -70_00, "LATE")];
+    v.fetch("2026-12-22", &[one(late, 1570_00, 0)]);
+    assert_eq!(v.first("2026-12-22"), (1570_00, None));
+}
+
+/// ICICI prints no total. A figure that is worked out from "amount due" and
+/// "spent this cycle" is never shown; the limit less what is left of it is.
+#[test]
+fn an_icici_card_shows_its_payments_until_the_page_gives_a_total() {
+    let mut v = vault("icici");
+    let card = |lines, owed, page: Option<bool>| Card {
+        ext_ref: "icici:card:9001",
+        lines,
+        owed,
+        page: page.map(|estimated| ReadCard {
+            ext_ref: "icici:card:9001".into(),
+            figures: BankFigures {
+                outstanding: Some(owed),
+                ..Default::default()
+            },
+            estimated,
+            ..Default::default()
+        }),
+    };
+    let a: Lines = &[("2026-12-10", -100_00, "LAMP")];
+    let b: Lines = &[
+        ("2026-12-10", -100_00, "LAMP"),
+        ("2026-12-14", -50_00, "TEA"),
+    ];
+    v.fetch("2026-12-12", &[card(a, 100_00, None)]);
+    for page in [None, Some(true)] {
+        v.fetch("2026-12-16", &[card(b, 900_00, page)]); // the guess is far off
+        assert_eq!(v.first("2026-12-16"), (150_00, None), "{page:?}");
+    }
+    // The first real total sets the opening, with no difference to explain...
+    v.fetch("2026-12-18", &[card(b, 162_00, Some(false))]);
+    assert_eq!(v.first("2026-12-18"), (162_00, None));
+    // ...and from then on a difference is told.
+    v.fetch("2026-12-20", &[card(b, 192_00, Some(false))]);
+    assert_eq!(v.first("2026-12-20"), (192_00, Some(30_00)));
+}
