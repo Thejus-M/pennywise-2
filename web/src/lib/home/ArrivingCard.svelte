@@ -1,8 +1,8 @@
 <script lang="ts">
+	import { openTransaction } from '#lib/open.ts';
 	// Online orders that should be here by now: "Received it?" for each. Nothing
 	// shows while no order is due.
 	import { store } from '#lib/store.svelte.ts';
-	import { goto } from '$app/navigation';
 	import { collapse } from '#lib/motion.ts';
 	import DeliveryLine from '#lib/receipts/DeliveryLine.svelte';
 	import type { Delivery } from '#lib/receipts/delivery.ts';
@@ -13,11 +13,7 @@
 	const shown = $derived(all ? due : due.slice(0, MOST));
 	function open(d: Delivery) {
 		if (d.billId && store.receipts.some((r: any) => r.id === d.billId)) store.openViewer(d.billId);
-		else if (d.txnId) {
-			store.clearFilters();
-			store.openId = d.txnId;
-			void goto('/transactions');
-		}
+		else if (d.txnId) openTransaction(d.txnId);
 	}
 </script>
 

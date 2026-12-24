@@ -271,7 +271,7 @@
 						{/if}
 					</section>
 					{#if current}
-						<aside class="card sidepanel">{#key current.id + (store.editId ?? '')}<RowPanel t={current} side />{/key}</aside>
+						<aside class="card sidepanel">{#key current.id}<RowPanel t={current} side />{/key}</aside>
 					{/if}
 				</div>
 			{/if}

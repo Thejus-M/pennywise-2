@@ -1,7 +1,7 @@
 <script lang="ts">
 	// One labelled value of a ticket or a slip, tapped to correct it. A value that
 	// was not read shows only where it can be typed.
-	import InlineEdit from '../InlineEdit.svelte';
+	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 
 	let {
 		label,

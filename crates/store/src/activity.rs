@@ -168,7 +168,7 @@ fn words(name: &str) -> Option<&'static str> {
         "refund.reject" => "Said it is not a refund",
         "refund.expect" => "Waiting for a refund",
         "payee.rename" => "Changed a name",
-        "payee.teach" => "Taught a name to later payments",
+        "payee.teach" => "Set the category of a payee",
         "payee.merge" => "Joined two names",
         "category.create" => "Added a category",
         "category.archive" => "Archived a category",

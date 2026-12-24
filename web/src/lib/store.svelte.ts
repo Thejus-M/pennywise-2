@@ -14,6 +14,7 @@ import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+export type Want = 'name' | 'note' | 'category';
 export type Toast = { id: number; text: string; tone?: 'debit' | 'credit' | ''; retry?: () => void; undo?: () => void; key?: string };
 
 // Names of what device.ts keeps, encrypted.
@@ -70,8 +71,12 @@ class Store {
 		this.viewerId = null;
 		this.viewerMin = false;
 	}
-	editId = $state<string | null>(null);
+	/** What the panel of `id` puts the focus in as soon as it is drawn; the panel clears it. */
+	want = $state.raw<{ id: string; what: Want } | null>(null);
+	/** "From the bank" is open in the panel of this payment. */
 	infoId = $state<string | null>(null);
+	/** The list scrolls to this payment and lights it up; the list clears it. */
+	jumpId = $state<string | null>(null);
 	/** App layout (≥ 900px): navigation rail, dashboard, side panels. */
 	wide = $state(false);
 	/** A page of the app was open before this one, so Back stays in the app. */
@@ -707,7 +712,7 @@ class Store {
 
 	/** Applies `patch` to the snapshot at once, then runs the command. A
 	 *  failed write reloads the real snapshot, which undoes the patch. */
-	async write(args: string[], patch?: (s: Any) => Any): Promise<{ cmd?: string } | null> {
+	async write(args: string[], patch?: (s: Any) => Any): Promise<{ cmd?: string; payments?: number } | null> {
 		if (this.offline) {
 			this.toast('Needs the server. Try again when it is back.', 'debit');
 			return null;
@@ -759,44 +764,103 @@ class Store {
 	}
 
 	setReviewed(ids: string[], value: boolean) {
-		if (ids.length === 0 || this.cashewTracks) return;
+		if (ids.length === 0 || this.cashewTracks) return Promise.resolve(null);
 		const set = new Set(ids);
 		const args = ids.length === 1 ? ['set-tracked', ids[0], value ? '1' : '0'] : ['set-tracked-many', value ? '1' : '0', ...ids];
-		this.write(args, (s) => ({
+		return this.write(args, (s) => ({
 			...s,
 			transactions: s.transactions.map((t: Any) => (set.has(t.id) ? { ...t, tracked: value } : t))
 		}));
 	}
 
-	rename(groupKey: string, name: string) {
+	/** Undo for a change of more than one command: the last one goes back first. */
+	private back(...cmds: (string | undefined)[]): (() => void) | undefined {
+		const ids = cmds.filter((c): c is string => !!c).reverse();
+		if (!ids.length) return undefined;
+		return async () => {
+			for (const id of ids) if (!(await this.write(['undo', id]))) return;
+		};
+	}
+	/** One change of a payment, with Undo. False: it was not saved. */
+	private async change(args: string[], patch: (s: Any) => Any, say: string | ((n?: number) => string)): Promise<boolean> {
+		const done = await this.write(args, patch);
+		if (!done) return false;
+		this.toast(typeof say === 'string' ? say : say(done.payments), '', undefined, 'edit', this.back(done.cmd));
+		return true;
+	}
+	/** How many payments carry the name of this one's payee. */
+	countOf(groupKey: string): number {
+		return groupKey.startsWith('payee:') ? this.transactions.filter((t: Any) => t.groupKey === groupKey).length : 1;
+	}
+	/** Reviewed or not, with Undo (R, the swipe, the panel). */
+	async toggleReviewed(t: Any) {
+		const was = !!t.tracked;
+		const done = await this.setReviewed([t.id], !was);
+		if (done) this.toast(was ? 'Marked as not reviewed.' : 'Marked as reviewed.', '', undefined, 'edit', this.back(done.cmd));
+	}
+
+	/** Every payment from this payee gets the name. '' goes back to the bank's own text. */
+	rename(t: { id: string; groupKey: string; name?: string }, name: string) {
 		const n = name.trim();
-		this.write(n ? ['rename', groupKey, n] : ['rename', groupKey], (s) => {
-			const names = { ...(s.merchantNames ?? {}) };
-			if (n) names[groupKey] = n;
-			else delete names[groupKey];
-			return { ...s, merchantNames: names };
-		});
+		const many = this.countOf(t.groupKey);
+		return this.change(
+			n ? ['rename', t.id, n] : ['rename', t.id],
+			(s) => ({
+				...s,
+				transactions: s.transactions.map((x: Any) => (n && x.groupKey === t.groupKey ? { ...x, counterparty: n, groupKey: x.groupKey.startsWith('payee:') ? `payee:${n}` : x.groupKey } : x))
+			}),
+			!n ? 'The name is the one of the bank again.' : many > 1 ? `${many} payments are now called ${n}.` : `Now called ${n}.`
+		);
 	}
 
 	setNote(id: string, note: string) {
 		const n = note.trim();
-		this.write(['txn-note', id, n], (s) => {
-			const notes = { ...(s.txnNotes ?? {}) };
-			if (n) notes[id] = n;
-			else delete notes[id];
-			return { ...s, txnNotes: notes };
-		});
+		return this.change(
+			['txn-note', id, n],
+			(s) => {
+				const notes = { ...(s.txnNotes ?? {}) };
+				if (n) notes[id] = n;
+				else delete notes[id];
+				return { ...s, txnNotes: notes };
+			},
+			n ? 'Note saved.' : 'Note removed.'
+		);
 	}
 
-	setCategory(t: Any, category: string, sub: string, onlyThis: boolean) {
-		const key = t.groupKey;
-		this.write(['txn-category', t.id, category, sub, ...(onlyThis ? ['--only-this'] : [])], (s) => ({
+	private categoryPatch(t: Any, category: string, sub: string, onlyThis: boolean) {
+		// Only the payments that follow the payee: an own pick, a bill or a rule of the user stays.
+		const follows = (x: Any) => ['', 'none', 'payee', 'rule', 'guess'].includes(x.catSource ?? '');
+		return (s: Any) => ({
 			...s,
 			transactions: s.transactions.map((x: Any) =>
-				x.id === t.id || (!onlyThis && key && x.groupKey === key)
-					? { ...x, category, subcategory: sub, categoryBy: onlyThis ? 'txn' : 'payee' }
+				x.id === t.id || (!onlyThis && t.groupKey?.startsWith('payee:') && x.groupKey === t.groupKey && follows(x))
+					? { ...x, category, subcategory: sub, categoryBy: onlyThis ? 'txn' : 'payee', catSource: onlyThis ? 'txn' : 'payee' }
 					: x
 			)
+		});
+	}
+	setCategory(t: Any, category: string, sub: string, onlyThis: boolean) {
+		const what = sub ? `${category} › ${sub}` : category;
+		return this.change(['txn-category', t.id, category, sub, ...(onlyThis ? ['--only-this'] : [])], this.categoryPatch(t, category, sub, onlyThis), (n) =>
+			!onlyThis && (n ?? 1) > 1 ? `${n} payments from ${M.transactionDisplayName(t, this.merchantNames)} are now ${what}.` : `Now ${what}.`
+		);
+	}
+	/** A category picked in a review run: it answers the payment, and the next one opens at once. */
+	async reviewPick(t: Any, category: string, sub: string, onlyThis: boolean) {
+		const first = this.write(['txn-category', t.id, category, sub, ...(onlyThis ? ['--only-this'] : [])], this.categoryPatch(t, category, sub, onlyThis));
+		this.reviewDone++;
+		this.openNext(t.id);
+		const done = await first;
+		// The category was not saved: the payment stays to review.
+		if (!done) return;
+		const seen = this.cashewTracks ? null : await this.setReviewed([t.id], true);
+		const back = this.back(done.cmd, seen?.cmd);
+		const n = done.payments ?? 1;
+		this.toast(`${n > 1 && !onlyThis ? `${n} payments are` : `${M.transactionDisplayName(t, this.merchantNames)} is`} now ${sub ? `${category} › ${sub}` : category}.`, '', undefined, 'edit', back && (() => {
+			back();
+			if (!this.reviewRun) return;
+			this.reviewDone = Math.max(0, this.reviewDone - 1);
+			this.edit(t.id, 'category');
 		}));
 	}
 
@@ -894,26 +958,40 @@ class Store {
 		this.showReview();
 		this.reviewSkipped.clear();
 		this.reviewRun = true;
+		this.reviewDone = this.reviewSkips = 0;
 		this.reviewNext();
 	}
+	/** Payments answered in this run. */
+	reviewDone = $state(0);
+	/** Payments passed over in this run; they stay to review. */
+	reviewSkips = $state(0);
 	/** Marks `doneId` reviewed (when given) and opens the next row to review. */
 	reviewNext(doneId?: string) {
 		if (doneId) {
+			this.reviewDone++;
 			if (this.cashewTracks) this.reviewSkipped.add(doneId);
-			else this.setReviewed([doneId], true);
+			else {
+				const t = this.transactions.find((x: Any) => x.id === doneId);
+				if (t && !t.tracked) void this.toggleReviewed(t);
+			}
 		}
+		this.openNext(doneId);
+	}
+	private openNext(doneId?: string) {
 		const next = this.transactions.find(
 			(t: Any) => !t.tracked && !t.accountClosed && t.id !== doneId && !this.reviewSkipped.has(t.id)
 		);
 		if (!next) {
 			this.stopReview();
-			this.toast(this.toReview ? 'Review run finished. Skipped rows stay to review.' : 'Review done. Every row is checked.', 'credit');
+			this.toast(this.toReview > (doneId ? 1 : 0) ? 'Review run finished. Skipped rows stay to review.' : 'Review done. Every row is checked.', 'credit');
 			return;
 		}
-		this.edit(next.id);
+		this.edit(next.id, 'category');
+		this.jumpId = next.id;
 	}
 	skipReview() {
 		if (this.openId) this.reviewSkipped.add(this.openId);
+		this.reviewSkips = this.reviewSkipped.size;
 		this.reviewNext();
 	}
 	stopReview() {
@@ -921,20 +999,37 @@ class Store {
 		this.closeRow();
 	}
 
-	/** Opens the row in edit mode (F2, ✎). */
-	edit(id: string) {
+	/** Opens the row and puts the focus in its name, note or category (F2, N, C). */
+	edit(id: string, what: Want = 'name') {
 		this.openId = id;
-		this.infoId = null;
-		this.editId = id;
+		this.want = { id, what };
 	}
-	/** Toggles the "Explain" card (I, ⓘ). */
+	/** Opens and closes "From the bank" (I). */
 	explain(id: string) {
 		this.openId = id;
-		this.editId = null;
 		this.infoId = this.infoId === id ? null : id;
 	}
 	closeRow() {
-		this.openId = this.editId = this.infoId = null;
+		this.openId = this.infoId = null;
+		this.want = null;
+	}
+	/** Shows a payment in the list, wherever it is: the row opens, the list goes to it. The page goes to
+	 *  /transactions itself (lib/open.ts). */
+	showTransaction(id: string) {
+		const t = this.transactions.find((x: Any) => x.id === id);
+		const row = t?.transferId ?? (t?.transferSelf ? 'self:' + id : id);
+		this.closeRow();
+		this.selectionMode = false;
+		this.selected = {};
+		if (this.reviewRun) this.reviewRun = false;
+		if (!this.rows.some((r: Any) => r.id === row)) {
+			const [filter, picks] = [this.filter, this.picks];
+			const was = this.filterCount > 0 || !!filter.q;
+			this.clearFilters();
+			if (was) this.toast('The filters are cleared to show this payment.', '', undefined, 'filter', () => { this.filter = filter; this.picks = picks; this.saveFilter(); });
+		}
+		this.openId = row;
+		this.jumpId = row;
 	}
 
 	// ---- receipts and notes ----------------------------------------------
@@ -1333,16 +1428,16 @@ class Store {
 		}));
 		if (!done) return;
 		const cmd = done.cmd;
-		this.toast('Removed the copy.', '', undefined, 'copy', cmd ? () => void this.write(['undo', cmd]) : undefined);
+		this.toast('The copy is hidden.', '', undefined, 'copy', cmd ? () => void this.write(['undo', cmd]) : undefined);
 	}
 	/** Treat payee `from` as payee `to`: one name, one taught category, one Top payees line. */
-	mergePayee(from: string, to: string) {
-		this.write(['merchant-merge', from, to], (s) => ({
+	async mergePayee(from: string, to: string) {
+		const done = await this.write(['merchant-merge', from, to], (s) => ({
 			...s,
 			merchantAlias: { ...(s.merchantAlias ?? {}), [from]: to },
 			transactions: s.transactions.map((t: Any) => (t.groupKey === from ? { ...t, groupKey: to, groupKeyOrig: from } : t))
 		}));
-		this.toast('Payees merged.', 'credit', undefined);
+		if (done) this.toast('They are one payee now.', '', undefined, 'edit', this.back(done.cmd));
 	}
 	unmergePayee(from: string) {
 		this.write(['merchant-merge', '--undo', from], (s) => {

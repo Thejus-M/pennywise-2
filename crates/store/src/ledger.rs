@@ -700,8 +700,20 @@ pub fn txn_categorise(tx: &Transaction, a: &TxnCategorise) -> R<Value> {
         ),
         params![a.id, a.category_id],
     )?;
+    follow_pick(tx, &a.id, a.flow, &a.category_id)?;
+    Ok(json!({ "id": a.id }))
+}
+
+/// What a pick does to the payment's transfer or refund link, also when the pick itself is
+/// a rule for the payee.
+pub fn follow_pick(
+    tx: &Transaction,
+    txn_id: &str,
+    flow: Option<Flow>,
+    category_id: &Option<String>,
+) -> R<()> {
     // The flow this choice gives: the user's, else the category's.
-    let flow: Option<String> = match (a.flow, &a.category_id) {
+    let flow: Option<String> = match (flow, category_id) {
         (Some(f), _) => Some(f.as_str().to_string()),
         (None, Some(c)) => tx
             .query_row(
@@ -712,8 +724,7 @@ pub fn txn_categorise(tx: &Transaction, a: &TxnCategorise) -> R<Value> {
             .optional()?,
         (None, None) => None,
     };
-    crate::transfer::follow_category(tx, &a.id, flow.as_deref())?;
-    Ok(json!({ "id": a.id }))
+    crate::transfer::follow_category(tx, txn_id, flow.as_deref())
 }
 
 #[derive(Debug, Deserialize)]

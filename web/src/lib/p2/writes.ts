@@ -4,7 +4,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { command, commandWithId, p2, P2Error } from './client.ts';
+import { command, commandDone, commandWithId, p2, P2Error } from './client.ts';
 import { failedParts, type Views } from './snapshot.ts';
 import { lookups } from './snapshot.ts';
 import { billPatch } from '../receipts/bill-patch.ts';
@@ -76,39 +76,40 @@ async function refundLinkOf(txnId: string, wantState?: string): Promise<string |
 }
 
 /** Runs one write. Returns the command's id where the screen offers Undo (see 'undo'). */
-export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | void> {
+export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | { cmd: string; payments?: number } | void> {
 	const [name, ...rest] = args;
 	const pos = positional(rest);
 	switch (name) {
 		case 'set-tracked':
-			await command('txn.review', { id: pos[0], reviewed: flag(pos[1]) });
-			return;
+			return commandWithId('txn.review', { id: pos[0], reviewed: flag(pos[1]) });
 		case 'set-tracked-many':
-			await command('txn.review_many', { ids: pos.slice(1), reviewed: flag(pos[0]) });
-			return;
+			return commandWithId('txn.review_many', { ids: pos.slice(1), reviewed: flag(pos[0]) });
 		case 'txn-note':
-			await command('txn.note', { id: pos[0], note: pos[1] ?? '' });
-			return;
+			return commandWithId('txn.note', { id: pos[0], note: pos[1] ?? '' });
 		case 'txn-category': {
 			const [id, category, sub] = pos;
 			const cid = categoryId(ctx, category, sub ?? '');
 			if (category && !cid) throw new P2Error(400, 'invalid', `No category called ${category}${sub ? ' › ' + sub : ''}.`);
-			const onlyThis = rest.includes('--only-this');
-			const t = txnOf(ctx, id);
-			if (!onlyThis && t?.p2?.payee) await command('payee.teach', { txn_id: id, category_id: cid });
-			await command('txn.categorise', { id, category_id: cid });
-			return;
+			// One command for "all from this payee": one Undo brings every payment back.
+			if (!rest.includes('--only-this') && txnOf(ctx, id)?.p2?.payee) return commandDone('payee.teach', { txn_id: id, category_id: cid });
+			return commandDone('txn.categorise', { id, category_id: cid });
+		}
+		case 'txn-category-many': {
+			const [category, sub, ...ids] = pos;
+			const cid = categoryId(ctx, category, sub);
+			if (category && !cid) throw new P2Error(400, 'invalid', `No category called ${category}${sub ? ' › ' + sub : ''}.`);
+			return commandWithId('txn.categorise_many', { ids, category_id: cid });
 		}
 		case 'rename': {
-			const [groupKey, newName] = pos;
-			const t = (ctx.snap?.transactions ?? []).find((x: Any) => x.groupKey === groupKey);
+			// The payment, not the group key: the key has the old name in it.
+			const [id, newName] = pos;
+			const t = txnOf(ctx, id);
 			const payee = t ? await payeeIdOf(t.id) : null;
 			if (!payee) throw new P2Error(400, 'invalid', 'This payment has no payee to rename yet.');
 			// No name: back to the bank's own text for it.
 			const name = newName || String(t?.merchant ?? '').trim().slice(0, 80);
 			if (!name) throw new P2Error(400, 'invalid', 'The bank gave no name for this payment.');
-			await command('payee.rename', { id: payee, name });
-			return;
+			return commandWithId('payee.rename', { id: payee, name });
 		}
 		case 'bill-paid': {
 			const card = (ctx.snap?.cardOverviews ?? []).find((c: Any) => c.accountId === pos[0]);
@@ -317,7 +318,7 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			const done = await commandWithId('payee.merge', { from_id: from, into_id: into });
 			undos[pos[0]] = done;
 			await command('setting.set', { key: 'payee.merge_undo', value: undos });
-			return;
+			return done;
 		}
 		case 'receipt-cash':
 		case 'receipt-ignore':

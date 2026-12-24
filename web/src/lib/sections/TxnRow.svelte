@@ -76,12 +76,6 @@
 		return null;
 	});
 
-	// The pencil opens the edit panel. It must not also toggle the row.
-	function editRow(e: Event) {
-		e.stopPropagation();
-		store.edit(t.id);
-	}
-
 	function toggleOpen() {
 		if (store.selectionMode) return toggleSelect();
 		if (open && !store.wide) store.closeRow();
@@ -99,14 +93,22 @@
 	function keys(e: KeyboardEvent) {
 		if (e.target !== e.currentTarget) return;
 		const k = e.key;
-		// The edit form of this row is open: letters belong to it, not to the row.
-		if (store.editId === t.id && k !== 'Escape') return;
+		// The panel is about to take the focus: what you type now is for its field, not for the row.
+		if (store.want?.id === t.id && k !== 'Escape') return;
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
-		if (k === 'ArrowRight') store.openId = t.id;
+		if ((k === 'ArrowRight' || k === 'Enter') && open && !store.selectionMode) {
+			// Into the open panel; Esc there comes back here.
+			const row = e.currentTarget as HTMLElement;
+			const panel = store.wide ? document.querySelector('.panel.side') : row.closest('.wrap')?.querySelector('.panel');
+			panel?.querySelector<HTMLElement>('.facts button')?.focus();
+		} else if (k === 'ArrowRight') store.openId = t.id;
 		else if (k === 'ArrowLeft') store.closeRow();
 		else if (k === 'F2') store.edit(t.id);
+		else if (k === 'c' || k === 'C') store.edit(t.id, 'category');
+		else if (k === 'n' || k === 'N') store.edit(t.id, 'note');
+		else if ((k === 'b' || k === 'B') && store.receiptByTxn[t.id]) store.openViewer(store.receiptByTxn[t.id].id);
 		else if (k === 'i' || k === 'I') store.explain(t.id);
-		else if (k === 'r' || k === 'R') store.setReviewed([t.id], !t.tracked);
+		else if (k === 'r' || k === 'R') void store.toggleReviewed(t);
 		else if ((k === 'x' || k === 'X' || k === ' ') && store.selectionMode) toggleSelect();
 		else if (k === 'Enter') toggleOpen();
 		else if (k === 'Escape' && open) store.closeRow();
@@ -123,8 +125,8 @@
 <div
 	class="wrap"
 	use:swipeRow={{
-		right: store.cashewTracks || isLeg ? undefined : { label: t.tracked ? 'Mark new' : 'Reviewed', tone: 'ok', run: () => { const was = t.tracked; store.setReviewed([t.id], !was); store.toast(was ? 'Marked as not reviewed.' : 'Marked as reviewed.', '', undefined, 'review', () => store.setReviewed([t.id], !!was)); } },
-		left: { label: 'Edit', tone: 'warn', run: () => store.edit(t.id) }
+		right: store.cashewTracks || isLeg ? undefined : { label: t.tracked ? 'Mark new' : 'Reviewed', tone: 'ok', run: () => void store.toggleReviewed(t) },
+		left: isLeg ? undefined : { label: 'Category', tone: 'warn', run: () => store.edit(t.id, 'category') }
 	}}
 >
 	<div
@@ -185,11 +187,6 @@
 					{#if hasBill}<span class="mark" style="--m: var(--mark-bill)" title="Has a bill">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18l-2.5-1.6L12 21l-2.5-1.6L7 21z M9.5 8h5 M9.5 11.5h5" /></svg>
 						</span>{/if}
-					{#if open}<span class="mark pencil" style="--m: var(--dim-1, var(--fg))" role="button" tabindex="0" title="Edit name, category and note" aria-label="Edit this payment"
-							onclick={editRow}
-							onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); editRow(e); } }}>
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3zM13.5 7.5l3 3" /></svg>
-						</span>{/if}
 					{#if t.refundOf !== undefined || t.refundState}<span class="mark" style="--m: var(--mark-refund)" title={t.refundState === 'pending' ? 'Refund pending' : 'Refund'}>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5 M4 12h11a5 5 0 0 1 0 10h-2" /></svg>
 						</span>{/if}
@@ -224,9 +221,7 @@
 	{#if t.ai && store.filter.ai === 'only' && !(open && !store.wide)}<AiLine {t} inRow />{/if}
 	{#if open && !store.wide}
 		<div transition:slide={{ duration: 280, easing: quintOut }}>
-			{#key t.id + (store.editId ?? '')}
-				<RowPanel {t} />
-			{/key}
+			{#key t.id}<RowPanel {t} />{/key}
 		</div>
 	{/if}
 </div>
@@ -237,6 +232,8 @@
 	.spl { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim-1); font-size: 11px; font-weight: 600; }
 	.spl.open { color: var(--pending); }
 	.spl svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+	/* Under the status line when a link brings it to the top (phone). */
+	.row { scroll-margin-top: calc(72px + env(safe-area-inset-top)); }
 	.row {
 		display: flex;
 		align-items: center;
@@ -351,15 +348,6 @@
 		flex: none;
 		display: grid;
 		place-items: center;
-	}
-	.pencil {
-		margin-left: 6px;
-		cursor: pointer;
-		border-radius: var(--r-sm);
-	}
-	.pencil:hover,
-	.pencil:focus-visible {
-		opacity: 0.7;
 	}
 	.mark svg {
 		width: 15px;

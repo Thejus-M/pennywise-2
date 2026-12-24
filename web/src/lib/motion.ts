@@ -85,7 +85,7 @@ export function countUp(node: HTMLElement, params: { value: number; format: (n: 
 }
 
 /** Exaggerated feedback: re-run a one-shot CSS animation class (pop, shake, flash, pulse). */
-export function replay(node: Element | null | undefined, cls: 'pop' | 'shake' | 'flash' | 'pulse' | 'bump' | 'refilter') {
+export function replay(node: Element | null | undefined, cls: 'pop' | 'shake' | 'flash' | 'pulse' | 'bump' | 'refilter' | 'lit') {
 	if (!node || reduced()) return;
 	if (cls === 'pop') buzz('success');
 	else if (cls === 'shake') buzz('warn');

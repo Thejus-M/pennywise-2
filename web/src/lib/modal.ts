@@ -53,7 +53,7 @@ export function modal(node: HTMLElement, options: ModalOptions) {
 		const all = () => [...node.querySelectorAll<HTMLElement>(FOCUS)].filter(can);
 		// After the frame is in its place: a sheet that moves to the end of the page loses a focus it has already.
 		queueMicrotask(() => {
-			if (stop && !node.contains(document.activeElement)) (all().find((x) => !x.hasAttribute('data-close')) ?? node).focus();
+			if (stop && !node.contains(document.activeElement)) (all().find((x) => !x.hasAttribute('data-close') && !x.hasAttribute('data-late')) ?? node).focus();
 		});
 		function key(e: KeyboardEvent) {
 			if (e.key === 'Escape' && !e.defaultPrevented) {

@@ -20,9 +20,14 @@
 				['↑ ↓', 'move between rows'],
 				['→ or Enter', 'open the row'],
 				['← or Esc', 'close the row (Esc also stops a review run)'],
-				['F2', 'edit name, category, note'],
-				['I', 'explain where the row came from'],
-				...(store.cashewTracks ? [] : ([['R', 'mark reviewed or not']] as Key[])),
+				['→ or Enter, again', 'go into the open payment (Esc comes back)'],
+				['C', 'change the category'],
+				['1 … 6', 'in the picker: take a likely category'],
+				['N', 'write a note'],
+				['F2', 'change the name'],
+				['B', 'open its bill'],
+				['I', 'show what the bank says'],
+				...(store.cashewTracks ? [] : ([['R', 'mark reviewed or not'], ['S', 'in a review run: skip']] as Key[])),
 				['X or Space', 'select the row (selection mode)']
 			]
 		},
