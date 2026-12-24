@@ -66,6 +66,7 @@ routes! {
     POST "/api/v1/auth/passcode/unlock" Session auth::passcode_unlock;
     POST "/api/v1/auth/passcode/remove" Session auth::passcode_remove;
     POST "/api/v1/auth/logout" Session auth::logout;
+    POST "/api/v1/auth/logout-others" Session auth::logout_others;
     POST "/api/v1/auth/password" Session auth::change_password;
     POST "/api/v1/auth/totp/begin" Session auth::totp_begin;
     POST "/api/v1/auth/totp/confirm" Session auth::totp_confirm;

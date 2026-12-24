@@ -7,6 +7,8 @@
 	import { store } from '#lib/store.svelte.ts';
 	import { amountsHidden, getPref, setThemeAnimated, toggleAmounts } from '#lib/prefs.ts';
 	import Icon from '#lib/ui/Icon.svelte';
+	import { SECTIONS, findSettings, settingHref } from '#lib/settings/index.ts';
+	import { settings } from '#lib/settings/state.svelte.ts';
 
 	type Cmd = { id: string; label: string; hint: string; run: () => void };
 
@@ -18,10 +20,14 @@
 
 	const base = $derived<Cmd[]>([
 		{ id: 'home', label: 'Go to Home', hint: 'page', run: () => goto('/') },
+		{ id: 'ins', label: 'Go to Insights', hint: 'page', run: () => goto('/insights') },
 		{ id: 'txns', label: 'Go to Transactions', hint: 'page', run: () => goto('/transactions') },
 		{ id: 'bills', label: 'Go to Bills', hint: 'page', run: () => goto('/bills') },
 		{ id: 'rcpt', label: 'Go to Receipts', hint: 'page', run: () => goto('/receipts') },
 		{ id: 'acc', label: 'Go to Accounts', hint: 'page', run: () => goto('/accounts') },
+		{ id: 'items', label: 'Go to Items', hint: 'page', run: () => goto('/items') },
+		{ id: 'trips', label: 'Go to Trips', hint: 'page', run: () => goto('/trips') },
+		{ id: 'act', label: 'Go to Activity', hint: 'page', run: () => goto('/activity') },
 		{ id: 'set', label: 'Go to Settings', hint: 'page', run: () => goto('/settings') },
 		...(store.cashewTracks ? [] : [{ id: 'review', label: `Start a review run (${store.toReview} rows)`, hint: 'R on Home', run: () => { store.startReview(); goto('/transactions'); } }]),
 		{ id: 'review-list', label: `Show the ${store.toReview} rows ${store.cashewTracks ? 'not in Cashew yet' : 'to review'}`, hint: 'transactions', run: () => { store.showReview(); goto('/transactions'); } },
@@ -37,9 +43,11 @@
 	]);
 	const list = $derived.by(() => {
 		const s = q.trim().toLowerCase();
-		const hits = s ? base.filter((c) => c.label.toLowerCase().includes(s)) : base.slice(0, 9);
+		const hits = s ? base.filter((c) => c.label.toLowerCase().includes(s)).slice(0, 6) : base.slice(0, 9);
+		// "password" or "font": the setting itself.
+		for (const x of s.length > 1 ? findSettings(s, settings.sections).slice(0, 4) : []) hits.push({ id: 's-' + x.name, label: x.name, hint: `Settings · ${SECTIONS.find((k) => k.id === x.section)!.name}`, run: () => goto(settingHref(x)) });
 		if (s) hits.push({ id: 'search', label: `Search transactions for “${q.trim()}”`, hint: 'search', run: () => { store.clearFilters(); store.setFilterPart('q', q.trim()); goto('/transactions'); } });
-		return hits.slice(0, 9);
+		return hits.slice(0, 11);
 	});
 
 	// Focus goes back where it was when the palette closes (QA R2-13).
