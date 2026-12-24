@@ -2,8 +2,9 @@
 	// UX2: "?" opens the keys of the current page (and the global ones).
 	import { page } from '$app/state';
 	import { store } from '#lib/store.svelte.ts';
+	import Sheet from '#lib/ui/Sheet.svelte';
 
-	let dialog = $state<HTMLDialogElement>();
+	let open = $state(false);
 	type Key = [string, string];
 	const global: Key[] = [
 		['Ctrl K', 'command palette: pages, fetch, categories, search'],
@@ -44,18 +45,14 @@
 		const typing = !!el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable);
 		if (e.key !== '?' || typing || e.ctrlKey || e.metaKey || e.altKey) return;
 		e.preventDefault();
-		if (dialog?.open) dialog.close();
-		else dialog?.showModal();
+		open = !open;
 	}
 </script>
 
 <svelte:window onkeydown={keys} />
 
-<dialog bind:this={dialog} aria-label="Keyboard keys" onclick={(e) => e.target === dialog && dialog?.close()}>
-	<header>
-		<h2>Keys</h2>
-		<button class="x" aria-label="Close" onclick={() => dialog?.close()}>Esc</button>
-	</header>
+{#if open}
+<Sheet title="Keys" onclose={() => (open = false)}>
 	{#if here}
 		<h3>{here.title}</h3>
 		<dl>
@@ -66,30 +63,10 @@
 	<dl>
 		{#each global as [k, d] (k)}<dt><kbd>{k}</kbd></dt><dd>{d}</dd>{/each}
 	</dl>
-</dialog>
+</Sheet>
+{/if}
 
 <style>
-	dialog {
-		width: min(460px, calc(100vw - 32px));
-		padding: 20px 22px;
-		border: 0;
-		border-radius: var(--r-lg);
-		background: var(--raised);
-		color: var(--fg);
-		box-shadow: var(--elev);
-	}
-	dialog::backdrop {
-		background: rgb(0 0 0 / 0.4);
-	}
-	header {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-	}
-	h2 {
-		margin: 0;
-		font-size: 18px;
-	}
 	h3 {
 		margin: 16px 0 8px;
 		font-size: 12px;
@@ -118,35 +95,5 @@
 		background: var(--surface);
 		border: 1px solid var(--sep);
 		white-space: nowrap;
-	}
-	.x {
-		font-family: var(--mono);
-		font-size: 12px;
-		padding: 4px 8px;
-		border-radius: var(--r-sm);
-		background: var(--surface);
-		border: 0;
-		color: var(--dim-2);
-	}
-	@keyframes help-in {
-		from {
-			opacity: 0;
-			transform: translateY(10px) scale(0.97);
-		}
-	}
-	@keyframes scrim-in {
-		from {
-			opacity: 0;
-		}
-	}
-	dialog[open] {
-		animation: help-in var(--t-slow) var(--ease-spring);
-	}
-	dialog[open]::backdrop {
-		animation: scrim-in var(--t-mid) var(--ease-out);
-	}
-	dialog[open] dl > * {
-		animation: pw-rise var(--t-slow) var(--ease-out) both;
-		animation-delay: 80ms;
 	}
 </style>

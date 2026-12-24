@@ -1,9 +1,10 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	// Newest rows across every bank, or only the ones to review. A tick marks
 	// a row reviewed in place; a click opens it in Transactions.
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { press, replay, glide } from '#lib/motion.ts';
+	import { replay } from '#lib/motion.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
@@ -30,12 +31,7 @@
 
 <section class="card" aria-labelledby="rec-title">
 	<h2 class="card-title" id="rec-title">
-		<span class="tabs" role="tablist" use:glide={{ active: 'button.on', bg: 'var(--fill-selected)', radius: '8px' }}>
-			<button role="tab" aria-selected={tab === 'all'} class:on={tab === 'all'} use:press onclick={() => (tab = 'all')}>Recent</button>
-			<button role="tab" aria-selected={tab === 'review'} class:on={tab === 'review'} use:press onclick={() => (tab = 'review')}>
-				To review{#if store.toReview > 0}<span class="count">{store.toReview}</span>{/if}
-			</button>
-		</span>
+		<Segment title tabs label="Recent payments or the ones to review" value={tab} onpick={(v) => (tab = v)} options={[{ id: 'all', label: 'Recent' }, { id: 'review', label: 'To review', count: store.toReview }]} />
 		{#if tab === 'review' && store.toReview > 0}
 			<a href="/transactions" title="R" onclick={() => store.startReview()}>Start review</a>
 		{:else}

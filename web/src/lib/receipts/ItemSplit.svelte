@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	// The split of one bill item (or one club of items), inside the bill: who
 	// has it, and how: evenly, by percent, by number of shares, or by amount.
 	// A live line shows that it adds up to the price. Nothing is saved here: the
@@ -6,7 +7,7 @@
 	import { M } from '#lib/store.svelte.ts';
 	import * as S from '#lib/split/state.ts';
 	import { lineShares, personInitials, splitColor } from '#lib/split/maths.ts';
-	import { glide, buzz } from '#lib/motion.ts';
+	import { buzz } from '#lib/motion.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 
 	let {
@@ -84,11 +85,7 @@
 		{/if}
 	</div>
 
-	<div class="modes" role="radiogroup" aria-label="How to split" use:glide={{ active: 'button.on', bg: 'var(--accent-container)', radius: 'var(--r-md)' }}>
-		{#each MODES as [m, label, ic] (m)}
-			<button role="radio" aria-checked={mode === m} class:on={mode === m} title={label} onclick={() => setMode(m)}><Icon name={ic} size={16} /><span class="ml">{label}</span></button>
-		{/each}
-	</div>
+	<div><Segment label="How to split" value={mode} onpick={setMode} options={MODES.map(([id, label, icon]) => ({ id, label, icon }))} /></div>
 
 	{#if tick && tick.people.length}
 		<ul class="vals">
@@ -174,30 +171,6 @@
 		color: inherit;
 		font-size: 16px;
 	}
-	.modes {
-		display: inline-flex;
-		justify-self: start;
-		gap: 2px;
-		padding: 3px;
-		border-radius: var(--r-md);
-		background: var(--chip);
-		max-width: 100%;
-	}
-	.modes button {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		min-height: 36px;
-		padding: 0 12px;
-		border-radius: var(--r-sm);
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--dim-1);
-	}
-	.modes button.on {
-		background: transparent;
-		color: var(--accent-text);
-	}
 	.vals {
 		list-style: none;
 		margin: 0;
@@ -251,14 +224,5 @@
 	}
 	.live.off {
 		color: var(--pending);
-	}
-	@media (max-width: 420px) {
-		.ml {
-			display: none;
-		}
-		.modes button {
-			min-width: 44px;
-			justify-content: center;
-		}
 	}
 </style>

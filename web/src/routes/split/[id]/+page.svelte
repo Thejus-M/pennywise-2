@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Menu, { type MenuItem } from '#lib/ui/Menu.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -8,11 +9,10 @@
 	// Same maths and saved detail as the widget's splitter (lib/split).
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { page } from '$app/state';
-	import { pushState, goto } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { press } from '#lib/motion.ts';
-	import Sheet from '#lib/split/Sheet.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
 	import ShareSheet from '#lib/split/ShareSheet.svelte';
 	import { billExtras, shareModel } from '#lib/split/share.ts';
 	import * as S from '#lib/split/state.ts';
@@ -97,22 +97,10 @@
 	let personSel = $state('');
 	// Only the picked person's lines, with their tax part and what share of the payment it is.
 	let onlyFocus = $state(false);
-	// Each pop-up is one history step: the phone's Back (button or gesture) closes it, not the page.
-	let pushed = false;
-	function open(name: typeof sheet) {
-		if (!pushed) { pushState('', { sheet: name }); pushed = true; }
-		sheet = name;
-	}
+	const open = (name: typeof sheet) => (sheet = name);
 	const openLine = (i: number) => { lineIx = i; open('line'); };
 	const openPerson = (n: string) => { personSel = n; open('person'); };
-	function close() {
-		if (pushed) history.back();
-		else sheet = '';
-	}
-	$effect(() => {
-		const inHistory = !!(page.state as any).sheet; // read first, so the effect follows page.state
-		if (pushed && !inHistory) { pushed = false; sheet = ''; }
-	});
+	const close = () => (sheet = '');
 
 	// ---- people
 	let query = $state('');
@@ -353,9 +341,7 @@
 		<!-- pop-ups -->
 		{#if sheet === 'line' && curLine && curTick}
 			<Sheet title={curLine.description} sub="{r(curLine.amount)}{curLine.qty && curLine.qty !== 1 ? ' · ' + curLine.qty + ' × ' + r(curLine.rate ?? 0) : ''}" onclose={close}>
-				<div class="seg" role="group" aria-label="How it is shared">
-					{#each MODES as [m, label] (m)}<button class:on={curTick.mode === m} aria-pressed={curTick.mode === m} onclick={() => (draft = S.setMode(draft, curLine.line, curLine.amount, m))}>{label}</button>{/each}
-				</div>
+				<div class="how"><Segment full label="How it is shared" value={curTick.mode} onpick={(m) => (draft = S.setMode(draft, curLine.line, curLine.amount, m))} options={MODES.map(([id, label]) => ({ id, label }))} /></div>
 				<ul class="pick">
 					{#each order as p (p)}
 						{@const on = curTick.people.includes(p)}
@@ -566,9 +552,7 @@
 	.dock-fig .hint { font-size: 11px; letter-spacing: 0; }
 
 	/* pop-up contents */
-	.seg { display: flex; padding: 2px; margin-bottom: 8px; border-radius: var(--r-md); background: var(--chip); }
-	.seg button { flex: 1; height: 32px; border: 0; border-radius: var(--r-sm); background: none; color: var(--dim-1); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-	.seg button.on { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / .25); }
+	.how { margin-bottom: 8px; }
 	.pick { list-style: none; margin: 0; padding: 0; }
 	.prow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 	.prow:hover, .prow.hi { background: var(--fill-hover); }

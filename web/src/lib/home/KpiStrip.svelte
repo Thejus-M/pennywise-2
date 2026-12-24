@@ -7,7 +7,7 @@
 	import { countUp, press, glide, firstTime, rise, popIn } from '#lib/motion.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 	import RangeCalendar from '#lib/ui/RangeCalendar.svelte';
-	import Sheet from '#lib/split/Sheet.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
 	import { portal } from '#lib/portal.ts';
 
 	const ym = $derived(store.homeMonth);

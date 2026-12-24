@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	// What opens for one transaction: the details, the "Explain" card, or the
@@ -18,7 +19,6 @@
 	import BillPaper from '#lib/receipts/BillPaper.svelte';
 	import KindBody from '#lib/receipts/KindBody.svelte';
 	import { kindLine, kindOf, needsLink } from '#lib/receipts/kinds.ts';
-	import { replay, glide } from '#lib/motion.ts';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import { shareModel } from '#lib/split/share.ts';
 	import ShareSheet from '#lib/split/ShareSheet.svelte';
@@ -248,10 +248,8 @@
 			<span class="amt" class:debit={t.amount < 0} class:credit={t.amount > 0}>{M.formatAmount(t)}</span>
 			<span class="when">{M.formatFullDate(t.date)} · <BankMark bank={t.bank} size={14} />{#if network}<NetworkMark {network} size={14} />{/if} {account}</span>
 		</div>
-		<div class="tabs" use:glide={{ active: '.tab.on', bg: 'var(--fill-selected)', radius: 'var(--radius)' }}>
-			<button class="tab" class:on={!editing && !info} aria-pressed={!editing && !info} onclick={() => { store.editId = null; store.infoId = null; }}>Details</button>
-			<button class="tab" class:on={info} aria-pressed={info} onclick={() => store.explain(t.id)}>Explain</button>
-		</div>
+		<div class="views"><Segment full tabs label="Details or where it came from" value={info ? 'info' : 'details'} options={[{ id: 'details', label: 'Details' }, { id: 'info', label: 'Explain' }]}
+			onpick={(v) => { if (v === 'info') return store.explain(t.id); store.editId = null; store.infoId = null; }} /></div>
 	{/if}
 
 	{#if editing}
@@ -574,25 +572,8 @@
 	.x:hover {
 		background: var(--fill-hover);
 	}
-	.tabs {
-		display: flex;
-		gap: calc(4 * var(--dp));
-		border-bottom: 1px solid var(--sep);
-		padding-bottom: calc(6 * var(--dp));
-	}
-	.tab {
-		height: calc(22 * var(--dp));
-		padding: 0 calc(8 * var(--dp));
-		border-radius: var(--radius);
-		font-size: var(--fs-caption);
-		color: var(--dim-2);
-	}
-	.tab:hover {
-		background: var(--fill-hover);
-	}
-	.tab.on {
-		color: var(--fg);
-		font-weight: 700;
+	.views {
+		margin: 0 0 8px;
 	}
 	.details p {
 		margin: calc(3 * var(--dp)) 0;

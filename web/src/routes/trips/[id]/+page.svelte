@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Menu from '#lib/ui/Menu.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -9,8 +10,8 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { press, rise, glide } from '#lib/motion.ts';
-	import Sheet from '#lib/split/Sheet.svelte';
+	import { press, rise } from '#lib/motion.ts';
+	import Sheet from '#lib/ui/Sheet.svelte';
 	import PlanSheet from '#lib/trips/PlanSheet.svelte';
 	import PickRow from '#lib/trips/PickRow.svelte';
 	import TxnRow from '#lib/sections/TxnRow.svelte';
@@ -157,11 +158,7 @@
 				{/snippet}
 			</PageHeader>
 			{#if !store.wide}
-				<div class="tabs" role="tablist" aria-label="Trip" use:glide={{ active: 'button.on', radius: '10px' }}>
-					<button role="tab" aria-selected={tab === 'overview'} class:on={tab === 'overview'} onclick={() => go('overview')}>Overview</button>
-					<button role="tab" aria-selected={tab === 'payments'} class:on={tab === 'payments'} onclick={() => go('payments')}>Payments <span class="n">{rows.length}</span></button>
-					<button role="tab" aria-selected={tab === 'rules'} class:on={tab === 'rules'} onclick={() => go('rules')}>Rules</button>
-				</div>
+				<div class="views"><Segment full tabs label="Trip" value={tab} onpick={(v) => go(v)} options={[{ id: 'overview', label: 'Overview' }, { id: 'payments', label: 'Payments', count: rows.length }, { id: 'rules', label: 'Rules' }]} /></div>
 			{/if}
 		</div>
 
@@ -315,12 +312,7 @@
 	.status { flex: none; padding: 3px 10px; border-radius: var(--r-pill); font-size: 12px; font-weight: 700; background: var(--chip); color: var(--dim-1); }
 	.status.now { background: var(--accent-container); color: var(--accent-text); }
 	.danger { color: var(--debit) !important; }
-	.tabs { display: flex; gap: 2px; padding: 3px; margin-bottom: 8px; border-radius: var(--r-md); background: var(--chip); }
-	.tabs button { flex: 1; height: 38px; border: 0; border-radius: var(--r-md); background: none; color: var(--dim-1); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-	.tabs button { position: relative; z-index: 1; }
-	.tabs button.on { color: var(--fg); }
-	.tabs { --glide-bg: var(--surface); }
-	.tabs .n { color: var(--dim-3); font-weight: 400; }
+	.views { padding-bottom: 8px; }
 
 	.cols { display: grid; gap: 12px; }
 	.wide .cols { grid-template-columns: minmax(320px, 400px) minmax(0, 1fr); align-items: start; }

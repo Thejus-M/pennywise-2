@@ -1,10 +1,11 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	// Where the month's money went, by category, against the usual month
 	// (median of the 3 months before). Click a row to see its transactions.
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { categoryChanges, categorySpend, categoryUsual, tripsInPeriod } from '#lib/insights.ts';
-	import { press, glide } from '#lib/motion.ts';
+	import { press } from '#lib/motion.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 
 	let { limit = 9 }: { limit?: number } = $props();
@@ -26,10 +27,7 @@
 
 <section class="card" aria-labelledby="cat-title">
 	<h2 class="card-title" id="cat-title">
-		<span class="tabs" role="tablist" use:glide={{ active: 'button.on', bg: 'var(--fill-selected)', radius: '8px' }}>
-			<button role="tab" aria-selected={tab === 'share'} class:on={tab === 'share'} use:press onclick={() => (tab = 'share')}>Categories</button>
-			<button role="tab" aria-selected={tab === 'changed'} class:on={tab === 'changed'} use:press onclick={() => (tab = 'changed')}>Changed</button>
-		</span>
+		<Segment title tabs label="Categories or what changed" value={tab} onpick={(v) => (tab = v)} options={[{ id: 'share', label: 'Categories' }, { id: 'changed', label: 'Changed' }]} />
 		<span class="sub">vs {store.homeMonth.startsWith('FY-') ? 'usual year' : store.homeMonth.startsWith('R:') ? 'the days before' : 'usual month'}</span>
 	</h2>
 	{#if tab === 'changed'}

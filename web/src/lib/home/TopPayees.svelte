@@ -1,9 +1,9 @@
 <script lang="ts">
+	import Segment from '#lib/ui/Segment.svelte';
 	// Who got the most money this month.
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { topPayees, topSources } from '#lib/insights.ts';
-	import { press, glide } from '#lib/motion.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 
 	let { limit = 8 }: { limit?: number } = $props();
@@ -29,10 +29,7 @@
 
 <section class="card" aria-labelledby="pay-title">
 	<h2 class="card-title" id="pay-title">
-		<span class="tabs" role="tablist" use:glide={{ active: 'button.on', bg: 'var(--fill-selected)', radius: '8px' }}>
-			<button role="tab" aria-selected={tab === 'out'} class:on={tab === 'out'} use:press onclick={() => (tab = 'out')}>Top payees</button>
-			<button role="tab" aria-selected={tab === 'in'} class:on={tab === 'in'} use:press onclick={() => (tab = 'in')}>Money in</button>
-		</span><span class="sub">{store.homeMonth.startsWith('FY-') ? 'this year' : store.homeMonth.startsWith('R:') ? 'in this period' : 'this month'}</span></h2>
+		<Segment title tabs label="Payees or money in" value={tab} onpick={(v) => (tab = v)} options={[{ id: 'out', label: 'Top payees' }, { id: 'in', label: 'Money in' }]} /><span class="sub">{store.homeMonth.startsWith('FY-') ? 'this year' : store.homeMonth.startsWith('R:') ? 'in this period' : 'this month'}</span></h2>
 	{#if list.length === 0}
 		<p class="empty">{tab === 'out' ? 'No payments' : 'No money in'} {store.homeMonth.startsWith('FY-') ? 'this year' : store.homeMonth.startsWith('R:') ? 'in this period' : 'this month'} yet.</p>
 	{:else}
