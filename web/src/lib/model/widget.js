@@ -205,7 +205,7 @@ function accountDisplayName(fallback, last4, accountNameOverrides) {
   return override || fallback
 }
 
-// "HDFC Rupay ••0220" / "Savings ••7367" (or whatever the user renamed them
+// "HDFC Rupay ••9876" / "Savings ••1234" (or whatever the user renamed them
 // to). Transaction rows don't carry the card's real scraped name, only
 // bank/accountType/last4, so the fallback here is generic.
 // Credit cards take their real name from the billing overview (e.g. "MASTERCARD
@@ -226,12 +226,12 @@ function cardFallbackName(accountType, last4, cardOverviewsByLast4, bank) {
   // No name at all when the bank prints none. It used to fall back to the
   // words "Credit Card", which a card sitting under BILLS beside its
   // network mark had already said twice — SBI's RuPay card read "Rupay
-  // Credit Card ••5896" where "••5896" and the mark say everything.
+  // Credit Card ••4321" where "••4321" and the mark say everything.
   return overview && overview.name ? overview.name : ""
 }
 
 // A label and its masked number, with the label left out when there is
-// none: "SimplyCLICK ••5896", or just "••5896".
+// none: "SimplyCLICK ••4321", or just "••4321".
 var _ACRONYMS = { UPI: true, EMI: true, HDFC: true, ICICI: true, SBI: true, IDFC: true, RBL: true, AU: true }
 var _CARD_FILLER_RE = /\b(MASTERCARD|VISA|RUPAY|CREDIT|CARD|BANK|HDFC|ICICI|SBI|AXIS|IDFC|RBL)\b/gi
 var _BANKISH_RE = /\b(HDFC|ICICI|SBI|AXIS|IDFC|RBL|BANK|SAVINGS|SAVING|ACCOUNT|A\/C)\b/gi
@@ -875,7 +875,7 @@ function cardBrandParts(name) {
 // Label and network for one card row, keeping the two apart: the network is
 // always read from the bank's own scraped name, never from a rename.
 // Passing a rename through cardBrandParts cut the network word out of it
-// — "HDFC Rupay" rendered as "HDFC ••0220" — and renaming a card to
+// — "HDFC Rupay" rendered as "HDFC ••9876" — and renaming a card to
 // something without a network word silently dropped its brand mark. A
 // rename now shows exactly as typed, and the mark still follows the bank.
 function cardLabelParts(scrapedName, override, network) {
@@ -886,7 +886,7 @@ function cardLabelParts(scrapedName, override, network) {
   return { label: typed || parts.label, network: String(network || "").toUpperCase() || parts.network }
 }
 
-// "HDFC" out of an account id like "HDFC|credit|0220"; "" when there is none.
+// "HDFC" out of an account id like "HDFC|credit|9876"; "" when there is none.
 function accountBank(accountId) {
   return String(accountId || "").split("|")[0].toUpperCase()
 }

@@ -78,7 +78,7 @@
 
 	// The loading page (app.html) fades out once there is something to show: the login, or the first data.
 	$effect(() => {
-		if (auth === 'checking' || (auth === 'in' && store.loading && !store.snap)) return;
+		if (auth === 'checking' || (auth === 'in' && store.loading && !store.snap && !store.offline)) return;
 		const el = document.getElementById('splash');
 		if (!el) return;
 		// let the logo finish its one play (the p draws, the balloon lifts: about 1.1 s from page start),
@@ -132,6 +132,8 @@
 			e.preventDefault();
 			staleBuild();
 		});
+		// This page started well: a later update may reload it once more.
+		setTimeout(() => sessionStorage.removeItem('pw:staleReload'), 15_000);
 		checkBuild();
 		store.onback = checkBuild;
 		document.addEventListener('visibilitychange', () => {

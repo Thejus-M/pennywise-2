@@ -9,8 +9,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { askOf } from '#lib/shell/ask.ts';
+import { load, save } from '../local.ts';
 import { p2, P2Error, setCsrf, newId } from './client.ts';
-import { buildSnapshot, OtherUser, failedParts, forgetViews, loadViews, type Views } from './snapshot.ts';
+import { buildSnapshot, OtherUser, failedParts, forgetViews, loadViews, sameUser, type Views } from './snapshot.ts';
 import { runWrite, NotYet } from './writes.ts';
 
 type Any = any;
@@ -101,6 +102,7 @@ const BANK_ORDER = 'ui.bank_order';
 async function bankList(): Promise<Any> {
 	await fresh();
 	const v = await p2('/views/banks');
+	sameUser(String((await p2('/auth/session'))?.username ?? ''));
 	const connectors: Any[] = v.banks ?? [];
 	const out: Any[] = [];
 	const seen = new Set<string>();
@@ -287,6 +289,9 @@ export function setChangesFactory(f: typeof changesFactory) {
 	changesFactory = f;
 }
 
+/** Where the change log stood when this page last heard of it: it lives longer than one stream. */
+let lastSeq = -1;
+
 /** Looks like an EventSource to the store: Pennywise 1's event names, from Pennywise 2's change stream. */
 export class BridgeEvents {
 	static readonly CLOSED = 2;
@@ -296,7 +301,6 @@ export class BridgeEvents {
 	private listeners = new Map<string, Listener[]>();
 	private inner = changesFactory();
 	private ping: ReturnType<typeof setInterval>;
-	private lastSeq = -1;
 
 	constructor() {
 		sources.add(this);
@@ -309,12 +313,13 @@ export class BridgeEvents {
 			this.onerror?.();
 		};
 		this.inner.onmessage = (seq) => {
-			// The first number is where the log stands now, not a change.
-			if (this.lastSeq !== -1 && seq !== this.lastSeq) {
+			// The first number of a page is where the log stands now, not a change. After a
+			// reconnect another number is a change that nobody heard.
+			if (lastSeq !== -1 && seq !== lastSeq) {
 				invalidate();
 				this.fire('snapshot', {});
 			}
-			this.lastSeq = seq;
+			lastSeq = seq;
 		};
 		// Pennywise 1's watchdog wants a sign of life every 15 s.
 		this.ping = setInterval(() => this.readyState === 1 && this.fire('ping', {}), 15_000);
@@ -335,10 +340,28 @@ export class BridgeEvents {
 
 // ---- the old /api calls -------------------------------------------------------------
 
+/** A log out that did not reach the server: its session is still open there. */
+const LOGOUT = 'pw.logout';
+/** True when the server knows that the user is gone. */
+async function endSession(): Promise<boolean> {
+	try {
+		await p2('/auth/logout', { body: {}, timeout: 6000 });
+	} catch (e) {
+		// "Log in first" says the same: there is no session.
+		if (!(e instanceof P2Error && e.status === 401)) return false;
+	}
+	save(LOGOUT, null);
+	return true;
+}
+
 async function session(): Promise<Any> {
 	try {
 		const s = await p2('/auth/session', { timeout: 6000 });
 		setCsrf(s.csrf);
+		if (load(LOGOUT)) {
+			if (!(await endSession())) throw new Error('The log out did not reach the server.');
+			return { loggedIn: false };
+		}
 		return { loggedIn: !!s.unlocked, username: s.username, demo: false };
 	} catch (e) {
 		if (e instanceof P2Error && (e.status === 401 || e.status === 423)) return { loggedIn: false };
@@ -358,6 +381,7 @@ async function login(body: Any): Promise<Any> {
 		return { ok: true };
 	}
 	const r = await p2('/auth/login', { body: { username, password, ...(body?.totp ? { totp: body.totp } : {}) }, timeout: 15000 });
+	save(LOGOUT, null); // a new session; the old one is no longer this browser's
 	setCsrf(r.csrf);
 	invalidate();
 	return { ok: true };
@@ -402,7 +426,8 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	if (path === '/session') return session();
 	if (path === '/login') return login(body);
 	if (path === '/logout') {
-		await p2('/auth/logout', { body: {} }).catch(() => null);
+		save(LOGOUT, '1');
+		await endSession();
 		views = snap = null;
 		forgetViews();
 		invalidate();

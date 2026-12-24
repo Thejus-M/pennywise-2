@@ -23,7 +23,7 @@ describe('bank text formatting', () => {
 describe('part-paid and overdue bills', () => {
 	// A card with a ₹10,000 bill, ₹4,000 paid since it, nothing new spent.
 	const card = (extra = {}) => ({
-		last4: '0220', bank: 'HDFC', total_outstanding: '₹ 6000.00', last_statement_amount: '₹ 10000.00',
+		last4: '9876', bank: 'HDFC', total_outstanding: '₹ 6000.00', last_statement_amount: '₹ 10000.00',
 		unbilled_purchases: '₹ 0.00', unsettled_amount: '', unbilled_credits: '', dueDate: '2026-12-02', paidSinceBill: 4000, ...extra
 	});
 	it('says how much of the bill is paid and what is left', () => {

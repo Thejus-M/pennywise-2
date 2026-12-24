@@ -173,13 +173,26 @@ const WAIT_DAYS: i64 = 25;
 
 /// An undo of a change to a card's state after a later fetch wrote it again: what the
 /// bank said stays, and what is known about the opening goes back with the opening.
-pub(crate) fn undo_state(now: &str, old: Option<&str>) -> R<String> {
+/// `after` is the state the undone command left: what is new since then came from a fetch and stays.
+pub(crate) fn undo_state(now: &str, old: Option<&str>, after: Option<&str>) -> R<String> {
     let mut now: State = serde_json::from_str(now)?;
     let old: Option<State> = old.map(serde_json::from_str).transpose()?;
     let old = old.unwrap_or_default();
+    let after: Option<State> = after.map(serde_json::from_str).transpose()?;
+    let after = after.unwrap_or_default();
+    let known = |u: &Unsure| {
+        let mut all = old.unsure.iter().chain(&after.unsure);
+        all.any(|o| o.txn_id == u.txn_id)
+    };
+    let mut unsure = old.unsure.clone();
+    unsure.extend(now.unsure.iter().filter(|u| !known(u)).cloned());
+    unsure.sort_by(|a, b| a.booked_on.cmp(&b.booked_on));
+    now.unsure = unsure;
     now.opened_by = old.opened_by;
-    now.unsure = old.unsure;
-    now.gap_since = old.gap_since;
+    // A difference that only a later fetch showed has the day of that fetch.
+    now.gap_since = old
+        .gap_since
+        .or_else(|| (now.as_of > old.as_of).then(|| now.as_of.clone()));
     Ok(serde_json::to_string(&now)?)
 }
 
@@ -550,8 +563,11 @@ pub(crate) fn keep_read(
     // An unsettled spend gets its line within days. One that still waits after that must
     // not take the blame for a new difference.
     if let Some(d) = Date::parse(as_of) {
-        s.unsure
-            .retain(|u| Date::parse(&u.since).is_none_or(|b| b.days_until(d) <= WAIT_DAYS));
+        s.unsure.retain(|u| {
+            // Kept before `since` was: its own day tells.
+            let from = Date::parse(&u.since).or_else(|| Date::parse(&u.booked_on));
+            from.is_some_and(|b| b.days_until(d) <= WAIT_DAYS)
+        });
     }
     let mut opening_set = false;
     if !s.opening_settled && r.figures.unsettled.is_some() && r.figures.outstanding.is_some() {

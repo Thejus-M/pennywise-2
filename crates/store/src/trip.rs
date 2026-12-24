@@ -192,7 +192,8 @@ pub struct TripTxn {
     pub my_minor: i64,
     /// My part that is not the trip's: lines of a category that stays out.
     pub rest_minor: i64,
-    pub rest_category_id: Option<String>,
+    /// That part, by category.
+    pub rest_by_category: Vec<(String, i64)>,
     pub text: String,
     pub category_id: Option<String>,
     /// date (joined by its date), add (added by hand), remove (taken out).
@@ -228,9 +229,8 @@ pub struct TripView {
 struct Cost {
     by_category: Vec<(String, i64)>,
     others: i64,
-    /// What was left away, and the category of its first line.
-    rest: i64,
-    rest_category: Option<String>,
+    /// What was left away, by category.
+    rest: Vec<(String, i64)>,
     /// Every own line has a category that stays out: nothing of it is the trip's.
     all_out: bool,
 }
@@ -238,6 +238,13 @@ struct Cost {
 impl Cost {
     fn mine(&self) -> i64 {
         self.by_category.iter().map(|c| c.1).sum()
+    }
+}
+
+fn add_part(to: &mut Vec<(String, i64)>, cat: &str, m: i64) {
+    match to.iter_mut().find(|x| x.0 == cat) {
+        Some(x) => x.1 += m,
+        None => to.push((cat.into(), m)),
     }
 }
 
@@ -279,8 +286,7 @@ fn cost_of(conn: &Connection, txn: &str, out: impl Fn(&String) -> bool) -> crate
         };
         whole += cost;
         if out(&cat) {
-            c.rest += cost;
-            c.rest_category.get_or_insert_with(|| cat.clone());
+            add_part(&mut c.rest, &cat, cost);
             c.all_out = c.by_category.is_empty();
             continue;
         }
@@ -289,6 +295,8 @@ fn cost_of(conn: &Connection, txn: &str, out: impl Fn(&String) -> bool) -> crate
         c.by_category.push((cat, cost));
     }
     let friends = c.others;
+    let left = c.rest.clone();
+    let away: i64 = left.iter().map(|x| x.1).sum();
     for (cat, r) in back {
         let part = |of: i64| {
             if whole == 0 {
@@ -304,7 +312,17 @@ fn cost_of(conn: &Connection, txn: &str, out: impl Fn(&String) -> bool) -> crate
             part(kept)
         };
         c.others += theirs;
-        c.rest += r - theirs - mine;
+        // Each category that was left away gets its part back; the last one takes the odd paisa.
+        let mut more = r - theirs - mine;
+        for (i, (cat, size)) in left.iter().enumerate() {
+            let p = if i + 1 == left.len() || away == 0 {
+                more
+            } else {
+                ((r - theirs - mine) as i128 * *size as i128 / away as i128) as i64
+            };
+            add_part(&mut c.rest, cat, p);
+            more -= p;
+        }
         c.by_category.push((cat, mine));
     }
     Ok(c)
@@ -427,7 +445,7 @@ pub fn list_on(
                 c => c,
             };
             let mine = cost.mine();
-            let rest = (cost.rest, cost.rest_category.clone());
+            let rest = cost.rest;
             if how != "remove" {
                 spent += mine;
                 friends += cost.others;
@@ -440,8 +458,8 @@ pub fn list_on(
                 booked_on: day,
                 amount_minor: amt,
                 my_minor: mine,
-                rest_minor: rest.0,
-                rest_category_id: rest.1,
+                rest_minor: rest.iter().map(|x| x.1).sum(),
+                rest_by_category: rest,
                 text,
                 category_id: cat,
                 how: how.into(),

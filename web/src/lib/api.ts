@@ -45,19 +45,4 @@ export async function getSnapshot(etag: string | null, _part?: 'summary'): Promi
 	}
 }
 
-/** Reads a small value from localStorage; never throws. */
-export function load(key: string): string | null {
-	try {
-		return localStorage.getItem(key);
-	} catch {
-		return null;
-	}
-}
-export function save(key: string, value: string | null) {
-	try {
-		if (value === null) localStorage.removeItem(key);
-		else localStorage.setItem(key, value);
-	} catch {
-		/* storage full or blocked: the app works without it */
-	}
-}
+export { load, save } from './local.ts';

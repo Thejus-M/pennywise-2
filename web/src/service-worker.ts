@@ -30,7 +30,10 @@ sw.addEventListener('install', (event) => {
 sw.addEventListener('activate', (event) => {
 	event.waitUntil(
 		(async () => {
-			for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
+			// An open page of the build before this one still asks for its files: that cache stays.
+			const old = (await caches.keys()).filter((k) => k !== CACHE);
+			const before = old.filter((k) => k.startsWith('pw-app-')).at(-1);
+			for (const k of old) if (k !== before) await caches.delete(k);
 			await sw.clients.claim();
 		})()
 	);
@@ -39,14 +42,17 @@ sw.addEventListener('activate', (event) => {
 const after = <T>(ms: number, v: T) => new Promise<T>((ok) => setTimeout(() => ok(v), ms));
 
 async function photo(event: FetchEvent, path: string): Promise<Response> {
-	const user = await device.openDevice();
+	const user = await device.current();
 	const net = fetch(event.request).then(async (res) => {
-		if (user && res.ok) await device.setPhoto(path, await res.clone().arrayBuffer(), res.headers.get('content-type') ?? 'image/jpeg');
-		else if (user && res.status === 404) await device.dropPhoto(path);
+		if (user && res.ok) {
+			const data = await res.clone().arrayBuffer();
+			// Somebody else may be logged in by now: this photo is not theirs.
+			if ((await device.current())?.name === user.name) await device.setPhoto(path, data, res.headers.get('content-type') ?? 'image/jpeg', undefined, user);
+		} else if (user && res.status === 404) await device.dropPhoto(path, user);
 		return res;
 	});
 	event.waitUntil(net.then(() => undefined, () => undefined));
-	const hit = user ? await device.getPhoto(path) : null;
+	const hit = user ? await device.getPhoto(path, user) : null;
 	if (!hit) return net.catch(() => Response.error());
 	const saved = () => new Response(hit.data, { headers: { 'content-type': hit.type, 'cache-control': 'no-store' } });
 	// A server fault shows the saved photo; "log in" and "not there" are real answers.
@@ -55,7 +61,7 @@ async function photo(event: FetchEvent, path: string): Promise<Response> {
 }
 
 async function page(req: Request): Promise<Response> {
-	const hit = await caches.match('/');
+	const hit = await (await caches.open(CACHE)).match('/');
 	const net = fetch(req);
 	if (!hit) return net.catch(() => Response.error());
 	const got = await Promise.race([net.then((r) => (r.ok ? r : null), () => null), after(PAGE_WAIT, null)]);
@@ -70,5 +76,10 @@ sw.addEventListener('fetch', (event) => {
 	if (PHOTO.test(url.pathname) && !url.search) return event.respondWith(photo(event, url.pathname));
 	if (url.pathname.startsWith('/api/') || url.pathname === '/_app/version.json') return;
 	if (req.mode === 'navigate') return event.respondWith(page(req));
-	event.respondWith(caches.match(req, { ignoreVary: true }).then((hit) => hit ?? fetch(req)));
+	event.respondWith(
+		(async () => {
+			const mine = await (await caches.open(CACHE)).match(req, { ignoreVary: true });
+			return mine ?? (await caches.match(req, { ignoreVary: true })) ?? fetch(req);
+		})()
+	);
 });

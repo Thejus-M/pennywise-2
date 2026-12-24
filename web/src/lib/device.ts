@@ -19,12 +19,17 @@ const ROUNDS = 600_000;
 /** Photos: this much at most, the oldest go first. */
 export const PHOTO_LIMIT = 200 * 1024 * 1024;
 const PHOTO = 'img:';
+/** The names that the page saves (store.svelte.ts). */
+const SMALL = ['snapshot', 'savedAt', 'banks', 'about', 'pendingLinks', 'filter'];
 
-let me: { name: string; key: CryptoKey } | null = null;
+type Who = { name: string; key: CryptoKey };
+let me: Who | null = null;
 
 export const safePlace = () => !!globalThis.crypto?.subtle && typeof indexedDB !== 'undefined';
 /** True when something can be saved and read now. */
 export const ready = () => me !== null;
+/** Whose data is open here ('' for nobody). */
+export const who = () => me?.name ?? '';
 
 // ---- IndexedDB ------------------------------------------------------------------
 
@@ -102,16 +107,21 @@ async function unwrapKey(w: Wrap | undefined, password: string, user: string): P
 
 /** Open what is here for the user who is logged in on this device. Their name, or null. */
 export async function openDevice(): Promise<string | null> {
-	me = null;
+	me = await current();
+	return me?.name ?? null;
+}
+
+/** The user who is logged in on this device now, with their key. The service worker works for
+ *  many requests at once, so it holds this value and never the shared `me`. */
+export async function current(): Promise<Who | null> {
 	if (!safePlace()) return null;
 	try {
 		const name = await tx<string | undefined>(['now'], 'readonly', (t) => t.objectStore('now').get('user'));
 		const u = name ? await getUser(name) : undefined;
-		me = u?.key ? { name: u.name, key: u.key } : null;
+		return u?.key ? { name: u.name, key: u.key } : null;
 	} catch {
-		/* storage is blocked */
+		return null; // storage is blocked
 	}
-	return me?.name ?? null;
 }
 
 /** After a login that the server accepted: open this user's data with the password. A password
@@ -169,7 +179,17 @@ export async function changePassword(name: string, old: string, now: string): Pr
 	try {
 		const u = await getUser(name);
 		const raw = await unwrapKey(u?.wrap, old, name);
-		if (!raw) return void (await enter(name, now));
+		if (!raw) {
+			// No wrapped key (a session from before this file): the open boxes move to a new key.
+			const open: [string, string][] = [];
+			if (me?.name === name) for (const n of SMALL) {
+				const v = await getSaved(n);
+				if (v !== null) open.push([n, v]);
+			}
+			await enter(name, now);
+			for (const [n, v] of open) await setSaved(n, v);
+			return;
+		}
 		await use({ name, key: await usable(raw), wrap: await wrapKey(raw, now, name) });
 	} catch {
 		/* storage is blocked */
@@ -187,16 +207,18 @@ export async function lock(): Promise<void> {
 	const name = me?.name;
 	me = null;
 	if (!name) return;
+	const drop = () => tx(['users'], 'readwrite', (t) => void t.objectStore('users').delete(name));
 	try {
-		const u = await getUser(name);
-		if (u?.wrap) await tx(['users'], 'readwrite', (t) => void t.objectStore('users').put({ name, wrap: u.wrap }, name));
-		else {
-			await tx(['users'], 'readwrite', (t) => void t.objectStore('users').delete(name));
-			await dropData(name);
-		}
+		// The mark goes first, and a delete works on a full disk too: from here on nothing opens by itself.
 		// Another tab may have another user by now: only this user's mark goes.
 		const now = await tx<string | undefined>(['now'], 'readonly', (t) => t.objectStore('now').get('user'));
 		if (now === name) await tx(['now'], 'readwrite', (t) => void t.objectStore('now').delete('user'));
+		const u = await getUser(name);
+		if (u?.wrap) await tx(['users'], 'readwrite', (t) => void t.objectStore('users').put({ name, wrap: u.wrap }, name)).catch(drop);
+		else {
+			await drop();
+			await dropData(name);
+		}
 	} catch {
 		/* storage is blocked */
 	}
@@ -204,8 +226,7 @@ export async function lock(): Promise<void> {
 
 // ---- data -----------------------------------------------------------------------
 
-async function put(name: string, data: BufferSource, size: number, type = ''): Promise<void> {
-	const who = me;
+async function put(name: string, data: BufferSource, size: number, type = '', who = me): Promise<void> {
 	if (!who) return;
 	try {
 		const iv = rnd(12);
@@ -220,8 +241,7 @@ async function put(name: string, data: BufferSource, size: number, type = ''): P
 		/* full or blocked: the app works without it */
 	}
 }
-async function read(name: string): Promise<ArrayBuffer | null> {
-	const who = me;
+async function read(name: string, who = me): Promise<ArrayBuffer | null> {
 	if (!who) return null;
 	try {
 		const id = `${who.name}|${name}`;
@@ -231,8 +251,8 @@ async function read(name: string): Promise<ArrayBuffer | null> {
 		return null; // another key wrote it, or storage is blocked
 	}
 }
-async function drop(name: string): Promise<void> {
-	const id = me && `${me.name}|${name}`;
+async function drop(name: string, who = me): Promise<void> {
+	const id = who && `${who.name}|${name}`;
 	if (!id) return;
 	await tx(['boxes', 'meta'], 'readwrite', (t) => {
 		t.objectStore('boxes').delete(id);
@@ -249,28 +269,27 @@ export function setSaved(name: string, value: string): Promise<void> {
 	return put(name, b, b.length);
 }
 
-export async function getPhoto(path: string): Promise<{ data: ArrayBuffer; type: string } | null> {
-	const data = await read(PHOTO + path);
-	if (!data || !me) return null;
-	const id = `${me.name}|${PHOTO}${path}`;
+export async function getPhoto(path: string, who = me): Promise<{ data: ArrayBuffer; type: string } | null> {
+	const data = await read(PHOTO + path, who);
+	if (!data || !who) return null;
+	const id = `${who.name}|${PHOTO}${path}`;
 	const meta = await tx<Meta | undefined>(['meta'], 'readonly', (t) => t.objectStore('meta').get(id)).catch(() => undefined);
 	return { data, type: meta?.type || 'image/jpeg' };
 }
-export async function setPhoto(path: string, data: ArrayBuffer, type: string, limit = PHOTO_LIMIT): Promise<void> {
-	await put(PHOTO + path, data, data.byteLength, type);
-	const all = await photos();
+export async function setPhoto(path: string, data: ArrayBuffer, type: string, limit = PHOTO_LIMIT, who = me): Promise<void> {
+	await put(PHOTO + path, data, data.byteLength, type, who);
+	const all = await photos(who);
 	let total = all.reduce((s, p) => s + p.size, 0);
 	for (const p of all.sort((a, b) => a.at - b.at)) {
 		if (total <= limit) break;
-		await drop(PHOTO + p.path);
+		await drop(PHOTO + p.path, who);
 		total -= p.size;
 	}
 }
-export const dropPhoto = (path: string) => drop(PHOTO + path);
+export const dropPhoto = (path: string, who = me) => drop(PHOTO + path, who);
 
 /** The photos of this user that are here. */
-export async function photos(): Promise<(Meta & { path: string })[]> {
-	const who = me;
+export async function photos(who = me): Promise<(Meta & { path: string })[]> {
 	if (!who) return [];
 	const range = mine(who.name, PHOTO);
 	const out: (Meta & { path: string })[] = [];
