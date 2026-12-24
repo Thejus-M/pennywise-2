@@ -18,6 +18,32 @@ const cut = () => new Response(new ReadableStream({ start(c) { c.enqueue(new Tex
 beforeEach(async () => { mem.clear(); forgetViews(); invalidate(); setCsrf(''); await d.openDevice(); await d.lock(); });
 const txn = (s: string) => ({ id: s, account_id: 'a', booked_on: '2026-12-09', amount_minor: -100, text: s });
 
+function streams() {
+	const inner: any[] = [];
+	setChangesFactory(() => { const h = { onmessage: null, onopen: null, onerror: null, close() {} }; inner.push(h); return h as any; });
+	return inner;
+}
+// The first of the file: it needs a page that never heard a number.
+test('a change between the first read and the first seq of the stream is shown', async () => {
+	let shops = ['ONE']; let gate = null as (() => void) | null; let hold = true;
+	setTransport(async (url) => { const p = pathOf(url);
+		if (p === '/auth/session') return J({ username: 'asha', unlocked: true });
+		if (p === 'txns') return J({ txns: shops.map(txn) });
+		if (p === 'goods' && hold) await new Promise<void>((r) => (gate = r));
+		return J(base[p] ?? {}); });
+	const inner = streams();
+	const es = new BridgeEvents(); let said = 0; es.addEventListener('snapshot', () => said++);
+	const one = snapshotText(null);
+	while (!gate) await new Promise((r) => setTimeout(r, 1));
+	shops = ['ONE', 'TWO']; // saved on another device; the stream opens only now
+	inner[0].onmessage(3); hold = false; (gate as any)();
+	const a = await one;
+	const next = await snapshotText(a!.etag); // store.refresh of onopen
+	es.close();
+	expect(said).toBe(1);
+	expect((next ?? a)!.text).toContain('TWO');
+});
+
 test('a change during a load is shown after the next refresh', async () => {
 	let shops = ['ONE']; let gate = null as (() => void) | null; let hold = true;
 	setTransport(async (url) => {
@@ -91,4 +117,17 @@ test('plain http (nothing saved): a write of the old page does not go to the new
 	await handle('GET', '/session'); // store.connect onerror, who() is ''
 	await handle('POST', '/txdb', { args: ['goods-merge', 'x', 'y'] }).catch(() => null);
 	expect(JSON.stringify(sent)).not.toContain('ITEM OF asha');
+});
+
+test('an old page that reads during a login of ravi', async () => {
+	let user = 'asha'; let gate: any = null;
+	setTransport(async (url) => { const p = pathOf(url);
+		if (p === '/auth/login') { await new Promise((r) => (gate = r)); user = 'ravi'; return J({ csrf: 'R' }); }
+		if (p === '/auth/session') return J({ username: user, unlocked: true, csrf: 'T-' + user });
+		return J(base[p] ?? {}); });
+	const l = handle('POST', '/login', { username: 'ravi', password: 'x' });
+	while (!gate) await new Promise((r) => setTimeout(r, 1));
+	await snapshotText(null); // store.refresh on visibilitychange: a stopped store still does it
+	gate(); await l;
+	expect(await handle('GET', '/session')).toMatchObject({ loggedIn: true, username: 'ravi' });
 });

@@ -362,6 +362,28 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                     }
                     continue;
                 }
+                // A fetch wrote the limit: the bill days that the user set can still go back.
+                let same = |n: &str| {
+                    let of = |r: &Option<Value>| r.as_ref().map(|r| r[n].clone());
+                    now.is_some() && of(&now) == of(&expected)
+                };
+                if c.tbl == "card_terms"
+                    && ["statement_day", "due_day", "deleted_at"]
+                        .into_iter()
+                        .all(same)
+                {
+                    tx.execute(
+                        &format!(
+                            "UPDATE card_terms SET statement_day = json_extract(?1, '$.statement_day'), \
+                             due_day = json_extract(?1, '$.due_day'), updated_at = {} WHERE {}",
+                            crate::NOW_SQL,
+                            row_key_match(&cols, 2)
+                        ),
+                        params![c.first_old.as_deref().unwrap_or("{}"), c.row_key],
+                    )?;
+                    undone += 1;
+                    continue;
+                }
                 return Err(CmdError::Conflict(json!({
                     "table": c.tbl,
                     "row": serde_json::from_str::<Value>(&c.row_key)?,

@@ -71,8 +71,9 @@
 	const samePage = (nav: { from: { route: { id: string | null }; params: Record<string, string> | null } | null; to: { route: { id: string | null }; params: Record<string, string> | null } | null }) =>
 		!!nav.from && !!nav.to && nav.from.route.id === nav.to.route.id && JSON.stringify(nav.from.params) === JSON.stringify(nav.to.params);
 	afterNavigate((nav) => {
-		if (nav.from) store.navigated = true;
-		if (nav.type === 'enter' || !contentEl || reduced() || samePage(nav)) return;
+		// Another tab of the same page replaces the address: there is no step to go back to.
+		if (nav.from && !samePage(nav)) store.navigated = true;
+		if (nav.type === 'enter' || !contentEl || reduced() || samePage(nav) || (store.wide && [nav.from, nav.to].every((x) => x?.route.id?.startsWith('/settings')))) return;
 		// opacity only: a transform here would move every fixed bar and sheet inside the page while it runs
 		contentEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
 	});
