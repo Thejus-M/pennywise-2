@@ -195,7 +195,8 @@ class Store {
 	}
 	/** The filter chips, with the category (it lives outside the filter) as one more chip. */
 	filterChips: Any[] = $derived([
-		...M.activeFilterChips(this.filter, this.accountOptions),
+		// The search field shows its own words.
+		...M.activeFilterChips(this.filter, this.accountOptions).filter((c: Any) => c.id !== 'q'),
 		...this.picks.map((p, i) => ({ id: 'cat:' + i, label: p.c + (p.s ? ' › ' + p.s : '') }))
 	]);
 	/** Active parts besides the search text (the Filter button's count). */
@@ -845,6 +846,56 @@ class Store {
 			!onlyThis && (n ?? 1) > 1 ? `${n} payments from ${M.transactionDisplayName(t, this.merchantNames)} are now ${what}.` : `Now ${what}.`
 		);
 	}
+	// ---- select many -----------------------------------------------------
+	selectedIds: string[] = $derived(Object.keys(this.selected));
+	/** The row that was ticked last: Shift ticks from there. */
+	private lastTick = '';
+	endSelect() {
+		this.selectionMode = false;
+		this.selected = {};
+		this.lastTick = '';
+	}
+	/** Ticks a row or takes the tick away; the first tick starts the mode. With `range`, all rows between. */
+	tick(id: string, range = false) {
+		const s = { ...this.selected };
+		const ids = this.rows.filter((r: Any) => !r.isTransfer).map((r: Any) => r.id);
+		const [a, b] = [ids.indexOf(this.lastTick), ids.indexOf(id)];
+		if (range && a >= 0 && b >= 0) for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) s[x] = true;
+		else if (s[id]) delete s[id];
+		else s[id] = true;
+		if (!this.selectionMode) this.closeRow();
+		this.selectionMode = true;
+		this.selected = s;
+		this.lastTick = id;
+	}
+	tickAll() {
+		this.selectionMode = true;
+		this.selected = Object.fromEntries(this.rows.filter((r: Any) => !r.isTransfer).map((r: Any) => [r.id, true]));
+	}
+	/** One change of all ticked payments, with one Undo. The ticks go when it is saved, the mode stays. */
+	private async many(args: string[], patch: (s: Any) => Any, say: string) {
+		const was = this.selected;
+		if (await this.change(args, patch, say)) {
+			if (this.selected === was) this.selected = {};
+		}
+	}
+	categoriseMany(ids: string[], category: string, sub: string) {
+		const set = new Set(ids);
+		return this.many(
+			['txn-category-many', category, sub, ...ids],
+			(s) => ({ ...s, transactions: s.transactions.map((t: Any) => (set.has(t.id) ? { ...t, category, subcategory: sub, categoryBy: 'txn', catSource: 'txn' } : t)) }),
+			`${ids.length === 1 ? '1 payment is' : `${ids.length} payments are`} now ${sub ? `${category} › ${sub}` : category}.`
+		);
+	}
+	reviewMany(ids: string[], value: boolean) {
+		const set = new Set(ids);
+		return this.many(
+			['set-tracked-many', value ? '1' : '0', ...ids],
+			(s) => ({ ...s, transactions: s.transactions.map((t: Any) => (set.has(t.id) ? { ...t, tracked: value } : t)) }),
+			`${ids.length === 1 ? '1 payment' : `${ids.length} payments`} marked as ${value ? '' : 'not '}reviewed.`
+		);
+	}
+
 	/** A category picked in a review run: it answers the payment, and the next one opens at once. */
 	async reviewPick(t: Any, category: string, sub: string, onlyThis: boolean) {
 		const first = this.write(['txn-category', t.id, category, sub, ...(onlyThis ? ['--only-this'] : [])], this.categoryPatch(t, category, sub, onlyThis));
@@ -1019,8 +1070,7 @@ class Store {
 		const t = this.transactions.find((x: Any) => x.id === id);
 		const row = t?.transferId ?? (t?.transferSelf ? 'self:' + id : id);
 		this.closeRow();
-		this.selectionMode = false;
-		this.selected = {};
+		this.endSelect();
 		if (this.reviewRun) this.reviewRun = false;
 		if (!this.rows.some((r: Any) => r.id === row)) {
 			const [filter, picks] = [this.filter, this.picks];
@@ -1375,7 +1425,8 @@ class Store {
 			const n = r?.hidden ?? 0;
 			this.copiesLeft = r?.left ?? [];
 			const left = this.copiesLeft.length;
-			this.toast(n || left ? `${n} copies hidden${left ? `. Pick one copy of each of the ${left} pairs below` : ''}.` : 'No copies found.', 'credit');
+			const say = [n ? `${n} ${n === 1 ? 'copy' : 'copies'} hidden` : '', left ? `${left} ${left === 1 ? 'pair needs' : 'pairs need'} your pick` : ''].filter(Boolean);
+			this.toast(say.length ? `${say.join('. ')}.` : 'No copies found.', 'credit', undefined, 'copy', n ? this.back(r.cmd) : undefined);
 		} catch (e) {
 			this.toast(`Could not fix copies: ${(e as Error).message}`, 'debit');
 		}
@@ -1403,9 +1454,9 @@ class Store {
 	/** The user's pick for one pair: keep `keep`, hide `drop`. */
 	async keepCopy(keep: string, drop: string) {
 		try {
-			await mergeCopies(keep, drop);
+			const r = await mergeCopies(keep, drop);
 			this.copiesLeft = this.copiesLeft.filter((p: Any) => ![p.a.id, p.b.id].includes(drop));
-			this.toast('Copy hidden. Undo brings it back.', 'credit');
+			this.toast('The copy is hidden.', 'credit', undefined, 'copy', this.back(r.cmd));
 		} catch (e) {
 			this.toast(`Could not hide it: ${(e as Error).message}`, 'debit');
 		}

@@ -5,24 +5,9 @@
 	import { store } from '#lib/store.svelte.ts';
 	import FilterBar from './FilterBar.svelte';
 	import TxnList from './TxnList.svelte';
+	import SelectBar from './SelectBar.svelte';
 
 	let { searchEl = $bindable() }: { searchEl?: HTMLInputElement } = $props();
-
-	const shownIds = $derived(store.rows.filter((r: any) => !r.isTransfer).map((r: any) => r.id));
-	const selectedIds = $derived(Object.keys(store.selected));
-	function toggleSelection() {
-		store.selectionMode = !store.selectionMode;
-		if (!store.selectionMode) store.selected = {};
-	}
-	function selectAll() {
-		const s: Record<string, boolean> = {};
-		for (const id of shownIds) s[id] = true;
-		store.selected = s;
-	}
-	function review(value: boolean) {
-		store.setReviewed(selectedIds, value);
-		store.selected = {};
-	}
 </script>
 
 <section class="recent" aria-label="Recent transactions">
@@ -38,28 +23,15 @@
 			{#if !store.cashewTracks}<button class="review" onclick={() => { store.startReview(); goto('/transactions'); }}>Start review</button>{/if}
 		{/if}
 		<span class="spacer"></span>
-		<button class="icon" class:on={store.selectionMode} title={store.selectionMode ? 'Done selecting' : 'Select'} aria-pressed={store.selectionMode} onclick={toggleSelection}>
+		<button class="icon" class:on={store.selectionMode} title={store.selectionMode ? 'Done selecting' : 'Select'} aria-pressed={store.selectionMode} onclick={() => (store.selectionMode ? store.endSelect() : (store.selectionMode = true))}>
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6" /></svg>
 			<span class="lbl">{store.selectionMode ? 'Done' : 'Select'}</span>
 		</button>
 	</div>
 
-	{#if store.selectionMode}
-		<div class="sel">
-			<span>{selectedIds.length} selected</span>
-			<button onclick={selectAll}>Select all</button>
-			<button onclick={() => (store.selected = {})}>Clear</button>
-			<span class="spacer"></span>
-			{#if store.snap?.ai?.ready}<button disabled={!selectedIds.length} onclick={() => { void store.askAi(selectedIds); store.selected = {}; }}>Ask AI</button>{/if}
-			{#if !store.cashewTracks}
-				<button disabled={!selectedIds.length} onclick={() => review(true)}>Reviewed</button>
-				<button disabled={!selectedIds.length} onclick={() => review(false)}>Not reviewed</button>
-			{/if}
-		</div>
-	{/if}
-
 	<FilterBar bind:searchEl />
 	<TxnList rows={store.rows} />
+	<SelectBar />
 </section>
 
 <style>
@@ -119,23 +91,5 @@
 		stroke-width: 2;
 		stroke-linecap: round;
 		stroke-linejoin: round;
-	}
-	.sel {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px 14px;
-		padding: 10px 14px;
-		border-radius: var(--r-lg);
-		background: var(--surface);
-		font-size: 14px;
-	}
-	.sel button {
-		color: var(--accent-text);
-		font-weight: 700;
-		min-height: 36px;
-	}
-	.sel button:disabled {
-		opacity: 0.4;
 	}
 </style>
