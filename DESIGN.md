@@ -284,7 +284,12 @@ These parts win over an older line above that says something else. A page uses t
 - **`Menu`**: the one ⋯ menu. A risky line asks a second time in its place.
 - **`EmptyState`**: what is missing, one line, one action. With `error` it says that a load failed. "Empty" never shows for a failed load.
 - **`Switch`**: on or off, for something that acts at once. The whole row is the control; `bare` when the name stands beside it.
-- **Settings** is an index with one page for each section (`/settings/banks`). A PC shows both. `lib/settings/index.ts` lists every setting with the words people use for it; the search and Ctrl+K read it, so a new setting goes in there too. `SettingRow` is one line: name, help, control.
+- **Settings** is an index with one page for each section (`/settings/banks`). A PC shows both. `web/src/lib/settings/index.ts` lists every setting with the words people use for it; the search and Ctrl+K read it, so a new setting goes in there too. `SettingRow` is one line: name, help, control.
+- **`InlineEdit`**: a text changes where it stands. It saves when the field is left, keeps the text when the save fails, and has no Save button; the message has Undo.
+- **`CategoryPicker`**: the one place to pick a category, for one payment or many. The likely ones come first; it says how many payments change.
+- **`SelectBar`**: the bar for ticked payments: count, sum, Category, Reviewed, ⋯. X or a hold ticks. The ticks end with the page.
+- **`leaveGuard`** (`web/src/lib/leave.ts`): a page with work that is not saved. The first try to leave says so, the second one leaves.
+- **A button that is off says why**, in words beside it, with the way to fix it.
 - **`format.ts`**: every date, time and amount. "18-Dec", or "18-Dec-25" when it is not this year; amounts always with two decimals. Never `toLocaleString`.
 - **Signs** come from `Icon`, not from letters such as ✈, ▲ or ›.
 
