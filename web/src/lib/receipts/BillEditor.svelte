@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// The widget's bill editor: Item / Qty / Price rows, × to drop a row,
 	// "+ Item", and a check of the item total against the payment.
 	import { M } from '#lib/store.svelte.ts';
@@ -83,11 +84,8 @@
 		</span>
 	</div>
 	<div class="buttons">
-		<button class="btn primary prog" class:work={st === 'work'} class:done={st === 'done'} disabled={!valid || st !== 'idle'} onclick={go} aria-busy={st === 'work'}>
-			<span class="lab">{saveLabel}</span>
-			{#if st === 'work'}<span class="spin" aria-label="Saving"></span>{:else if st === 'done'}<span class="ok"><CheckDraw size={18} /></span>{/if}
-		</button>
-		<button class="btn" onclick={oncancel}>Cancel</button>
+		<Button kind="main" busy={st === 'work'} disabled={!valid || st === 'done'} onclick={go}>{#if st === 'done'}<CheckDraw size={18} />{/if}{saveLabel}</Button>
+		<Button onclick={oncancel}>Cancel</Button>
 	</div>
 </div>
 
@@ -177,27 +175,4 @@
 		display: flex;
 		gap: 6px;
 	}
-	.btn {
-		min-height: 32px;
-		padding: 0 12px;
-		border-radius: var(--r-md);
-		font-size: 13px;
-		font-weight: 700;
-		background: var(--chip);
-	}
-	.btn.primary {
-		background: var(--accent-container);
-		color: var(--accent-text);
-	}
-	.btn:disabled {
-		opacity: 0.45;
-	}
-	.prog { position: relative; transition: min-width var(--t-slow) var(--ease-spring), border-radius var(--t-slow) var(--ease-spring); }
-	.prog.work, .prog.done { border-radius: 999px; }
-	.prog.work .lab, .prog.done .lab { opacity: 0; }
-	.prog .lab { transition: opacity var(--t-fast) linear; }
-	.spin, .ok { position: absolute; inset: 0; display: grid; place-items: center; }
-	.spin::before { content: ''; width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; animation: prog-spin 700ms linear infinite; }
-	@keyframes prog-spin { to { transform: rotate(360deg); } }
-	@media (prefers-reduced-motion: reduce) { .spin::before { animation-duration: 1800ms; } }
 </style>

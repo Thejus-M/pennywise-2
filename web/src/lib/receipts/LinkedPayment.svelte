@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// The payment of a bill, above it and joined to it by a line. `guess`: a
 	// payment that looks right and waits for a yes.
 	import { store, M } from '#lib/store.svelte.ts';
@@ -30,8 +31,8 @@
 	<div class="join"><i></i><span><Icon name={guess ? 'question' : 'link'} size={12} />{guess ? 'Is this the payment?' : 'Linked'}</span><i></i></div>
 	{#if guess}
 		<div class="ask">
-			<button type="button" class="btn yes" onclick={() => store.confirmReceipt(receipt.id, txn.id)}><Icon name="check" size={16} /> Yes, link it</button>
-			<button type="button" class="btn" onclick={() => store.unlinkReceipt(receipt.id)}><Icon name="close" size={16} /> No</button>
+			<Button kind="tonal" onclick={() => store.confirmReceipt(receipt.id, txn.id)}><Icon name="check" size={16} /> Yes, link it</Button>
+			<Button onclick={() => store.unlinkReceipt(receipt.id)}><Icon name="close" size={16} /> No</Button>
 		</div>
 	{/if}
 </div>
@@ -56,8 +57,5 @@
 	.guess .join i:last-child { display: none; }
 	@keyframes grow { from { transform: scaleY(0); } }
 	.ask { display: flex; gap: 8px; justify-content: center; padding: 10px 0 4px; }
-	.btn { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 16px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; font-weight: 700; }
-	.btn:hover { background: var(--chip-hover); }
-	.btn.yes { background: var(--credit-container); color: var(--credit); }
 	@media (prefers-reduced-motion: reduce) { .join i { animation: none; } }
 </style>

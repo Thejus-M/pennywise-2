@@ -64,7 +64,7 @@
 		{#each parts as p (p.part)}
 			{@const set = val(p.part) !== 'any'}
 			<button
-				class="btn"
+				class="pick"
 				class:set
 				class:open={openPart === p.part}
 				aria-expanded={openPart === p.part}
@@ -108,7 +108,7 @@
 		flex-wrap: wrap;
 		gap: 6px;
 	}
-	.btn {
+	.pick {
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
@@ -122,19 +122,19 @@
 		white-space: nowrap;
 		transition: background-color var(--t-fast) var(--ease-out);
 	}
-	.btn:hover {
+	.pick:hover {
 		background: var(--chip-hover);
 	}
-	.btn.open {
+	.pick.open {
 		background: var(--chip-hover);
 		box-shadow: inset 0 0 0 1px var(--border-normal, var(--sep));
 	}
-	.btn.set {
+	.pick.set {
 		background: var(--accent-container);
 		color: var(--accent-text);
 		font-weight: 700;
 	}
-	.btn svg {
+	.pick svg {
 		width: 14px;
 		height: 14px;
 		fill: none;
@@ -144,7 +144,7 @@
 		stroke-linejoin: round;
 		transition: transform var(--t-fast) var(--ease-out);
 	}
-	.btn.open svg {
+	.pick.open svg {
 		transform: rotate(180deg);
 	}
 	.opts {
@@ -172,7 +172,7 @@
 		color: var(--accent-text);
 	}
 	@media (pointer: coarse) {
-		.btn,
+		.pick,
 		.opts button {
 			height: 44px;
 		}

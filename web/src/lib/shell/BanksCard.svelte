@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// Settings → Banks for Pennywise 2: add a bank, save or change its login
 	// (kept encrypted in your vault), test a fetch, remove it. Talks to
 	// /api/v1/banks directly (crates/server/src/api.rs bank_*).
@@ -190,7 +191,7 @@
 								{#if b.bank === 'sbi'}
 									{@render sbiAnswers(b.answers_saved ?? [])}
 								{/if}
-								<button class="btn primary" disabled={busy || !user || !pass}>Save login</button>
+								<Button type="submit" kind="main" disabled={busy || !user || !pass}>Save login</Button>
 							</form>
 							{#if canPaste}
 								{@render pasteBox(b.otp_clipboard !== false, (el) => setOption(b, 'otp_clipboard', el))}
@@ -211,17 +212,17 @@
 									<span class="label">{b.login_saved ? 'Change the login' : 'Login (optional)'}</span>
 									<input bind:value={user} placeholder={b.bank === 'icici' ? 'User ID' : 'Customer ID'} autocomplete="off" spellcheck="false" />
 									<input type="password" bind:value={pass} placeholder="Password" autocomplete="new-password" />
-									<button class="btn primary" disabled={busy || !user || !pass}>Save login</button>
+									<Button type="submit" kind="main" disabled={busy || !user || !pass}>Save login</Button>
 								</form>
 							{:else}
 								<p class="cap dim1">{NAMES[b.bank]} logs in with a QR scan in its app when you fetch. Nothing to type here.</p>
 							{/if}
 						{/if}
 						<span class="buttons">
-							<button class="btn" disabled={!!store.running || (needsLogin(b.bank) && !b.has_login)} onclick={() => store.startFetch(b.id)}>Test fetch</button>
-							<button class="btn" title="Reads every statement the bank keeps. Slow: run it once." disabled={!!store.running || (needsLogin(b.bank) && !b.has_login)} onclick={() => store.startFetch(b.id, true)}>Fetch all history</button>
-							<button class="btn" onclick={() => toggleLog(b)}>{logOpen === b.id ? 'Hide log' : 'Fetch log'}</button>
-							<button class="btn quiet" onclick={() => (removing = removing === b.id ? null : b.id)}>Remove</button>
+							<Button disabled={!!store.running || (needsLogin(b.bank) && !b.has_login)} onclick={() => store.startFetch(b.id)}>Test fetch</Button>
+							<Button title="Reads every statement the bank keeps. Slow: run it once." disabled={!!store.running || (needsLogin(b.bank) && !b.has_login)} onclick={() => store.startFetch(b.id, true)}>Fetch all history</Button>
+							<Button onclick={() => toggleLog(b)}>{logOpen === b.id ? 'Hide log' : 'Fetch log'}</Button>
+							<Button kind="quiet" onclick={() => (removing = removing === b.id ? null : b.id)}>Remove</Button>
 						</span>
 						{#if logOpen === b.id}
 							<div class="logs">
@@ -238,21 +239,21 @@
 										{/each}
 										{#each l.warnings ?? [] as w, wi (wi)}<p class="cap debit">{w}</p>{/each}
 										<pre class="steps">{(l.steps ?? []).join('\n')}</pre>
-										<button class="btn quiet" onclick={() => copyLog(l)}>Copy log</button>
+										<Button kind="quiet" onclick={() => copyLog(l)}>Copy log</Button>
 									</details>
 								{/each}
 							</div>
 						{/if}
 						{#if removing === b.id}
 							<p class="cap">Remove {b.label || NAMES[b.bank]} and forget its login? Its accounts and payments stay.</p>
-							<button class="btn danger" onclick={() => remove(b)}>Remove the bank</button>
+							<Button kind="danger" onclick={() => remove(b)}>Remove the bank</Button>
 						{/if}
 					</div>
 				{/if}
 			</li>
 		{/each}
 	</ul>
-	{#if notLoaded}<p class="cap debit" role="alert">Your banks did not load ({notLoaded}). <button class="btn small" onclick={load}>Try again</button></p>{:else if banks.length === 0 && !adding}<p class="cap dim2">No bank yet.</p>{/if}
+	{#if notLoaded}<p class="cap debit" role="alert">Your banks did not load ({notLoaded}). <Button small onclick={load}>Try again</Button></p>{:else if banks.length === 0 && !adding}<p class="cap dim2">No bank yet.</p>{/if}
 
 	{#if adding}
 		<form class="stack" onsubmit={(e) => (e.preventDefault(), add())}>
@@ -270,12 +271,12 @@
 				<p class="cap dim1">{NAMES[newBank]} needs no saved login: {newBank === 'indmoney' ? 'you sign in on its page' : 'you scan a QR code in its app'} when you fetch.</p>
 			{/if}
 			<span class="buttons">
-				<button class="btn primary" disabled={busy || (needsLogin(newBank) && (!user || !pass))}>Add bank</button>
-				<button class="btn quiet" type="button" onclick={() => ((adding = false), reset())}>Cancel</button>
+				<Button type="submit" kind="main" disabled={busy || (needsLogin(newBank) && (!user || !pass))}>Add bank</Button>
+				<Button kind="quiet" onclick={() => ((adding = false), reset())}>Cancel</Button>
 			</span>
 		</form>
 	{:else}
-		<button class="btn" onclick={() => ((adding = true), reset())}>Add a bank</button>
+		<Button onclick={() => ((adding = true), reset())}>Add a bank</Button>
 	{/if}
 </section>
 
@@ -386,8 +387,5 @@
 	.check small {
 		display: block;
 		font-size: 13px;
-	}
-	.danger {
-		color: var(--debit, #c33);
 	}
 </style>

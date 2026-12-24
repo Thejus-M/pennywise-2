@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	import { api } from '#lib/api.ts';
 	import { replay } from '#lib/motion.ts';
 	import { demoAvailable, demoLogin } from '#lib/p2/bridge.ts';
@@ -153,11 +154,11 @@
 				</label>
 			{/if}
 			{#if error}<p class="cap debit" role="alert">{error}</p>{/if}
-			<button class="btn" disabled={busy || !password || !username}>
+			<Button type="submit" kind="main" disabled={busy || !password || !username}>
 				{busy ? 'Checking…' : mode === 'signup' ? 'Make account' : mode === 'recover' ? 'Set new password' : 'Log in'}
-			</button>
+			</Button>
 			{#if mode === 'login'}
-				{#if demo}<button type="button" class="btn ghost" disabled={busy} onclick={tryDemo}>Try the demo</button>{/if}
+				{#if demo}<Button kind="quiet" disabled={busy} onclick={tryDemo}>Try the demo</Button>{/if}
 				<button type="button" class="link cap dim2" onclick={() => go('recover')}>Forgot the password?</button>
 			{:else}
 				<button type="button" class="link cap dim2" onclick={() => go('login')}>Back to log in</button>
@@ -176,9 +177,6 @@
 	/* 16 px: a phone does not zoom into the field. */
 	input { height: 46px; padding: 0 14px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border-normal); color: var(--fg); font-size: 16px; }
 	input:focus { outline: 2px solid var(--focus); border-color: transparent; }
-	.btn { height: 46px; border-radius: var(--r-md); font-size: 15px; font-weight: 700; color: var(--accent-text); background: var(--accent-container); }
-	.btn.ghost { color: var(--fg); background: var(--chip); }
-	.btn:disabled { opacity: 0.5; }
 	p { margin: 0; line-height: 1.45; }
 	.cap { font-size: 13px; }
 	.link { min-height: 44px; padding: 0 12px; background: none; border: 0; justify-self: center; text-decoration: underline; }

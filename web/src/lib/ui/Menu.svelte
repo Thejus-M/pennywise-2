@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The less used actions on a bill, each with its icon and its name.
+	// The one ⋯ menu: the less used actions, each with its icon and its name.
 	// The ones that throw something away ask a second time in the same place.
 	import { untrack } from 'svelte';
 	import Icon, { type IconName } from '#lib/ui/Icon.svelte';

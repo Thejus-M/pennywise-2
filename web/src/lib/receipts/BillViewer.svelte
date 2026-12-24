@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// One bill, over the whole screen. Laptop and tablet: the photo on the left (zoom, turn,
 	// resize, fold) and the text bill on the right. Phone: the bill first, the
 	// photo one tap away, the main tools at the bottom. Arrow keys or a sideways
@@ -22,7 +23,7 @@
 	import KindBody from './KindBody.svelte';
 	import KindChip from './KindChip.svelte';
 	import { kindOf, kindTitle, needsLink } from './kinds.ts';
-	import BillMenu, { type MenuItem } from './BillMenu.svelte';
+	import Menu, { type MenuItem } from '#lib/ui/Menu.svelte';
 	import PhotoPane from './PhotoPane.svelte';
 	import { checkLine, slipLines } from './bill-lines.ts';
 	import { billCategory, stateMark, sumsHold } from './bill-list.ts';
@@ -435,9 +436,9 @@
 
 {#snippet mainAction()}
 	{#if waiting && !guess && (needsLink(receipt) || kind.waits)}
-		<button type="button" class="btn main" aria-pressed={linking} onclick={toggleLink}><Icon name="link" size={17} /> Link<span class="long">&nbsp;to a payment</span></button>
+		<Button kind="main" pressed={linking} onclick={toggleLink}><Icon name="link" size={17} /> Link<span class="long">&nbsp;to a payment</span></Button>
 	{:else if waiting}
-		<button type="button" class="btn" aria-pressed={linking} onclick={toggleLink}><Icon name="search" size={17} /> Another<span class="long">&nbsp;payment</span></button>
+		<Button pressed={linking} onclick={toggleLink}><Icon name="search" size={17} /> Another<span class="long">&nbsp;payment</span></Button>
 	{/if}
 {/snippet}
 
@@ -508,10 +509,10 @@
 								{#if canSplit}<IconBtn icon="users" label="Split with people" on={splitting} onclick={toggleSplit} />{/if}
 								{#if canArrange}<IconBtn icon="pencil" label={arrange ? 'Done adding and removing' : 'Add or remove lines'} on={arrange} disabled={receipt.scanning} onclick={toggleArrange} />{/if}
 								{#if kind.paper}<IconBtn icon="calculator" label="Check the sums" disabled={!items.length} onclick={recalc} />{/if}
-								{#if again.length}<BillMenu icon="refresh" label="Read again" items={again} disabled={receipt.scanning || finding} />{/if}
+								{#if again.length}<Menu icon="refresh" label="Read again" items={again} disabled={receipt.scanning || finding} />{/if}
 								<span class="sp"></span>
 								{#if hasPhoto && !folded}<IconBtn icon="billside" label="Hide the bill" tip="left" onclick={() => sure(() => (folded = 'bill'))} />{/if}
-								<BillMenu items={more} />
+								<Menu items={more} />
 							</div>
 						{/if}
 
@@ -549,15 +550,15 @@
 									{#if held}
 										<div class="ask" role="alertdialog" aria-label="The split is not saved">
 											<span>The split is not saved.</span>
-											<button type="button" class="btn" onclick={throwAway}>Do not save</button>
-											<button type="button" class="btn main" use:first onclick={() => (held = null)}>Keep working</button>
+											<Button onclick={throwAway}>Do not save</Button>
+											<Button kind="main" first onclick={() => (held = null)}>Keep working</Button>
 										</div>
 									{/if}
 									{#if splitting}
 										<BillBoard {receipt} {txn} startUnlocked bind:active bind:unsaved />
 										<div class="after">
-											{#if txn}<button type="button" class="btn" onclick={() => sure(() => leave(`/split/${txn.id}`))}><Icon name="percent" size={16} /> Exact amounts and shares</button>{/if}
-											<button type="button" class="btn" onclick={toggleSplit}><Icon name="receipt" size={16} /> Back to the bill</button>
+											{#if txn}<Button onclick={() => sure(() => leave(`/split/${txn.id}`))}><Icon name="percent" size={16} /> Exact amounts and shares</Button>{/if}
+											<Button onclick={toggleSplit}><Icon name="receipt" size={16} /> Back to the bill</Button>
 										</div>
 									{:else}
 										<KindBody {receipt} {txn} editable={!receipt.scanning} {arrange} bind:active onsplit={toggleSplit} />
@@ -593,7 +594,7 @@
 										</div>
 										{#if picking}
 											<div class="pick" transition:collapse={{ duration: 200 }} onintroend={(e) => e.currentTarget.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}>
-												{#if !txn && plan.category}<button type="button" class="btn" onclick={() => setCat('', '')}><Icon name="undo" size={16} /> Clear my choice</button>{/if}
+												{#if !txn && plan.category}<Button onclick={() => setCat('', '')}><Icon name="undo" size={16} /> Clear my choice</Button>{/if}
 												<CategoryPicker amount={-1} current={cat.category} onpick={setCat} />
 											</div>
 										{/if}
@@ -612,7 +613,7 @@
 					<span class="sp"></span>
 					{#if canSplit}<IconBtn icon="users" label="Split with people" tip="top" on={splitting} size={21} onclick={toggleSplit} />{/if}
 					{#if canArrange}<IconBtn icon="pencil" label={arrange ? 'Done' : 'Add or remove lines'} tip="top" on={arrange} disabled={receipt.scanning} size={21} onclick={toggleArrange} />{/if}
-					<BillMenu items={more} up />
+					<Menu items={more} up />
 				</div>
 			{/if}
 		</div>
@@ -671,13 +672,7 @@
 	.scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 20px 32px; touch-action: pan-y; }
 	.viewer:not(.wide) .scroll { padding: 2px 12px 24px; }
 	.col { width: min(100%, 720px); margin: 0 auto; display: grid; gap: 10px; align-content: start; }
-
-	.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; font-weight: 700; white-space: nowrap; }
-	.btn:hover { background: var(--chip-hover); }
-	.btn.main { background: var(--accent); color: var(--on-accent); }
-	.btn[aria-pressed='true'] { background: var(--accent-container); color: var(--accent-text); }
 	.bottom { position: relative; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--sep); }
-	.bottom .btn { min-height: 46px; padding: 0 18px; }
 	.after { display: flex; flex-wrap: wrap; gap: 8px; }
 	.hint { margin: 0; display: flex; align-items: center; gap: 9px; padding: 8px 8px 8px 13px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13px; font-weight: 600; }
 	.hint.quiet { background: var(--surface); color: var(--dim-1); }
@@ -719,7 +714,6 @@
 	/* Notches at the sides, when a phone is held sideways. */
 	.viewer { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
 	@media (max-width: 400px) {
-		.bottom .btn { padding: 0 12px; }
 		.ttl { gap: 8px; }
 		.top .state { padding: 3px 8px; }
 		.pos { padding: 0 2px; font-size: 12px; }
@@ -732,6 +726,7 @@
 		.tabs { margin-bottom: 4px; }
 		.tabs button { min-height: 32px; }
 		.bottom { padding-top: 3px; padding-bottom: calc(3px + env(safe-area-inset-bottom)); }
-		.bottom .btn { min-height: 40px; }
 	}
+	.bottom :global(.b) { min-height: 44px; }
+	@media (max-width: 899px) { .bottom :global(.b) { padding: 0 12px; } }
 </style>

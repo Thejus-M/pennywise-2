@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
+	import Ask from '#lib/ui/Ask.svelte';
 	import { glide, buzz, hapticsOn } from '#lib/motion.ts';
 	// Settings: look, banks (fetcher folder, login fields, install), about and
 	// the hidden developer switch (7 taps on the version). ROADMAP §3–4.
@@ -87,7 +89,7 @@
 	}
 </script>
 
-<main class="page" class:wide={store.wide}>
+<main class="pw-page page" class:wide={store.wide}>
 	<PageHeader title="Settings" />
 	<div class="cards">
 
@@ -158,9 +160,9 @@
 				</div>
 				<input class="feed" readonly value={calUrl} onfocus={(e) => (e.currentTarget as HTMLInputElement).select()} aria-label="Calendar feed link" />
 				<div class="wrap" use:glide={{ active: '.chip.active', bg: 'var(--chip-active)', radius: '999px' }}>
-					<button class="btn" onclick={copyCal}>Copy link</button>
-					<a class="btn ghost" href={calUrl.replace(/^https?:/, 'webcal:')}>Open in calendar</a>
-					<button class="btn quiet" onclick={() => confirm('Make a new link? Calendars that use the old link stop getting updates.') && setCal({ rotate: true })}>New link</button>
+					<Button onclick={copyCal}>Copy link</Button>
+					<Button kind="quiet" href={calUrl.replace(/^https?:/, 'webcal:')}>Open in calendar</Button>
+					<Ask text="Make a new link? Calendars that use the old link stop getting updates." yes="Make a new link" onyes={() => setCal({ rotate: true })}>{#snippet children(ask)}<Button kind="quiet" onclick={ask}>New link</Button>{/snippet}</Ask>
 				</div>
 				<p class="cap dim3">The calendar app must reach this PC (same Wi-Fi, or Tailscale) to refresh. It gets new dates while pennywise is unlocked; when locked, it keeps the last ones.</p>
 			{/if}
@@ -180,7 +182,7 @@
 				</Chip>
 			</div>
 			<p class="cap dim3">The Cashew sync screens arrive in a later phase. Turning it on now keeps the Cashew fields in the data.</p>
-			<button class="btn quiet" onclick={() => setDeveloper(false)}>Turn off developer mode</button>
+			<Button kind="quiet" onclick={() => setDeveloper(false)}>Turn off developer mode</Button>
 		</section>
 	{/if}
 
@@ -198,24 +200,14 @@
 			<li><b>pennywise itself.</b> No telemetry, no update checks, no ads, no outside fonts. Your phone talks only to this PC.</li>
 			{#if cal?.enabled}<li><b>Calendar feed.</b> Your calendar app fetches due dates from this PC{cal.amounts ? ', with amounts' : ', without amounts'}.</li>{/if}
 		</ul>
-		<button class="btn" onclick={logout}>Log out</button>
+		<Button onclick={logout}>Log out</Button>
 	</section>
 	</div>
 </main>
 
 <style>
-	.page {
-		width: min(100%, 560px);
-		margin: 0 auto;
-		padding: 12px 12px 64px;
-		display: grid;
-		gap: 16px;
-	}
-	.page.wide {
-		width: 100%;
-		margin: 0 auto;
-		max-width: var(--page-max);
-		padding: 24px 28px 64px;
+	.page:not(.wide) {
+		max-width: 560px;
 	}
 	.cards {
 		display: grid;
@@ -300,30 +292,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 8px;
-	}
-	.cards :global(.btn) {
-		min-height: 40px;
-		padding: 0 16px;
-		border-radius: var(--r-lg);
-		font-size: 14px;
-		font-weight: 700;
-		background: var(--chip);
-		white-space: nowrap;
-		justify-self: start;
-	}
-	.cards :global(.btn:hover:not(:disabled)) {
-		background: var(--chip-hover);
-	}
-	.cards :global(.btn:disabled) {
-		opacity: 0.45;
-	}
-	.cards :global(.btn.primary) {
-		color: var(--accent-text);
-		background: var(--accent-container);
-	}
-	.cards :global(.btn.quiet) {
-		background: none;
-		color: var(--dim-1);
 	}
 	.version {
 		justify-self: start;

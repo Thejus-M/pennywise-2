@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// A salary slip: what was earned, what was taken off, and what reached the
 	// bank. The three sums are checked by the server (bill_kind.rs).
 	import { store, M } from '#lib/store.svelte.ts';
@@ -54,8 +55,8 @@
 				<form onsubmit={add}>
 					<input bind:value={label} use:focus aria-label="Name" placeholder="Name" maxlength="60" />
 					<input class="num" bind:value={amount} inputmode="decimal" aria-label="Amount" placeholder="0" />
-					<button type="submit" class="btn">Add</button>
-					<button type="button" class="btn" onclick={() => (adding = '')}>Cancel</button>
+					<Button type="submit">Add</Button>
+					<Button onclick={() => (adding = '')}>Cancel</Button>
 					{#if error}<p class="err" role="alert">{error}</p>{/if}
 				</form>
 			{:else}<button type="button" class="more" onclick={() => { adding = side; label = amount = error = ''; }}><Icon name="plus" size={15} /> Add a line</button>{/if}
@@ -119,7 +120,6 @@
 	form { display: flex; flex-wrap: wrap; gap: 6px; }
 	form input { flex: 2 1 7em; min-width: 0; min-height: 36px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--raised); color: inherit; font-size: 14px; }
 	form input.num { flex: 1 1 5em; text-align: right; }
-	.btn { min-height: 36px; padding: 0 13px; border-radius: var(--r-sm); background: var(--chip); font-size: 13.5px; font-weight: 700; }
 	.err { flex-basis: 100%; font-size: 13px; color: var(--debit); }
-	@media (pointer: coarse) { .cut { width: 40px; height: 40px; } .more, .btn, form input { min-height: 44px; } }
+	@media (pointer: coarse) { .cut { width: 40px; height: 40px; } .more, form input { min-height: 44px; } }
 </style>

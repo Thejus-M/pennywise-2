@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	// Above the payments list: with the "AI suggested" filter, how many answers
 	// wait and one yes for all shown; with only payments that have no category,
 	// a way to ask the model about them.
@@ -33,18 +34,16 @@
 {#if on && shown.length}
 	<div class="bar" role="status" transition:rise={{ y: -8, duration: 260 }}>
 		<span>{shown.length} {shown.length === 1 ? 'answer' : 'answers'} from the AI</span>
-		<button class="btn small" use:press onclick={all}>{sure ? `Approve all ${Math.min(shown.length, MOST)}?` : 'Approve all shown'}</button>
+		<Button kind="tonal" small onclick={all}>{sure ? `Approve all ${Math.min(shown.length, MOST)}?` : 'Approve all shown'}</Button>
 	</div>
 {:else if bare.length}
 	<div class="bar" transition:rise={{ y: -8, duration: 260 }}>
 		<span>{bare.length} {bare.length === 1 ? 'payment has' : 'payments have'} no category</span>
-		<button class="btn small" use:press disabled={asking} onclick={() => void store.askAi(bare)}>{asking ? 'Asking…' : 'Ask AI'}</button>
+		<Button kind="tonal" small disabled={asking} onclick={() => void store.askAi(bare)}>{asking ? 'Asking…' : 'Ask AI'}</Button>
 	</div>
 {/if}
 
 <style>
 	.bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 8px 8px 14px; border-radius: var(--r-lg); background: var(--surface); font-size: 14px; font-weight: 600; }
-	.btn { min-height: 40px; padding: 0 14px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13.5px; font-weight: 700; }
-	.btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 24%, var(--surface)); }
-	@media (pointer: coarse) { .btn { min-height: 44px; } }
+	@media (pointer: coarse) { }
 </style>
