@@ -332,6 +332,8 @@ class Store {
 		});
 		return moreFilter(rows, f, { receipts: this.receiptsByTxn, notes: this.txnNotes });
 	}
+	/** The same, with the picked categories: how long the list would be. */
+	listWith = (change: Any): Any[] => filterByPicks(this.rowsWith(change), this.picks);
 	filtered: Any[] = $derived(filterByPicks(this.beforeCategory, this.picks));
 	/** The list without the petrol returns: each is in its petrol payment. A search or a filter shows them. */
 	private joined: Any[] = $derived(this.filterCount || this.filter.q ? this.filtered : this.filtered.filter((t: Any) => !t.fuelReturn));

@@ -1030,15 +1030,21 @@ impl System {
     }
 
     /// Did another live session of this user ask for something just now? (The time is written every 5 minutes.)
-    pub fn used_elsewhere(&self, user_id: &str, token: &str) -> Result<bool> {
-        Ok(self.db.query_row(
+    /// `locked`: tokens of the sessions that are locked; nobody uses those.
+    pub fn used_elsewhere(&self, user_id: &str, token: &str, locked: &[String]) -> Result<bool> {
+        let locked: Vec<Vec<u8>> = locked.iter().map(|t| token_hash(t)).collect();
+        let mut st = self.db.prepare(
             &format!(
-                "SELECT EXISTS (SELECT 1 FROM session WHERE user_id = ?1 AND token_hash <> ?2 AND revoked_at IS NULL \
-                 AND expires_at > {NOW_SQL} AND julianday(last_seen_at) > julianday('now', '-6 minutes'))"
+                "SELECT token_hash FROM session WHERE user_id = ?1 AND token_hash <> ?2 AND revoked_at IS NULL \
+                 AND expires_at > {NOW_SQL} AND julianday(last_seen_at) > julianday('now', '-6 minutes')"
             ),
-            params![user_id, token_hash(token)],
-            |r| r.get(0),
-        )?)
+        )?;
+        let live = st
+            .query_map(params![user_id, token_hash(token)], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(live.iter().any(|h| !locked.contains(h)))
     }
 
     /// End every live session of a user but this one. How many ended.

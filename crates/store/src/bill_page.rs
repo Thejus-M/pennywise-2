@@ -856,6 +856,22 @@ fn gives(main: &Content, main_id: &str, page: &Content, same: &[String]) -> Valu
     json!({ "what": what, "items": items, "ask": ask })
 }
 
+/// Every photo of a bill: its own, then its pages.
+pub fn photos(main: &Connection, blobs: &Connection, id: &str) -> crate::Result<Vec<Vec<u8>>> {
+    let ids: Vec<String> = main
+        .prepare(
+            "SELECT ?1 UNION ALL SELECT * FROM (SELECT page_id FROM bill_page \
+             WHERE main_id = ?1 AND deleted_at IS NULL ORDER BY page_no, id)",
+        )?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::new();
+    for id in ids {
+        out.extend(crate::bill::photo(main, blobs, &id)?.map(|(_, b)| b));
+    }
+    Ok(out)
+}
+
 /// Bills that look like one order, for the "Same order?" question.
 pub fn suggest(conn: &Connection) -> crate::Result<Vec<Value>> {
     let not: HashSet<(String, String)> = conn

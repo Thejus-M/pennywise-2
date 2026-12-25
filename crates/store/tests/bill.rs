@@ -4893,6 +4893,43 @@ fn a_photo_that_is_here_twice_goes_once() {
     assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
 }
 
+/// The same picture in another file, read a little differently: it goes when the pixels say so,
+/// and what the user wrote on a bill stays.
+#[test]
+fn a_picture_that_was_sent_again_goes() {
+    use pennywise_store::bill_copy::{find, find_with};
+    let mut v = bill_vault();
+    let ids = [b"file one", b"file two"].map(|bytes| {
+        let blob = pennywise_store::bill::put_photo(&v.v.blobs, bytes, "image/jpeg").unwrap();
+        let (_, r) = v
+            .run("bill.add", json!({ "blob_id": blob, "mime": "image/jpeg" }))
+            .unwrap();
+        r["id"].as_str().unwrap().to_string()
+    });
+    let [a, b] = &ids;
+    for (id, name) in [(a, "Rice 1 kg"), (b, "Rlce 1kg")] {
+        v.run("bill.read", json!({ "id": id, "merchant": "Demo Mart", "date": "2026-12-09", "total": 200.0, "details": { "items": [it(name, 200.0)] } })).unwrap();
+    }
+    assert!(find(&v.v.main).unwrap().is_empty(), "the readings differ");
+    v.run("bill.plan", json!({ "id": b, "note": "for the trip" }))
+        .unwrap();
+    let alike = [pennywise_core::bill_join::pair_key(a, b)].into();
+    assert_eq!(
+        find_with(&v.v.main, &alike).unwrap(),
+        vec![(b.clone(), a.clone())],
+        "the one with a note stays"
+    );
+    let args = json!({ "pairs": [{ "keep": b, "drop": a }], "same_picture": true });
+    let (c, r) = v.run("bill.drop_copies", args).unwrap();
+    assert_eq!(r["n"], json!(1));
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert!(
+        find_with(&v.v.main, &alike).unwrap().is_empty(),
+        "taken back: it stays"
+    );
+    assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
+}
+
 /// The same photo on two payments is the user's choice; an unlinked copy of a linked one is not.
 #[test]
 fn a_copy_never_takes_a_payment_with_it() {

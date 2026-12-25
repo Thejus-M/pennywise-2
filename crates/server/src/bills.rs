@@ -906,6 +906,8 @@ enum Answer {
     /// The model is at it.
     Asked,
     Lines(Vec<usize>),
+    /// The pixels: is it the same picture?
+    Twin(bool),
     /// It gave no answer then.
     Failed(std::time::Instant),
 }
@@ -936,6 +938,74 @@ fn answer_for(key: &str, can: bool) -> (Answer, bool) {
     (Answer::Asked, true)
 }
 
+/// Are the photos of two bills the same picture? Compared once, without a model.
+/// None: not known yet. The same picture is no question: the copy goes away by
+/// itself, and when both bills hold something of the user, both stay.
+fn twins(st: &AppState, db: &UserDb, main: &str, page: &str, can: bool) -> Option<bool> {
+    static ONE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let key = format!("{}/twin/{main}/{page}", db.vault_id());
+    let (answer, start) = answer_for(&key, can);
+    if start {
+        let (st, db) = (st.clone(), db.clone());
+        let (main, page) = (main.to_string(), page.to_string());
+        tokio::spawn(async move {
+            let _one = ONE.acquire().await;
+            let same = same_picture(&st, &db, &main, &page).await;
+            if same == Some(true) {
+                drop_twin(&db, main, page).await;
+            }
+            let failed = Answer::Failed(std::time::Instant::now());
+            pairs_known().insert(key, same.map_or(failed, Answer::Twin));
+            db.changed().await;
+        });
+    }
+    match answer {
+        Answer::Twin(same) => Some(same),
+        Answer::Asked => None,
+        _ => Some(false),
+    }
+}
+
+async fn same_picture(st: &AppState, db: &UserDb, main: &str, page: &str) -> Option<bool> {
+    let (m, g) = (main.to_string(), page.to_string());
+    let (a, b) = db
+        .with(move |v| {
+            let of = |id: &str| bill_page::photos(&v.main, &v.blobs, id);
+            Ok((of(&m)?, of(&g)?))
+        })
+        .await
+        .ok()?;
+    let b = b.first()?;
+    if a.contains(b) {
+        return Some(true);
+    }
+    let text = |x: &Vec<u8>| data_encoding::BASE64.encode(x);
+    let req = json!({ "t": "twin", "a": a.iter().map(text).collect::<Vec<_>>(), "b": text(b) });
+    let r = run_reader(st, db, page, format!("{req}\n"), "twin").await;
+    r.ok()?["same"].as_bool()
+}
+
+async fn drop_twin(db: &UserDb, a: String, b: String) {
+    let r = db
+        .with(move |v| {
+            let alike = [pennywise_core::bill_join::pair_key(&a, &b)].into();
+            let pairs: Vec<Value> = pennywise_store::bill_copy::find_with(&v.main, &alike)?
+                .into_iter()
+                .filter(|(k, d)| [k, d].iter().all(|x| **x == a || **x == b))
+                .map(|(keep, drop)| json!({ "keep": keep, "drop": drop }))
+                .collect();
+            if !pairs.is_empty() {
+                let args = json!({ "pairs": pairs, "same_picture": true });
+                UserDb::server_cmd(v, "bill.drop_copies", &args)?;
+            }
+            Ok(())
+        })
+        .await;
+    if r.is_err() {
+        tracing::warn!("a copy of a bill photo could not be put away");
+    }
+}
+
 /// Say on each "Same order?" pair what the second photo adds. Lines only the
 /// model can tell apart are asked about once; meanwhile the pair says `checking`.
 /// Bills that changed since are another question.
@@ -948,6 +1018,9 @@ async fn with_adds(st: &AppState, db: &UserDb, pairs: Vec<Value>) -> ApiResult<V
             p["id"].as_str().unwrap_or("").to_string(),
             p["page_id"].as_str().unwrap_or("").to_string(),
         );
+        if !db.demo && twins(st, db, &main, &page, can) != Some(false) {
+            continue;
+        }
         let adds = |same: Vec<String>| {
             let (m, g) = (main.clone(), page.clone());
             db.with(move |v| Ok(bill_page::adds(&v.main, &m, &g, &same)?))

@@ -1,0 +1,58 @@
+"""The same picture in another file, and a picture that only looks alike. Made-up bills."""
+import base64
+import io
+
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+
+from pwread import twin
+
+
+def bill(total="Rs 418.00", number="ORDER 100231", w=1080, h=2000, dark=False):
+    back, ink = ("#111", "#eee") if dark else ("white", "#222")
+    im = Image.new("RGB", (w, h), back)
+    d = ImageDraw.Draw(im)
+    f = ImageFont.load_default(28)
+    for n, t in enumerate(["DEMO MART", number, "Rice 1 kg      120.00", "Soap      298.00", "Total  " + total] + [f"Line {i} of the text" for i in range(20)]):
+        d.text((60, 80 + n * 74), t, fill=ink, font=f)
+    d.rectangle((700, 300, 1000, 600), fill="#c33")
+    return im
+
+
+def file(im, kind="JPEG", **k):
+    b = io.BytesIO()
+    im.save(b, kind, **k)
+    return b.getvalue()
+
+
+def same(a, b):
+    return twin.run({"a": [base64.b64encode(a).decode()], "b": base64.b64encode(b).decode()})["same"]
+
+
+@pytest.mark.parametrize("dark", [False, True])
+def test_a_photo_sent_again_is_the_same_picture(dark):
+    im = bill(dark=dark)
+    first = file(im, "PNG")
+    assert same(first, file(im, quality=55))
+    for w in (1280, 810, 720, 591):
+        small = im.resize((w, round(im.height * w / im.width)))
+        assert same(first, file(small, quality=60)), w
+        assert same(file(small, quality=60), file(im, "WEBP", quality=70)), w
+
+
+@pytest.mark.parametrize("dark", [False, True])
+@pytest.mark.parametrize("other", [{"total": "Rs 413.00"}, {"number": "ORDER 100237"}, {"total": "Rs 478.00"}, {"number": "ORDER 100281"}])
+def test_one_other_digit_is_another_bill(other, dark):
+    assert not same(file(bill(dark=dark), quality=90), file(bill(dark=dark, **other), quality=90))
+
+
+def test_another_shape_is_another_picture():
+    im = bill()
+    assert not same(file(im), file(im.crop((0, 0, 1080, 1700))))
+    assert not same(file(im), file(im.rotate(180)))
+
+
+def test_any_photo_of_the_bill_counts():
+    a, b = file(bill(number="ORDER 200000")), file(bill())
+    e = lambda x: base64.b64encode(x).decode()  # noqa: E731
+    assert twin.run({"a": [e(a), e(b)], "b": e(file(bill(), quality=60))}) == {"same": True}
