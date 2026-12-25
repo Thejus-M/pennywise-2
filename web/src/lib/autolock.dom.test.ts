@@ -44,3 +44,29 @@ test('with a fingerprint and no choice it is one minute; the choice of the user 
 	a.choose(-1, 'lock');
 	expect(a.choice().after).toBe(-1);
 });
+
+test('an old finger check does not make a later leaving longer', () => {
+	a.choose(0, 'lock');
+	a.hold();
+	const later = Date.now() + 60_000;
+	a.left(false, later);
+	expect(a.over(false, later)).toBe(true);
+});
+test('back in time: with no network it is told again, and only then forgotten', async () => {
+	vi.useFakeTimers();
+	a.choose(60, 'lock');
+	a.left(false);
+	let n = 0;
+	globalThis.fetch = vi.fn(async () => {
+		if (++n === 1) throw new TypeError('no network');
+		return new Response('{}', { status: 200 });
+	}) as unknown as typeof fetch;
+	const done = a.back();
+	await vi.advanceTimersByTimeAsync(10);
+	expect(localStorage.getItem('pw.leftAt')).not.toBeNull();
+	await vi.advanceTimersByTimeAsync(1500);
+	await done;
+	vi.useRealTimers();
+	expect(n).toBe(2);
+	expect(localStorage.getItem('pw.leftAt')).toBeNull();
+});

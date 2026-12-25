@@ -8,6 +8,7 @@
 	import { store } from '#lib/store.svelte.ts';
 	import { api, setUnauthorizedHandler } from '#lib/api.ts';
 	import * as autolock from '#lib/autolock.ts';
+	import * as finger from '#lib/auth/fingerprint.ts';
 	import * as device from '#lib/device.ts';
 	import { loggedOutHere } from '#lib/p2/bridge.ts';
 	import { install } from '#lib/install.svelte.ts';
@@ -46,6 +47,7 @@
 	}
 	/** `offline`: the password opened the data saved on this device. */
 	async function onlogin(offline = false) {
+		autolock.fresh();
 		// The page held another session before: start clean.
 		if (started) return location.reload();
 		await moveOld();
@@ -144,6 +146,10 @@
 	function watchLeaving() {
 		// The camera and the file picker open over the page.
 		document.addEventListener('click', (e) => { if ((e.target as HTMLElement)?.matches?.('input[type=file]')) autolock.hold(); }, true);
+		// Another window of the app went away while this one is in use: that is not leaving.
+		window.addEventListener('storage', (e) => {
+			if (e.key === 'pw.leftAt' && e.newValue && !document.hidden && auth === 'in') void autolock.back();
+		});
 		document.addEventListener('visibilitychange', () => {
 			// The server locked it while the page was away: a log out still has to end the session.
 			if (auth === 'out' && !document.hidden && autolock.choice().how === 'out' && autolock.over()) return void shut().then(() => location.reload());
@@ -161,7 +167,18 @@
 	onMount(() => {
 		// The installed app on a phone stays upright (an older installation still says it may turn).
 		const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
-		if (install.inApp && Math.min(screen.width, screen.height) < 600) o?.lock?.('portrait').catch(() => undefined);
+		let told = false;
+		const upright = () => {
+			if (document.hidden || !install.inApp || Math.min(screen.width, screen.height) >= 600) return;
+			o?.lock?.('portrait').catch((e) => {
+				if (!told) finger.trouble('upright', e);
+				told = true;
+			});
+		};
+		upright();
+		// Android forgets it while another app is in front.
+		document.addEventListener('visibilitychange', upright);
+		return () => document.removeEventListener('visibilitychange', upright);
 	});
 	onMount(async () => {
 		applyPrefs();

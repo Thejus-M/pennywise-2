@@ -47,6 +47,29 @@ export async function possible(): Promise<boolean> {
 const NO_SECRET = 'This browser cannot use the fingerprint for the vault. On Android, use Chrome with a Google account and a screen lock.';
 const stopped = (e: unknown) => (e as Error)?.name === 'NotAllowedError' || (e as Error)?.name === 'AbortError';
 
+/** The name of a browser error goes to the server's own log: a phone has no other place to look. */
+export function trouble(step: string, e: unknown) {
+	const name = String((e as Error)?.name ?? 'Error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'Error';
+	void p2('/auth/trouble', { body: { step, name } }).catch(() => undefined);
+}
+
+const NOT_NOW = 'pw2.fingerprint.no';
+/** Ask after a login with the password? Not when it is on, not possible here, or refused before. */
+export async function offerTo(user: string): Promise<boolean> {
+	try {
+		return !saved(user) && localStorage.getItem(NOT_NOW) !== user && (await possible());
+	} catch {
+		return false;
+	}
+}
+export function notNow(user: string) {
+	try {
+		localStorage.setItem(NOT_NOW, user);
+	} catch {
+		/* storage is blocked */
+	}
+}
+
 /** The secret behind the finger check; null when the user stopped it. */
 async function ask(id: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>): Promise<string | null> {
 	try {
@@ -64,6 +87,7 @@ async function ask(id: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>): 
 		if (!first) throw new Error(NO_SECRET);
 		return b64(first as ArrayBuffer);
 	} catch (e) {
+		trouble('finger check', e);
 		if (stopped(e)) return null;
 		throw e;
 	}
@@ -91,6 +115,7 @@ export async function turnOn(user: string, password: string): Promise<boolean> {
 			}
 		})) as PublicKeyCredential | null;
 	} catch (e) {
+		trouble('finger set up', e);
 		if (stopped(e)) return false;
 		throw e;
 	}
