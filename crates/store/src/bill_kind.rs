@@ -207,18 +207,38 @@ pub(crate) fn find(
             ))
         }
         Kind::Petrol => {
-            let on: String = match day {
+            // "2026-12-22 19:51:34": what the camera wrote into the file.
+            let taken = d["taken"].as_str().unwrap_or_default();
+            let shot = taken.get(..10).and_then(Date::parse);
+            let on: String = match day.or(shot) {
                 Some(d) => d.to_string(),
-                // No date in the photo: it was added on the day it was taken.
+                // No date at all: it was added on the day it was taken.
                 None => tx.query_row(
                     "SELECT date(created_at, 'localtime') FROM bill WHERE id = ?1",
                     [id],
                     |r| r.get(0),
                 )?,
             };
-            let fuel = fuel_on(tx, &on, not)?;
-            let at = d["trip"]["time"].as_str().or(d["time"].as_str());
-            Ok(core::petrol(at.and_then(core::minutes), &fuel))
+            let mut fuel = fuel_on(tx, &on, not)?;
+            let at = d["trip"]["time"]
+                .as_str()
+                .or(d["time"].as_str())
+                .or_else(|| taken.get(11..16).filter(|_| taken.starts_with(&on)));
+            // A card payment can reach the bank a day or two later: the user is asked.
+            let mut late = 0;
+            while fuel.is_empty() && late < 2 {
+                late += 1;
+                let Some(next) = Date::parse(&on).and_then(|d| d.add_days(late)) else {
+                    break;
+                };
+                fuel = fuel_on(tx, &next.to_string(), not)?;
+            }
+            Ok(
+                core::petrol(at.and_then(core::minutes), &fuel).map(|mut p| {
+                    p.sure &= late == 0;
+                    p
+                }),
+            )
         }
     }
 }

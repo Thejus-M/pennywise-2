@@ -2553,6 +2553,48 @@ fn a_dashboard_takes_the_petrol_of_its_day() {
 }
 
 #[test]
+fn a_petrol_photo_uses_the_time_in_its_file() {
+    let (mut v, _) = bank_with(&[
+        ("2026-12-10", -200_00, "POS DEMO FUELS 09:10"),
+        ("2026-12-10", -210_00, "POS DEMO FUELS 18:30"),
+        ("2026-12-22", -300_00, "POS DEMO FUELS LATE"),
+    ]);
+    let mut n = 0;
+    let mut photo = |v: &mut V, taken: Option<&str>| {
+        n += 1;
+        let (_, r) = v
+            .run(
+                "bill.add",
+                json!({ "blob_id": format!("{n:064}"), "mime": "image/jpeg", "taken": taken }),
+            )
+            .unwrap();
+        let id = r["id"].as_str().unwrap().to_string();
+        let d = json!({ "kind": "petrol", "trip": { "trip_tenths": 10, "trip_sure": true } });
+        v.run("bill.read", json!({ "id": id, "details": d }))
+            .unwrap();
+        id
+    };
+    // The dashboard shows no date and no time: the file knows both.
+    let a = photo(&mut v, Some("2026-12-10 18:22:05"));
+    assert_eq!(
+        bill_state(&v, &a),
+        ("linked".into(), Some(v.txn_id("POS DEMO FUELS 18:30")))
+    );
+    // Paid by card, in the bank two days later: only a question.
+    let b = photo(&mut v, Some("2026-12-20 08:00:00"));
+    assert_eq!(
+        bill_state(&v, &b),
+        ("suggested".into(), Some(v.txn_id("POS DEMO FUELS LATE")))
+    );
+    let far = photo(&mut v, Some("2026-12-19 08:00:00"));
+    assert_eq!(bill_state(&v, &far).0, "none");
+    // Not a date: the day it was added counts, as before.
+    photo(&mut v, Some("0000-00-00 00:00:00"));
+    photo(&mut v, Some("₹₹₹₹"));
+    v.healthy();
+}
+
+#[test]
 fn a_ticket_is_paid_weeks_before_and_a_kind_can_be_changed() {
     let (mut v, _) = bank_with(&[
         ("2026-10-01", -450_00, "UPI/DR/1/IRCTC/x"),

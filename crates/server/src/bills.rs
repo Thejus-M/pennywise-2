@@ -249,7 +249,7 @@ pub async fn upload(
             let r = UserDb::server_cmd(
                 v,
                 "bill.add",
-                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn }),
+                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn, "taken": pennywise_store::exif::photo_info(&bytes).taken }),
             )?;
             let id = r["id"].as_str().unwrap_or_default().to_string();
             if let Some(main) = q.page_of {

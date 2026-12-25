@@ -68,6 +68,9 @@ pub struct Add {
     /// The payment the user added this bill to, if any.
     #[serde(default)]
     pub txn_id: Option<String>,
+    /// When the camera took the photo ("2026-12-22 19:51:34"), if the file says so.
+    #[serde(default)]
+    pub taken: Option<String>,
 }
 
 fn live_txn(tx: &Transaction, id: &str) -> R<()> {
@@ -99,12 +102,17 @@ pub fn add(tx: &Transaction, a: &Add) -> R<Value> {
         Some(_) => ("linked", Some("user")),
         None => ("none", None),
     };
+    let details = a
+        .taken
+        .as_deref()
+        .filter(|t| t.get(..10).and_then(Date::parse).is_some())
+        .map(|t| json!({ "taken": t }).to_string());
     tx.execute(
         &format!(
-            "INSERT INTO bill (id, blob_id, mime, state, txn_id, link_state, certainty, source, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, 'reading', ?4, ?5, ?6, ?7, {NOW_SQL}, {NOW_SQL})"
+            "INSERT INTO bill (id, blob_id, mime, state, txn_id, link_state, certainty, source, details, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, 'reading', ?4, ?5, ?6, ?7, ?8, {NOW_SQL}, {NOW_SQL})"
         ),
-        params![id, a.blob_id, a.mime, a.txn_id, state, a.txn_id.as_ref().map(|_| 3), source],
+        params![id, a.blob_id, a.mime, a.txn_id, state, a.txn_id.as_ref().map(|_| 3), source, details],
     )?;
     Ok(json!({ "id": id }))
 }
@@ -999,8 +1007,8 @@ pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
 
 // ------------------------------------------------- set before the payment
 
-/// What the user set on a bill that a new read keeps.
-const KEPT: [&str; 7] = [
+/// What the user set on a bill, and what the photo file said, that a new read keeps.
+const KEPT: [&str; 8] = [
     "assign",
     "assign_whole",
     "assign_pending",
@@ -1008,6 +1016,7 @@ const KEPT: [&str; 7] = [
     "import_key",
     "edited",
     "kind_set",
+    "taken",
 ];
 /// Equal as the browser sees them: 5 and 5.0 are one number.
 fn same(a: &Value, b: &Value) -> bool {
