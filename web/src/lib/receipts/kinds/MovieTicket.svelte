@@ -39,7 +39,7 @@
 
 <article class="ticket" aria-label="Movie ticket{t.film ? ': ' + t.film : ''}">
 	<div class="stub" class:art={poster && poster !== gone}>
-		{#if poster && poster !== gone}<img class="poster" src={poster} alt="Poster of {t.film || 'the film'}" width="92" height="138" onerror={() => (gone = poster)} />{/if}
+		{#if poster && poster !== gone}<img class="poster" src={poster} alt="Poster of {t.film || 'the film'}" width="72" height="108" onerror={() => (gone = poster)} />{/if}
 		<header>
 			{#if show(t.film)}<h3><InlineEdit value={t.film} label="Film" {editable} empty="Add the film" onsave={save('film', 'Film')} /></h3>{/if}
 			{#if meta.length}<p class="meta">{#each meta as m (m)}<span>{m}</span>{/each}</p>{/if}
@@ -70,17 +70,18 @@
 
 <style>
 	.ticket { --notch: 9px; container-type: inline-size; min-width: 0; filter: drop-shadow(0 0 0.5px rgb(var(--fg-rgb) / 0.55)); }
-	.stub { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px 20px; padding: 20px 20px 18px; border-radius: var(--r-lg) var(--r-lg) 0 0; background: radial-gradient(circle var(--notch) at 0 100%, transparent 97%, var(--surface)) left / 51% 100% no-repeat, radial-gradient(circle var(--notch) at 100% 100%, transparent 97%, var(--surface)) right / 51% 100% no-repeat; }
-	.stub.art { grid-template-columns: 92px minmax(0, 1fr) auto; }
-	.poster { display: block; width: 92px; height: 138px; object-fit: cover; border-radius: var(--r-md); box-shadow: 0 2px 10px rgb(0 0 0 / 0.28); }
+	.stub { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 14px; padding: 14px 16px 12px; border-radius: var(--r-lg) var(--r-lg) 0 0; background: radial-gradient(circle var(--notch) at 0 100%, transparent 97%, var(--surface)) left / 51% 100% no-repeat, radial-gradient(circle var(--notch) at 100% 100%, transparent 97%, var(--surface)) right / 51% 100% no-repeat; }
+	.stub.art { grid-template-columns: 72px minmax(0, 1fr) auto; }
+	.poster { display: block; width: 72px; height: 108px; object-fit: cover; border-radius: var(--r-md); box-shadow: 0 2px 10px rgb(0 0 0 / 0.28); }
 	/* On a narrow ticket the seats go under the names, beside the poster. */
 	@container (max-width: 419px) {
-		.stub.art { grid-template-columns: 92px minmax(0, 1fr); gap: 10px 16px; }
+		.stub.art { grid-template-columns: 72px minmax(0, 1fr); gap: 4px 14px; }
 		.art .poster { grid-row: 1 / 3; }
-		.art .seats { max-width: none; justify-items: start; text-align: left; }
-		.art dl { margin-top: 6px; }
+		.art .seats { max-width: none; display: flex; align-items: baseline; gap: 8px; text-align: left; }
+		.art .seats b { font-size: 16px; }
+		.art dl { margin-top: 4px; }
 	}
-	.find { padding: 0 20px 12px; background: var(--surface); }
+	.find { padding: 0 16px 6px; background: var(--surface); }
 	.find p { color: var(--dim-2); font-size: 13px; }
 	.find ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
 	.find li button { display: grid; gap: 3px; width: 100%; align-content: start; text-align: left; font-size: 13px; overflow-wrap: anywhere; }
@@ -88,15 +89,14 @@
 	.find small { color: var(--dim-2); font-size: 12px; }
 	.cost { padding: 4px 0 0; border-radius: 0 0 var(--r-lg) var(--r-lg); background: radial-gradient(circle var(--notch) at 0 0, transparent 97%, var(--surface)) left / 51% 100% no-repeat, radial-gradient(circle var(--notch) at 100% 0, transparent 97%, var(--surface)) right / 51% 100% no-repeat; }
 	.tear { height: 0; margin: 0 16px -2px; border-top: 2px dashed rgb(var(--fg-rgb) / 0.24); position: relative; z-index: 1; }
-	header { min-width: 0; display: grid; gap: 4px; justify-items: start; align-content: start; }
+	header { min-width: 0; display: grid; gap: 3px; justify-items: start; align-content: start; }
 	h3, p { margin: 0; }
-	h3 { font-size: 22px; line-height: 1.2; font-weight: 750; letter-spacing: -0.015em; overflow-wrap: anywhere; }
+	h3 { font-size: 18px; line-height: 1.2; font-weight: 750; letter-spacing: -0.015em; overflow-wrap: anywhere; }
 	.meta { display: flex; flex-wrap: wrap; gap: 6px; }
 	.meta span { padding: 1px 8px; border-radius: var(--r-sm); background: var(--chip); font-size: 12px; font-weight: 700; color: var(--dim-1); }
-	.hall { font-size: 14px; color: var(--dim-1); overflow-wrap: anywhere; }
+	.hall { font-size: 13px; color: var(--dim-1); overflow-wrap: anywhere; }
 	.seats { max-width: 9em; display: grid; justify-items: end; align-content: start; gap: 1px; text-align: right; }
 	.seats small { font-size: 12px; color: var(--dim-2); }
-	.seats b { font-size: 20px; font-weight: 750; overflow-wrap: anywhere; }
-	dl { grid-column: 1 / -1; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
-	@container (min-width: 480px) { dl { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+	.seats b { font-size: 18px; font-weight: 750; overflow-wrap: anywhere; }
+	dl { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; }
 </style>

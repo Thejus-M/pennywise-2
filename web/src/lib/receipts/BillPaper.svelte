@@ -58,6 +58,14 @@
 	const check = $derived(checkLine(s));
 	const holds = $derived(sumsHold(receipt));
 	const itemsLine = $derived(s.lines.find((l) => l.kind === 'sub'));
+	/** On the short ticket in a payment: all charges in one line, open with a tap. Null: they show as always. */
+	const extra = $derived.by(() => {
+		const total = s.printed ?? receipt.total;
+		if (!bare || !compact || editable || total == null || itemsLine?.amount == null) return null;
+		const n = Math.round((Number(total) - Number(itemsLine.amount)) * 100) / 100;
+		return Math.abs(n) < 0.01 ? null : n;
+	});
+	let sumsOpen = $state(false);
 	const saved = $derived(savedOn(receipt));
 	const notes = $derived(compact ? [] : receiptNotes(receipt, !s.empty));
 	const cat = $derived(billCategory(receipt, txn));
@@ -170,7 +178,7 @@
 		void receipt.id;
 		picking = null;
 		adding = '';
-		unfolded = false;
+		unfolded = sumsOpen = false;
 	});
 </script>
 
@@ -259,7 +267,8 @@
 
 	{#if s.lines.length || (editable && arrange)}
 		<div class="rule"></div>
-		<div class="sums">
+		{#if extra !== null}<button type="button" class="more" aria-expanded={sumsOpen} onclick={() => (sumsOpen = !sumsOpen)}><span>{extra < 0 ? 'Taken off' : 'Fees and tax'} <Icon name={sumsOpen ? 'up' : 'down'} size={14} /></span><span class="v">{extra < 0 ? '−' : ''}{money(Math.abs(extra))}</span></button>{/if}
+		{#if extra === null || sumsOpen}<div class="sums">
 			{#if itemsLine}<div class="sum"><span>{itemsLine.label}</span><span class="v">{money(itemsLine.amount ?? 0)}</span></div>{/if}
 			{#if receipt.discount || arrange}
 				<div class="sum"><span>Discount{#if s.discountIncluded}<small>in the prices</small>{/if}</span><span class="v good"><InlineEdit value={receipt.discount || null} text={receipt.discount ? '−' + money(receipt.discount) : ''} kind="number" label="Discount" {editable} empty="Add" allowEmpty align="right" onsave={saveHead('discount', 'Discount')} /></span></div>
@@ -289,7 +298,7 @@
 			{#if receipt.roundOff || arrange}
 				<div class="sum"><span>Round off</span><span class="v"><InlineEdit value={receipt.roundOff || null} text={receipt.roundOff ? (receipt.roundOff < 0 ? '−' : '') + money(receipt.roundOff) : ''} kind="number" signed label="Round off" {editable} empty="Add" allowEmpty align="right" onsave={saveHead('round_off', 'Round off')} /></span></div>
 			{/if}
-		</div>
+		</div>{/if}
 		{#if editable && arrange && adding !== 'fee' && adding !== 'tax'}
 			<div class="adds">
 				<button type="button" class="link addrow" onclick={() => openAdd('fee')}><Icon name="plus" size={15} /> Charge</button>
@@ -514,4 +523,8 @@
 		.cut { width: 36px; height: 36px; margin: -3px -8px 0 0; }
 	}
 	@media (prefers-reduced-motion: reduce) { .item { transition: none; } }
+	.more { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 40px; color: var(--dim-1); font-size: 14px; text-align: left; }
+	.more .v { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+	.more span:first-child { display: inline-flex; align-items: center; gap: 4px; }
+	@media (pointer: coarse) { .more { min-height: 44px; } }
 </style>
