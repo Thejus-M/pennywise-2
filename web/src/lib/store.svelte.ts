@@ -825,6 +825,11 @@ class Store {
 		);
 	}
 
+	/** The note of a payment: the user's own, else the remark typed when it was paid. Only shown, never saved by itself. */
+	noteOf(t: Any): string {
+		return this.txnNotes[t.id] || M.transactionNote(t) || '';
+	}
+
 	setNote(id: string, note: string) {
 		const n = note.trim();
 		return this.change(

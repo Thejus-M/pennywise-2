@@ -78,7 +78,7 @@
 	<JoinSheet who={{ name: joining.name }} onclose={() => (joining = null)} />
 {:else if seen}
 	<Sheet title={seen.name} sub="{times(seen.count, 'payment')} · you paid {rs(seen.out)}, you got {rs(seen.in)}" onclose={() => (seen = null)}>
-		<ul class="pays">{#each theirs.slice(0, 60) as t (t.id)}<li><span>{day(t.date)}</span><span class="what">{store.txnNotes[t.id] || t.subcategory || t.category || 'No category'}</span><span class="num">{t.amount < 0 ? '−' : '+'}{rs(Math.abs(t.amount))}</span></li>{/each}</ul>
+		<ul class="pays">{#each theirs.slice(0, 60) as t (t.id)}<li><span>{day(t.date)}</span><span class="what">{store.noteOf(t) || t.subcategory || t.category || 'No category'}</span><span class="num">{t.amount < 0 ? '−' : '+'}{rs(Math.abs(t.amount))}</span></li>{/each}</ul>
 		{#snippet foot()}
 			{#if store.people.length}<Button onclick={() => { joining = seen; seen = null; }}>Join with a person</Button>{/if}
 			<Button kind="main" onclick={() => (seen = null)}>Done</Button>
