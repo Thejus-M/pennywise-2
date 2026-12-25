@@ -212,6 +212,9 @@ pub struct TxnRow {
     pub flow: Option<String>,
     pub cat_source: Option<String>,
     pub split_lines: i64,
+    /// My spending by category, largest first, when it is in more than one: (category id, paise).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<(Option<String>, i64)>,
     pub note: Option<String>,
     pub to_review: bool,
     /// The payment's transfer, unless the user said it is not one.
@@ -386,6 +389,7 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
                     flow: r.get(8)?,
                     cat_source: r.get(9)?,
                     split_lines: r.get(10)?,
+                    parts: Vec::new(),
                     note: r.get(11)?,
                     to_review: r.get(12)?,
                     transfer: match r.get::<_, Option<String>>(13)? {
@@ -420,6 +424,22 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
         )?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut rows: Vec<TxnRow> = rows.into_iter().map(with_shown).collect();
+    let mut parts = conn.prepare_cached(
+        "SELECT category_id, -sum(amount_minor) FROM d_txn WHERE txn_id = ?1 AND coalesce(flow, '') <> 'lent' \
+         GROUP BY category_id ORDER BY 2 DESC, min(line_no)",
+    )?;
+    for r in rows
+        .iter_mut()
+        .filter(|r| r.split_lines > 0 && r.amount_minor < 0)
+    {
+        let by = parts
+            .query_map([&r.id], |x| Ok((x.get(0)?, x.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if by.len() > 1 {
+            r.parts = by;
+        }
+    }
+    drop(parts);
     for r in rows.iter_mut().filter(|r| r.bills > 0) {
         let own = if r.split_lines > 0 {
             &r.my_category_id
