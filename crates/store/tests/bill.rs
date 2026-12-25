@@ -4302,7 +4302,7 @@ fn a_petrol_payment_has_a_vehicle_and_fills_compare_within_it() {
     pennywise_store::demo::fill(&mut d.v, today).unwrap();
     let list = |d: &V| pennywise_store::vehicle::list(&d.v.main).unwrap();
     let (scooter, car) = (list(&d).remove(0), list(&d).remove(1));
-    assert_eq!((scooter.txns.len(), car.txns.len()), (3, 0));
+    assert_eq!((scooter.txns.len(), car.txns.len()), (4, 0));
     let newest = scooter.txns[0].clone();
     let since = |d: &V| {
         pennywise_store::bill::list(&d.v.main)
@@ -4324,7 +4324,7 @@ fn a_petrol_payment_has_a_vehicle_and_fills_compare_within_it() {
     assert!(since(&d).is_null());
     assert_eq!(
         list(&d).iter().map(|x| x.txns.len()).collect::<Vec<_>>(),
-        [2, 1]
+        [3, 1]
     );
     d.run("undo", json!({ "target": c })).unwrap();
     assert!(since(&d).is_object());
@@ -4334,13 +4334,13 @@ fn a_petrol_payment_has_a_vehicle_and_fills_compare_within_it() {
         json!({ "txn_ids": [newest], "vehicle_id": null }),
     )
     .unwrap();
-    assert_eq!(list(&d)[0].txns.len(), 2);
+    assert_eq!(list(&d)[0].txns.len(), 3);
     let (c, _) = d
         .run("vehicle.remove", json!({ "id": scooter.id }))
         .unwrap();
     assert_eq!(list(&d).len(), 1);
     d.run("undo", json!({ "target": c })).unwrap();
-    assert_eq!(list(&d)[0].txns.len(), 2);
+    assert_eq!(list(&d)[0].txns.len(), 3);
     d.healthy();
     // Bad input.
     let third = v.txn_id(THIRD);
@@ -4794,4 +4794,90 @@ fn other_txn(v: &V, not: &str) -> String {
             |r| r.get(0),
         )
         .unwrap()
+}
+
+/// Cases a bug hunt proved wrong once: a real bill is no copy.
+mod copies {
+    use super::*;
+    use pennywise_store::bill_copy::find;
+    fn shot(v: &mut V, bytes: &[u8]) -> String {
+        let blob = pennywise_store::bill::put_photo(&v.v.blobs, bytes, "image/jpeg").unwrap();
+        let (_, r) = v
+            .run("bill.add", json!({ "blob_id": blob, "mime": "image/jpeg" }))
+            .unwrap();
+        r["id"].as_str().unwrap().to_string()
+    }
+    fn read(v: &mut V, id: &str, d: Value) {
+        v.run("bill.read", json!({ "id": id, "merchant": "Demo Mart", "date": "2026-12-09", "total": 777.0, "details": d })).unwrap();
+    }
+    fn drop(v: &mut V) -> (String, Value) {
+        let pairs: Vec<Value> = find(&v.v.main)
+            .unwrap()
+            .iter()
+            .map(|(k, d)| json!({ "keep": k, "drop": d }))
+            .collect();
+        let (c, r) = v
+            .run("bill.drop_copies", json!({ "pairs": pairs }))
+            .unwrap();
+        (c.to_string(), r)
+    }
+    #[test]
+    fn two_invoices_of_one_order() {
+        let mut v = bill_vault();
+        for (n, inv) in [(b"a", "INV-00001"), (b"b", "INV-00002")] {
+            let id = shot(&mut v, n);
+            read(
+                &mut v,
+                &id,
+                json!({ "order_id": "ORDER-1001", "invoice_no": inv, "items": [it("Lamp", 777.0)] }),
+            );
+        }
+        assert!(
+            find(&v.v.main).unwrap().is_empty(),
+            "two invoices, one goes"
+        );
+    }
+    #[test]
+    fn two_seats_of_one_booking() {
+        let mut v = bill_vault();
+        for (n, seat) in [(b"a", "C1"), (b"b", "C2")] {
+            let id = shot(&mut v, n);
+            read(
+                &mut v,
+                &id,
+                json!({ "kind": "movie", "ticket": { "film": "Demo", "booking_id": "BOOK123", "seats": seat }, "items": [it("Ticket", 777.0)] }),
+            );
+        }
+        assert!(find(&v.v.main).unwrap().is_empty(), "two seats, one goes");
+    }
+    #[test]
+    fn new_photo_goes_into_an_ignored_one() {
+        let mut v = bill_vault();
+        let d = || json!({ "order_id": "ORDER-1001", "items": [it("Lamp", 777.0)] });
+        let k = shot(&mut v, b"a");
+        read(&mut v, &k, d());
+        v.run("bill.file", json!({ "id": k, "as": "ignored" }))
+            .unwrap();
+        let n = shot(&mut v, b"b");
+        read(&mut v, &n, d());
+        assert!(find(&v.v.main).unwrap().is_empty(), "the new one goes");
+    }
+    #[test]
+    fn undo_then_link_drops_the_other() {
+        let mut v = bill_vault();
+        let d = || json!({ "order_id": "ORDER-1001", "items": [it("Lamp", 777.0)] });
+        let (k, c) = (shot(&mut v, b"a"), shot(&mut v, b"b"));
+        read(&mut v, &k, d());
+        read(&mut v, &c, d());
+        let (cmd, r) = drop(&mut v);
+        assert_eq!(r["n"], json!(1));
+        v.run("undo", json!({ "target": cmd })).unwrap();
+        let t = v.txn_id(KIRANA);
+        v.run("bill.link", json!({ "id": c, "txn_id": t })).unwrap();
+        assert!(
+            find(&v.v.main).unwrap().is_empty(),
+            "{:?} k={k} c={c}",
+            find(&v.v.main).unwrap()
+        );
+    }
 }

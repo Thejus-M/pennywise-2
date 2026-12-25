@@ -290,8 +290,30 @@ fn pages(found: &Value) -> Vec<(Value, String)> {
 /// it: the server itself has no web client. The name it gives says nothing
 /// about the user.
 pub(crate) async fn get(url: &str, max: usize) -> Option<Vec<u8>> {
+    fetch(url, max, "=https").await
+}
+
+/// The same from a program on this very computer, which has no HTTPS.
+pub(crate) async fn get_here(url: &str, max: usize) -> Option<Vec<u8>> {
+    if !on_this_computer(url) {
+        return None;
+    }
+    fetch(url, max, "=http").await
+}
+
+/// `http://localhost:PORT…` or `http://127.0.0.1:PORT…`, and no other host.
+pub(crate) fn on_this_computer(url: &str) -> bool {
+    ["http://localhost:", "http://127.0.0.1:"].iter().any(|h| {
+        url.strip_prefix(h).is_some_and(|rest| {
+            let port = rest.split(['/', '?', '#']).next().unwrap_or("");
+            port.parse::<u16>().is_ok_and(|p| p > 0)
+        })
+    })
+}
+
+async fn fetch(url: &str, max: usize, proto: &str) -> Option<Vec<u8>> {
     let mut cmd = Command::new("curl");
-    cmd.args(["-q", "-g", "-sSf", "--proto", "=https", "--max-time", "12"])
+    cmd.args(["-q", "-g", "-sSf", "--proto", proto, "--max-time", "12"])
         .args(["-A", "vehicle-lookup/1.0", "--url", url])
         .env_clear()
         .stdin(Stdio::null())
@@ -324,6 +346,20 @@ mod tests {
         let u = search_url("Activa 6G&action=x#@evil/é");
         assert!(u.starts_with("https://en.wikipedia.org/w/api.php?action=query&"));
         assert!(u.contains("gsrsearch=Activa%206G%26action%3Dx%23%40evil%2F%C3%A9&gsrlimit"));
+    }
+
+    #[test]
+    fn only_a_program_here_is_asked_without_https() {
+        assert!(on_this_computer("http://localhost:4300/api?query=x"));
+        assert!(on_this_computer("http://127.0.0.1:4300"));
+        for bad in [
+            "http://localhost:4300@evil.example/",
+            "http://localhost.evil.example/",
+            "http://127.0.0.1:/",
+            "https://a.example",
+        ] {
+            assert!(!on_this_computer(bad), "{bad}");
+        }
     }
 
     #[test]
