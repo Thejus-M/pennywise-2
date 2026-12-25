@@ -77,3 +77,19 @@ test('no Stop while a bank is being saved: it would do nothing', () => {
 	mount(FetchDock, { target: document.body }); flushSync();
 	expect(btn('Stop SBI')).toBeUndefined();
 });
+test('the full screen shows every bank at once with its page; one page alone on a tap; Escape goes back', async () => {
+	store.fetches = [f('sbi', 'running', { screen: 3 }), f('hdfc', 'running', { screen: 5 }), f('axis', 'waiting')];
+	mount(FetchDock, { target: document.body }); flushSync();
+	const pages = () => document.querySelectorAll('.dock .live img').length;
+	expect(pages()).toBe(0);
+	btn('Show the fetch on the full screen').click(); await settle();
+	expect([pages(), document.querySelectorAll('.dock li').length]).toEqual([2, 3]);
+	btn('Show only SBI').click(); await settle();
+	expect(document.querySelectorAll('.dock li').length).toBe(1);
+	const esc = () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); flushSync(); };
+	esc();
+	expect(document.querySelectorAll('.dock li').length).toBe(3);
+	esc();
+	expect(document.querySelector('.dock.full')).toBeNull();
+	expect(btn('Stop SBI')).toBeDefined();
+});

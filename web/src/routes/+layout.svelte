@@ -223,7 +223,11 @@
 		display: none;
 	}
 	.app:not(.wide) .content {
-		padding-bottom: calc(var(--tabbar-h, 72px) + var(--dock-h, 0px));
+		padding-bottom: calc(var(--tabbar-h, 72px) + var(--dock-all, 0px));
+	}
+	/* Not for a page that fills the window: its lists scroll inside themselves. */
+	.app.wide .content:not(:has(:global(.fills-window))) {
+		padding-bottom: var(--dock-all, 0px);
 	}
 	.app.wide .activity {
 		padding: 12px 24px 0;

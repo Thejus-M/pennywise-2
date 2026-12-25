@@ -383,8 +383,8 @@
 	.nchips select { height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 600; }
 
 	/* phone actions */
-	.fab { position: fixed; z-index: 25; right: 16px; bottom: calc(var(--tabbar-h, 72px) + 16px); display: inline-flex; align-items: center; gap: 6px; height: 52px; padding: 0 20px 0 16px; border: 0; border-radius: var(--r-lg); background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 15px; font-weight: 700; box-shadow: 0 8px 24px rgb(0 0 0 / .4); cursor: pointer; }
-	.dock { position: fixed; z-index: 25; left: 12px; right: 12px; bottom: calc(var(--tabbar-h, 72px) + 12px); display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 16px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45); font-size: 13px; color: var(--dim-1); }
+	.fab { position: fixed; z-index: 25; right: 16px; bottom: calc(var(--tabbar-h, 72px) + var(--dock-h, 0px) + 16px); display: inline-flex; align-items: center; gap: 6px; height: 52px; padding: 0 20px 0 16px; border: 0; border-radius: var(--r-lg); background: var(--accent-container); color: var(--accent-text); font: inherit; font-size: 15px; font-weight: 700; box-shadow: 0 8px 24px rgb(0 0 0 / .4); cursor: pointer; }
+	.dock { position: fixed; z-index: 25; left: 12px; right: 12px; bottom: calc(var(--tabbar-h, 72px) + var(--dock-h, 0px) + 12px); display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 16px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45); font-size: 13px; color: var(--dim-1); }
 
 	.wide .dock { left: auto; right: 28px; bottom: 20px; min-width: 380px; }
 	/* A narrow window: the open payment lies over the list, not beside it. */
