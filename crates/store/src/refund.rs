@@ -437,7 +437,8 @@ fn has_more_than_category(tx: &Transaction, id: &str) -> R<bool> {
          OR EXISTS (SELECT 1 FROM split WHERE txn_id = ?1 AND deleted_at IS NULL) \
          OR EXISTS (SELECT 1 FROM bill WHERE txn_id = ?1 AND deleted_at IS NULL) \
          OR EXISTS (SELECT 1 FROM refund_link WHERE (purchase_txn_id = ?1 OR refund_txn_id = ?1) \
-            AND deleted_at IS NULL)",
+            AND deleted_at IS NULL) \
+         OR EXISTS (SELECT 1 FROM txn_vehicle WHERE txn_id = ?1 AND deleted_at IS NULL)",
         [id],
         |r| r.get(0),
     )?)

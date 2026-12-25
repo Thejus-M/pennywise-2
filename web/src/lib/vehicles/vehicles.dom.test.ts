@@ -1,0 +1,60 @@
+// The vehicle of a petrol payment: asked for with one tap, never picked by the app. Made-up data only.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { beforeEach, expect, test, vi } from 'vitest';
+import { flushSync, mount, tick } from 'svelte';
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn(), beforeNavigate: vi.fn(), replaceState: vi.fn(), pushState: vi.fn() }));
+vi.mock('$app/state', () => ({ page: { url: new URL('http://x/vehicles'), params: {}, status: 200, state: {} } }));
+import { store } from '#lib/store.svelte.ts';
+import { costsOf, isPetrol } from './vehicles.ts';
+import VehicleTag from './VehicleTag.svelte';
+
+const car: any = { id: 'c', name: 'Car', kind: 'car', model: 'Demo Hatch', plate: null, fuel: null, tank_ml: null, year: null, picture: null, about: null, source_url: null, txns: [] };
+const bike: any = { ...car, id: 'b', name: 'Bike', kind: 'bike', model: null, txns: ['old'] };
+const pay = (id: string, o: any = {}) => ({ id, date: '2026-12-02', amount: -300, category: 'Transport', subcategory: 'Fuel', ...o });
+const settle = async () => { for (let i = 0; i < 6; i++) await tick(); flushSync(); };
+const chips = () => [...document.querySelectorAll('.chip')].map((x) => x.textContent!.trim());
+let w: any;
+beforeEach(() => {
+	document.body.innerHTML = '';
+	store.offline = false; store.toasts = [];
+	store.snap = { transactions: [pay('a'), pay('old', { vehicleId: 'b' }), pay('tea', { category: 'Food Out', subcategory: '' })], vehicles: [car, bike], trips: [], receipts: [], recurring: [], cards: [], failed: [], receiptCategories: [], people: [] } as any;
+	w = vi.spyOn(store, 'write').mockResolvedValue({ cmd: 'c1', payments: 1 });
+	w.mockClear();
+});
+const show = (i: number) => mount(VehicleTag, { target: document.body, props: { t: store.transactions[i] } });
+
+test('petrol with no vehicle asks; one tap answers', async () => {
+	show(0); await settle();
+	expect(chips()).toEqual(['Car', 'Bike']);
+	expect(w).not.toHaveBeenCalled();
+	(document.querySelector('.chip') as HTMLElement).click(); await settle();
+	expect(w.mock.calls[0][0]).toEqual(['vehicle-tag', 'c', 'a']);
+	const after = w.mock.calls[0][1](store.snap);
+	expect(after.transactions[0].vehicleId).toBe('c');
+	expect(after.vehicles.map((x: any) => x.txns)).toEqual([['a'], ['old']]);
+});
+test('a vehicle that is set shows by itself and can be changed or taken away', async () => {
+	show(1); await settle();
+	expect(chips()).toEqual([]);
+	(document.querySelector('.on') as HTMLElement).click(); await settle();
+	expect(chips()).toEqual(['Car', 'Bike', 'None']);
+	([...document.querySelectorAll('.chip')].at(-1) as HTMLElement).click(); await settle();
+	expect(w.mock.calls[0][0]).toEqual(['vehicle-tag', '', 'old']);
+});
+test('another payment shows nothing, and no vehicles means one button', async () => {
+	show(2); await settle();
+	expect(document.body.textContent!.trim()).toBe('');
+	store.snap = { ...store.snap, vehicles: [] } as any;
+	show(0); await settle();
+	expect(chips()).toEqual(['Add your vehicle']);
+});
+test('what is petrol, and what the fills say', () => {
+	expect(isPetrol(pay('x'))).toBe(true);
+	expect(isPetrol(pay('x', { category: 'Bills', subcategory: '' }), [{ kind: 'petrol' }])).toBe(true);
+	expect(isPetrol(pay('x', { amount: 300 }))).toBe(false);
+	expect(isPetrol(pay('x', { transferId: 'a>b' }))).toBe(false);
+	const fact = (km: number | null, litre: number | null) => [{ kind: 'petrol', facts: { litres_ml: 3000, since: km === null ? null : { per_km_minor: km, km_per_litre_tenths: litre } }, trip: { odometer_km: 5000 + (km ?? 0) } }];
+	const bills: Record<string, any[]> = { a: fact(200, 450), b: fact(240, 470), c: fact(null, null) };
+	const rows = [pay('a'), pay('b'), pay('c'), pay('wash', { category: 'Repairs', subcategory: '', amount: -500 })];
+	expect(costsOf(rows, (id) => bills[id] ?? [], (t) => -t.amount)).toEqual({ petrol: 900, other: 500, fills: 3, litres: 9, perKm: 2.2, kmPerLitre: 46, odometer: 5240 });
+});

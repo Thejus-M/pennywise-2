@@ -276,6 +276,7 @@ fn demo_blocked(path: &str) -> bool {
         || path.starts_with("/api/v1/auth/totp/")
         || path.starts_with("/api/v1/banks")
         || path.starts_with("/api/v1/bills")
+        || path.starts_with("/api/v1/vehicles/")
         || path.starts_with("/api/v1/jobs/")
         || path == "/api/v1/guess/run"
 }
@@ -315,7 +316,7 @@ impl FromRequestParts<AppState> for Authed {
         {
             return Err(ApiError::forbidden(
                 "demo",
-                "Not in the demo: it never signs in to a bank, reads bills or changes its login.",
+                "Not in the demo: it never signs in to a bank, reads bills, takes photos or changes its login.",
             ));
         }
         Ok(Authed { session, token })

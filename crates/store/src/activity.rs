@@ -178,6 +178,11 @@ fn words(name: &str) -> Option<&'static str> {
         "rule.add" => "Added a rule",
         "rule.update" => "Edited a rule",
         "rule.remove" => "Removed a rule",
+        "vehicle.add" => "Added a vehicle",
+        "vehicle.update" => "Edited a vehicle",
+        "vehicle.remove" => "Removed a vehicle",
+        "vehicle.tag" => "Set the vehicle",
+        "vehicle.picture" => "Changed the picture of a vehicle",
         "trip.add" => "Added a trip",
         "trip.member" => "Changed the payments of a trip",
         "bank.add" => "Added a bank",
@@ -693,6 +698,32 @@ pub fn list(
                             format!("Added to {trip}")
                         };
                         t.add(&id, Some(Change::text("Trip", c)));
+                    }
+                    "txn_vehicle" => {
+                        let Some(id) = text_of(&n, "txn_id").or_else(|| text_of(&o, "txn_id"))
+                        else {
+                            continue;
+                        };
+                        let name = |r: &Row| {
+                            text_of(r, "vehicle_id")
+                                .filter(|_| value(r, "deleted_at").is_none())
+                                .and_then(|v| {
+                                    conn.query_row(
+                                        "SELECT name FROM vehicle WHERE id = ?1",
+                                        [v],
+                                        |r| r.get::<_, String>(0),
+                                    )
+                                    .ok()
+                                })
+                        };
+                        let to = if gone { None } else { name(&n) };
+                        t.add(
+                            &id,
+                            Some(Change::text(
+                                "Vehicle",
+                                to.unwrap_or_else(|| "No vehicle".into()),
+                            )),
+                        );
                     }
                     "txn_alloc" => {
                         let Some(id) = text_of(&n, "txn_id").or_else(|| text_of(&o, "txn_id"))

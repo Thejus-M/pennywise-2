@@ -256,6 +256,7 @@ fn in_use(child: &str) -> String {
         "split" | "split_share" | "claim" => "a split",
         "bill" | "bill_page" => "a bill",
         "trip_member" | "trip" => "a trip",
+        "txn_vehicle" | "vehicle" => "a vehicle",
         "transfer_link" => "a transfer",
         "refund_link" => "a refund",
         "txn" | "observation" => "payments",

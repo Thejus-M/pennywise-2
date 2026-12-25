@@ -27,6 +27,7 @@
 		{ id: 'acc', label: 'Go to Accounts', hint: 'page', run: () => goto('/accounts') },
 		{ id: 'items', label: 'Go to Items', hint: 'page', run: () => goto('/items') },
 		{ id: 'people', label: 'Go to People', hint: 'who owes you', run: () => goto('/people') },
+		{ id: 'vehicles', label: 'Go to Vehicles', hint: 'page', run: () => goto('/vehicles') },
 		{ id: 'trips', label: 'Go to Trips', hint: 'page', run: () => goto('/trips') },
 		{ id: 'act', label: 'Go to Activity', hint: 'page', run: () => goto('/activity') },
 		{ id: 'set', label: 'Go to Settings', hint: 'page', run: () => goto('/settings') },

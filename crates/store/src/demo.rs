@@ -890,14 +890,22 @@ fn kinds(
                 "gross": 7_950_000, "total_deductions": 750_000, "net": 7_200_000, "days_paid": 30}}}),
         )?;
     }
-    // Three fills; each with the pump's slip.
+    // Two vehicles; the scooter's three fills, each with the pump's slip. Other petrol has no vehicle yet.
+    let scooter = Filler::id(&f.run(
+        "vehicle.add",
+        json!({"name": "Scooter", "kind": "scooter", "model": "Honda Activa", "fuel": "petrol", "tank_ml": 5_300}),
+    )?);
+    f.run(
+        "vehicle.add",
+        json!({"name": "Car", "kind": "car", "model": "Maruti Suzuki Swift", "fuel": "petrol", "tank_ml": 37_000}),
+    )?;
     for (n, trip, sure, bars) in [
         (33, 4_480, true, 1),
         (19, 9_120, true, 5),
         (4, 1_177, true, 5),
     ] {
         let on = day(n).to_string();
-        f.pay(
+        let fill = f.pay(
             card,
             day(n),
             true,
@@ -905,6 +913,10 @@ fn kinds(
             "UPI/HP petrol pump",
             Some("transport.fuel"),
             "card_online",
+        )?;
+        f.run(
+            "vehicle.tag",
+            json!({"txn_ids": [fill], "vehicle_id": scooter}),
         )?;
         add(
             f,

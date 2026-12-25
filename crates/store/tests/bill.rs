@@ -4245,17 +4245,16 @@ fn a_refund_of_a_bill_with_several_categories_comes_off_each() {
             ] } }),
     )
     .unwrap();
-    let account: String = v
-        .v
-        .main
-        .query_row("SELECT account_id FROM txn WHERE id = ?1", [&third], |r| {
-            r.get(0)
-        })
-        .unwrap();
+    let account: String =
+        v.v.main
+            .query_row("SELECT account_id FROM txn WHERE id = ?1", [&third], |r| {
+                r.get(0)
+            })
+            .unwrap();
     let (_, r) = v
         .run(
             "txn.create",
-            json!({ "account_id": account, "booked_on": "2026-12-11", "amount_minor": 150_00, "text": "MONEY BACK" }),
+            json!({ "account_id": account, "booked_on": "2026-12-11", "direction": "in", "amount": "150", "text": "MONEY BACK" }),
         )
         .unwrap();
     let back = r["id"].as_str().unwrap().to_string();
@@ -4281,5 +4280,79 @@ fn a_refund_of_a_bill_with_several_categories_comes_off_each() {
             )
             .unwrap();
     assert_eq!(left, 0);
+    v.healthy();
+}
+
+/// The car's fill says nothing about the scooter's kilometres, and a tag never changes by itself.
+#[test]
+fn a_petrol_payment_has_a_vehicle_and_fills_compare_within_it() {
+    let mut v = bill_vault();
+    let today = pennywise_core::calendar::Date::parse("2026-12-11").unwrap();
+    let mut d = vault();
+    pennywise_store::demo::fill(&mut d.v, today).unwrap();
+    let list = |d: &V| pennywise_store::vehicle::list(&d.v.main).unwrap();
+    let (scooter, car) = (list(&d).remove(0), list(&d).remove(1));
+    assert_eq!((scooter.txns.len(), car.txns.len()), (3, 0));
+    let newest = scooter.txns[0].clone();
+    let since = |d: &V| {
+        pennywise_store::bill::list(&d.v.main)
+            .unwrap()
+            .into_iter()
+            .map(|b| serde_json::to_value(b).unwrap())
+            .find(|b| b["txn"]["id"] == json!(newest) && b["details"]["kind"] == json!("petrol"))
+            .unwrap()["facts"]["since"]
+            .clone()
+    };
+    assert!(since(&d).is_object(), "{}", since(&d));
+    // For the car: there is no fill of the car before it.
+    let (c, _) = d
+        .run(
+            "vehicle.tag",
+            json!({ "txn_ids": [newest], "vehicle_id": car.id }),
+        )
+        .unwrap();
+    assert!(since(&d).is_null());
+    assert_eq!(
+        list(&d).iter().map(|x| x.txns.len()).collect::<Vec<_>>(),
+        [2, 1]
+    );
+    d.run("undo", json!({ "target": c })).unwrap();
+    assert!(since(&d).is_object());
+    // No vehicle again, and a removed vehicle comes back with its payments.
+    d.run(
+        "vehicle.tag",
+        json!({ "txn_ids": [newest], "vehicle_id": null }),
+    )
+    .unwrap();
+    assert_eq!(list(&d)[0].txns.len(), 2);
+    let (c, _) = d
+        .run("vehicle.remove", json!({ "id": scooter.id }))
+        .unwrap();
+    assert_eq!(list(&d).len(), 1);
+    d.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(list(&d)[0].txns.len(), 2);
+    d.healthy();
+    // Bad input.
+    let third = v.txn_id(THIRD);
+    for (cmd, a) in [
+        ("vehicle.add", json!({ "name": " ", "kind": "car" })),
+        ("vehicle.add", json!({ "name": "A", "kind": "boat" })),
+        (
+            "vehicle.tag",
+            json!({ "txn_ids": [third], "vehicle_id": "nope" }),
+        ),
+        (
+            "vehicle.tag",
+            json!({ "txn_ids": ["nope"], "vehicle_id": null }),
+        ),
+    ] {
+        assert!(v.run(cmd, a).is_err(), "{cmd}");
+    }
+    v.run("vehicle.add", json!({ "name": "Bike", "kind": "bike" }))
+        .unwrap();
+    assert!(
+        v.run("vehicle.add", json!({ "name": "bike", "kind": "car" }))
+            .is_err()
+    );
     v.healthy();
 }

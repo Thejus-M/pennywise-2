@@ -114,7 +114,7 @@ pub async fn live(
 }
 
 /// The kind of image, from its first bytes (the header is not trusted).
-fn sniff(b: &[u8]) -> Option<&'static str> {
+pub(crate) fn sniff(b: &[u8]) -> Option<&'static str> {
     if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("image/jpeg")
     } else if b.starts_with(b"\x89PNG\r\n\x1a\n") {

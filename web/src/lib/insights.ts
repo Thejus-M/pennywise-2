@@ -17,7 +17,7 @@ const isRepay = (t: Txn) => (t as any).repays !== undefined;
 // refund row counts for nothing, and the purchase it refunds counts only
 // for the part that was not given back. The map is built once per rows array.
 const refundCache = new WeakMap<Txn[], Map<string, number>>();
-function refundedMap(rows: Txn[]): Map<string, number> {
+export function refundedMap(rows: Txn[]): Map<string, number> {
 	let m = refundCache.get(rows);
 	if (m) return m;
 	m = new Map();
@@ -37,7 +37,7 @@ function spendOf(t: Txn, refunded: Map<string, number>): number {
 function tripCostOf(t: Txn, refunded: Map<string, number>): number {
 	return t.tripPart ?? costOf(t, refunded);
 }
-function costOf(t: Txn, refunded: Map<string, number>): number {
+export function costOf(t: Txn, refunded: Map<string, number>): number {
 	if (isTransfer(t) || isRefund(t) || !(t.amount < 0)) return 0;
 	// A payment made for a group: only my share is my spend.
 	const split = (t as any).split as { myShare: number } | undefined;

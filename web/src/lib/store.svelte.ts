@@ -10,6 +10,8 @@ import { answered, answerText, type Answer, type Delivery, type Target } from '.
 import { kindOf, mainBill, needsLink, type KindId } from './receipts/kinds.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
 import { dataAge, freshness, periodSummary, type Freshness } from '#lib/insights.ts';
+import type { Vehicle } from '#lib/vehicles/vehicles.ts';
+import { command as p2Command, p2 } from '#lib/p2/client.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import * as device from '#lib/device.ts';
 import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
@@ -30,6 +32,7 @@ const PART_KEYS: Record<string, string[]> = {
 	bills: ['receipts', 'receiptCategories', 'sameOrder', 'deliveries'],
 	people: ['people', 'contacts', 'groups'],
 	trips: ['trips', 'tripNever'],
+	vehicles: ['vehicles'],
 	recurring: ['recurring', 'recurringFound'],
 	goods: ['goods']
 };
@@ -829,6 +832,43 @@ class Store {
 	}
 	dismissRecurring(g: Any) {
 		return this.change(['recurring-dismiss', g.payeeId], (s) => ({ ...s, recurringFound: s.recurringFound.filter((x: Any) => x.payeeId !== g.payeeId) }), `${g.name} is not asked about again.`);
+	}
+
+	vehicles: Vehicle[] = $derived(this.snap?.vehicles ?? []);
+	/** Which vehicle these payments were for; null: none again. */
+	tagVehicle(ids: string[], id: string | null) {
+		const v = this.vehicles.find((x) => x.id === id);
+		return this.change(
+			['vehicle-tag', id ?? '', ...ids],
+			(s) => ({
+				...s,
+				transactions: s.transactions.map((t: Any) => (ids.includes(t.id) ? { ...t, vehicleId: id ?? undefined } : t)),
+				vehicles: (s.vehicles ?? []).map((x: Vehicle) => ({ ...x, txns: [...(x.id === id ? ids : []), ...x.txns.filter((t) => !ids.includes(t))] }))
+			}),
+			v ? `For ${v.name}.` : 'For no vehicle.'
+		);
+	}
+	removeVehicle(v: Vehicle) {
+		return this.change(['vehicle-remove', v.id], (s) => ({ ...s, vehicles: s.vehicles.filter((x: Vehicle) => x.id !== v.id), transactions: s.transactions.map((t: Any) => (t.vehicleId === v.id ? { ...t, vehicleId: undefined } : t)) }), `${v.name} is out of the list. The payments stay.`);
+	}
+	/** Add or change a vehicle, then its picture (null: none; undefined: as it was). Gives its id; throws in words. */
+	async saveVehicle(f: Any, id: string, picture?: { blob: Blob; about: string; source: string } | null): Promise<string> {
+		if (this.offline) throw new Error('Needs the server. Try again when it is back.');
+		const done = await p2Command(id ? 'vehicle.update' : 'vehicle.add', id ? { id, ...f } : f);
+		const vid = id || String(done.result?.id ?? '');
+		let noPicture = false;
+		if (picture !== undefined) {
+			const q = picture?.about || picture?.source ? '?' + new URLSearchParams({ about: picture.about, source_url: picture.source }) : '';
+			// The details are saved: a picture that fails must not make them look lost, nor be added twice.
+			await p2(`/vehicles/${vid}/photo${q}`, { method: 'POST', raw: picture?.blob ?? new Blob([]) }).catch(() => (noPicture = true));
+		}
+		await this.refresh();
+		this.toast(noPicture ? `${f.name} is saved, but not its picture. Try the picture again.` : `${f.name} is saved.`, noPicture ? 'debit' : '');
+		return vid;
+	}
+	/** Pictures of a model from Wikipedia. Only the model goes there. */
+	async lookUpVehicle(model: string): Promise<Any[]> {
+		return (await p2('/vehicles/lookup', { body: { model }, timeout: 70_000 })).found ?? [];
 	}
 
 	setNote(id: string, note: string) {

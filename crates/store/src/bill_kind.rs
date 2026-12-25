@@ -391,13 +391,21 @@ fn fill_facts(conn: &Connection, t: &Value, kind: Kind, d: &Value) -> crate::Res
         (other(id, true)?, d.clone())
     };
     let paid = -t["amount_minor"].as_i64().unwrap_or(0);
+    // The car's fill says nothing about the scooter: only fills of the same vehicle are compared.
+    // Fills with no vehicle are compared among each other, as before there were vehicles.
+    let mine = crate::vehicle::OF_TXN;
+    let vehicle: Option<String> = conn
+        .prepare_cached(&format!("SELECT {mine} FROM txn t WHERE t.id = ?1"))?
+        .query_row([id], |r| r.get(0))
+        .optional()?
+        .flatten();
     let last: Option<(String, String, String)> = conn
-        .prepare_cached(
+        .prepare_cached(&format!(
             "SELECT o.details, t.booked_on, t.id FROM bill o JOIN txn t ON t.id = o.txn_id \
              WHERE o.deleted_at IS NULL AND o.link_state = 'linked' AND json_extract(o.details, '$.kind') = 'petrol' \
-             AND o.txn_id <> ?1 AND t.booked_on < ?2 ORDER BY t.booked_on DESC, o.created_at DESC LIMIT 1",
-        )?
-        .query_row(params![id, t["booked_on"].as_str()], |r| {
+             AND o.txn_id <> ?1 AND t.booked_on < ?2 AND {mine} IS ?3 ORDER BY t.booked_on DESC, o.created_at DESC LIMIT 1",
+        ))?
+        .query_row(params![id, t["booked_on"].as_str(), vehicle], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
         .optional()?;
@@ -408,12 +416,12 @@ fn fill_facts(conn: &Connection, t: &Value, kind: Kind, d: &Value) -> crate::Res
             let bars = |d: &Value| d["trip"]["fuel_bars"].as_i64();
             // A fill in between with no dashboard photo: its litres are missing, so nothing is said.
             let between: bool = conn
-                .prepare_cached(
+                .prepare_cached(&format!(
                     "SELECT count(*) > 0 FROM bill o JOIN txn t ON t.id = o.txn_id \
                      WHERE o.deleted_at IS NULL AND o.link_state = 'linked' AND json_type(o.details, '$.fuel') = 'object' \
-                     AND o.txn_id NOT IN (?1, ?2) AND t.booked_on BETWEEN ?3 AND ?4",
-                )?
-                .query_row(params![id, last_txn, on, t["booked_on"].as_str()], |r| r.get(0))?;
+                     AND o.txn_id NOT IN (?1, ?2) AND t.booked_on BETWEEN ?3 AND ?4 AND {mine} IS ?5",
+                ))?
+                .query_row(params![id, last_txn, on, t["booked_on"].as_str(), vehicle], |r| r.get(0))?;
             let each = litres_ml(&other(Some(&last_txn), false)?)
                 .filter(|_| !between)
                 .and_then(|ml| core::per_litre(tenths, ml, bars(&dash), bars(&o)));
