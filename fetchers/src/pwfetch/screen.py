@@ -11,11 +11,14 @@ A few pictures are for the owner's fetch log too (`keep`, the last 10 fetches,
 in the encrypted vault). They are never taken from the live stream: the bank
 code asks for each one at a named place where only the account's own data is on
 the page. Before `logged_in`, and after a question the owner has not passed yet,
-none is taken: no login, code, security question or QR code is ever kept.
+none is taken. A bank can also end the session by itself and show its login or ask
+for a code on any page, so each page is looked at first (`_asks_for_login`), before
+and after the picture, and every field on it is covered.
 """
 from __future__ import annotations
 
 import base64
+import re
 import sys
 import time
 from typing import Any, Callable
@@ -119,10 +122,35 @@ def last(page: Any, step: str = "The last page") -> None:
     _shot(view, view["page"], step)
 
 
+_LOGIN_URL = re.compile(r"/(login|log-in|logon|logout|signin|sign-in|signout|otp|auth|authenticate)\b|auth/realms", re.I)
+_LOGIN_FIELD = re.compile(
+    r"otp|one.?time|passw|passcode|captcha|mpin|\bpin\b|cvv|user.?(id|name)|log.?in|sign.?in|cust(omer)?.?id|cif", re.I)
+_LOGIN_TEXT = re.compile(
+    r"(enter|type)\b.{0,30}\b(otp|one.time password|password|captcha|code)\b|scan\b.{0,30}\bqr|session (has )?(expired|timed out|ended)"
+    r"|logged out|log ?in (again|to)", re.I | re.S)
+
+
+def _asks_for_login(page: Any) -> bool:
+    """The page, or a frame in it, looks like a login, a code, a CAPTCHA or a QR page. In doubt: yes."""
+    for frame in page.frames:
+        if _LOGIN_URL.search(re.sub(r"^\w+://[^/]*", "", frame.url)):
+            return True
+        fields = frame.locator("input:visible").evaluate_all(
+            "els => els.map(e => e.type === 'password' ? 'password' : [e.name, e.id, e.autocomplete, e.placeholder,"
+            " e.getAttribute('aria-label') || ''].join(' '))")
+        if any(_LOGIN_FIELD.search(f) for f in fields) or _LOGIN_TEXT.search(frame.locator("body").inner_text(timeout=SHOT_MS)):
+            return True
+    return False
+
+
 def _shot(view: dict, page: Any, step: str) -> None:
     try:
+        if _asks_for_login(page):
+            return
         jpeg = page.screenshot(type="jpeg", quality=55, scale="css", timeout=SHOT_MS,
-                               mask=[page.locator("input[type=password]")])
+                               mask=[f.locator("input, textarea") for f in page.frames])
+        if _asks_for_login(page):  # it changed while the picture was taken
+            return
         view["send"]("screen", jpeg_b64=base64.b64encode(jpeg).decode(), keep=step[:80])
     except Exception:  # noqa: BLE001 - a picture is never worth a fetch
         return

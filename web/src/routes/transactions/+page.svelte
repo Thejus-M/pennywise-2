@@ -110,7 +110,7 @@
 	// A transfer is one row and counts once.
 	const count = $derived(store.rows.length);
 	const inAll = $derived(M.collapseTransfers(store.transactions, store.snap?.transfers ?? [], store.transactions).length);
-	const shown = $derived(shownSums(store.filtered, store.transactions));
+	const shown = $derived(shownSums(store.filtered, store.transactions, store.picks));
 	const toolItems = $derived<MenuItem[]>([
 		{ icon: 'refresh', label: store.findingTransfers ? 'Looking for transfers…' : 'Find transfers', disabled: store.findingTransfers || store.offline, run: () => void store.findTransfers() },
 		{ icon: 'copy', label: 'Payments saved twice', run: () => (copiesOpen = true) },

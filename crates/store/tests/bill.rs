@@ -4227,3 +4227,59 @@ fn a_changed_item_and_a_main_reread_keep_the_page_fee_once() {
         assert_eq!(names(&v, &a), ["Rice"]);
     }
 }
+
+/// Money back on a bill with several categories comes off each of them, and one such bill is
+/// one payment in the list of small leaks.
+#[test]
+fn a_refund_of_a_bill_with_several_categories_comes_off_each() {
+    let mut v = bill_vault();
+    let third = v.txn_id(THIRD);
+    let id = add_bill(&mut v, Some(&third));
+    v.run(
+        "bill.read",
+        json!({ "id": id, "date": "2026-12-10", "total": 150.0, "details": {
+            "category": { "category": "Groceries" },
+            "items": [
+                { "description": "Rice", "amount": 100.0, "category": { "category": "Groceries" } },
+                { "description": "Soap", "amount": 50.0, "category": { "category": "Personal Care" } },
+            ] } }),
+    )
+    .unwrap();
+    let account: String = v
+        .v
+        .main
+        .query_row("SELECT account_id FROM txn WHERE id = ?1", [&third], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let (_, r) = v
+        .run(
+            "txn.create",
+            json!({ "account_id": account, "booked_on": "2026-12-11", "amount_minor": 150_00, "text": "MONEY BACK" }),
+        )
+        .unwrap();
+    let back = r["id"].as_str().unwrap().to_string();
+    v.run(
+        "refund.link",
+        json!({ "refund_txn_id": back, "purchase_txn_id": third }),
+    )
+    .unwrap();
+    assert_eq!(
+        counted(&v, &back),
+        [
+            (Some("Groceries".into()), 100_00),
+            (Some("Personal Care".into()), 50_00)
+        ]
+    );
+    let left: i64 =
+        v.v.main
+            .query_row(
+                "SELECT sum(abs(m.expense_minor)) FROM d_month_category m JOIN category c ON c.id = m.category_id \
+                 WHERE c.name IN ('Groceries', 'Personal Care')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(left, 0);
+    v.healthy();
+}

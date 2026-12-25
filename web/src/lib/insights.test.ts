@@ -299,6 +299,11 @@ it('the sums over a filtered list follow the rules of Home', () => {
 	expect(shownSums(all, all)).toEqual({ spent: 950, came: 5000 });
 	// The refund is not in the filtered list, and still counts.
 	expect(shownSums([shoes], all)).toEqual({ spent: 600, came: 0 });
+	// A bill with several categories: under a category filter only its part counts.
+	const shop = t({ amount: -1500, category: 'Shopping', categoryParts: [{ category: 'Shopping', subcategory: '', amount: 1400 }, { category: 'Groceries', subcategory: 'Tea', amount: 100 }] });
+	expect(shownSums([shop], [shop], [{ c: 'Groceries', s: '' }]).spent).toBe(100);
+	expect(shownSums([shop], [shop], [{ c: 'Groceries', s: 'Tea' }, { c: 'Shopping', s: '' }]).spent).toBe(1500);
+	expect(shownSums([shop], [shop]).spent).toBe(1500);
 });
 
 import { creditTone, dataAge } from './insights';

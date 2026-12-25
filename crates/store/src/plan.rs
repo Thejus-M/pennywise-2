@@ -164,13 +164,15 @@ pub fn plan(conn: &Connection, today: Date) -> Result<Plan> {
     let emergency = (usual_ess > 0).then(|| liquid.max(0) * 10 / usual_ess);
 
     let from = today.add_days(-90).unwrap_or(today).to_string();
+    // Payments, not lines: one bill can have a line for each category.
     // Grouped by payee; a line without one (typed in by hand) by its text.
     let mut st = conn.prepare(
-        "SELECT d.payee_id, coalesce(p.name, t.text), count(*), sum(d.expense_minor) FROM d_txn d \
+        "SELECT d.payee_id, coalesce(p.name, t.text), count(DISTINCT d.txn_id), sum(d.expense_minor) FROM d_txn d \
          JOIN txn t ON t.id = d.txn_id LEFT JOIN payee p ON p.id = d.payee_id \
          WHERE d.booked_on > ?1 AND d.nature = 'discretionary' AND d.expense_minor > 0 \
          GROUP BY coalesce(d.payee_id, 'text:' || t.text) \
-         HAVING count(*) >= 6 AND sum(d.expense_minor) / count(*) <= 50000 \
+         HAVING count(DISTINCT d.txn_id) >= 6 \
+         AND sum(d.expense_minor) / count(DISTINCT d.txn_id) <= 50000 \
          ORDER BY sum(d.expense_minor) DESC LIMIT 5",
     )?;
     let leaks = st

@@ -2225,6 +2225,33 @@ async fn a_fetcher_that_does_not_listen_is_stopped() {
     assert_eq!(r["jobs"].as_array().map(Vec::len), Some(1), "{r}");
 }
 
+/// Its log and pictures would come back into the vault, where nobody can see or empty them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bank_that_is_removed_stops_its_own_fetch_only() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let axis = t.add_bank(&boss, "axis").await;
+    let sbi = t.add_bank(&boss, "sbi").await;
+    t.fetch_many(&boss, &[&axis, &sbi]).await;
+    t.job_at(&boss, &axis, "need_otp", 1).await;
+    let r = t
+        .call(
+            "POST",
+            &format!("/api/v1/banks/{axis}/remove"),
+            &boss,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    // The next bank gets its turn.
+    let s = t.job_at(&boss, &sbi, "need_otp", 1).await;
+    let a = t.job_now(&boss, &axis).await["status"].clone();
+    assert!(a == json!("cancelled") || a == json!("failed"), "{a}");
+    t.answer(&boss, s["id"].as_str().unwrap(), "123456", 1)
+        .await;
+    t.job_at(&boss, &sbi, "done", 1).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_log_keeps_pictures_after_the_login_only_and_only_for_the_owner() {
     let t = setup(1000);

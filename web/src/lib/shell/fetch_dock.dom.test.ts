@@ -60,3 +60,20 @@ test('a second bank that asks waits: the half-typed answer of the first one stay
 	store.fetches = [f('axis', 'otp-needed', { ask: otp(1) }), f('sbi', 'running', { message: 'Reading the savings account' })]; await settle();
 	expect(document.querySelector('#login-title')!.textContent).toBe('Type the code from AXIS');
 });
+test('"Stop SBI?" never becomes "Stop AXIS?" under the finger', async () => {
+	const stop = vi.spyOn(store, 'cancelFetch').mockResolvedValue();
+	store.fetches = [f('sbi', 'otp-needed', { ask: otp(1) }), f('axis', 'otp-needed', { ask: otp(1) })];
+	mount(LoginDialog, { target: document.body }); await settle();
+	btn('Stop the fetch').click(); await settle();
+	expect(document.querySelector('dialog')!.textContent).toContain('Stop SBI? Nothing of it is saved');
+	store.fetches = [f('sbi', 'running', { message: 'Stopping…' }), f('axis', 'otp-needed', { ask: otp(1) })]; await settle();
+	expect(document.querySelector('#login-title')!.textContent).toBe('Type the code from AXIS');
+	expect(document.querySelector('dialog')!.textContent).not.toContain('Nothing of it is saved');
+	expect(document.querySelectorAll('dialog input').length).toBe(6);
+	stop.mockRestore();
+});
+test('no Stop while a bank is being saved: it would do nothing', () => {
+	store.fetches = [f('sbi', 'saving')];
+	mount(FetchDock, { target: document.body }); flushSync();
+	expect(btn('Stop SBI')).toBeUndefined();
+});

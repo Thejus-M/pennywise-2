@@ -579,7 +579,8 @@ fn rebuild_txn(
         })?
         .collect::<std::result::Result<_, _>>()?;
     let split = !lines.is_empty();
-    let mut bill_split = false;
+    // The lines come from a bill: "bill", or "refund" for money back on such a purchase.
+    let mut parts_from: Option<&str> = None;
     if !split {
         lines.push(Line {
             line_no: 0,
@@ -603,6 +604,7 @@ fn rebuild_txn(
 
     // A linked refund counts against its purchase's category (the user's
     // category on the purchase: facts only, so a full rebuild gives the same).
+    let mut refunded_bill: Option<String> = None;
     let refund_of: Option<Option<String>> = if link.is_some() {
         None
     } else {
@@ -615,14 +617,17 @@ fn rebuild_txn(
             )?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()?;
-        // The purchase's category as derive gives it: the user's, its payee
-        // rule, Pennywise's list, or its receipt.
+        // The purchase's category as derive gives it: the user's, its receipt, its payee
+        // rule, or Pennywise's list.
         let bill = match &row {
-            Some((None, _, _, purchase)) => bill_category(tx, purchase)?,
+            Some((None, _, _, purchase)) => {
+                refunded_bill = Some(purchase.clone());
+                bill_category(tx, purchase)?.filter(|c| ctx.cats.contains_key(c))
+            }
             _ => None,
         };
         row.map(|(user, ptext, pamount, _)| {
-            user.or_else(|| {
+            user.or(bill).or_else(|| {
                 pennywise_core::payee::parse(&ptext)
                     .and_then(|p| ctx.payees.get(&p.key))
                     .and_then(|(_, c, _)| c.clone())
@@ -631,7 +636,6 @@ fn rebuild_txn(
                 pennywise_core::payee::builtin(&ptext, pamount)
                     .and_then(|k| ctx.keys.get(k).cloned())
             })
-            .or(bill)
         })
     };
 
@@ -646,7 +650,36 @@ fn rebuild_txn(
     {
         let parts = bill_parts(tx, id, amount)?;
         if parts.iter().all(|(c, _)| ctx.cats.contains_key(c)) && !parts.is_empty() {
-            bill_split = true;
+            parts_from = Some("bill");
+            lines = parts
+                .into_iter()
+                .enumerate()
+                .map(|(n, (c, amount))| Line {
+                    line_no: n as i64,
+                    amount,
+                    category: Some(c),
+                    flow: None,
+                    income_source: usource.clone(),
+                    note: None,
+                })
+                .collect();
+        }
+    }
+
+    // Money back on such a purchase comes off each of its categories, not off the main one alone.
+    if let Some(purchase) = refunded_bill.filter(|_| !split && ucat.is_none() && uflow.is_none()) {
+        let shared: i64 = tx
+            .prepare_cached(
+                "SELECT count(*) FROM txn_alloc WHERE txn_id = ?1 AND deleted_at IS NULL",
+            )?
+            .query_row([&purchase], |r| r.get(0))?;
+        let parts = if shared == 0 {
+            bill_parts(tx, &purchase, amount)?
+        } else {
+            Vec::new()
+        };
+        if parts.iter().all(|(c, _)| ctx.cats.contains_key(c)) && !parts.is_empty() {
+            parts_from = Some("refund");
             lines = parts
                 .into_iter()
                 .enumerate()
@@ -749,8 +782,8 @@ fn rebuild_txn(
                 None
             }
         });
-        let mut source = if bill_split {
-            "bill"
+        let mut source = if let Some(from) = parts_from {
+            from
         } else if split && (l.category.is_some() || cat_id.is_none()) {
             "alloc"
         } else if cat_id.is_some() || l.flow.is_some() {

@@ -94,3 +94,13 @@ test('a pick for all changes only the payments that follow the payee', () => {
 	expect(store.transactions.map((t: any) => t.category)).toEqual(['Groceries', 'Salary', 'Groceries']);
 	seen.mockRestore();
 });
+
+test('one side of a transfer can still get a note, and nothing that does not fit it', async () => {
+	store.snap.transactions[0] = pay('a', 'Me', { transferId: 'a>b' });
+	open(); await settle();
+	by('More actions').click(); await settle();
+	expect(by('Add a note')).toBeTruthy();
+	expect(by('It comes back regularly')).toBeUndefined();
+	by('Add a note').click(); await settle();
+	expect(document.querySelector('textarea')).toBeTruthy();
+});
