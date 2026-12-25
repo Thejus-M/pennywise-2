@@ -56,7 +56,7 @@ def ask(bill: list[dict], photo: list[dict], model: str) -> list[int]:
 
 def run(req: dict) -> int:
     rows = lambda k: [r for r in req.get(k) or [] if isinstance(r, dict)][:100]  # noqa: E731
-    if not llm.available():
+    if not llm.any_model():
         print(json.dumps({"t": "error", "msg": "the local model is not running"}), file=sys.stdout, flush=True)
         return 1
     print(json.dumps({"t": "same", "same": ask(rows("bill"), rows("photo"), llm.DEFAULT_VISION_MODEL)}), flush=True)

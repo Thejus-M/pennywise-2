@@ -142,6 +142,18 @@ fn helper(dir: &str, module: &str, sandbox: bool) -> Vec<String> {
             p,
         ]);
     }
+    // PW_LLM_DIR: the address and key of the model server at home (readers/src/pwread/home_llm.py).
+    // Only the reader gets it, as a folder: a key in argv would show in the process list.
+    if let Some(p) = env("PW_LLM_DIR").filter(|_| module.starts_with("pwread")) {
+        a.extend([
+            "--ro-bind-try".into(),
+            p.clone(),
+            p.clone(),
+            "--setenv".into(),
+            "PW_LLM_DIR".into(),
+            p,
+        ]);
+    }
     // PW_PROBE_DIR (off by default): where the fetcher writes the labels of a
     // bank page's date controls (fetchers/src/pwfetch/probe.py).
     if let Some(dir) = env("PW_PROBE_DIR") {

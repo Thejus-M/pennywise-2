@@ -92,7 +92,7 @@ def find_categories(req: dict) -> int:
         return 1
     d = bill_json(parse)
     if not d.get("category") and not any(i.get("category") for i in d["items"]):
-        out(t="error", msg="the local model is not running" if not llm.available() else "the model found no category for this bill")
+        out(t="error", msg="the local model is not running" if not llm.any_model() else "the model found no category for this bill")
         return 1
     out(t="categories", category=d.get("category"), items=[i.get("category") for i in d["items"]])
     return 0
