@@ -14,7 +14,6 @@
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
-	import ReadStatus from '#lib/receipts/ReadStatus.svelte';
 	import BillGrid from '#lib/receipts/BillGrid.svelte';
 	import ReceiptRow from '#lib/receipts/ReceiptRow.svelte';
 	import ReceiptPeek from '#lib/receipts/ReceiptPeek.svelte';
@@ -143,17 +142,7 @@
 	</PageHeader>
 		<input bind:this={fileEl} type="file" accept="image/*" multiple hidden onchange={(e) => add([...(e.currentTarget.files ?? [])])} />
 
-	{#if reading.length}
-		<section class="reading" aria-label="Photos being read">
-			{#each reading.slice(0, 4) as r, i (r.id)}
-				<div class="one">
-					<button type="button" onclick={() => open(r.id)} aria-label="Open the photo"><img src={store.photoUrl(r.id)} alt="" loading="lazy" /></button>
-					<ReadStatus id={r.id} lines={i === 0} />
-				</div>
-			{/each}
-			{#if reading.length > 4}<p class="note">{reading.length - 4} more photos wait.</p>{/if}
-		</section>
-	{:else if reader && !reader.reader}
+	{#if !reading.length && reader && !reader.reader}
 		<p class="note">Photos are saved, but the receipt reader is not set up on this PC, so nothing is read yet. You can still link a bill by hand.</p>
 	{/if}
 
@@ -164,7 +153,7 @@
 			<Button kind="main" onclick={pick}><Icon name="camera" size={18} /> Add a bill photo</Button>
 		</section>
 	{:else}
-		<SameOrder onopen={(id) => store.openViewer(id)} />
+		<SameOrder />
 		<ReceiptFilters bind:this={filters} bind:filter bind:q {counts} wide={store.wide} {grid} ongrid={setGrid} />
 		{#if grid && shown.length}
 			<BillGrid rows={shown} onpick={(id) => (store.wide ? open(id) : togglePeek(id))} />
@@ -218,9 +207,6 @@
 {#if dropping}<div class="drop" aria-hidden="true"><span><Icon name="camera" size={22} /> Drop bill photos here</span></div>{/if}
 
 <style>
-	.reading { display: grid; gap: 18px; padding: 16px; border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--hairline); }
-	.reading .one { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; align-items: start; }
-	.reading img { width: 56px; height: 74px; object-fit: cover; border-radius: var(--r-md); background: var(--chip); }
 	.page { gap: 12px; }
 	@media (min-width: 600px) { .page:not(.wide) { max-width: 860px; } }
 	.page > :global(*) { min-width: 0; }

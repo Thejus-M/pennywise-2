@@ -1,49 +1,25 @@
 <script lang="ts">
 	// What happens to a photo that is being read: is it in line, does the model load, does it work, how many
 	// tokens, how fast. `lines`: the bill as the model writes it, too.
-	import { store } from '#lib/store.svelte.ts';
-	import { billLive } from '#lib/p2/bridge.ts';
 	import BillSlip from './BillSlip.svelte';
+	import { LiveBill } from './live-bill.svelte.ts';
+	import { STEPS } from './read-status.ts';
 	import { billFromReply, parsePartialJson } from './scan-stream.ts';
-	import { readWords, STEPS, type ReadLive } from './read-status.ts';
 
-	let { id, lines = false }: { id: string; lines?: boolean } = $props();
-	let live = $state.raw<ReadLive | null>(null);
-	let got = $state(0);
-	let now = $state(0);
-	let lost = $state(false);
-	let raw = $state(false);
+	let { id, lines = false, watch }: { id: string; lines?: boolean; /** Someone follows this photo already. */ watch?: LiveBill } = $props();
+	// svelte-ignore state_referenced_locally
+	const it = watch ?? new LiveBill(() => id);
+	const live = $derived(it.live);
+	const lost = $derived(it.lost);
+	const w = $derived(it.words);
+	/** What the model says now: its thinking first, then its answer. */
+	const said = $derived(live?.text || live?.thought || '');
+	let box = $state<HTMLElement>();
+	let free = false; // the user scrolled up to read
 	$effect(() => {
-		const mine = id;
-		let stop = false;
-		let gone = 0;
-		let timer: ReturnType<typeof setTimeout>;
-		const ask = async () => {
-			if (!document.hidden) {
-				try {
-					const l = await billLive(mine);
-					if (stop) return;
-					lost = false;
-					// Done: the bill itself comes with the next data. One empty answer can be the moment between two steps.
-					if (l) [live, got, gone] = [l as ReadLive, Date.now(), 0];
-					else if (++gone === 2) void store.refresh(true);
-				} catch {
-					if (stop) return;
-					lost = true;
-				}
-			}
-			timer = setTimeout(ask, lost || gone > 2 ? 5000 : 1500);
-		};
-		void ask();
-		const clock = setInterval(() => (now = Date.now()), 1000);
-		return () => {
-			stop = true;
-			clearTimeout(timer);
-			clearInterval(clock);
-		};
+		void said;
+		if (box && !free) box.scrollTop = box.scrollHeight;
 	});
-	/** The seconds go on between two answers of the server. */
-	const w = $derived(live ? readWords({ ...live, seconds: (live.seconds ?? 0) + Math.max(0, Math.floor((now - got) / 1000)) }) : null);
 	/** An item whose name is not written yet does not show. */
 	const bill = $derived.by(() => {
 		const o = lines && live?.text ? parsePartialJson(live.text) : null;
@@ -62,12 +38,11 @@
 		{#if w.why}<p class="why">{w.why}</p>{/if}
 		<p class="facts num">{w.facts.join(' · ')}</p>
 	{/if}
+	{#if lines && said}
+		<pre bind:this={box} onscroll={() => { if (box) free = box.scrollHeight - box.scrollTop - box.clientHeight > 40; }} aria-label={live?.text ? 'The answer of the model' : 'What the model thinks'}>{said}<i class="cur" aria-hidden="true"></i></pre>
+	{/if}
 	{#if bill}
 		<div class="slip"><BillSlip receipt={bill} /></div>
-	{/if}
-	{#if lines && live?.text}
-		<button type="button" class="raw" aria-expanded={raw} onclick={() => (raw = !raw)}>{raw ? 'Hide the text of the model' : 'Show the text of the model'}</button>
-		{#if raw}<pre>{live.text}</pre>{/if}
 	{/if}
 </div>
 
@@ -85,8 +60,8 @@
 	li.now i { background: linear-gradient(90deg, var(--accent) 40%, var(--chip) 60%) 100% 0 / 250% 100%; animation: go 1.6s linear infinite; }
 	@keyframes go { to { background-position: 0 0; } }
 	.slip { max-width: 420px; }
-	.raw { justify-self: start; min-height: 40px; color: var(--accent-text); font-size: 13px; font-weight: 600; }
-	pre { margin: 0; max-height: 240px; overflow: auto; padding: 10px; border-radius: var(--r-md); background: var(--chip); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-	@media (pointer: coarse) { .raw { min-height: 44px; } }
-	@media (prefers-reduced-motion: reduce) { li.now i { animation: none; background: color-mix(in srgb, var(--accent) 50%, var(--chip)); } }
+	pre { margin: 0; height: 132px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; line-height: 1.5; padding: 10px; border-radius: var(--r-md); background: var(--chip); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+	.cur { display: inline-block; width: 7px; height: 13px; margin-left: 2px; vertical-align: -2px; background: var(--accent); animation: blink 1s steps(2) infinite; }
+	@keyframes blink { 50% { opacity: 0; } }
+	@media (prefers-reduced-motion: reduce) { .cur { animation: none; } li.now i { animation: none; background: color-mix(in srgb, var(--accent) 50%, var(--chip)); } }
 </style>

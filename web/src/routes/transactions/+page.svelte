@@ -108,6 +108,8 @@
 	}
 	const current = $derived(store.openId ? store.transactions.find((t: any) => t.id === store.openId) : null);
 	const filtered = $derived(store.filterCount > 0 || !!store.filter.q);
+	/** A search looks through all months: a bar that marks one month would say something else. */
+	const months = $derived(store.oneMonth || !filtered);
 	const summed = $derived(filtered || store.oneMonth);
 	// Opened without a filter: one month. After the saved filter and the payments are in.
 	$effect(() => {
@@ -168,7 +170,7 @@
 			{#if copiesOpen}<div class="copies card"><CopiesCard /><IconBtn icon="close" label="Close" tip="left" onclick={() => (copiesOpen = false)} /></div>{/if}
 			<ReviewBar />
 			<AiBar />
-			<MonthBar onpick={toTop} />
+			{#if months}<MonthBar onpick={toTop} />{/if}
 			<label class="search">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
 				<input
@@ -214,7 +216,7 @@
 		<PageHeader title="Transactions" back="" />
 		<ReviewBar />
 		<AiBar />
-		<div class="stick"><MonthBar onpick={toTop} /></div>
+		{#if months}<div class="stick"><MonthBar onpick={toTop} /></div>{/if}
 		<FilterBar bind:searchEl showCount={false} />
 		{@render tools()}
 		{@render sums()}

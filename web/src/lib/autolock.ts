@@ -24,7 +24,7 @@ export const AFTER = [
 ] as const;
 export type How = 'lock' | 'out';
 
-const SET = 'pw.autolock', LEFT = 'pw.leftAt', SEEN = 'pw.seenAt';
+const SET = 'pw.autolock', LEFT = 'pw.leftAt', SEEN = 'pw.seenAt', MUST = 'pw.mustLock';
 /** A camera, a file picker or a bank's code in another app: the page waits this long at least. */
 const BUSY = 300;
 /** A reload leaves the page too. The server waits this long before it locks. */
@@ -56,7 +56,13 @@ export const choose = (after: number, how: How) => write(SET, { after, how });
 
 /** Until when a leaving is the app's own doing: it opened another window by itself. */
 let held = 0;
-finger.onAsk(() => hold());
+finger.onAsk((asking) => (asking ? hold(90_000) : release()));
+/** A set-up is open that sends the user to another app (the codes app): a short leaving keeps it. */
+let kept = false;
+export const keepOpen = (on: boolean) => (kept = on);
+/** This page locks or logs out by itself and loads again: that is not one more leaving. */
+let ending = false;
+export const end = () => (ending = true);
 /** The app opens another window by itself (a picker, the finger check): that is not leaving. */
 export const hold = (ms = 5000) => (held = Date.now() + ms);
 /** The picker closed: a leaving from here on is a real one. */
@@ -64,19 +70,22 @@ export const release = () => (held = 0);
 /** A new login: nothing of an earlier leaving counts. */
 export function fresh() {
 	held = 0;
+	ending = false;
 	write(LEFT, null);
+	write(MUST, null);
 	beat(false);
 }
 /** The page is open and in use now. */
 export function beat(busy: boolean, now = Date.now()) {
+	if (ending) return;
 	const { after } = choice();
-	write(SEEN, after < 0 ? null : { at: now, wait: busy ? Math.max(after, BUSY) : after });
+	write(SEEN, after < 0 ? null : { at: now, wait: busy || kept ? Math.max(after, BUSY) : after });
 }
-const waitFor = (after: number, busy: boolean, now: number) => (busy || now < held ? Math.max(after, BUSY) : after);
+const waitFor = (after: number, busy: boolean, now: number) => (busy || kept || now < held ? Math.max(after, BUSY) : after);
 
 export function left(busy: boolean, now = Date.now()) {
 	const { after } = choice();
-	if (after < 0) return;
+	if (after < 0 || ending) return;
 	const wait = waitFor(after, busy, now);
 	write(LEFT, { at: now, wait });
 	void p2('/auth/away', { body: { after: Math.max(wait, GRACE) }, keepalive: true }).catch(() => undefined);
@@ -85,6 +94,7 @@ export function left(busy: boolean, now = Date.now()) {
 /** Back again: is the time over? `reload`: the page only loaded again. `start`: a page that
  *  starts; the one before it may have ended with no word. */
 export function over(reload = false, now = Date.now(), start = false): boolean {
+	if (start && mustLock()) return true;
 	const l = read(LEFT) ?? (start ? read(SEEN) : null);
 	held = 0;
 	if (!l || choice().after < 0) return false;
@@ -110,7 +120,29 @@ export async function back() {
 }
 /** Too late: this browser's session is locked now. Other devices stay as they are. */
 export async function lockNow() {
+	// Until the server says so, the lock is still owed: the next start asks for it again.
+	write(MUST, true);
 	write(LEFT, null);
 	write(SEEN, null);
-	await p2('/auth/away', { body: { after: 0 }, timeout: 6000 }).catch(() => undefined);
+	try {
+		await p2('/auth/away', { body: { after: 0 }, timeout: 6000 });
+		write(MUST, null);
+	} catch (e) {
+		// No session, or locked already: nothing is left to lock.
+		if ([401, 423].includes((e as { status?: number })?.status ?? 0)) write(MUST, null);
+	}
+}
+/** A lock that the server has not heard yet. */
+export const mustLock = () => read(MUST) === true;
+
+/** Is another window of the app open? Then its notes say nothing about an app that ended.
+ *  A browser gives a window's lock back by itself, also when the window is killed. */
+export async function another(): Promise<boolean> {
+	try {
+		const open = (await navigator.locks.query()).held?.some((l) => l.name === 'pw.open') ?? false;
+		void navigator.locks.request('pw.open', { mode: 'shared' }, () => new Promise(() => undefined)).catch(() => undefined);
+		return open;
+	} catch {
+		return false;
+	}
 }

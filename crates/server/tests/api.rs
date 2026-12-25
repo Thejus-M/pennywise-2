@@ -2304,6 +2304,17 @@ async fn the_fetch_log_is_private_to_the_owner_of_the_bank() {
         .call("GET", &format!("/api/v1/banks/{bank}/log"), &ravi, None)
         .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+    for who in [&ravi, &anu] {
+        let r = t
+            .call(
+                "GET",
+                &format!("/api/v1/banks/{bank}/log/1/lines"),
+                who,
+                None,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+    }
 }
 
 /// A vehicle and its picture are for their owner only, and a picture is a picture.

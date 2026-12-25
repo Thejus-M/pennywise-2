@@ -82,3 +82,8 @@ test('the petrol bar of each dashboard photo is kept: what was left then, newest
 	expect(document.querySelector('.tank p')!.textContent).toContain('about 2 L');
 	expect([...document.querySelectorAll('.tank .cells')].map((x) => x.querySelectorAll('.on').length)).toEqual([0, 2]);
 });
+
+test('a number plate says its state and its RTO', async () => {
+	const { placeOf } = await import('./vehicles.ts');
+	expect(['KL 07 AB 1234', 'dl-3c-ab-1234', '22 BH 1234 AA', 'XX 01 A 1', 'hello', null].map(placeOf)).toEqual(['Kerala, RTO 07', 'Delhi, RTO 03', 'Bharat series, all of India', '', '', '']);
+});

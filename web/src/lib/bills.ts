@@ -141,7 +141,8 @@ export function nextBill(c: any): { text: string; closes: string } | null {
 	const n = M.billParts(c).nextBill;
 	if (n < 0.005) return null;
 	const cc = M.cycleClose(c);
-	const on = c?.p2?.cycleTo || (cc.known ? cc.closesOn : '');
+	// A bill closed that no fetch has read: this spend is partly in it, and its closing day is behind.
+	const on = unreadText(c) ? '' : c?.p2?.cycleTo || (cc.known ? cc.closesOn : '');
 	return { text: money(n), closes: on ? 'closes ' + noYear(on) : '' };
 }
 /** A day within 60 days needs no year. */

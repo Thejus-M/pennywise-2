@@ -17,6 +17,7 @@
 	import Login from '#lib/sections/Login.svelte';
 	import Rail from '#lib/shell/Rail.svelte';
 	import Activity from '#lib/shell/Activity.svelte';
+	import BillDock from '#lib/shell/BillDock.svelte';
 	import FetchDock from '#lib/shell/FetchDock.svelte';
 	import LoginDialog from '#lib/shell/LoginDialog.svelte';
 	import CommandPalette from '#lib/shell/CommandPalette.svelte';
@@ -130,6 +131,8 @@
 			// The service worker takes the new build in the background; the line offers the reload.
 			(await navigator.serviceWorker?.getRegistration())?.update().catch(() => undefined);
 			store.newVersion = true;
+			// Nothing is open on the login page: take the new build now, there is no line for it there.
+			if (auth === 'out') staleBuild();
 		} catch {
 			/* offline: keep the saved page */
 		}
@@ -170,15 +173,9 @@
 	onMount(() => {
 		// The installed app on a phone stays upright (an older installation still says it may turn).
 		const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
-		let told = false;
 		const upright = () => {
 			if (document.hidden || !install.inApp || Math.min(screen.width, screen.height) >= 600) return;
-			o?.lock?.('portrait').catch((e) => {
-				if (told) return;
-				told = true;
-				// Before the login nothing can be told: once more at the next return.
-				void finger.trouble('upright', e).then((ok) => (told = ok));
-			});
+			o?.lock?.('portrait').catch(() => undefined);
 		};
 		upright();
 		// Android forgets it while another app is in front.
@@ -200,7 +197,7 @@
 			if (!document.hidden) checkBuild();
 		});
 		// Data saved on this device: draw it at once, and check the session in parallel.
-		const late = autolock.over((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type === 'reload', Date.now(), true);
+		const late = autolock.over((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type === 'reload', Date.now(), !(await autolock.another()) || autolock.mustLock());
 		watchLeaving();
 		let saved = await device.openDevice();
 		if (late) {
@@ -248,6 +245,7 @@
 	</div>
 	{#if !store.wide}<TabBar />{/if}
 	<FetchDock />
+	<BillDock />
 	<LoginDialog />
 	{#if store.viewerId}<BillViewer />{/if}
 	<CommandPalette />

@@ -30,14 +30,36 @@
 			mode = 'signup';
 		}
 		if (mode === 'login' && finger.saved()) {
-			// Only for a session that is logged in: the finger opens the vault, not the account.
-			const user = await lockedUser();
-			if (user && finger.saved(user)) {
-				locked = username = user;
-				void byFinger(true);
-			} else fingerLater = !!finger.saved();
+			await lookForFinger();
 		}
 		demo = await demoAvailable();
+	});
+	/** Only for a session that is logged in: the finger opens the vault, not the account. */
+	async function lookForFinger() {
+		// A lock that did not reach the server goes first, else its session is still open.
+		if (autolock.mustLock()) await autolock.lockNow();
+		const user = await lockedUser();
+		// No answer (a phone that wakes before its network): look again when it is back.
+		unsure = user === null;
+		if (user && finger.saved(user)) {
+			fingerLater = false;
+			locked = username = user;
+			void byFinger(true);
+		} else fingerLater = !unsure && !!finger.saved();
+	}
+	let unsure = $state(false);
+	function again() {
+		if (unsure && !busy && !document.hidden && mode === 'login') void lookForFinger();
+	}
+	onMount(() => {
+		const t = setInterval(again, 4000);
+		window.addEventListener('online', again);
+		document.addEventListener('visibilitychange', again);
+		return () => {
+			clearInterval(t);
+			window.removeEventListener('online', again);
+			document.removeEventListener('visibilitychange', again);
+		};
 	});
 	let locked = $state('');
 	let fingerLater = $state(false);
@@ -57,7 +79,8 @@
 				error = 'The fingerprint does not work here any more. Log in with your password, then turn it on again in Settings, Security.';
 			}
 		} catch (err) {
-			if (!alone) error = (err as Error).message;
+			// A browser that wants a tap first is no error. A server that refuses is one.
+			if (!alone || (err as { status?: number }).status) error = (err as Error).message;
 		} finally {
 			busy = false;
 		}

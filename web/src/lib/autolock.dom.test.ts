@@ -94,3 +94,31 @@ test('a finger check just before the end of the app does not leave it open for m
 	a.beat(false);
 	expect(a.over(false, Date.now() + 2000, true)).toBe(true);
 });
+
+test('a lock that the server did not hear is still owed at the next start', async () => {
+	a.choose(60, 'lock');
+	const works = globalThis.fetch;
+	globalThis.fetch = vi.fn(async () => { throw new TypeError('no network'); }) as unknown as typeof fetch;
+	await a.lockNow();
+	expect(a.mustLock()).toBe(true);
+	expect(a.over(false, Date.now(), true)).toBe(true);
+	globalThis.fetch = works;
+	await a.lockNow();
+	expect(a.mustLock()).toBe(false);
+	expect(a.over(false, Date.now(), true)).toBe(false);
+});
+test('a set-up that sends the user to another app stays; a page that ends by itself notes nothing', () => {
+	a.fresh();
+	a.choose(1, 'lock');
+	a.keepOpen(true);
+	a.left(false, 0);
+	expect(a.over(false, 200_000)).toBe(false);
+	a.left(false, 0); // and again
+	expect(a.over(false, 200_000)).toBe(false);
+	a.keepOpen(false);
+	a.fresh();
+	a.end();
+	a.left(false, 0);
+	expect(localStorage.getItem('pw.leftAt')).toBeNull();
+	a.fresh();
+});
