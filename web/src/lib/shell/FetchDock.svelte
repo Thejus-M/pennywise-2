@@ -77,7 +77,7 @@
 									{#if f.result?.added}<span class="new num">+{f.result.added}</span>{:else}<span class="ok"><Icon name="check" size={18} /></span>{/if}
 								{:else if f.stage !== 'cancelled'}
 									{#if f.screen}<Button small kind="quiet" pressed={watching === f.bank} label="Watch the page of {label(f)}" onclick={() => (watching = watching === f.bank ? '' : f.bank)}>{watching === f.bank ? 'Hide' : 'Watch'}</Button>{/if}
-									<Button small kind="quiet" disabled={f.message === 'Stopping…'} label="Stop {label(f)}" onclick={() => store.cancelFetch(f.bank)}>Stop</Button>
+									{#if f.stage !== 'saving'}<Button small kind="quiet" disabled={f.message === 'Stopping…'} label="Stop {label(f)}" onclick={() => store.cancelFetch(f.bank)}>Stop</Button>{/if}
 								{/if}
 							</div>
 							{#if watching === f.bank && f.screen && !over(f)}

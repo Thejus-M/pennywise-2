@@ -214,6 +214,8 @@ const live = new Set<string>();
 /** The jobs of the round on the screen. A fetch that ended before the page opened is not one. */
 const shown = new Set<string>();
 let lastRows = '';
+/** Fetches that are gone from the server and that no page was told about yet. */
+let missed = 0;
 
 /** What the server says about every bank's fetch now. */
 function takeJobs(jobs: Any[]) {
@@ -232,9 +234,14 @@ function takeJobs(jobs: Any[]) {
 	const lost = [...live].filter((id) => !known.has(id));
 	for (const id of lost) live.delete(id);
 	const rows: Fetching[] = jobs.filter((j) => shown.has(j.id)).map((j) => ({ ...toStatus(j), bank: j.connector_id, job: j.id, loggedIn: !!j.logged_in, result: j.result ?? null, warnings: j.warnings ?? [] }));
-	const key = JSON.stringify(rows.map(({ updated: _, ...r }) => r)) + lost.length;
-	if (key !== lastRows) emit('fetches', { rows, lost: lost.length });
-	lastRows = key;
+	const key = JSON.stringify(rows.map(({ updated: _, ...r }) => r));
+	missed += lost.length;
+	// Between two change streams nobody listens: then it is said again at the next look.
+	if ((key !== lastRows || missed) && sources.size) {
+		emit('fetches', { rows, lost: missed });
+		lastRows = key;
+		missed = 0;
+	}
 	if (ended.length || lost.length) {
 		invalidate();
 		for (const j of ended) emit('fetch-done', { bank: j.connector_id });

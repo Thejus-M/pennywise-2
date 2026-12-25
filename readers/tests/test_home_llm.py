@@ -117,3 +117,52 @@ def test_the_reader_and_the_category_guess_ask_it_first_and_the_local_model_afte
     assert said[0]["results"][0]["category"] == "Food Out" and said[-1]["model"] == "Big-9B (home server)"
     server.busy = True
     assert llm.generate_json("gemma4:e2b", "hi") == {"ok": 2} and local
+
+
+class Dies(Fake):
+    """A chunked answer whose connection ends inside a chunk: the server stopped."""
+    protocol_version = "HTTP/1.1"
+
+    def _json(self, o):
+        b = json.dumps(o).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        self.wfile.write(b'50\r\ndata: {"cho')
+        self.wfile.flush()
+        self.close_connection = True
+        self.connection.shutdown(2)
+
+
+def test_a_server_that_dies_halfway_is_no_answer(server, tmp_path):
+    s = HTTPServer(("127.0.0.1", 0), Dies)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    (tmp_path / "url").write_text(f"http://127.0.0.1:{s.server_port}")
+    try:
+        assert home_llm.answer("hi") is None
+    finally:
+        s.shutdown()
+
+
+def test_a_category_answer_that_is_no_use_goes_to_the_local_model(server, monkeypatch):
+    server.reply = "not json"
+    local = []
+
+    def ollama(*a, **k):
+        local.append(1)
+        raise OSError("no local model here")
+    monkeypatch.setattr(guess, "reachable", lambda: True)
+    real = guess.urllib.request.urlopen
+    monkeypatch.setattr(guess.urllib.request, "urlopen",
+                        lambda r, *a, **k: real(r, *a, **k) if "/api/" not in getattr(r, "full_url", str(r)) else ollama())
+    monkeypatch.setattr(guess, "out", lambda **f: None)
+    guess.run({"rows": [{"id": "a", "text": "TEA", "amount_minor": -1000}],
+               "categories": [{"name": "Food Out", "type": "expense", "subcategories": []}]})
+    assert local

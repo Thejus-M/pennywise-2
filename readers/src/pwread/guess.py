@@ -205,8 +205,10 @@ def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
     home = home_llm.answer(prompt, num_predict=num_predict)
     if home is not None:
         text = home["text"].strip()
-        llm.tell_timing("guess", home["model"], time.monotonic() - started, home["stats"], ok=bool(text))
-        if text:
+        results = extract_json(text).get("results")
+        ok = isinstance(results, list) and bool(results) and not home["capped"]
+        llm.tell_timing("guess", home["model"], time.monotonic() - started, home["stats"], ok=ok)
+        if ok:  # else the local model answers: the same question gives the same bad answer
             _answered_by = home["model"]
             return text
     if not reachable():

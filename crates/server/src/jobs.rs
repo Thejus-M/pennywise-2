@@ -284,6 +284,19 @@ pub(crate) fn abandon(state: &AppState, vault_id: &str) {
     }
 }
 
+/// The bank was removed: its fetch stops, and nothing of it is saved.
+pub fn drop_bank(state: &AppState, db: &UserDb, connector_id: &str) {
+    for j in state.inner.jobs.of(db.vault_id()) {
+        let v = j.view();
+        if v.connector_id == connector_id && !v.finished() {
+            j.abandoned.store(true, Ordering::Relaxed);
+            j.stopping.store(true, Ordering::Relaxed);
+            j.stop.notify_one();
+            let _ = j.input.try_send(json!({ "t": "cancel" }).to_string());
+        }
+    }
+}
+
 /// The latest live picture of the bank's page for this user's fetch.
 pub fn screen(state: &AppState, db: &UserDb, id: &str) -> Option<Vec<u8>> {
     state.inner.jobs.find(db.vault_id(), id).and_then(|j| {
@@ -1100,6 +1113,10 @@ async fn save_log(db: &UserDb, job: &Arc<Job>) {
     let open = db.reopened().unwrap_or_else(|| db.clone());
     let r = open
         .with(move |x| {
+            // The bank was removed while it was fetched: nobody could see or empty this.
+            if bank::connector_bank(&x.main, &cid)?.is_none() {
+                return Ok(());
+            }
             bank::log_fetch(
                 &x.blobs,
                 &cid,

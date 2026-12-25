@@ -96,7 +96,7 @@
 		{#if !found.length}<p class="dim">Nothing new comes back regularly.</p>{/if}
 		<ul class="rows">{#each often as g (g.payeeId + g.out)}{@render offer(g)}{/each}</ul>
 		{#if weekly.length}<h3>Every week</h3><ul class="rows">{#each weekly as g (g.payeeId + g.out)}{@render offer(g)}{/each}</ul>{/if}
-		<p class="dim">Not here? Open a payment in Transactions and tap “Repeats”.</p>
+		<p class="dim">Not here? Open a payment in Transactions, then More, ⋯ and “It comes back regularly”.</p>
 	</Sheet>
 {/if}
 {#if edit}<RecurringForm series={edit} onclose={() => (edit = null)} />{/if}

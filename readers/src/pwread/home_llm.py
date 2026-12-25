@@ -11,6 +11,7 @@ busy with another job, the request too long, a photo for a model that cannot see
 """
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import os
@@ -18,6 +19,9 @@ import time
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
+
+# What a server that is away, or that dies halfway, can raise.
+_GONE = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, http.client.HTTPException)
 
 QUIET = 20.0          # seconds that the slot must stay idle, unless the last job on it was ours
 LOOK_EVERY = 2.0
@@ -80,7 +84,7 @@ def up() -> bool:
     setup = _setup()
     try:
         return bool(setup and _slot(setup))
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
+    except _GONE:
         return False
 
 
@@ -134,10 +138,10 @@ def answer(prompt: str, images: list[str] | None = None, num_predict: int = 2000
         ns = lambda k: int(times[k] * 1e6) if isinstance(times.get(k), (int, float)) else None  # noqa: E731
         stats = {"prompt_eval_count": times.get("prompt_n"), "prompt_eval_duration": ns("prompt_ms"),
                  "eval_count": times.get("predicted_n"), "eval_duration": ns("predicted_ms")}
-    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except _GONE:
         return None
     try:
         _last_task = _slot(setup).get("id_task")
-    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except _GONE:
         _last_task = None
     return {"text": "".join(text), "model": model + " (home server)", "stats": stats, "capped": reason == "length"}
