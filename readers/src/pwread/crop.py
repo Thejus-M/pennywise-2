@@ -17,6 +17,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import poster
+
 MAX_BYTES = 15 * 1024 * 1024
 
 
@@ -31,6 +33,9 @@ def run(req: dict, prodcrop: str) -> dict:
         return {"error": "the photo is not readable"}
     if not photo or len(photo) > MAX_BYTES:
         return {"error": "the photo is empty or too large"}
+    if req.get("kind") == "movie":
+        got = poster.cut(photo)
+        return {"items": [], "poster": got and {"crop": got["crop"], "png_b64": base64.b64encode(got["png"]).decode()}}
     items = [i for i in (req.get("items") or []) if isinstance(i, dict)][:200]
     ext = {"image/png": ".png", "image/webp": ".webp"}.get(req.get("mime"), ".jpg")
     tmp = Path(tempfile.mkdtemp(prefix="pwcrop-"))
@@ -72,14 +77,14 @@ def main() -> int:
     if os.environ.get("PW_SANDBOXED") != "1":
         out(error="the cropper runs only in the sandbox")
         return 1
-    prodcrop = os.environ.get("PRODCROP", "")
-    if not prodcrop or not Path(prodcrop).is_file():
-        out(error="prodcrop is not installed")
-        return 1
     try:
         req = json.loads(sys.stdin.read(60 * 1024 * 1024))
     except ValueError:
         out(error="bad request")
+        return 1
+    prodcrop = os.environ.get("PRODCROP", "")
+    if req.get("kind") != "movie" and (not prodcrop or not Path(prodcrop).is_file()):
+        out(error="prodcrop is not installed")
         return 1
     out(**run(req, prodcrop))
     return 0

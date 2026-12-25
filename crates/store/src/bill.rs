@@ -682,7 +682,13 @@ pub struct ItemPhoto {
     pub h: Option<i64>,
     #[serde(default)]
     pub confidence: Option<f64>,
+    /// The film's poster on a movie ticket: it belongs to no item (`line` is not used).
+    #[serde(default)]
+    pub poster: bool,
 }
+
+/// The picture number of a ticket's poster: above every line, below every `photo_no`.
+pub const POSTER: i64 = 999_999;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -709,6 +715,11 @@ pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
         if p.blob_id.len() != 64 || !p.blob_id.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(rejected("bad photo id"));
         }
+        if p.poster {
+            keep_photo(tx, &a.id, POSTER, p)?;
+            n += 1;
+            continue;
+        }
         // The bill may have changed while the pictures were cut.
         let at = usize::try_from(p.line).unwrap_or(usize::MAX);
         let is = |i: usize| match &p.name {
@@ -727,16 +738,21 @@ pub fn item_photos(tx: &Transaction, a: &ItemPhotos) -> R<Value> {
             Some(_) => photo_no(&shown[line]),
             None => line as i64,
         };
-        tx.execute(
-            &format!(
-                "INSERT OR REPLACE INTO d_bill_item_photo (id, bill_id, line, blob_id, x, y, w, h, confidence, made_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, {NOW_SQL})"
-            ),
-            params![format!("{}:{key}", a.id), a.id, key, p.blob_id, p.x, p.y, p.w, p.h, p.confidence],
-        )?;
+        keep_photo(tx, &a.id, key, p)?;
         n += 1;
     }
     Ok(json!({ "id": a.id, "n": n }))
+}
+
+fn keep_photo(tx: &Transaction, bill: &str, key: i64, p: &ItemPhoto) -> R<()> {
+    tx.execute(
+        &format!(
+            "INSERT OR REPLACE INTO d_bill_item_photo (id, bill_id, line, blob_id, x, y, w, h, confidence, made_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, {NOW_SQL})"
+        ),
+        params![format!("{bill}:{key}"), bill, key, p.blob_id, p.x, p.y, p.w, p.h, p.confidence],
+    )?;
+    Ok(())
 }
 
 /// The number of a picture cut after its item moved: its line number can be
@@ -781,21 +797,22 @@ pub fn items_for_crop(conn: &Connection, bill_id: &str) -> crate::Result<Vec<Cro
     Ok(rows)
 }
 
-/// Only a shop bill has pictures of its items.
-pub fn is_shop_bill(conn: &Connection, id: &str) -> crate::Result<bool> {
+/// What to cut out of a bill's photo: the items of a shop bill, the poster of a
+/// movie ticket. Every other kind has no picture.
+pub fn cut_kind(conn: &Connection, id: &str) -> crate::Result<String> {
     Ok(conn.query_row(
-        "SELECT coalesce(json_extract(details, '$.kind'), 'bill') = 'bill' FROM bill WHERE id = ?1",
+        "SELECT coalesce(json_extract(details, '$.kind'), 'bill') FROM bill WHERE id = ?1",
         [id],
         |r| r.get(0),
     )?)
 }
 
-/// Bills whose items were never looked for on their photo, newest first.
+/// Bills and movie tickets whose photo was never searched for pictures, newest first.
 pub fn uncropped(conn: &Connection) -> crate::Result<Vec<String>> {
     let mut st = conn.prepare(
         "SELECT b.id FROM bill b WHERE b.deleted_at IS NULL AND b.state = 'read' AND b.blob_id IS NOT NULL \
-         AND coalesce(json_extract(b.details, '$.kind'), 'bill') = 'bill' \
-         AND EXISTS (SELECT 1 FROM d_bill_item i WHERE i.bill_id = b.id) \
+         AND (json_extract(b.details, '$.kind') = 'movie' \
+              OR (coalesce(json_extract(b.details, '$.kind'), 'bill') = 'bill' AND EXISTS (SELECT 1 FROM d_bill_item i WHERE i.bill_id = b.id))) \
          AND NOT EXISTS (SELECT 1 FROM d_bill_item_photo p WHERE p.bill_id = b.id) \
          AND b.id NOT IN (SELECT json_extract(args, '$.id') FROM command_log WHERE name = 'bill.item_photos' AND outcome = 'ok') \
          ORDER BY b.created_at DESC",
@@ -1345,6 +1362,8 @@ pub struct BillView {
     pub pages: Vec<Value>,
     /// What this kind of photo works out to (`bill_kind::facts`), or null.
     pub facts: Value,
+    /// The photo (this bill or a page of it) that a film's poster was cut from.
+    pub poster: Option<String>,
 }
 
 const BILL_SQL: &str = "SELECT b.id, b.state, b.error, b.merchant, b.bill_on, b.total_minor, b.tax_minor, b.details, \
@@ -1382,6 +1401,7 @@ fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
         charges: Vec::new(),
         pages: Vec::new(),
         facts: Value::Null,
+        poster: None,
     })
 }
 
@@ -1403,6 +1423,13 @@ fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
     for b in bills {
         b.pages = pages.remove(&b.id).unwrap_or_default();
         b.facts = crate::bill_kind::facts(conn, b)?;
+        b.poster = conn
+            .prepare_cached(
+                "SELECT p.bill_id FROM d_bill_item_photo p LEFT JOIN bill_page g ON g.page_id = p.bill_id AND g.deleted_at IS NULL \
+                 WHERE p.line = ?2 AND (p.bill_id = ?1 OR g.main_id = ?1) ORDER BY p.bill_id <> ?1, g.page_no LIMIT 1",
+            )?
+            .query_row(params![b.id, POSTER], |r| r.get(0))
+            .optional()?;
         b.items = items
             .query_map([&b.id], |r| {
                 Ok(json!({

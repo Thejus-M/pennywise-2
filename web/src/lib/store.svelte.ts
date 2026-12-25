@@ -1397,6 +1397,10 @@ class Store {
 		return billPhoto(id);
 	}
 	/** Where one item's photo is shown from (`line` counts from 1, as the items do). */
+	/** The film's poster, cut out of a ticket's photo: the picture number that no item has. */
+	posterUrl(r: any): string {
+		return r?.kind === 'movie' && r.poster ? this.itemPhotoUrl(r.poster, 1_000_000) : '';
+	}
 	itemPhotoUrl(id: string, line: number): string {
 		return `${billPhoto(id)}`.replace(/\/photo$/, '') + `/items/${line - 1}/photo`;
 	}

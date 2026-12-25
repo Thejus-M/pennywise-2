@@ -507,6 +507,8 @@ export function buildSnapshot(v: Views): Any {
 				: null,
 			// The other photos of this bill, in order: { id, kind, state, error }.
 			pages: b.pages ?? [],
+			/** The photo that the film's poster was cut from. */
+			poster: b.poster ?? null,
 			...billRows(b, d, rupees),
 			...kindBlocks(d),
 			kindSure: d.kind_sure !== false || !!d.kind_set,
