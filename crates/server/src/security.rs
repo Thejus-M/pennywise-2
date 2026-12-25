@@ -24,7 +24,7 @@ pub(crate) enum Bucket {
 /// never uses up the few tries of the login: a lock that is refused leaves the vault open.
 fn bucket_of(method: &Method, route: &str) -> Bucket {
     match route {
-        "/api/v1/auth/away" | "/api/v1/auth/trouble" => Bucket::Api,
+        "/api/v1/auth/away" | "/api/v1/auth/trouble" | "/api/v1/auth/uitime" => Bucket::Api,
         "/api/v1/auth/fingerprint/unlock" => Bucket::Finger,
         r if method == Method::POST && r.starts_with("/api/v1/auth/") => Bucket::Auth,
         _ => Bucket::Api,
@@ -196,6 +196,7 @@ mod bucket_tests {
         let b = |r: &str| bucket_of(&Method::POST, r);
         assert!(b("/api/v1/auth/away") == Bucket::Api);
         assert!(b("/api/v1/auth/trouble") == Bucket::Api);
+        assert!(b("/api/v1/auth/uitime") == Bucket::Api);
         assert!(b("/api/v1/auth/fingerprint/unlock") == Bucket::Finger);
         for r in [
             "login",

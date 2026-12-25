@@ -17,6 +17,7 @@
 	import Login from '#lib/sections/Login.svelte';
 	import Rail from '#lib/shell/Rail.svelte';
 	import Activity from '#lib/shell/Activity.svelte';
+	import * as uiTime from '#lib/ui-time.ts';
 	import BillDock from '#lib/shell/BillDock.svelte';
 	import FetchDock from '#lib/shell/FetchDock.svelte';
 	import LoginDialog from '#lib/shell/LoginDialog.svelte';
@@ -76,7 +77,9 @@
 	// Same route and same params: only the query changed (a filter), so no fade.
 	const samePage = (nav: { from: { route: { id: string | null }; params: Record<string, string> | null } | null; to: { route: { id: string | null }; params: Record<string, string> | null } | null }) =>
 		!!nav.from && !!nav.to && nav.from.route.id === nav.to.route.id && JSON.stringify(nav.from.params) === JSON.stringify(nav.to.params);
+	onMount(() => uiTime.start(() => auth === 'in'));
 	afterNavigate((nav) => {
+		if (!samePage(nav)) uiTime.onPage(nav.to?.route.id);
 		// Another tab of the same page replaces the address: there is no step to go back to.
 		if (nav.from && !samePage(nav)) {
 			store.navigated = true;

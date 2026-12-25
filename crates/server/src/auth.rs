@@ -279,6 +279,42 @@ pub async fn trouble(
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiPart {
+    page: String,
+    doing: String,
+    what: String,
+    ms: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiTimeReq {
+    parts: Vec<UiPart>,
+}
+
+/// Names of the app's own parts only: no digit, so no amount, date or number of an account.
+fn plain_name(s: &str) -> bool {
+    (1..=80).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b" /[]().:_-".contains(&b))
+}
+
+/// How long the app took on the user's device, for the flame graph (the server's own log).
+pub async fn uitime(_a: Authed, Json(req): Json<UiTimeReq>) -> ApiResult<Json<serde_json::Value>> {
+    let ok = |p: &UiPart| {
+        p.ms <= 600_000 && plain_name(&p.page) && plain_name(&p.doing) && plain_name(&p.what)
+    };
+    if req.parts.len() > 40 || !req.parts.iter().all(ok) {
+        return Err(ApiError::invalid("not a list of times"));
+    }
+    for p in &req.parts {
+        tracing::info!(page = %p.page, doing = %p.doing, what = %p.what, ms = p.ms, "ui time");
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// Log out every other device of this user: a lost phone, a borrowed PC. This one stays.
 pub async fn logout_others(
     State(state): State<AppState>,
