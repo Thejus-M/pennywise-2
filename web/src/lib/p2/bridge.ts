@@ -597,18 +597,23 @@ async function asUploadable(file: File): Promise<Blob> {
  *  as new as this moment is a copy that the phone made just now, and says nothing. `weak`: the date
  *  of a file is the day of a download as often as the day of the photo; the printed one goes first. */
 export function madeAt(file: { name: string; lastModified: number }, now = Date.now()): { taken: string; weak: boolean } {
-	const m = /(?<!\d)(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)(?:[-_ .T]*(?:at )?([0-2]\d)[-_.:]?([0-5]\d)[-_.:]?([0-5]\d)\d{0,3}(?:\s*([AP])M)?)?(?!\d)/i.exec(file.name);
 	const two = (n: number) => String(n).padStart(2, '0');
+	const say = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+	const m = /(?<!\d)(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)(?:[-_ .T]*(?:at )?(?:([0-2]\d)[-_.:]?([0-5]\d)[-_.:]?([0-5]\d)\d{0,3}|(\d)[.:]([0-5]\d)[.:]([0-5]\d))(?:\s*([AP])M)?)?(?!\d)/i.exec(file.name);
 	if (m) {
-		const d = new Date(+m[1], +m[2] - 1, +m[3]);
-		if (d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] && d.getTime() <= now) {
-			const h = m[7] ? (+m[4] % 12) + (/p/i.test(m[7]) ? 12 : 0) : +(m[4] ?? 0);
-			return { taken: `${m[1]}-${m[2]}-${m[3]} ${m[4] && h < 24 ? `${two(h)}:${m[5]}:${m[6]}` : '00:00:00'}`, weak: false };
+		const day = [+m[1], +m[2] - 1, +m[3]] as const;
+		const d = new Date(...day);
+		if (d.getMonth() === day[1] && d.getDate() === day[2] && d.getTime() <= now) {
+			const hour = m[4] ?? m[7];
+			const h = m[10] ? (+hour % 12) + (/p/i.test(m[10]) ? 12 : 0) : +(hour ?? 0);
+			if (!hour || h > 23) return { taken: `${m[1]}-${m[2]}-${m[3]} 00:00:00`, weak: false };
+			const clock = [h, +(m[5] ?? m[8]), +(m[6] ?? m[9])] as const;
+			// A Pixel names its photos by the time in Greenwich.
+			return { taken: say(/^PXL_/i.test(file.name) ? new Date(Date.UTC(...day, ...clock)) : new Date(...day, ...clock)), weak: false };
 		}
 	}
 	if (!file.lastModified || now - file.lastModified < 120_000) return { taken: '', weak: false };
-	const d = new Date(file.lastModified);
-	return { taken: `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`, weak: true };
+	return { taken: say(new Date(file.lastModified)), weak: true };
 }
 
 /** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server).

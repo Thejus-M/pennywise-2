@@ -51,13 +51,13 @@ let turn = 0;
 /** The session belongs to somebody else now (a login in another tab). */
 export class OtherUser extends Error {}
 /** A ticket has no question: its photo's day is the day it was paid, and it shows the day of the show. */
-export function twoDays(d: Any): { printed: string; photo: string; from: 'printed' | 'photo' | '' } | null {
+export function twoDays(d: Any): { printed: string; photo: string; from: 'printed' | 'photo' | ''; file: boolean } | null {
 	const printed = String(d?.printed_on ?? '').slice(0, 10);
 	const photo = String(d?.taken ?? '').slice(0, 10);
 	// A camera clock that was never set, or runs ahead, says nothing (as in the reader).
 	const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
 	if (!printed || !photo || photo < '2015' || photo > day || printed === photo || d.kind === 'movie' || d.kind === 'train') return null;
-	return { printed, photo, from: d.date_from ?? ((d.edited ?? []).includes('date') ? 'printed' : '') };
+	return { printed, photo, file: d.taken_weak === true, from: d.date_from ?? ((d.edited ?? []).includes('date') ? 'printed' : '') };
 }
 
 /** At a log out: the next user must not see a part of this one. */

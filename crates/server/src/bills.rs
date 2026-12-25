@@ -808,6 +808,21 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
             .remove(&id);
         db.changed().await;
         drop_copies(&db).await;
+        // The first photo could not be read, and this one could: the failed one goes.
+        let id2 = id.clone();
+        let again = r.is_ok()
+            && name == "bill.read"
+            && db
+                .with(move |v| {
+                    Ok(pennywise_store::bill_copy::like_a_failed_one(
+                        &v.main, &v.blobs, &id2,
+                    )?)
+                })
+                .await
+                .unwrap_or(false);
+        if again && let Ok(_turn) = st.inner.readers.acquire().await {
+            same_photos(&st, &db, Some(&id)).await;
+        }
         // A shop bill has pictures of its items, a movie ticket its poster: it is there before the
         // ticket is opened.
         let id2 = id.clone();
@@ -1180,7 +1195,19 @@ async fn with_adds(st: &AppState, db: &UserDb, pairs: Vec<Value>) -> ApiResult<V
             p["id"].as_str().unwrap_or("").to_string(),
             p["page_id"].as_str().unwrap_or("").to_string(),
         );
-        if !db.demo && twins(st, db, &main, &page, can) != Some(false) {
+        // The same picture goes away by itself, and nobody is asked, unless the readings name two orders.
+        let same = if db.demo {
+            Some(false)
+        } else {
+            twins(st, db, &main, &page, can)
+        };
+        let (m, g) = (main.clone(), page.clone());
+        let ask_the_user = same == Some(false)
+            || same == Some(true)
+                && db
+                    .read(move |v| Ok(pennywise_store::bill_copy::read_apart(&v.main, &m, &g)?))
+                    .await?;
+        if !ask_the_user {
             continue;
         }
         let adds = |same: Vec<String>| {
