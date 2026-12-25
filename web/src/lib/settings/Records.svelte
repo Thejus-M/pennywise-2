@@ -2,7 +2,8 @@
 	// What the last 10 fetches of each bank did: the steps, the counts, and pictures of the bank's pages.
 	// For the day something looks wrong. It is not in the list of Settings: a search or "About" leads here.
 	/* eslint-disable @typescript-eslint/no-explicit-any */
-	import { onMount } from 'svelte';
+	import { afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { p2 } from '#lib/p2/client.ts';
 	import { day, moment } from '#lib/format.ts';
 	import { store } from '#lib/store.svelte.ts';
@@ -22,6 +23,8 @@
 	let open = $state(0);
 	let big = $state<{ log: any; at: number } | null>(null);
 	const src = (l: any, p: any) => `/api/v1/banks/${encodeURIComponent(bank)}/log/${l.seq}/photos/${p.n}`;
+	/** The picture of the page where a failed fetch stopped: the last one. */
+	const stopped = (l: any) => (l.photos?.length ?? 0) - 1;
 	const OUT: Record<string, string> = { done: 'Done', failed: 'Failed', cancelled: 'Stopped' };
 
 	async function pick(id: string) {
@@ -39,12 +42,14 @@
 		failed = false;
 		try {
 			banks = (await p2('/views/banks')).banks ?? [];
-			if (banks?.length) await pick(banks[0].id);
+			const asked = page.url.searchParams.get('bank');
+			if (banks?.length) await pick((banks.find((b) => b.id === asked) ?? banks[0]).id);
 		} catch {
 			failed = true;
 		}
 	}
-	onMount(load);
+	// Also when "See the page" of another bank is tapped here.
+	afterNavigate(() => void load());
 	async function copy(l: any) {
 		try {
 			await navigator.clipboard.writeText(logText(l));
@@ -60,7 +65,7 @@
 <svelte:window onkeydown={keys} />
 
 <section class="card">
-	<p class="help">The last 10 fetches of each bank, encrypted in your vault. The oldest one goes when a new one comes. No picture shows a login, a code or a QR code.</p>
+	<p class="help">The last 10 fetches of each bank, encrypted in your vault. The oldest one goes when a new one comes. A failed fetch keeps the page where it stopped, also a login page. What was typed, codes and QR codes are covered.</p>
 	{#if failed}
 		<EmptyState error title="The records did not load"><Button onclick={() => (bank ? pick(bank) : load())}>Try again</Button></EmptyState>
 	{:else if !banks}
@@ -84,11 +89,15 @@
 						{#if open === l.seq}
 							<div class="in">
 								{#if l.error}<p class="bad">{l.error}</p>{/if}
+								{#if l.outcome === 'failed'}
+									{#if stopped(l) >= 0}<button type="button" class="stopped" aria-label="The bank's page where it stopped: show it big" onclick={() => (big = { log: l, at: stopped(l) })}><img src={src(l, l.photos[stopped(l)])} alt="The bank's page where the fetch stopped" /></button>
+									{:else if !l.photos?.length}<p class="sub">No picture of the bank's page was kept for this one.</p>{/if}
+								{/if}
 								{#each l.warnings ?? [] as w, i (i)}<p class="warn">{w}</p>{/each}
 								{#each l.result?.accounts ?? [] as a (a.name)}
 									<p class="sub"><b>{a.name}</b>: {a.read} read, {a.new} new, {a.already_saved} saved before, {a.held} to look at{a.from ? ` · ${day(a.from)} to ${day(a.to)}` : ''}{a.skipped ? ' · the page was empty' : ''}</p>
 								{/each}
-								{#if l.photos?.length}
+								{#if (l.photos?.length ?? 0) > (l.outcome === 'failed' ? 1 : 0)}
 									<div class="shots">
 										{#each l.photos as p, i (p.n)}<button type="button" onclick={() => (big = { log: l, at: i })}><img src={src(l, p)} alt="" loading="lazy" /><span>{p.step}</span></button>{/each}
 									</div>
@@ -130,6 +139,8 @@
 	.shots { display: flex; gap: 10px; overflow-x: auto; padding: 4px 0 8px; scrollbar-width: thin; scroll-snap-type: x proximity; }
 	.shots button { flex: 0 0 168px; display: grid; gap: 6px; text-align: left; font-size: 12px; color: var(--dim-1); scroll-snap-align: start; }
 	.shots img { width: 168px; height: 110px; object-fit: cover; object-position: top; border: 1px solid var(--sep); border-radius: var(--r-md); background: #fff; }
+	.stopped { display: block; width: 100%; max-width: 560px; }
+	.stopped img { display: block; width: 100%; border: 1px solid var(--sep); border-radius: var(--r-md); background: #fff; }
 	pre { margin: 0; max-height: 260px; overflow: auto; padding: 10px 12px; border-radius: var(--r-md); background: var(--sunken); color: var(--dim-1); font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 	.big { display: block; width: 100%; border-radius: var(--r-md); border: 1px solid var(--sep); background: #fff; }
 	@media (max-width: 639px) { .in { padding-left: 4px; } }

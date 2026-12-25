@@ -3,8 +3,9 @@
 	// the page's buttons at the right. On a phone the back arrow is on the same line.
 	import type { Snippet } from 'svelte';
 	import { store } from '#lib/store.svelte.ts';
+	import Way from './Way.svelte';
 
-	let { title, back = '/', backLabel = 'Back to Home', lead = '', sub = '', beside, actions }: { title: string; back?: string; backLabel?: string; lead?: string; /** A page below another one: a line under the title, and the back arrow on every width. */ sub?: string; beside?: Snippet; actions?: Snippet } = $props();
+	let { title, way = true, back = '/', backLabel = 'Back to Home', lead = '', sub = '', beside, actions }: { title: string; /** The line over the title that says where the page is. */ way?: boolean; back?: string; backLabel?: string; lead?: string; /** A page below another one: a line under the title, and the back arrow on every width. */ sub?: string; beside?: Snippet; actions?: Snippet } = $props();
 	// Back goes to the last page of the app when there is one, else to the parent.
 	function goBack(e: MouseEvent) {
 		if (e.metaKey || e.ctrlKey || e.button || !store.navigated) return;
@@ -16,6 +17,7 @@
 <svelte:head><title>{title} · pennywise</title></svelte:head>
 
 <header>
+	{#if way}<Way />{/if}
 	{#if back && (!store.wide || sub)}
 		<a class="back" href={back} aria-label={store.navigated ? 'Back' : backLabel} onclick={goBack}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></a>
 	{/if}

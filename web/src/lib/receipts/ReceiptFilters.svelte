@@ -69,6 +69,8 @@
 	.search button { width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--r-sm); }
 	@media (hover: hover) { .search button:hover { background: var(--fill-hover); } }
 	.chips { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+	/* Room for the touch area of the chips, which the scroll would cut. */
+	.bar:not(.wide) .chips { padding-block: 5px; margin-block: -5px; }
 	.wide .chips { flex-wrap: wrap; overflow: visible; }
 	/* The side with more chips fades out, so a cut chip reads as "scroll". */
 	@property --fade-l { syntax: '<length>'; inherits: false; initial-value: 0px; }

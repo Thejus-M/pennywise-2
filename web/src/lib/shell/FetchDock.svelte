@@ -3,6 +3,7 @@
 	// live picture and the buttons, and closes to one line. A question of the bank opens LoginDialog.
 	import { slide } from 'svelte/transition';
 	import { onDestroy } from 'svelte';
+	import { goto } from '$app/navigation';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -101,6 +102,7 @@
 							</div>
 							<div class="act">
 								{#if f.stage === 'error'}
+									<Button small kind="quiet" label="See the page of {label(f)}" onclick={() => { setFull(false); store.dockOpen = false; void goto(`/settings/records?bank=${encodeURIComponent(f.bank)}`); }}>See the page</Button>
 									<Button small kind="tonal" label="Try {label(f)} again" disabled={store.offline} onclick={() => store.startFetch(f.bank)}>Try again</Button>
 								{:else if f.stage === 'done'}
 									{#if f.result?.added}<span class="new num">+{f.result.added}</span>{:else}<span class="ok"><Icon name="check" size={18} /></span>{/if}
