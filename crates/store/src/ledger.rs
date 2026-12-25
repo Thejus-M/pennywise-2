@@ -841,6 +841,14 @@ pub fn txn_void(tx: &Transaction, a: &TxnId, void: bool) -> R<Value> {
         &format!("UPDATE txn SET status = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
         params![a.id, to],
     )?;
+    if !void {
+        // The user wants it: no later fetch hides it as a copy again.
+        ensure_user(tx, &a.id)?;
+        tx.execute(
+            &format!("UPDATE txn_user SET dup_ok = 1, updated_at = {NOW_SQL} WHERE txn_id = ?1"),
+            [&a.id],
+        )?;
+    }
     Ok(json!({ "id": a.id }))
 }
 
