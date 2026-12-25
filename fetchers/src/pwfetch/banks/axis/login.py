@@ -102,6 +102,7 @@ def _otp_dialog_open(page: Page) -> bool:
 
 
 def login(page: Page, login_to: str | None = None) -> None:
+    popups.logging_in = True
     popups.dismiss(page)
     human.pause(1.5, 3.5, page)          # a person reads the page first
     human.type_text(page.locator(CUSTOMER_ID_INPUT), config.USERNAME)
@@ -215,6 +216,7 @@ def answer_security_questions(page: Page) -> bool:
 
 
 def _after_login(page: Page) -> None:
+    popups.logging_in = False
     config.status("login", "Logged in. Opening your accounts…")
     popups.dismiss(page)  # offers, KYC/profile nags, password-expiry reminders
     for _ in range(3):    # a new-browser question page, then maybe a "What's New" popup after it

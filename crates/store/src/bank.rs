@@ -695,7 +695,6 @@ pub fn import_commit(
     let mut per_account: BTreeMap<String, i64> = BTreeMap::new();
     // For the fetch log: what happened to each account's lines.
     let mut account_stats: Vec<Value> = Vec::new();
-    let mut listed: Vec<(String, crate::refund::Listed)> = Vec::new();
     for a in &read.accounts {
         let Found {
             id: account_id,
@@ -732,14 +731,6 @@ pub fn import_commit(
             }
         }
 
-        if a.ext_ref.starts_with("icici:card:") {
-            let mut n = crate::refund::Listed::new();
-            for l in &lines {
-                *n.entry((l.posted_on.clone(), l.amount_minor, l.text.clone()))
-                    .or_default() += 1;
-            }
-            listed.push((account_id.clone(), n));
-        }
         let parsed: Vec<Line> = lines
             .iter()
             .map(|l| {
@@ -904,10 +895,7 @@ pub fn import_commit(
     crate::payee::scan(tx)?;
     // A bank line an older version saved twice: hide the proven copy first, so
     // that it is not left beside its own transfer.
-    let mut copies = crate::refund::merge_proven(tx)?;
-    for (account_id, n) in &listed {
-        copies += crate::refund::hide_unlisted(tx, account_id, n)?;
-    }
+    let copies = crate::refund::merge_proven(tx)?;
     // New payments may be transfers: link the sure ones, suggest the rest.
     let transfers = crate::transfer::scan(tx)?;
     let refunds = crate::refund::scan(tx)?;

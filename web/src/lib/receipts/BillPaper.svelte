@@ -24,6 +24,7 @@
 		receipt,
 		txn = null,
 		editable = false,
+		picks = false,
 		arrange = false,
 		compact = false,
 		bare = false,
@@ -35,6 +36,8 @@
 		receipt: any;
 		txn?: any;
 		editable?: boolean;
+		/** The category of an item can be picked, also where the rest is only shown. */
+		picks?: boolean;
 		arrange?: boolean;
 		/** A peek: long bills fold after a few items. */
 		compact?: boolean;
@@ -72,8 +75,6 @@
 
 	const money = (n: number) => grouped(n);
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
-	/** One piece at its own price: nothing to say under the name (it shows while the bill is changed). */
-	const plain = (it: any, q: number) => !arrange && q === 1 && it.gstRate == null && Math.abs(rateOf(it) - (Number(it.amount) || 0)) < 0.01;
 	const qtyText = (q: number) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 1000) / 1000));
 	const rateOf = (it: any) => (it.rate != null ? Number(it.rate) : (Number(it.amount) || 0) / (Number(it.qty) || 1));
 
@@ -86,7 +87,7 @@
 	let picking = $state<number | null>(null);
 	const split = $derived(txn?.split ?? null);
 	/** Also on the short paper in a payment: a tap on the icon, and nothing else, changes there. */
-	const canPick = $derived((editable || compact) && (txn ? txn.amount < 0 : receipt.state === 'unmatched'));
+	const canPick = $derived((editable || compact || picks) && (txn ? txn.amount < 0 : receipt.state === 'unmatched'));
 	const itemCat = (it: any) => {
 		if (split) return countedCategory(receipt, txn, it.line);
 		const a = receipt.assign?.[it.line];
@@ -186,7 +187,7 @@
 			{#if receipt.time || arrange}<span><Icon name="clock" size={13} /><InlineEdit value={receipt.time} text={receipt.time ? M.formatClock(receipt.time) : ''} kind="time" label="Time" {editable} empty="Time" allowEmpty onsave={saveHead('time', 'Time')} /></span>{/if}
 			{#if receipt.platform || arrange}<span><Icon name="store" size={13} /><InlineEdit value={receipt.platform} label="Bought through" {editable} empty="Bought through" allowEmpty onsave={saveHead('platform', 'Platform')} /></span>{/if}
 			{#if receipt.orderId || arrange}<span><Icon name="hash" size={13} /><InlineEdit value={receipt.orderId} label="Order number" {editable} empty="Order number" allowEmpty onsave={saveHead('order_id', 'Order number')} /></span>{/if}
-			{#if receipt.invoiceNo && !compact}<span><Icon name="receipt" size={13} /><InlineEdit value={receipt.invoiceNo} label="Bill number" {editable} allowEmpty onsave={saveHead('invoice_no', 'Bill number')} /></span>{/if}
+			{#if receipt.invoiceNo}<span><Icon name="receipt" size={13} /><InlineEdit value={receipt.invoiceNo} label="Bill number" {editable} allowEmpty onsave={saveHead('invoice_no', 'Bill number')} /></span>{/if}
 		</p>
 	</header>{/if}
 
@@ -216,9 +217,9 @@
 					{/if}
 					<span class="nm">
 						<InlineEdit value={it.description} text={nm} label="Name" {editable} onsave={saveItem(it, 'description', 'Name')} />
-						<!-- Narrow paper: quantity, rate and people sit in one line under the name. One piece at its own price says nothing new. -->
-						<span class="sub" class:plain={plain(it, q) && !off && !who.length}>
-						<span class="under num" class:plain={plain(it, q)}>
+						<!-- Narrow paper: quantity, rate and people sit in one line under the name. -->
+						<span class="sub">
+						<span class="under num">
 							<InlineEdit value={it.qty} text={qtyText(q)} kind="number" label="Quantity of {nm}" {editable} onsave={saveItem(it, 'qty', 'Quantity')} /> × <InlineEdit value={it.rate ?? rateOf(it)} text={money(rateOf(it))} kind="number" label="Rate of {nm}" {editable} onsave={saveItem(it, 'rate', 'Rate')} />{#if it.gstRate != null || (arrange && anyGst)}<i>GST</i> <InlineEdit value={it.gstRate} text={it.gstRate != null ? it.gstRate + '%' : ''} kind="number" label="GST of {nm}" {editable} empty="add" allowEmpty onsave={saveItem(it, 'gst_rate', 'GST')} />{/if}
 						</span>
 						{#if off}<span class="off num"><s>₹{money(off.original)}</s> {off.free ? 'FREE' : `−₹${money(off.saved)}`}</span>{/if}
@@ -396,8 +397,10 @@
 	.paper.bare { background: none; box-shadow: none; }
 	.paper.compact { gap: 6px; padding: 10px 14px; font-size: 13px; }
 	.compact .sums { gap: 2px; }
-	.compact header { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; justify-items: start; }
-	.compact header h3 { padding: 0; text-align: left; }
+	/* The date beside the name while both fit in one line, else under it: the name is never squeezed. */
+	.compact header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+	.compact header h3 { flex: 0 1 auto; padding: 0; text-align: left; }
+	.compact header .facts { flex: 0 1 auto; min-width: 0; }
 	.compact .facts { justify-content: flex-start; gap: 2px 10px; }
 	header { position: relative; display: grid; gap: 6px; justify-items: center; }
 	h3 { margin: 0; padding: 0 28px; font-size: 17px; font-weight: 750; text-align: center; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
@@ -493,16 +496,20 @@
 		.arrange .row, .arrange.gst .row { grid-template-columns: minmax(0, 1fr) auto 28px; }
 		.row > .q, .row > .r, .row > .g { display: none; }
 		.under { display: block; }
-		.under.plain { display: none; }
-		.sub.plain { display: none; }
-		.sub { min-height: 22px; }
 		/* In a payment the paper is short: the name, what it cost, one line of facts. */
 		.compact .row.head { display: none; }
-		.compact:not(.arrange) .item { padding: 1px 0; }
+		.compact:not(.arrange) .item { padding: 2px 0; }
 	}
+	/* Short, with every detail: name over quantity and rate, set close, both beside the picture. */
+	.compact:not(.arrange) .d { align-items: center; }
+	.compact:not(.arrange) .nm { gap: 0; padding-top: 0; line-height: 1.3; }
+	.compact:not(.arrange) .sub { gap: 0 10px; line-height: 1.3; }
+	.compact:not(.arrange) .who { margin: 0; }
+	.compact:not(.arrange) .who i { width: 17px; height: 17px; font-size: 8.5px; }
 	@media (pointer: coarse) {
-		.link { min-height: 44px; }
-		.nm { gap: 3px; }
+		.link { position: relative; min-height: 32px; }
+		.link::after { content: ''; position: absolute; inset: -6px 0; }
+		.arrange .nm { gap: 3px; }
 		.arrange .under { margin-top: 10px; padding-bottom: 8px; } /* a finger hits the name or the price, not both */
 		.cut { width: 36px; height: 36px; margin: -3px -8px 0 0; }
 	}

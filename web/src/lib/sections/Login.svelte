@@ -34,11 +34,12 @@
 			if (user && finger.saved(user)) {
 				locked = username = user;
 				void byFinger(true);
-			}
+			} else fingerLater = !!finger.saved();
 		}
 		demo = await demoAvailable();
 	});
 	let locked = $state('');
+	let fingerLater = $state(false);
 	/** `alone`: asked when the page opened. Some browsers want a tap first; then the button is there. */
 	async function byFinger(alone = false) {
 		busy = true;
@@ -49,6 +50,7 @@
 				unlockedHere();
 				return await signedIn('');
 			}
+			if (r === 'stopped' && !alone) error = 'The finger check stopped or took too long. Try again, or type your password.';
 			if (r === 'gone') {
 				locked = '';
 				error = 'The fingerprint does not work here any more. Log in with your password, then turn it on again in Settings, Security.';
@@ -64,6 +66,30 @@
 	async function signedIn(pw: string) {
 		const s = await api.get<{ username: string }>('/session').catch(() => null);
 		if (s?.username) await (pw ? device.enter(s.username, pw) : device.claim(s.username));
+		if (pw && s?.username && (await finger.offerTo(s.username))) {
+			offer = { user: s.username, pw };
+			return;
+		}
+		onlogin();
+	}
+	/** Logged in with the password on a device that has a finger, face or screen lock. */
+	let offer = $state<{ user: string; pw: string } | null>(null);
+	async function useFinger() {
+		busy = true;
+		error = '';
+		try {
+			if (!(await finger.turnOn(offer!.user, offer!.pw))) return void (error = 'The finger check stopped or took too long. Try again, or go on without it.');
+			offer = null;
+			onlogin();
+		} catch (err) {
+			error = (err as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
+	function noFinger() {
+		finger.notNow(offer!.user);
+		offer = null;
 		onlogin();
 	}
 	async function tryDemo() {
@@ -150,6 +176,14 @@
 	</div>
 	{#if recovery}
 		<div class="col enter"><RecoveryCode code={recovery} {username} {renewed} ondone={kept} /></div>
+	{:else if offer}
+		<div class="col enter">
+			<p class="ask">Use your fingerprint next time?</p>
+			<p class="cap dim2">When Pennywise locks, your finger, face or screen lock opens it again. After a log out, the password is needed once.</p>
+			{#if error}<p class="cap debit" role="alert">{error}</p>{/if}
+			<Button kind="main" icon="finger" {busy} onclick={useFinger}>Use my fingerprint</Button>
+			<Button kind="quiet" disabled={busy} onclick={noFinger}>Not now</Button>
+		</div>
 	{:else}
 	<form onsubmit={submit} bind:this={formEl} class="col enter">
 
@@ -157,6 +191,8 @@
 			{#if locked && mode === 'login'}
 				<Button kind="main" icon="finger" {busy} onclick={() => byFinger()}>Unlock with your fingerprint</Button>
 				<p class="cap dim2 or">or type the password of {locked}</p>
+			{:else if fingerLater && mode === 'login'}
+				<p class="cap dim2">You are logged out, so the password is needed once. After that, your fingerprint works again.</p>
 			{/if}
 			{#if mode === 'signup'}<p class="cap dim2">Make your account. Your payments stay in your own locked vault.</p>{/if}
 			{#if mode === 'recover'}<p class="cap dim2">You need the recovery code that you got when you made the account. Without it nobody can open this vault, also not the admin.</p>{/if}
@@ -213,6 +249,7 @@
 	input:focus { outline: 2px solid var(--focus); border-color: transparent; }
 	p { margin: 0; line-height: 1.45; }
 	.cap { font-size: 13px; }
+	.ask { margin: 0; font-size: 18px; font-weight: 700; }
 	.or { text-align: center; }
 	.link { min-height: 44px; padding: 0 12px; background: none; border: 0; justify-self: center; text-decoration: underline; }
 </style>

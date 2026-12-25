@@ -358,8 +358,9 @@
 
 @media (pointer: coarse) {
 	:root {
-		--ctl: 44px;
-		--ctl-sm: 44px;
+		/* What is drawn. A finger still gets 44px: the buttons reach over their edge (`::after`). */
+		--ctl: 40px;
+		--ctl-sm: 32px;
 	}
 }
 @media (max-width: 899px) {
