@@ -168,7 +168,7 @@
 		<h3><InlineEdit value={receipt.merchant} label="Shop" {editable} empty="Add the shop" align="center" onsave={saveHead('merchant', 'Shop')} /></h3>
 		{#if ontoggle}<button class="tg" type="button" aria-label={toggleLabel} title={toggleLabel} onclick={ontoggle}><Icon name="down" size={16} /></button>{/if}
 		<p class="facts">
-			{#if receipt.date || editable}<span><Icon name="calendar" size={13} /><InlineEdit value={receipt.date} text={receipt.date ? M.formatDate(receipt.date) : ''} kind="date" label="Date" {editable} empty="Add the date" onsave={saveHead('date', 'Date')} /></span>{/if}
+			{#if receipt.date || arrange}<span><Icon name="calendar" size={13} /><InlineEdit value={receipt.date} text={receipt.date ? M.formatDate(receipt.date) : ''} kind="date" label="Date" {editable} empty="Add the date" onsave={saveHead('date', 'Date')} /></span>{/if}
 			{#if receipt.time || arrange}<span><Icon name="clock" size={13} /><InlineEdit value={receipt.time} text={receipt.time ? M.formatClock(receipt.time) : ''} kind="time" label="Time" {editable} empty="Time" allowEmpty onsave={saveHead('time', 'Time')} /></span>{/if}
 			{#if receipt.platform || arrange}<span><Icon name="store" size={13} /><InlineEdit value={receipt.platform} label="Bought through" {editable} empty="Bought through" allowEmpty onsave={saveHead('platform', 'Platform')} /></span>{/if}
 			{#if receipt.orderId || arrange}<span><Icon name="hash" size={13} /><InlineEdit value={receipt.orderId} label="Order number" {editable} empty="Order number" allowEmpty onsave={saveHead('order_id', 'Order number')} /></span>{/if}
@@ -231,11 +231,11 @@
 	{#if shownItems.length < items.length}
 		<button type="button" class="link more" onclick={() => (unfolded = true)}><Icon name="down" size={14} /> {items.length - shownItems.length} more items</button>
 	{/if}
-	{#if !items.length && !compact}
-		<p class="none">{receipt.scanning ? 'The photo is being read. Its items show here when it is done.' : receipt.readState === 'failed' ? 'The photo could not be read. Add the items by hand, or read it again.' : 'No items on this bill yet.'}</p>
+	{#if !items.length && !compact && (receipt.scanning || receipt.readState === 'failed')}
+		<p class="none">{receipt.scanning ? 'The photo is being read. Its items show here when it is done.' : 'The photo could not be read. Add the items by hand, or read it again.'}</p>
 	{/if}
 
-	{#if editable && (arrange || !items.length) && adding !== 'item' && !receipt.scanning}
+	{#if editable && arrange && adding !== 'item' && !receipt.scanning}
 		<button type="button" class="link addrow" onclick={() => openAdd('item')}><Icon name="plus" size={15} /> Item</button>
 	{/if}
 	{#if adding === 'item'}{@render addForm()}{/if}
@@ -283,10 +283,10 @@
 	{#if adding === 'fee' || adding === 'tax'}{@render addForm()}{/if}
 
 	<div class="rule solid"></div>
-	<div class="grand">
+	{#if s.printed != null || receipt.total != null || arrange}<div class="grand">
 		<span>Total</span>
 		<b><InlineEdit value={s.printed ?? receipt.total} text={s.printed != null ? '₹' + money(s.printed) : ''} kind="number" label="Total" {editable} empty="Add the total" align="right" onsave={saveHead('total', 'Total')} /></b>
-	</div>
+	</div>{/if}
 	{#if receipt.fuel && !compact}
 		<!-- A petrol pump's slip, with what the dashboard photo of the same payment knows. -->
 		{@const f = receipt.facts}
@@ -318,7 +318,7 @@
 	{/if}
 	{#if notes.length}<ul class="notes">{#each notes as w (w)}<li>{w}</li>{/each}</ul>{/if}
 
-	{#if split?.people?.length}
+	{#if split?.people?.length && !compact}
 		<div class="rule"></div>
 		<section class="split" aria-label="Split">
 			{#each [{ person: 'You', share: split.myShare, settled: true }, ...split.people] as p (p.person)}

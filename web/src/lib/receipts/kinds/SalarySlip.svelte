@@ -6,9 +6,13 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
+	import { empties } from '#lib/receipts/empties.ts';
 	import { monthName } from '../kinds.ts';
 
 	let { receipt, editable = false, arrange = false }: { receipt: any; editable?: boolean; arrange?: boolean } = $props();
+	const blank = empties();
+	/** Has this value, or it can be added now. */
+	const show = (v: unknown) => (v !== null && v !== undefined && v !== '') || (editable && blank());
 	type Side = 'earnings' | 'deductions';
 	const s = $derived(receipt.salary ?? {});
 	const save = (set: Record<string, unknown>, what: string) => store.editBill(receipt.id, [{ op: 'block', block: 'salary', set }], what);
@@ -40,7 +44,7 @@
 
 {#snippet column(side: Side, title: string, totalKey: 'gross' | 'total_deductions', totalLabel: string)}
 	{@const bad = wrong(side)}
-	<section aria-label={title}>
+	{#if show(s[side]?.length || s[totalKey])}<section aria-label={title}>
 		<h4>{title}</h4>
 		<ul>
 			{#each s[side] ?? [] as l, i (i)}
@@ -49,7 +53,7 @@
 					<span class="num v"><InlineEdit value={l.amount / 100} text={amt(l.amount)} kind="number" label="Amount of {l.label}" {editable} align="right" onsave={(v) => setLine(side, i, { amount: paise(v) ?? 0 })} /></span>
 					{#if arrange}<button type="button" class="cut" aria-label="Remove {l.label}" title="Remove {l.label}" onclick={() => cut(side, i)}><Icon name="close" size={14} /></button>{/if}
 				</li>
-			{:else}<li class="none">{side === 'deductions' ? 'Nothing taken off' : 'No lines read'}</li>{/each}
+			{/each}
 		</ul>
 		{#if arrange}
 			{#if adding === side}
@@ -62,19 +66,19 @@
 				</form>
 			{:else}<button type="button" class="more" onclick={() => { adding = side; label = amount = error = ''; }}><Icon name="plus" size={15} /> Add a line</button>{/if}
 		{/if}
-		<p class="total"><span>{totalLabel}</span><span class="num"><InlineEdit value={s[totalKey] != null ? s[totalKey] / 100 : null} text={s[totalKey] != null ? amt(s[totalKey]) : ''} kind="number" label={totalLabel} {editable} empty="Add" allowEmpty align="right" onsave={(v) => save({ [totalKey]: paise(v) }, `${totalLabel} saved.`)} /></span></p>
+		{#if show(s[totalKey])}<p class="total"><span>{totalLabel}</span><span class="num"><InlineEdit value={s[totalKey] != null ? s[totalKey] / 100 : null} text={s[totalKey] != null ? amt(s[totalKey]) : ''} kind="number" label={totalLabel} {editable} empty="Add" allowEmpty align="right" onsave={(v) => save({ [totalKey]: paise(v) }, `${totalLabel} saved.`)} /></span></p>{/if}
 		{#if bad}<p class="warn"><Icon name="warning" size={14} /><span>The lines add up to {amt(bad.got_minor)}</span></p>{/if}
-	</section>
+	</section>{/if}
 {/snippet}
 
 <article class="slip" aria-label="Salary slip{receipt.merchant ? ' of ' + receipt.merchant : ''}">
 	<header>
 		<div>
-			<h3><InlineEdit value={receipt.merchant} label="Employer" {editable} empty="Add the employer" onsave={(value) => store.editBill(receipt.id, [{ op: 'head', field: 'merchant', value }], 'Employer saved.')} /></h3>
-			{#if s.employee || editable}<p><InlineEdit value={s.employee} label="Employee" {editable} empty="Add the name" allowEmpty onsave={(v) => save({ employee: v }, 'Name saved.')} /></p>{/if}
+			{#if show(receipt.merchant)}<h3><InlineEdit value={receipt.merchant} label="Employer" {editable} empty="Add the employer" onsave={(value) => store.editBill(receipt.id, [{ op: 'head', field: 'merchant', value }], 'Employer saved.')} /></h3>{/if}
+			{#if show(s.employee)}<p><InlineEdit value={s.employee} label="Employee" {editable} empty="Add the name" allowEmpty onsave={(v) => save({ employee: v }, 'Name saved.')} /></p>{/if}
 		</div>
 		<div class="when">
-			<p class="month"><InlineEdit value={s.month} text={monthName(s.month)} label="Month, like 2026-11" {editable} empty="Add the month (2026-11)" onsave={(v) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v))) save({ month: v }, 'Month saved.'); else store.toast('Type the month like 2026-11.', 'debit', undefined, 'bill'); }} /></p>
+			{#if show(s.month)}<p class="month"><InlineEdit value={s.month} text={monthName(s.month)} label="Month, like 2026-11" {editable} empty="Add the month (2026-11)" onsave={(v) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v))) save({ month: v }, 'Month saved.'); else store.toast('Type the month like 2026-11.', 'debit', undefined, 'bill'); }} /></p>{/if}
 			{#if s.pay_date || s.days_paid}<p>{[s.pay_date ? 'Paid ' + M.formatDate(s.pay_date) : '', s.days_paid ? `${s.days_paid} days` : ''].filter(Boolean).join(', ')}</p>{/if}
 		</div>
 	</header>
@@ -83,7 +87,7 @@
 		{@render column('deductions', 'Taken off', 'total_deductions', 'Total taken off')}
 	</div>
 	<footer>
-		<p class="net"><span>Net pay</span><b class="num"><InlineEdit value={s.net != null ? s.net / 100 : null} text={s.net != null ? '₹' + amt(s.net) : ''} kind="number" label="Net pay" {editable} empty="Add the net pay" align="right" onsave={(v) => save({ net: paise(v) }, 'Net pay saved.')} /></b></p>
+		{#if show(s.net)}<p class="net"><span>Net pay</span><b class="num"><InlineEdit value={s.net != null ? s.net / 100 : null} text={s.net != null ? '₹' + amt(s.net) : ''} kind="number" label="Net pay" {editable} empty="Add the net pay" align="right" onsave={(v) => save({ net: paise(v) }, 'Net pay saved.')} /></b></p>{/if}
 		{#if net}
 			<p class="check" class:bad={!net.ok}><Icon name={net.ok ? 'checkcircle' : 'warning'} size={15} /><span class="num">{amt(s.gross)} − {amt(off)} = {amt(net.got_minor)}</span>{#if !net.ok}<span>, but the slip says {amt(net.says_minor)}</span>{/if}</p>
 		{/if}
@@ -106,7 +110,6 @@
 	li, .total { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
 	li > :global(:first-child) { min-width: 0; overflow-wrap: anywhere; }
 	li .v { flex: none; margin-left: auto; }
-	.none { color: var(--dim-3); }
 	.total { padding-top: 8px; border-top: 1px solid var(--sep); font-weight: 700; }
 	.warn { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--pending); }
 	footer { display: grid; gap: 8px; padding: 14px; border-radius: var(--r-md); background: var(--sunken); }

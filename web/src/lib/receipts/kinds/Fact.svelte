@@ -2,6 +2,7 @@
 	// One labelled value of a ticket or a slip, tapped to correct it. A value that
 	// was not read shows only where it can be typed.
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
+	import { empties } from '#lib/receipts/empties.ts';
 
 	let {
 		label,
@@ -20,10 +21,13 @@
 		mono?: boolean;
 		onsave: (v: string | number | null) => void;
 	} = $props();
+	const blank = empties();
+	/** Has this value, or it can be added now. */
+	const show = (v: unknown) => (v !== null && v !== undefined && v !== '') || (editable && blank());
 	const has = $derived(value !== null && value !== undefined && value !== '');
 </script>
 
-{#if has || editable}
+{#if show(value)}
 	<div class="fact">
 		<dt>{label}</dt>
 		<dd class:num={mono}><InlineEdit {value} text={has ? (text ?? String(value)) : ''} {label} {kind} {editable} empty="Add" allowEmpty {onsave} /></dd>
