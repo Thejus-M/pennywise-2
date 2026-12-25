@@ -25,7 +25,7 @@
 		>
 			{#snippet icon()}
 				<span class="mark">
-					{#if a.accountType !== 'checking' && a.network}<NetworkMark network={a.network} size={18} />{:else}<BankMark bank={a.bank} size={16} />{/if}
+					{#if a.accountType !== 'checking' && a.network}<NetworkMark network={a.network} size={16} /><i class="of"><BankMark bank={a.bank} size={9} /></i>{:else}<BankMark bank={a.bank} size={16} />{/if}
 				</span>
 			{/snippet}
 		</FilterTile>
@@ -33,7 +33,10 @@
 </TileStrip>
 
 <style>
+	/* Whose card it is: the bank's logo in the corner. */
+	.of { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--surface); }
 	.mark {
+		position: relative;
 		width: 34px;
 		height: 34px;
 		display: grid;

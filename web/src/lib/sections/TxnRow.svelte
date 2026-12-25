@@ -6,10 +6,11 @@
 	// balance. A dot marks rows not reviewed yet. Click opens it: in place on
 	// the phone, in the side panel on the Transactions page. FEATURES §10.
 	import { store, M } from '#lib/store.svelte.ts';
-	import BankMark from '#lib/ui/BankMark.svelte';
 	import TxnMark from '#lib/ui/TxnMark.svelte';
-	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import AccountMark from '#lib/ui/AccountMark.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import { isPetrol } from '#lib/vehicles/vehicles.ts';
+	import { kindOf } from '#lib/receipts/kinds.ts';
 	import AiLine from './AiLine.svelte';
 	import RowPanel from './RowPanel.svelte';
 
@@ -21,6 +22,13 @@
 	const isLeg = $derived(!!(t.transferId || t.transferSelf));
 	const note = $derived(store.noteOf(t));
 	const hasBill = $derived(!!store.linkedIds[t.id]);
+	/** A petrol bill, a movie or a train ticket has its own icon. */
+	const billKind = $derived.by(() => {
+		if (!hasBill) return null;
+		const all = store.receiptsByTxn[t.id] ?? [];
+		if (isPetrol(t, all)) return { label: 'Petrol bill', icon: 'fuel' as const };
+		return all.map(kindOf).find((k: any) => k.id !== 'bill') ?? null;
+	});
 	const open = $derived(store.openId === t.id);
 	const selected = $derived(!!store.selected[t.id]);
 	const pending = $derived(t.status && t.status !== 'settled');
@@ -148,7 +156,7 @@
 		<span class="avw" title={catLabel}>
 			{#if store.selectionMode && canTick}<span class="check" class:on={selected}><span class="sr">{selected ? 'Ticked' : 'Not ticked'}</span></span>
 			{:else}
-				<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} parts={t.categoryParts} size={store.wide ? 32 : 40} />
+				<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} parts={t.categoryParts} size={store.wide ? 32 : 36} />
 				<!-- A mouse finds the tick box in place of the icon. X does it by keyboard. -->
 				{#if store.wide && canTick}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><span class="check hover" title="Tick (X)" onclick={(e) => { e.stopPropagation(); store.tick(t.id, e.shiftKey); }}></span>{/if}
 			{/if}
@@ -174,8 +182,9 @@
 					{#if t.ai && !isLeg}<span class="mark" style="--m: var(--accent-text)" title={t.ai.change ? `The AI suggests ${t.ai.category}: ${t.ai.reason}` : `Category by AI: ${t.ai.reason}`}>
 							<svg viewBox="0 0 24 24" aria-label="AI"><path d="M10 15a2 2 0 0 0-1.4-1.4L2.5 12l6.1-1.6A2 2 0 0 0 10 9l1.6-6.1L13.2 9a2 2 0 0 0 1.4 1.4l6.1 1.6-6.1 1.6a2 2 0 0 0-1.4 1.4l-1.6 6.1z" /></svg>
 						</span>{/if}
-					{#if note || hasBill}{@const says = [hasBill ? 'Has a bill' : '', note ? `Note: ${note}` : ''].filter(Boolean).join('\n')}<span class="mark" title={says}>
-							<TxnMark kind={note && hasBill ? 'both' : note ? 'note' : 'bill'} /><span class="sr">{says}</span>
+					{#if billKind}<span class="mark kind" title="Has a {billKind.label.toLowerCase()}"><Icon name={billKind.icon} size={15} /><span class="sr">Has a {billKind.label.toLowerCase()}</span></span>{/if}
+					{#if note || (hasBill && !billKind)}{@const says = [hasBill && !billKind ? 'Has a bill' : '', note ? `Note: ${note}` : ''].filter(Boolean).join('\n')}<span class="mark" title={says}>
+							<TxnMark kind={note && hasBill && !billKind ? 'both' : note ? 'note' : 'bill'} /><span class="sr">{says}</span>
 						</span>{/if}
 					{#if t.refundOf !== undefined || t.refundState}<span class="mark" style="--m: var(--mark-refund)" title={t.refundState === 'pending' ? 'Refund pending' : 'Refund'}>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5 M4 12h11a5 5 0 0 1 0 10h-2" /></svg>
@@ -186,9 +195,7 @@
 			<span class="r meta">
 				<span class="where">
 					{#if !isLeg}{#if !t.category && store.wide && !store.selectionMode}<button type="button" class="cat set" tabindex="-1" onclick={(e) => { e.stopPropagation(); store.edit(t.id, 'category'); }}>Set category</button>{:else if store.wide}<span class="cat">{t.category}{#if t.categoryParts}<span class="part">{' · '}{t.categoryParts.length} categories</span>{:else if t.subcategory}<span class="part">{' · '}{t.subcategory}</span>{/if}</span>{:else}<span class="sr">{catLabel}</span>{/if}{#if store.wide && t.category || store.wide && !store.selectionMode}<span class="sep">·</span>{/if}{/if}
-					{#if network}<NetworkMark {network} size={10} />{/if}
-					<BankMark bank={t.bank} size={10} />
-					<span class="acct">{store.wide ? account : t.last4 ? `••${t.last4}` : account}</span>
+					<span class="acct"><AccountMark bank={t.bank} last4={t.last4} {network} text={store.wide || !t.last4 ? account : ''} /></span>
 					{#if t.refundOf !== undefined}<span class="rfd" title="A refund">↩ refund</span>
 					{:else if t.refundState === 'full' || t.refundState === 'partial'}<span class="rfd" title="Refunded ₹{t.refundedAmount}">{t.refundState === 'full' ? 'refunded' : 'part refunded'}</span>
 					{:else if t.refundState === 'pending'}<span class="rfd wait" title="A refund is expected">refund due</span>{/if}
@@ -217,7 +224,7 @@
 </div>
 
 <style>
-	.avw { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; }
+	.avw { position: relative; display: grid; place-items: center; flex: none; width: 36px; height: 36px; }
 	.row.compact .avw { width: 32px; height: 32px; }
 	.row { -webkit-touch-callout: none; }
 	@media (pointer: coarse) { .row { user-select: none; } }
@@ -232,9 +239,9 @@
 	.row {
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		min-height: 60px;
-		padding: 8px 12px;
+		gap: 10px;
+		min-height: 56px;
+		padding: 6px 9px;
 		border-radius: var(--r-lg);
 		cursor: pointer;
 		outline-offset: -2px;
@@ -432,6 +439,8 @@
 	.mark { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--chip); color: var(--dim-1); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
 	/* The marks after the name: small squares, as in the widget. */
 	.name > .mark { width: 24px; height: 22px; padding: 0; }
+	.name > .kind { color: var(--mark-bill); }
+	.name > .kind :global(svg) { width: 15px; height: 15px; stroke: currentColor; }
 	/* A small link inside a row is easy to hit by accident: on touch the tap opens the payment, which has the trip. */
 	@media (pointer: coarse) { .trip { pointer-events: none; } }
 	.trip :global(svg) { display: inline-block; vertical-align: -1px; }

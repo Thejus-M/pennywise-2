@@ -77,7 +77,7 @@
 							<th></th>
 							{#each cols as col (col.c.last4)}
 								<th class="r">
-									<span class="head">{#if col.c.network}<NetworkMark network={col.c.network} size={14} />{/if}<BankMark bank={col.c.bank} size={14} /><span><b>{col.c.bank} ••{col.c.last4}</b><span class="cn">{M.prettyCardName(col.c.name) || 'Credit card'}</span></span></span>
+									<span class="head">{#if col.c.network}<NetworkMark network={col.c.network} size={14} />{:else}<BankMark bank={col.c.bank} size={14} />{/if}<span><b>{col.c.bank} ••{col.c.last4}</b><span class="cn">{M.prettyCardName(col.c.name) || 'Credit card'}</span></span></span>
 								</th>
 							{/each}
 						</tr>

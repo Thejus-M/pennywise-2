@@ -23,8 +23,8 @@
 				{@const v = billView(c, M.isBillPaid(c, store.bills[c.last4]), store.today)}
 				<li>
 					<a href="/bills">
-						<span class="logo"><BankMark bank={c.bank} size={14} /></span>
-						<span class="info"><b class="cardname">{#if c.network}<NetworkMark network={c.network} size={12} />{/if}{c.bank} ••{c.last4}</b><span class="sub">{#each parts(v.line2) as p, i (i)}{#if i}{' · '}{/if}<span class="part"><Money text={p} /></span>{/each}</span>{#if differenceText(c)}<span class="sub differs">does not add up to the bank</span>{/if}</span>
+						<span class="logo">{#if c.network}<NetworkMark network={c.network} size={14} />{:else}<BankMark bank={c.bank} size={14} />{/if}</span>
+						<span class="info"><b class="cardname">{c.bank} ••{c.last4}</b><span class="sub">{#each parts(v.line2) as p, i (i)}{#if i}{' · '}{/if}<span class="part"><Money text={p} /></span>{/each}</span>{#if differenceText(c)}<span class="sub differs">does not add up to the bank</span>{/if}</span>
 						<span class="right">
 							<span class="num amt" style="color: {tone(v.bill.tone)}">{v.bill.text}</span>
 							<span class="pill" style="--t: {tone(v.pillTone)}">{v.pill.toLowerCase()}</span>

@@ -3,8 +3,7 @@
 	// account, category, note, date, amount) with an Add check at the end.
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { store, M } from '#lib/store.svelte.ts';
-	import BankMark from '#lib/ui/BankMark.svelte';
-	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import AccountMark from '#lib/ui/AccountMark.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	let { t, checked, onchange }: { t: any; checked: boolean; onchange: (on: boolean) => void } = $props();
 	const name = $derived(M.transactionDisplayName(t, store.merchantNames));
@@ -18,7 +17,7 @@
 	<CatAvatar category={t.category} sub={t.subcategory} amount={t.amount} />
 	<span class="mid">
 		<span class="nm">{name}</span>
-		<span class="meta">{#if network}<NetworkMark {network} size={10} />{/if}<BankMark bank={t.bank} size={10} /> {account} · {t.category || 'Uncategorized'}{t.subcategory ? ' · ' + t.subcategory : ''}</span>
+		<span class="meta"><AccountMark bank={t.bank} last4={t.last4} {network} text={account} /> · {t.category || 'Uncategorized'}{t.subcategory ? ' · ' + t.subcategory : ''}</span>
 		{#if note}<span class="note">{note}</span>{/if}
 	</span>
 	<span class="right">

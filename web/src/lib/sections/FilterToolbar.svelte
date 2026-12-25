@@ -20,7 +20,7 @@
 		f.month === '30d'
 			? 'Last 30 days'
 			: f.month
-				? M.monthLabel(f.month)
+				? '' // the month bar shows it
 				: f.from || f.to
 					? (f.from ? M.formatDate(f.from) : '…') + ' – ' + (f.to ? M.formatDate(f.to) : '…')
 					: ''
@@ -70,7 +70,7 @@
 			</Popover.Portal>
 		</Popover.Root>
 	{/each}
-	{#if store.filterCount > 0}<button class="clear" onclick={() => store.clearFilters()}>Clear all</button>{/if}
+	{#if store.filterCount > 0}<button class="clear" onclick={() => store.resetFilters()}>Clear all</button>{/if}
 </div>
 
 <style>

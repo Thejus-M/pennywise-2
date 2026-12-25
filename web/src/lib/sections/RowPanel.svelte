@@ -14,8 +14,7 @@
 	import CatIcon from '#lib/ui/CatIcon.svelte';
 	import TxnMark from '#lib/ui/TxnMark.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
-	import BankMark from '#lib/ui/BankMark.svelte';
-	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import AccountMark from '#lib/ui/AccountMark.svelte';
 	import AvatarFan from '#lib/ui/AvatarFan.svelte';
 	import BillBoard from '#lib/receipts/BillBoard.svelte';
 	import BillPaper from '#lib/receipts/BillPaper.svelte';
@@ -318,7 +317,7 @@
 			<div class="who">
 				<h2>{@render nameField()}</h2>
 				<span class="amt num" class:debit={out && !isLeg} class:credit={!out && !isLeg}>{M.formatAmount(t)}</span>
-				<span class="when">{M.formatFullDate(t.date)}{' · '}<BankMark bank={t.bank} size={14} />{#if network}<NetworkMark {network} size={14} />{/if}{account}{#if t.status && t.status !== 'settled'}<b class="tag">Pending</b>{/if}</span>
+				<span class="when">{M.formatFullDate(t.date)}{' · '}<AccountMark bank={t.bank} last4={t.last4} {network} size={12} text={account} />{#if t.status && t.status !== 'settled'}<b class="tag">Pending</b>{/if}</span>
 			</div>
 			<IconBtn icon="close" label="Close" tip="left" onclick={() => store.closeRow()} />
 		</header>
