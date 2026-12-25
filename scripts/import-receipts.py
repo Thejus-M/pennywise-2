@@ -67,6 +67,12 @@ def picks(detail: dict, line_nos: list[int]) -> list[dict]:
     return sorted(out, key=lambda p: p["line"])
 
 
+def same_day_and_total(live, rc):
+    """The one bill here with the day and the total of this receipt, or None when that is not sure."""
+    hit = [b for b in live.values() if b.get("bill_on") == rc["date"] and rc["total_paise"] and b.get("total_minor") == rc["total_paise"]]
+    return hit[0] if len(hit) == 1 else None
+
+
 def old_split(conn, rid: str) -> dict | None:
     s = conn.execute("SELECT * FROM receipt_splits WHERE receipt_id = ?", (rid,)).fetchone()
     if s is None:
@@ -200,7 +206,15 @@ def main() -> int:
                     read = dict(b["read"])
                     read["details"] = {**read["details"], "import_key": rid}
                     api.cmd("bill.read", {"id": bid, **read})
-                    live[bid] = next(x for x in bills() if x["id"] == bid)
+                    now = next((x for x in bills() if x["id"] == bid), None)
+                    if not now:  # the same picture was here already: that bill has this receipt now
+                        now = next((x for x in live.values() if (x.get("details") or {}).get("import_key") == rid), None) or \
+                            same_day_and_total(live, rc)
+                        if not now:
+                            continue
+                        done["bills"][rid] = bid = now["id"]
+                        save()
+                    live[bid] = now
             want = old_split(conn, rid)
             if want and not a.apply:
                 sp["kept" if rid in done["splits"] else "waiting"] += 1

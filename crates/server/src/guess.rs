@@ -55,6 +55,16 @@ fn set(st: &AppState, vault: &str, f: impl FnOnce(&mut Run)) {
 /// `GET /api/v1/views/guesses`: the guesses waiting, how many of them are new
 /// to the user, how many payments could still be asked about, and the run.
 pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
+    let get = || {
+        st.inner
+            .guess_live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(db.vault_id())
+            .cloned()
+    };
+    // Before the lists: a run that is done by now has its answers in them.
+    let before = get();
     let (list, open, seen_at, reasons) = db
         .read(|v| {
             Ok((
@@ -65,18 +75,12 @@ pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
             ))
         })
         .await?;
-    let get = || {
-        st.inner
-            .guess_live
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(db.vault_id())
-            .cloned()
-    };
-    if get().is_none() && open > 0 && crate::tune::mine(&db).await.on("ai_auto") {
+    let mut run = before;
+    if run.is_none() && open > 0 && crate::tune::mine(&db).await?.on("ai_auto") {
         kick(st.clone(), db.clone(), Vec::new());
+        run = get();
     }
-    let run = get().unwrap_or_default();
+    let run = run.unwrap_or_default();
     let seen_at = seen_at
         .as_ref()
         .and_then(Value::as_str)
@@ -173,7 +177,7 @@ pub async fn start(
 pub(crate) fn by_itself(st: &AppState, db: &UserDb) {
     let (st, db) = (st.clone(), db.clone());
     tokio::spawn(async move {
-        if crate::tune::mine(&db).await.on("ai_auto") {
+        if crate::tune::mine(&db).await.is_ok_and(|s| s.on("ai_auto")) {
             kick(st, db, Vec::new());
         }
     });
@@ -329,12 +333,15 @@ async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
             cmd.env(k, v);
         }
     }
+    let set_up = crate::tune::mine(db)
+        .await
+        .map_err(|_| "the vault is locked".to_string())?;
     let mut child = cmd
         .spawn()
         .map_err(|_| "the local model could not start".to_string())?;
     let mut line = req.to_string();
     line.push('\n');
-    let line = crate::tune::mine(db).await.with_models(&line, db.admin);
+    let line = set_up.with_models(&line, db.admin);
     drop(req);
     let mut stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
@@ -413,7 +420,7 @@ async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
         Err("the local model stopped without an answer".to_string())
     };
     let out = tokio::select! {
-        out = tokio::time::timeout(RUN_LIMIT, lines) => Some(out),
+        out = tokio::time::timeout(RUN_LIMIT + set_up.minutes("ai_wait"), lines) => Some(out),
         () = bill_waits(st) => None,
     };
     let _ = child.start_kill();

@@ -12,32 +12,41 @@ import io
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
-WIDTH = 720  # one letter of a phone screen is still some points wide
+MOST = 2600  # as wide as a scanned page; a camera's photo is wider, its letters too
 CELL = 6
 SHAPE = 0.015  # width to height may differ by this part
-PART = 11.0  # the most that one small part may differ (0 to 255)
+PART = 7.6  # the most that one small part may differ (0 to 255)
 WHOLE = 5.0
 
 
-def look(data: bytes) -> np.ndarray:
+def look(data: bytes) -> Image.Image:
     im = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
     if im.mode in ("RGBA", "LA", "P"):
         im = im.convert("RGBA")
         im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
-    im = im.convert("L")
-    im = im.resize((WIDTH, max(CELL, round(im.height * WIDTH / im.width))), Image.Resampling.LANCZOS)
+    return im.convert("L")
+
+
+def _greys(im: Image.Image, size: tuple[int, int]) -> np.ndarray:
+    im = im.resize(size, Image.Resampling.LANCZOS) if im.size != size else im
     return np.asarray(im.filter(ImageFilter.GaussianBlur(1)), dtype=np.float32)
 
 
-def alike(a: np.ndarray, b: np.ndarray) -> bool:
-    ha, hb = a.shape[0], b.shape[0]
-    if abs(ha - hb) > SHAPE * max(ha, hb):
+def alike(a: Image.Image, b: Image.Image) -> bool:
+    """Compared as large as the smaller one is: made smaller, the small print of a wide page is gone."""
+    ta, tb = a.height / a.width, b.height / b.width
+    if abs(ta - tb) > SHAPE * max(ta, tb):
         return False
-    if ha != hb:
-        b = np.asarray(Image.fromarray(b).resize((WIDTH, ha), Image.Resampling.BILINEAR))
+    small = a if a.width <= b.width else b
+    w = min(small.width, MOST)
+    size = (w, max(CELL, round(small.height * w / small.width)))
+    # The letters of a computer's screen cannot be told apart any more once it was made much smaller.
+    if w < CELL or (small.width > small.height and small.width < 0.75 * max(a.width, b.width)):
+        return False
+    x, y = _greys(a, size), _greys(b, size)
     # One of the two may be a little lighter as a whole.
-    d = np.abs((a - a.mean()) - (b - b.mean()))
-    h, w = d.shape[0] // CELL * CELL, WIDTH // CELL * CELL
+    d = np.abs((x - x.mean()) - (y - y.mean()))
+    h, w = d.shape[0] // CELL * CELL, w // CELL * CELL
     parts = d[:h, :w].reshape(h // CELL, CELL, w // CELL, CELL).mean(axis=(1, 3))
     return float(d.mean()) <= WHOLE and float(parts.max()) <= PART
 

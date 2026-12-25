@@ -39,7 +39,7 @@ const SERVER: &str = "This server, for everybody";
 #[rustfmt::skip]
 const SPECS: &[Spec] = &[
     Spec("ai_home", AI, "Use the home server first", "When it does not answer, this computer does the work.", Switch(true)),
-    Spec("home_url", AI, "Address of the home server", "An address in your own network.", Home("url", false)),
+    Spec("home_url", AI, "Address of the home server", "An address in your own network. Another address needs its key again.", Home("url", false)),
     Spec("home_key", AI, "Key of the home server", "It is saved, but never shown again.", Home("key", true)),
     Spec("ai_photo_models", AI, "Home models that may read photos", "The start of the model's name. Others see photos too, but read bills badly.", Text("qwen3.5")),
     Spec("ai_wait", AI, "Wait for a busy home server", "After this time, this computer does the work. From 10 minutes on, a photo also waits while the server has a model that sees no photos.", Number(3, 0, 90, "min")),
@@ -89,6 +89,12 @@ fn spec(key: &str) -> Option<&'static Spec> {
 fn default_of(s: &Spec) -> Value {
     match s.4 {
         Switch(b) => json!(b),
+        Number(..) if s.0 == "lock_minutes" => json!(
+            std::env::var("PW_IDLE_LOCK_MINUTES")
+                .ok()
+                .and_then(|m| m.parse::<i64>().ok())
+                .unwrap_or(30)
+        ),
         Number(n, ..) => json!(n),
         // The start of the service said this before there was a page for it.
         _ if s.0 == "poster_media" => json!(std::env::var("PW_MEDIA").unwrap_or_default()),
@@ -148,6 +154,16 @@ impl Set {
         }
     }
 
+    /// One photo is read after the other, for everybody: the most that a person who is not an admin may
+    /// hold the line.
+    fn most(key: &str, most: i64, admin: bool) -> i64 {
+        match key {
+            "ai_wait" if !admin => 10,
+            "ai_minutes" if !admin => 45,
+            _ => most,
+        }
+    }
+
     fn list(&self, everybody: &Set, admin: bool) -> Vec<Value> {
         SPECS
             .iter()
@@ -160,8 +176,11 @@ impl Set {
                     Switch(_) => v["kind"] = json!("switch"),
                     Number(_, least, most, unit) => {
                         v["kind"] = json!("number");
-                        (v["least"], v["most"], v["unit"]) =
-                            (json!(least), json!(most), json!(unit));
+                        (v["least"], v["most"], v["unit"]) = (
+                            json!(least),
+                            json!(Self::most(s.0, most, admin)),
+                            json!(unit),
+                        );
                     }
                     Text(_) => v["kind"] = json!("text"),
                     Home(name, secret) => {
@@ -186,11 +205,12 @@ impl Set {
 }
 
 /// Is this a value for this setting? Null: back to the default.
-fn check(s: &Spec, value: &Value) -> ApiResult<()> {
+fn check(s: &Spec, value: &Value, admin: bool) -> ApiResult<()> {
     let bad = |m: &str| Err(ApiError::invalid(m.to_string()));
     match (&s.4, value) {
         (_, Value::Null) | (Switch(_), Value::Bool(_)) => Ok(()),
         (Number(_, least, most, unit), v) => {
+            let most = &Set::most(s.0, *most, admin);
             if v.as_i64().is_some_and(|n| (*least..=*most).contains(&n)) {
                 return Ok(());
             }
@@ -258,8 +278,8 @@ impl Tune {
 }
 
 /// What this person set.
-pub(crate) async fn mine(db: &UserDb) -> Set {
-    db.with(|v| Ok(own(v)?)).await.unwrap_or_default()
+pub(crate) async fn mine(db: &UserDb) -> ApiResult<Set> {
+    db.with(|v| Ok(own(v)?)).await
 }
 
 fn own(v: &Vault) -> pennywise_store::Result<Set> {
@@ -337,13 +357,13 @@ fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// `GET /api/v1/tune`.
-pub async fn get(State(st): State<AppState>, db: UserDb) -> Json<Value> {
+pub async fn get(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
     let fixed: Vec<Value> = FIXED
         .iter()
         .map(|(n, v)| json!({ "name": n, "value": v }))
         .collect();
-    let list = mine(&db).await.list(&st.tune(), db.admin);
-    Json(json!({ "settings": list, "fixed": fixed }))
+    let list = mine(&db).await?.list(&st.tune(), db.admin);
+    Ok(Json(json!({ "settings": list, "fixed": fixed })))
 }
 
 #[derive(Deserialize)]
@@ -366,13 +386,19 @@ pub async fn put(
     let s = spec(&p.key)
         .filter(|s| db.admin || s.1 != SERVER)
         .ok_or_else(ApiError::not_found)?;
-    check(s, &p.value)?;
+    check(s, &p.value, db.admin)?;
     if s.1 == SERVER {
         st.inner.tune.put(s, p.value)?;
     } else {
+        // The key of one server is not for another one.
+        if s.0 == "home_url"
+            && let Some(key) = spec("home_key")
+        {
+            put_own(&db, key, Value::Null).await?;
+        }
         put_own(&db, s, p.value).await?;
     }
-    Ok(get(State(st), db).await)
+    get(State(st), db).await
 }
 
 /// `GET /api/v1/models`: what this person's home server and this computer have now.
@@ -401,8 +427,10 @@ mod tests {
             ("poster_media", json!("http://example.com:80")),
             ("home_url", json!("http://example.com:80")),
         ] {
-            assert!(check(spec(k).unwrap(), &v).is_err(), "{k} {v}");
+            assert!(check(spec(k).unwrap(), &v, true).is_err(), "{k} {v}");
         }
+        let wait = spec("ai_wait").unwrap();
+        assert!(check(wait, &json!(60), true).is_ok() && check(wait, &json!(60), false).is_err());
         let s = spec("fetch_minutes").unwrap();
         t.put(s, json!(60)).unwrap();
         assert_eq!(

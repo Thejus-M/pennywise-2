@@ -71,6 +71,9 @@ pub struct Add {
     /// When the camera took the photo ("2026-12-22 19:51:34"), if the file says so.
     #[serde(default)]
     pub taken: Option<String>,
+    /// That is only the date of the file, which a download changes.
+    #[serde(default)]
+    pub taken_weak: bool,
 }
 
 fn live_txn(tx: &Transaction, id: &str) -> R<()> {
@@ -106,7 +109,10 @@ pub fn add(tx: &Transaction, a: &Add) -> R<Value> {
         .taken
         .as_deref()
         .filter(|t| t.get(..10).and_then(Date::parse).is_some())
-        .map(|t| json!({ "taken": t }).to_string());
+        .map(|t| match a.taken_weak {
+            true => json!({ "taken": t, "taken_weak": true }).to_string(),
+            false => json!({ "taken": t }).to_string(),
+        });
     tx.execute(
         &format!(
             "INSERT INTO bill (id, blob_id, mime, state, txn_id, link_state, certainty, source, details, created_at, updated_at) \
@@ -1008,7 +1014,7 @@ pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
 // ------------------------------------------------- set before the payment
 
 /// What the user set on a bill, and what the photo file said, that a new read keeps.
-const KEPT: [&str; 9] = [
+const KEPT: [&str; 10] = [
     "assign",
     "assign_whole",
     "assign_pending",
@@ -1017,6 +1023,7 @@ const KEPT: [&str; 9] = [
     "edited",
     "kind_set",
     "taken",
+    "taken_weak",
     "date_from",
 ];
 /// Equal as the browser sees them: 5 and 5.0 are one number.
@@ -1397,6 +1404,8 @@ pub struct BillView {
     pub facts: Value,
     /// The photo (this bill or a page of it) that a film's poster was cut from.
     pub poster: Option<String>,
+    /// Another one after a change, so that no saved picture of the old poster shows.
+    pub poster_v: Option<String>,
 }
 
 const BILL_SQL: &str = "SELECT b.id, b.state, b.error, b.merchant, b.bill_on, b.total_minor, b.tax_minor, b.details, \
@@ -1435,6 +1444,7 @@ fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
         pages: Vec::new(),
         facts: Value::Null,
         poster: None,
+        poster_v: None,
     })
 }
 
@@ -1459,22 +1469,23 @@ fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
     )?;
     let mut pages = crate::bill_page::of_mains(conn)?;
     // Few bills have a poster: all of them at once, the bill's own photo before its pages.
-    let mut posters: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut posters: std::collections::HashMap<String, (String, String)> =
+        std::collections::HashMap::new();
     for row in conn
         .prepare_cached(
-            "SELECT coalesce(g.main_id, p.bill_id), p.bill_id FROM d_bill_item_photo p \
+            "SELECT coalesce(g.main_id, p.bill_id), p.bill_id, substr(p.blob_id, 1, 12) FROM d_bill_item_photo p \
              LEFT JOIN bill_page g ON g.page_id = p.bill_id AND g.deleted_at IS NULL \
              WHERE p.line = ?1 ORDER BY g.main_id IS NOT NULL, g.page_no",
         )?
-        .query_map([POSTER], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map([POSTER], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
     {
-        let (main, photo) = row?;
+        let (main, photo): (String, _) = row?;
         posters.entry(main).or_insert(photo);
     }
     for b in bills {
         b.pages = pages.remove(&b.id).unwrap_or_default();
         b.facts = crate::bill_kind::facts(conn, b)?;
-        b.poster = posters.remove(&b.id);
+        (b.poster, b.poster_v) = posters.remove(&b.id).unzip();
         let items = if b.pages.is_empty() {
             &mut alone
         } else {

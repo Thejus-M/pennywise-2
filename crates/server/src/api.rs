@@ -53,7 +53,7 @@ pub async fn insights(db: UserDb, Query(q): Query<InsightsQ>) -> ApiResult<Json<
         .and_then(pennywise_core::calendar::Date::parse)
         .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?;
     let (i, lines) = db
-        .with(move |v| {
+        .read(move |v| {
             Ok((
                 pennywise_store::insights::insights(&v.main, m, today)?,
                 pennywise_store::insights::balance_lines(&v.main, today)?,
@@ -74,7 +74,7 @@ pub async fn accounts(db: UserDb) -> ApiResult<Json<Value>> {
 /// `GET /api/v1/views/accounts/{id}/audit`: the ledger against the bank, day by day.
 pub async fn account_audit(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let v = db
-        .with(move |v| pennywise_store::audit::account_audit(&v.main, &id).map_err(Into::into))
+        .read(move |v| pennywise_store::audit::account_audit(&v.main, &id).map_err(Into::into))
         .await?;
     v.map(Json).ok_or_else(crate::error::ApiError::not_found)
 }
@@ -82,6 +82,7 @@ pub async fn account_audit(db: UserDb, Path(id): Path<String>) -> ApiResult<Json
 /// `GET /api/v1/views/duplicates`: the old copies the next import would hide. Writes nothing.
 pub async fn duplicates(db: UserDb) -> ApiResult<Json<Value>> {
     let v = db
+        // `read` has a transaction open already.
         .with(|v| {
             let tx = v
                 .main
@@ -98,7 +99,7 @@ pub async fn duplicates(db: UserDb) -> ApiResult<Json<Value>> {
 /// `GET /api/v1/views/split_picks`: split payments whose own part ignores the user's pick.
 pub async fn split_picks(db: UserDb) -> ApiResult<Json<Value>> {
     let v = db
-        .with(|v| pennywise_store::audit::split_picks(&v.main).map_err(Into::into))
+        .read(|v| pennywise_store::audit::split_picks(&v.main).map_err(Into::into))
         .await?;
     Ok(Json(json!({ "payments": v })))
 }
@@ -466,7 +467,7 @@ pub async fn bank_log(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Valu
 pub async fn banks(State(st): State<AppState>, who: Authed, db: UserDb) -> ApiResult<Json<Value>> {
     let clipboard = is_admin(&who)
         && !st.cfg().clipboard.is_empty()
-        && crate::tune::mine(&db).await.on("otp_clipboard");
+        && crate::tune::mine(&db).await?.on("otp_clipboard");
     let job = crate::jobs::current(&st, &db);
     let mut banks =
         serde_json::to_value(db.banks().await?).map_err(|_| crate::error::ApiError::internal())?;
@@ -670,7 +671,7 @@ pub async fn plan(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value>>
         .and_then(pennywise_core::calendar::Date::parse)
         .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?;
     let p = db
-        .with(move |v| Ok(pennywise_store::plan::plan(&v.main, today)?))
+        .read(move |v| Ok(pennywise_store::plan::plan(&v.main, today)?))
         .await?;
     Ok(Json(json!({ "plan": p })))
 }
@@ -683,7 +684,7 @@ pub async fn wealth(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value
         .and_then(pennywise_core::calendar::Date::parse)
         .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?;
     let w = db
-        .with(move |v| Ok(pennywise_store::wealth::wealth(&v.main, today)?))
+        .read(move |v| Ok(pennywise_store::wealth::wealth(&v.main, today)?))
         .await?;
     Ok(Json(json!({ "wealth": w })))
 }
@@ -699,7 +700,7 @@ pub async fn goods(db: UserDb) -> ApiResult<Json<Value>> {
 /// `GET /api/v1/views/rules`: the user's custom rules in order, with how many payments each decides.
 pub async fn rules(db: UserDb) -> ApiResult<Json<Value>> {
     let r = db
-        .with(|v| Ok(pennywise_store::rule::list(&v.main)?))
+        .read(|v| Ok(pennywise_store::rule::list(&v.main)?))
         .await?;
     Ok(Json(json!({ "rules": r })))
 }
@@ -734,7 +735,7 @@ pub struct ActivityQ {
 /// never deleted.
 pub async fn activity(db: UserDb, Query(q): Query<ActivityQ>) -> ApiResult<Json<Value>> {
     let entries = db
-        .with(move |v| {
+        .read(move |v| {
             if let Some(id) = &q.cmd {
                 let one = pennywise_store::activity::one(&v.main, id)?;
                 return Ok(one.into_iter().collect());
@@ -782,7 +783,7 @@ pub async fn envelopes(db: UserDb, Query(q): Query<EnvMonthQ>) -> ApiResult<Json
         })
         .ok_or_else(|| crate::error::ApiError::invalid("month: use YYYY-MM"))?;
     let p = db
-        .with(move |v| Ok(pennywise_store::envelope::view(&v.main, &month)?))
+        .read(move |v| Ok(pennywise_store::envelope::view(&v.main, &month)?))
         .await?;
     Ok(Json(json!(p)))
 }

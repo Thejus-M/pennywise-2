@@ -24,6 +24,9 @@ pub struct Ask {
     /// The page the user picked from the list.
     #[serde(default)]
     take: Option<String>,
+    /// The page asks by itself: only when the user wants that.
+    #[serde(default)]
+    auto: bool,
 }
 
 /// A ticket that was read just now: save its film's poster when one film surely has this name.
@@ -32,6 +35,7 @@ pub(crate) async fn by_itself(st: &AppState, db: &UserDb, id: &str) -> bool {
         film: None,
         list: false,
         take: None,
+        auto: true,
     };
     let r = look(st, db, id.to_string(), ask, true).await;
     r.is_ok_and(|r| r["saved"] == json!(true))
@@ -51,17 +55,22 @@ pub async fn find(
 /// `only_sure`: nobody is there to pick from a list.
 async fn look(st: &AppState, db: &UserDb, id: String, a: Ask, only_sure: bool) -> ApiResult<Value> {
     let id2 = id.clone();
-    let (kind, film, year) = db
+    let (kind, film, year, has) = db
         .with(move |v| {
             let Some((film, year)) = bill::film(&v.main, &id2)? else {
                 return Ok(None);
             };
-            Ok(Some((bill::cut_kind(&v.main, &id2)?, film, year)))
+            let has = bill::item_photo(&v.main, &v.blobs, &id2, bill::POSTER)?.is_some();
+            Ok(Some((bill::cut_kind(&v.main, &id2)?, film, year, has)))
         })
         .await?
         .ok_or_else(ApiError::not_found)?;
     if db.demo {
         return Err(ApiError::invalid("the demo does not ask the internet"));
+    }
+    // One that is there stays: the user may have picked it.
+    if a.auto && (has || !crate::tune::mine(db).await?.on("poster_auto")) {
+        return Ok(json!({ "saved": has }));
     }
     if kind != "movie" {
         return Err(ApiError::invalid("only a movie ticket has a poster"));
