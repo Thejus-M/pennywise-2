@@ -155,6 +155,7 @@ fn setup(auth_per_minute: u32) -> T {
         fetcher: vec!["sh".into(), fake_fetcher(dir.path())],
         reader: vec!["sh".into(), fake_reader(dir.path())],
         cropper: Vec::new(),
+        mirage: false,
         demo: true,
         // The test's own "clipboard": a file.
         clipboard: vec!["cat".into(), dir.path().join("clip").display().to_string()],

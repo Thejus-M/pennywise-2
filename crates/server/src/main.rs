@@ -28,6 +28,15 @@ fn env(k: &str) -> Option<String> {
 
 const BWRAP: &str = "/usr/bin/bwrap";
 
+/// PW_MIRAGE, when the engine and the model are really there.
+fn mirage_dir() -> Option<String> {
+    env("PW_MIRAGE").filter(|p| {
+        ["libcactus.so", "mirage.cact"]
+            .iter()
+            .all(|f| std::path::Path::new(p).join(f).is_file())
+    })
+}
+
 /// The command line of a helper (the fetchers/ or readers/ uv project, `dir`)
 /// that runs `python -m module`.
 ///
@@ -69,7 +78,6 @@ fn helper(dir: &str, module: &str, sandbox: bool) -> Vec<String> {
         "--die-with-parent",
         "--new-session",
         "--unshare-all",
-        "--share-net",
         "--ro-bind",
         "/usr",
         "/usr",
@@ -130,6 +138,21 @@ fn helper(dir: &str, module: &str, sandbox: bool) -> Vec<String> {
         "PW_SANDBOXED".into(),
         "1".into(),
     ]);
+    // The cutter works on pixels alone: it gets no network.
+    if module != "pwread.crop" {
+        a.push("--share-net".into());
+    }
+    // PW_MIRAGE: the folder with the Mirage engine and model (pwread/mirage.py), read only.
+    if let Some(p) = mirage_dir().filter(|_| module == "pwread.crop") {
+        a.extend([
+            "--ro-bind-try".into(),
+            p.clone(),
+            p.clone(),
+            "--setenv".into(),
+            "PW_MIRAGE".into(),
+            p,
+        ]);
+    }
     // PW_PRODCROP: the program that cuts product photos out of a bill photo
     // (only the cropper uses it); it is bound read only.
     if let Some(p) = env("PW_PRODCROP") {
@@ -214,6 +237,7 @@ async fn main() -> std::process::ExitCode {
             sandbox,
         ),
         // The cropper needs the prodcrop program (PW_PRODCROP); without it, no re-crop.
+        mirage: mirage_dir().is_some(),
         cropper: if env("PW_PRODCROP").is_some_and(|p| std::path::Path::new(&p).is_file()) {
             helper(
                 &env("PW_READER_DIR").unwrap_or_else(|| "readers".into()),

@@ -695,6 +695,9 @@ pub const POSTER: i64 = 999_999;
 pub struct ItemPhotos {
     pub id: String,
     pub photos: Vec<ItemPhoto>,
+    /// The cutter that looked: 1 (pixels) or 2 (with Mirage). A better one looks once more.
+    #[serde(default)]
+    pub cut: Option<i64>,
 }
 
 /// `bill.item_photos` (the server): the product photos of a bill. Each replaces
@@ -807,18 +810,19 @@ pub fn cut_kind(conn: &Connection, id: &str) -> crate::Result<String> {
     )?)
 }
 
-/// Bills and movie tickets whose photo was never searched for pictures, newest first.
-pub fn uncropped(conn: &Connection) -> crate::Result<Vec<String>> {
+/// Bills and movie tickets whose photo no cutter as good as `cut` has searched, newest first.
+pub fn uncropped(conn: &Connection, cut: i64) -> crate::Result<Vec<String>> {
     let mut st = conn.prepare(
         "SELECT b.id FROM bill b WHERE b.deleted_at IS NULL AND b.state = 'read' AND b.blob_id IS NOT NULL \
          AND (json_extract(b.details, '$.kind') = 'movie' \
               OR (coalesce(json_extract(b.details, '$.kind'), 'bill') = 'bill' AND EXISTS (SELECT 1 FROM d_bill_item i WHERE i.bill_id = b.id))) \
-         AND NOT EXISTS (SELECT 1 FROM d_bill_item_photo p WHERE p.bill_id = b.id) \
-         AND b.id NOT IN (SELECT json_extract(args, '$.id') FROM command_log WHERE name = 'bill.item_photos' AND outcome = 'ok') \
+         AND (?1 > 1 OR NOT EXISTS (SELECT 1 FROM d_bill_item_photo p WHERE p.bill_id = b.id)) \
+         AND b.id NOT IN (SELECT json_extract(args, '$.id') FROM command_log WHERE name = 'bill.item_photos' AND outcome = 'ok' \
+                          AND coalesce(json_extract(args, '$.cut'), 1) >= ?1) \
          ORDER BY b.created_at DESC",
     )?;
     Ok(st
-        .query_map([], |r| r.get(0))?
+        .query_map([cut], |r| r.get(0))?
         .collect::<Result<Vec<_>, _>>()?)
 }
 

@@ -17,7 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import poster
+from . import mirage, poster
 
 MAX_BYTES = 15 * 1024 * 1024
 
@@ -47,7 +47,8 @@ def run(req: dict, prodcrop: str) -> dict:
             {"description": str(i.get("description") or "")[:200], "qty": i.get("qty"), "amount": i.get("amount")}
             for i in items]}))
         try:
-            p = subprocess.run([prodcrop, str(shot), "--bill", str(tmp / "bill.json"), "--out", str(tmp / "out")],
+            seen = ["--mirage", str(tmp / "mirage.json")] if mirage.boxes(shot, tmp / "mirage.json") else []
+            p = subprocess.run([prodcrop, str(shot), "--bill", str(tmp / "bill.json"), "--out", str(tmp / "out"), *seen],
                                capture_output=True, text=True, timeout=120)
         except (subprocess.SubprocessError, OSError):
             return {"error": "the cropper could not run"}

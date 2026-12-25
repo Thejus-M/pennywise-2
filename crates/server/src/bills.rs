@@ -386,9 +386,10 @@ fn crop_old(st: &AppState, db: &UserDb) {
         }
         l.push(vault.clone());
     }
-    let (st, db) = (st.clone(), db.clone());
+    let (st, db) = (st.clone(), db.clone().quiet());
+    let cut = cutter(&st);
     tokio::spawn(async move {
-        let mut ids = db.with(|v| Ok(bill::uncropped(&v.main)?)).await;
+        let mut ids = db.with(move |v| Ok(bill::uncropped(&v.main, cut)?)).await;
         for id in ids.as_mut().map(std::mem::take).unwrap_or_default() {
             let Ok(_turn) = st.inner.readers.acquire().await else {
                 return;
@@ -406,6 +407,11 @@ fn crop_old(st: &AppState, db: &UserDb) {
             list().retain(|v| *v != vault);
         }
     });
+}
+
+/// Which cutter this server has (`bill::ItemPhotos::cut`).
+fn cutter(st: &AppState) -> i64 {
+    if st.cfg().mirage { 2 } else { 1 }
 }
 
 async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
@@ -459,7 +465,7 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
         let _ = stdin.shutdown().await;
     });
     let mut buf = Vec::new();
-    let read = tokio::time::timeout(Duration::from_secs(150), async {
+    let read = tokio::time::timeout(Duration::from_secs(180), async {
         (&mut stdout)
             .take(40 * 1024 * 1024)
             .read_to_end(&mut buf)
@@ -520,7 +526,7 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
             Ok(out)
         })
         .await?;
-    let args = json!({ "id": id3, "photos": photos });
+    let args = json!({ "id": id3, "photos": photos, "cut": cutter(st) });
     let saved = db
         .with(move |v| UserDb::server_cmd(v, "bill.item_photos", &args))
         .await?;
