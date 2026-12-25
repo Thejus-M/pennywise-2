@@ -468,9 +468,19 @@ def _build_llm_parse(page: Page, kind: str, model: str, quick_text: str, data: d
     return parse
 
 
+def _ticket_sums(data: dict) -> None:
+    """The short question of a ticket leaves out what follows from the rest."""
+    data.setdefault("tax_mode", "additive")
+    prices = [_num(i.get("amount")) for i in data.get("items") or [] if isinstance(i, dict)]
+    if data.get("item_total") is None and prices and None not in prices:
+        data["item_total"] = round(sum(prices), 2)
+    if not data.get("order_id") and isinstance(data.get("ticket"), dict):
+        data["order_id"] = data["ticket"].get("booking_id")
+
+
 def parse_page_llm(page: Page, kind: str, model: str, quick_text: str = "",
                    on_chunk=None, photo_meta: dict | None = None,
-                   source: str = "this bill", ask_more: str = "") -> tuple[Parse, float]:
+                   source: str = "this bill", question: str = "") -> tuple[Parse, float]:
     """Run one LLM method over an already-prepared page.
 
     `quick_text` is a fast tesseract pass taken regardless of `kind`: a text
@@ -499,7 +509,7 @@ def parse_page_llm(page: Page, kind: str, model: str, quick_text: str = "",
         extra = {"feedback": feedback} if feedback else {}
         if kind == "vision":
             return (llm.structure_from_image(page.color, model=model, on_chunk=on_chunk,
-                                             photo_meta=photo_meta, extra=ask_more, **extra)
+                                             photo_meta=photo_meta, question=question, **extra)
                     if page.color is not None else {})
         return llm.structure_from_text(quick_text, model=model, on_chunk=on_chunk,
                                        photo_meta=photo_meta, **extra)
@@ -507,6 +517,8 @@ def parse_page_llm(page: Page, kind: str, model: str, quick_text: str = "",
     data = ask()
     if not data:
         raise llm.no_answer(model, source)
+    if question:
+        _ticket_sums(data)
     parse = _build_llm_parse(page, kind, model, quick_text, data, app)
     found = parts_gap(parse)
     # The feedback call costs as much as the first read. On a CPU where the
@@ -521,6 +533,8 @@ def parse_page_llm(page: Page, kind: str, model: str, quick_text: str = "",
                     "re-read the charge, discount and tax lines")
         retry_data = ask(feedback)
         if retry_data:
+            if question:
+                _ticket_sums(retry_data)
             retry = _build_llm_parse(page, kind, model, quick_text, retry_data, app)
             again = parts_gap(retry)
             if again is not None and again[0] < found[0]:
@@ -596,7 +610,8 @@ def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None =
         return slip, time.monotonic() - started
     if kind in kinds.AS_BILL:
         parse, seconds = parse_file(path, method, on_chunk, meta, page=page, quick_text=text,
-                                    ask_more=kinds.MOVIE_EXTRA if kind == kinds.MOVIE else "")
+                                    question=kinds.MOVIE_PROMPT if kind == kinds.MOVIE else "",
+                                    category=kinds.movie_category() if kind == kinds.MOVIE else None)
         parse.kind, parse.kind_sure = kind, sure
         if kind == kinds.MOVIE:
             raw = llm.extract_json(parse.llm_json or "")
@@ -622,7 +637,7 @@ def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None =
 
 def parse_file(path: str | Path, method: str = "E-consensus", on_chunk=None,
                meta: dict | None = None, page: Page | None = None, quick_text: str | None = None,
-               ask_more: str = "") -> tuple[Parse, float]:
+               question: str = "", category: dict | None = None) -> tuple[Parse, float]:
     """Photo in, one reading out. The receipt's date is the photo's creation date.
 
     `on_chunk` only has an effect for an LLM method; it is ignored by the
@@ -642,10 +657,13 @@ def parse_file(path: str | Path, method: str = "E-consensus", on_chunk=None,
         quick_text = quick_text if quick_text is not None else text_of(page, "tess-psm6", "gray")
         with llm.timing(path.name) as calls:
             parse, _ = parse_page_llm(page, kind, model, quick_text=quick_text, on_chunk=on_chunk,
-                                      photo_meta=meta, source=path.name, ask_more=ask_more)
+                                      photo_meta=meta, source=path.name, question=question)
             # the time printed on the bill decides the meal; the photo's own time only when none is printed
             # (a photo or screenshot taken later gave a late bill's lunch as dinner)
-            classify(parse, model, on_chunk=on_chunk, clock=bill_clock(parse.time) or creation_time(meta))
+            if category:
+                parse.category = category  # a cinema ticket: no model is needed to know it
+            else:
+                classify(parse, model, on_chunk=on_chunk, clock=bill_clock(parse.time) or creation_time(meta))
         # Seconds and ollama's own timings of every successful call, kept with
         # the bill (ingest appends a re-read's list to the earlier ones).
         meta["model_timing"] = calls

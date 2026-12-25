@@ -63,6 +63,11 @@ def bill_json(parse) -> dict:
     return out
 
 
+def printed_on(parse) -> str | None:
+    """The day the bill itself says. A ticket says the day of the show, which is not the day it was paid."""
+    return None if parse.kind == "movie" else parse.meta.get("printed_date")
+
+
 def use_printed(parse) -> None:
     """No camera date: take the date (and time) printed on the bill."""
     if not parse.date and parse.meta.get("printed_date"):
@@ -123,6 +128,11 @@ def main() -> int:
             from .same import run as same
 
             return same(req)
+        if isinstance(req, dict) and req.get("t") == "look":
+            from .look import run as look
+
+            out(t="look", **look(req))
+            return 0
         if isinstance(req, dict) and req.get("t") == "twin":
             from .twin import run as twin
 
@@ -156,16 +166,21 @@ def main() -> int:
         # The temporary copy's file date is "now": only the camera's own date
         # counts. Without one, the date printed on the bill is used.
         meta = {k: v for k, v in photo_metadata(path).items() if k != "modified"}
+        # The phone says when a picture was made that has no camera date (a screenshot).
+        if req.get("taken"):
+            meta.setdefault("taken", str(req["taken"]))
         try:
             parse, seconds = read_photo(path, METHOD, on_chunk=chunk, meta=meta, kind=req.get("kind"))
         except Exception as e:  # noqa: BLE001 - one bill must never crash the server's job
             out(t="error", msg=f"the bill could not be read ({type(e).__name__})")
             return 1
         if isinstance(parse, dict):
+            if parse.get("kind") in ("upi", "salary") and parse.get("date"):
+                parse["printed_on"] = parse["date"]
             out(t="bill", seconds=round(seconds, 1), **parse)
             return 0
         use_printed(parse)
-        out(t="bill", seconds=round(seconds, 1), **bill_json(parse))
+        out(t="bill", seconds=round(seconds, 1), printed_on=printed_on(parse), **bill_json(parse))
         return 0
     finally:
         shutil.rmtree(folder, ignore_errors=True)

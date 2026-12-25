@@ -852,11 +852,11 @@ def structure_from_text(raw_text: str, model: str = TEXT_MODEL, timeout: int = R
 
 def structure_from_image(color_image: np.ndarray, model: str = DEFAULT_VISION_MODEL,
                          timeout: int = READ_TIMEOUT, on_chunk=None, photo_meta: dict | None = None,
-                         feedback: str | None = None, max_width: int | None = None, extra: str = "") -> dict:
+                         feedback: str | None = None, max_width: int | None = None, question: str = "") -> dict:
     """Hand the photo itself to a vision model. Slower, and not bounded by
     whatever OCR already got wrong. The photo goes at `max_width` (MAX_WIDTH)."""
-    prompt = (VISION_PROMPT.replace("<<<PHOTO_META>>>", prompt_context(photo_meta))
-              .replace("<<<FEEDBACK>>>", _feedback(feedback))) + extra
+    prompt = ((question or VISION_PROMPT).replace("<<<PHOTO_META>>>", prompt_context(photo_meta))
+              .replace("<<<FEEDBACK>>>", _feedback(feedback)))
     image, size = _encode(color_image, max_width)
     # The feedback call is a second chance already: it gets no retry of its own.
     return generate_json(model, prompt, images=[image], image_sizes=[size], timeout=timeout,

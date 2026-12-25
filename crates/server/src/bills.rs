@@ -236,6 +236,8 @@ pub struct UploadQuery {
     read: Option<u8>,
     /// The bill this is another photo of (a second screenshot of one order).
     page_of: Option<String>,
+    /// When the picture was made, as the phone says it ("2026-12-22 19:51:34"). The photo's own date wins.
+    taken: Option<String>,
 }
 
 /// `POST /api/v1/bills`: the body is the photo itself.
@@ -272,7 +274,7 @@ pub async fn upload(
             let r = UserDb::server_cmd(
                 v,
                 "bill.add",
-                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn, "taken": pennywise_store::exif::photo_info(&bytes).taken }),
+                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn, "taken": pennywise_store::exif::photo_info(&bytes).taken.or(q.taken) }),
             )?;
             let id = r["id"].as_str().unwrap_or_default().to_string();
             if let Some(main) = q.page_of {
@@ -526,6 +528,9 @@ fn crop_old(st: &AppState, db: &UserDb) {
     let cut = cutter(&st);
     tokio::spawn(async move {
         drop_copies(&db).await;
+        if let Ok(_turn) = st.inner.readers.acquire().await {
+            same_photos(&st, &db, None).await;
+        }
         if st.cfg().cropper.is_empty() {
             return;
         }
@@ -766,6 +771,15 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
     }
     tokio::spawn(async move {
         let outcome = read_one(&st, &db, &id).await;
+        if matches!(&outcome, Err(e) if e == HERE_ALREADY) {
+            st.inner
+                .bill_live
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&id);
+            db.changed().await;
+            return;
+        }
         let (name, args) = match outcome {
             Ok(bill) => ("bill.read", bill_args(&id, bill)),
             Err(msg) => ("bill.failed", json!({ "id": id, "error": msg })),
@@ -785,12 +799,15 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
             .remove(&id);
         db.changed().await;
         drop_copies(&db).await;
-        // A shop bill has pictures of its items, a movie ticket its poster.
+        // A shop bill has pictures of its items, a movie ticket its poster: it is there before the
+        // ticket is opened.
         let id2 = id.clone();
-        let shop = db
+        let kind = db
             .with(move |v| Ok(bill::cut_kind(&v.main, &id2)?))
             .await
-            .is_ok_and(|k| k == "bill" || k == "movie");
+            .unwrap_or_default();
+        let poster = kind == "movie" && crate::poster::by_itself(&st, &db, &id).await;
+        let shop = (kind == "bill" || kind == "movie") && !poster;
         let cut = shop && r.is_ok() && name == "bill.read" && !st.cfg().cropper.is_empty();
         // No items (another kind of photo) is not a fault.
         if cut && let Ok(_turn) = st.inner.readers.acquire().await {
@@ -828,6 +845,7 @@ fn bill_args(id: &str, b: Value) -> Value {
         "trip",
         "fuel",
         "same_lines",
+        "printed_on",
     ] {
         if let Some(v) = b.get(k).filter(|v| !v.is_null()) {
             details.insert(k.into(), v.clone());
@@ -853,12 +871,24 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
     live_set(st, id, |l| {
         (l.stage, l.since) = ("reading", std::time::Instant::now())
     });
+    // The same picture is here already, in another file: nothing to read.
+    if first_read(db, id).await && same_photos(st, db, Some(id)).await {
+        return Err(HERE_ALREADY.into());
+    }
     let id2 = id.to_string();
-    let (photo, cats, kind) = db
+    let (photo, cats, kind, taken) = db
         .with(move |v| {
             let p = bill::photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found)?;
             let kind = pennywise_store::bill_kind::chosen(&v.main, &id2)?;
-            Ok((p, bill::reader_categories(&v.main)?, kind))
+            let taken: Option<String> = v
+                .main
+                .query_row(
+                    "SELECT json_extract(details, '$.taken') FROM bill WHERE id = ?1",
+                    [&id2],
+                    |r| r.get(0),
+                )
+                .map_err(pennywise_store::Error::from)?;
+            Ok((p, bill::reader_categories(&v.main)?, kind, taken))
         })
         .await
         .map_err(|_| "the bill is no longer there".to_string())?;
@@ -868,7 +898,7 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         _ => "bill.jpg",
     };
     let mut req = json!({
-        "t": "read", "name": ext, "categories": cats, "kind": kind,
+        "t": "read", "name": ext, "categories": cats, "kind": kind, "taken": taken,
         "image_b64": data_encoding::BASE64.encode(&photo.1),
     })
     .to_string();
@@ -994,7 +1024,113 @@ async fn same_picture(st: &AppState, db: &UserDb, main: &str, page: &str) -> Opt
     r.ok()?["same"].as_bool()
 }
 
-async fn drop_twin(db: &UserDb, a: String, b: String) {
+const HERE_ALREADY: &str = "the same picture is here already";
+
+/// This photo was never read before (a photo that is read again stays).
+async fn first_read(db: &UserDb, id: &str) -> bool {
+    let id = id.to_string();
+    db.with(move |v| {
+        Ok(v.main
+            .query_row(
+                "SELECT merchant IS NULL AND total_minor IS NULL AND bill_on IS NULL FROM bill WHERE id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap_or(false))
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Is a photo here already, in another file (sent again, or brought from the old Pennywise)? The copy
+/// goes away by itself. `only`: this bill; else every bill whose photo was never looked at. True when
+/// `only` was the copy. The caller holds the reader's turn.
+async fn same_photos(st: &AppState, db: &UserDb, only: Option<&str>) -> bool {
+    if db.demo || st.cfg().reader.is_empty() {
+        return false;
+    }
+    let one = only.map(str::to_string);
+    let list = db
+        .with(move |v| {
+            Ok(pennywise_store::bill_copy::no_look(
+                &v.main,
+                &v.blobs,
+                one.as_deref(),
+            )?)
+        })
+        .await
+        .unwrap_or_default();
+    // First all looks, then the pairs: a pair needs both.
+    for some in list.chunks(6) {
+        let ids: Vec<String> = some.iter().map(|(id, _)| id.clone()).collect();
+        let photos = db
+            .with(move |v| {
+                let mut out = Vec::new();
+                for id in &ids {
+                    let p = bill::photo(&v.main, &v.blobs, id)?.map(|(_, b)| b);
+                    out.push(data_encoding::BASE64.encode(&p.unwrap_or_default()));
+                }
+                Ok(out)
+            })
+            .await;
+        let Ok(photos) = photos else { return false };
+        let req = format!("{}\n", json!({ "t": "look", "photos": photos }));
+        let Ok(r) = run_reader(st, db, &some[0].0, req, "look").await else {
+            continue;
+        };
+        let looks: Vec<(String, String)> = some
+            .iter()
+            .zip(r["looks"].as_array().into_iter().flatten())
+            .map(|((_, blob), l)| (blob.clone(), l.as_str().unwrap_or("").to_string()))
+            .collect();
+        let _ = db
+            .with(move |v| {
+                for (blob, look) in &looks {
+                    pennywise_store::bill_copy::keep_look(&v.blobs, blob, look)?;
+                }
+                Ok(())
+            })
+            .await;
+    }
+    let mut gone = std::collections::HashSet::new();
+    for (id, _) in list {
+        let of = id.clone();
+        let pairs = db
+            .with(move |v| {
+                Ok(pennywise_store::bill_copy::may_be_same(
+                    &v.main, &v.blobs, &of,
+                )?)
+            })
+            .await
+            .unwrap_or_default();
+        for (keep, drop) in pairs {
+            if gone.contains(&keep) || gone.contains(&drop) {
+                continue;
+            }
+            if same_picture(st, db, &keep, &drop).await == Some(true)
+                && drop_twin(db, keep, drop.clone()).await
+            {
+                gone.insert(drop);
+            }
+        }
+    }
+    if !gone.is_empty() {
+        db.changed().await;
+    }
+    only.is_some_and(|id| gone.contains(id))
+}
+
+/// A reading came from outside (`bill.read` by the import): is its photo here already?
+pub(crate) fn brought(st: AppState, db: UserDb, id: String) {
+    tokio::spawn(async move {
+        if let Ok(_turn) = st.inner.readers.acquire().await {
+            same_photos(&st, &db, Some(&id)).await;
+        }
+    });
+}
+
+/// True when one of the two went away.
+async fn drop_twin(db: &UserDb, a: String, b: String) -> bool {
     let r = db
         .with(move |v| {
             let alike = [pennywise_core::bill_join::pair_key(&a, &b)].into();
@@ -1005,14 +1141,15 @@ async fn drop_twin(db: &UserDb, a: String, b: String) {
                 .collect();
             if !pairs.is_empty() {
                 let args = json!({ "pairs": pairs, "same_picture": true });
-                UserDb::server_cmd(v, "bill.drop_copies", &args)?;
+                return Ok(UserDb::server_cmd(v, "bill.drop_copies", &args)?["n"] != json!(0));
             }
-            Ok(())
+            Ok(false)
         })
         .await;
     if r.is_err() {
         tracing::warn!("a copy of a bill photo could not be put away");
     }
+    r.unwrap_or(false)
 }
 
 /// Say on each "Same order?" pair what the second photo adds. Lines only the

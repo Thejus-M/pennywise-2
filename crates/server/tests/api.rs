@@ -124,6 +124,16 @@ case "$req" in *'"t":"guess"'*)
   echo "{\"t\":\"guess\",\"model\":\"fake\",\"done\":1,\"results\":[{\"id\":\"$id\",\"category\":\"$cat\",\"subcategory\":\"\",\"reason\":\"Because of $cat.\"}]}"
   echo '{"t":"done"}'
   exit 0;; esac
+# The small looks: a photo that says "same picture" looks like every other one that says so.
+case "$req" in *'"t":"look"'*)
+  l="$(grep -o '"[A-Za-z0-9+/=]*"' <<EOF | grep '/9j/' | while read -r p; do
+$req
+EOF
+  if printf %s "$p" | tr -d '"' | base64 -d 2>/dev/null | grep -qa 'same picture'; then g=80; else g=$(printf %s "$p" | cksum | cut -c1-2); fi
+  printf '"1500:%s",' "$g$g$g$g"; done)"
+  echo "{\"t\":\"look\",\"looks\":[${l%,}]}"; exit 0;; esac
+case "$req" in *'"t":"twin"'*)
+  if [ "$(printf %s "$req" | grep -o 'c2FtZSBwaWN0dXJl' | wc -l)" -ge 2 ]; then echo '{"t":"twin","same":true}'; else echo '{"t":"twin","same":false}'; fi; exit 0;; esac
 # A photo of zero bytes stands for a reader that dies without a word.
 case "$req" in *'"image_b64":"/9j/4AAAAAAAAAAA'*) echo run >> "$(dirname "$0")/crash.runs"; sleep 0.3; exit 1;; esac
 case "$req" in *'"image_b64":"/9j/'*) ;; *) echo '{"t":"error","msg":"no photo"}'; exit 1;; esac
@@ -2696,4 +2706,50 @@ async fn the_long_lists_see_each_save_and_close_with_the_vault() {
         t.call("GET", people, &phone, None).await.status,
         StatusCode::UNAUTHORIZED
     );
+}
+
+/// The same picture in another file (from the old Pennywise, or sent again) goes away by itself: before
+/// it is read when it waits, and after its reading came when an import brings it.
+#[tokio::test]
+async fn the_same_picture_in_another_file_goes_away() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let jpeg = |tail: &str| {
+        let mut j = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0];
+        j.extend(format!("same picture {tail}").repeat(9).bytes());
+        j
+    };
+    let bills = async |n: usize| {
+        for _ in 0..200 {
+            let r = t.call("GET", "/api/v1/views/bills", &boss, None).await;
+            let b = r.body["bills"].as_array().unwrap().clone();
+            if b.len() == n && b.iter().all(|b| b["state"] == json!("read")) {
+                return b;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the copy is still here");
+    };
+    let (_, first) = t.upload(&boss, "/api/v1/bills", jpeg("one")).await;
+    bills(1).await;
+    // Sent again by the phone, in another size.
+    let (_, r) = t.upload(&boss, "/api/v1/bills", jpeg("two!")).await;
+    assert_eq!(r["here"], json!(false));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let b = bills(1).await;
+    assert_eq!(b[0]["id"], first["id"]);
+    // Brought by the import, with a reading of its own.
+    let (_, r) = t.upload(&boss, "/api/v1/bills?read=0", jpeg("three")).await;
+    let read = json!({"cmd_id": "import-read-1", "name": "bill.read", "args": {"id": r["id"], "merchant": "DEMO CAFE", "date": "2026-04-02", "total": 99.0, "details": {"import_key": "old-1"}}});
+    let r = t
+        .call("POST", "/api/v1/enrich/command", &boss, Some(read))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let b = bills(1).await;
+    assert_eq!(b[0]["id"], first["id"]);
+    // Another picture stays.
+    let mut other = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0];
+    other.extend(b"another photo".repeat(20));
+    t.upload(&boss, "/api/v1/bills", other).await;
+    bills(2).await;
 }

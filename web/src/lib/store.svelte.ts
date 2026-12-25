@@ -1388,6 +1388,14 @@ class Store {
 		void this.billWrite(text, ['receipt-patch', id, JSON.stringify(patch)], this.patchReceipt(id, patchedReceipt(r, patch)));
 		return true;
 	}
+	/** Which of a bill's two days counts: the printed one or the photo's. */
+	pickDay(id: string, from: 'printed' | 'photo') {
+		const r = this.receipts.find((x: Any) => x.id === id);
+		const day = r?.days?.[from];
+		if (!day) return;
+		const patch = { date: day, details: { date_from: from } };
+		void this.billWrite('Date saved.', ['receipt-patch', id, JSON.stringify(patch)], this.patchReceipt(id, { date: day, days: { ...r.days, from } }));
+	}
 	/** Yes, the payment Pennywise found for this bill is the one. */
 	confirmReceipt(id: string, txnId: string) {
 		this.write(['receipt-confirm', id], this.patchReceipt(id, { state: 'linked', transactionId: txnId, suggestedTxn: null, needsReview: false }));

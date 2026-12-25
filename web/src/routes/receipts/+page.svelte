@@ -127,6 +127,7 @@
 		arriving: 'No order is on its way.',
 		owed: 'Nobody owes you for a bill.',
 		nocat: 'Every bill has a category.',
+		date: 'No bill has two dates.',
 		all: 'No bills yet.',
 		linked: 'No bill is linked yet.',
 		cash: 'No bill is marked as paid in cash.',

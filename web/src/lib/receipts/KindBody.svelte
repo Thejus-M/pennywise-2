@@ -8,6 +8,7 @@
 	import SalarySlip from './kinds/SalarySlip.svelte';
 	import TrainTicket from './kinds/TrainTicket.svelte';
 	import UpiSlip from './kinds/UpiSlip.svelte';
+	import WhichDate from './WhichDate.svelte';
 	import { kindOf } from './kinds.ts';
 
 	let {
@@ -35,6 +36,7 @@
 	const kind = $derived(kindOf(receipt).id);
 </script>
 
+<WhichDate {receipt} />
 {#if kind === 'upi'}<UpiSlip {receipt} {txn} {editable} />
 {:else if kind === 'salary'}<SalarySlip {receipt} {editable} {arrange} />
 {:else if kind === 'train'}<TrainTicket {receipt} {txn} {editable} />

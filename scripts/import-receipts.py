@@ -33,6 +33,7 @@ import os
 import sqlite3
 import sys
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools/import"))
@@ -103,6 +104,18 @@ def put_split(api, bid: str, want: dict, bill: dict) -> str:
     return "exact"
 
 
+def made_at(rc) -> str:
+    """The widget dates a bill by its photo, and its smaller copy of the photo has no date inside."""
+    return urllib.parse.urlencode({"taken": f"{rc['date']} {rc['time'] or '00:00'}:00"}) if rc["date"] else ""
+
+
+def own_kind(rc) -> bool:
+    """A ticket, a UPI screen, a salary slip …: the widget knows shop bills only and has no show, film or
+    UPI number. Pennywise 2 reads such a photo itself."""
+    kind, sure = signs.detect(rc["raw_text"] or "")
+    return sure and kind != signs.BILL
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true", help="write (without it: dry run)")
@@ -122,6 +135,7 @@ def main() -> int:
     done = json.loads(state_file.read_text()) if state_file.exists() else {}
     done.setdefault("bills", {})   # old id -> Pennywise 2 bill
     done.setdefault("splits", [])  # old ids whose split is settled for good
+    done.setdefault("own", [])     # old ids that Pennywise 2 reads itself (once)
 
     def save():
         state_file.write_text(json.dumps(done))
@@ -158,14 +172,27 @@ def main() -> int:
         elif bid not in live:
             continue  # brought before, then removed in Pennywise 2: leave it out
         try:
-            if bid and live[bid]["state"] == "read":
+            has = live[bid]["details"] or {} if bid else {}
+            if a.apply and own_kind(rc) and rid not in done["own"] and not has.get("kind") and not has.get("edited"):
+                b = common.receipt(conn, rc)
+                if not b["read"]["details"]["manual"]:
+                    if bid:
+                        api.call("POST", f"/api/v1/bills/{bid}/read", {})
+                    else:
+                        bid = api.call("POST", f"/api/v1/bills?{made_at(rc)}", raw=b["photo"], ctype="image/jpeg")["id"]
+                        n["new"] += 1
+                    done["bills"][rid] = bid
+                    done["own"].append(rid)
+                    save()
+                    continue
+            if bid and (live[bid]["state"] == "read" or rid in done["own"]):
                 n["already here"] += 1
             else:
                 n["new"] += 1
                 if a.apply:
                     b = common.receipt(conn, rc)
                     if not bid:
-                        bid = api.call("POST", "/api/v1/bills?read=0", raw=b["photo"], ctype="image/jpeg")["id"]
+                        bid = api.call("POST", f"/api/v1/bills?read=0&{made_at(rc)}", raw=b["photo"], ctype="image/jpeg")["id"]
                         done["bills"][rid] = bid
                         save()
                     read = dict(b["read"])
@@ -175,6 +202,8 @@ def main() -> int:
             want = old_split(conn, rid)
             if want and not a.apply:
                 sp["kept" if rid in done["splits"] else "waiting"] += 1
+            elif want and live[bid]["state"] != "read":
+                sp["waiting"] += 1
             elif want and rid not in done["splits"]:
                 how = put_split(api, bid, want, live[bid])
                 sp[how] += 1

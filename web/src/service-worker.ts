@@ -13,7 +13,7 @@ const EXTRA = ['/icon.svg', '/icon-192.png', '/manifest.webmanifest', '/fonts/jb
 const PHOTO = /^\/api\/v1\/bills\/[^/]+\/(photo|items\/\d+\/photo)$/;
 /** A PC out of reach often hangs and does not fail: then the saved copy shows after this time. */
 const PAGE_WAIT = 1500;
-const PHOTO_WAIT = 2000;
+const PHOTO_WAIT = 80;
 
 sw.addEventListener('install', (event) => {
 	event.waitUntil(
@@ -43,6 +43,10 @@ const after = <T>(ms: number, v: T) => new Promise<T>((ok) => setTimeout(() => o
 
 async function photo(event: FetchEvent, path: string): Promise<Response> {
 	const user = await device.current();
+	const hit = user ? await device.getPhoto(path, user) : null;
+	const saved = () => new Response(hit!.data, { headers: { 'content-type': hit!.type, 'cache-control': 'no-store' } });
+	// The photo of a bill never changes: the saved one is the photo.
+	if (hit && path.endsWith('/photo') && !path.includes('/items/')) return saved();
 	const net = fetch(event.request).then(async (res) => {
 		if (user && res.ok) {
 			const data = await res.clone().arrayBuffer();
@@ -52,10 +56,9 @@ async function photo(event: FetchEvent, path: string): Promise<Response> {
 		return res;
 	});
 	event.waitUntil(net.then(() => undefined, () => undefined));
-	const hit = user ? await device.getPhoto(path, user) : null;
 	if (!hit) return net.catch(() => Response.error());
-	const saved = () => new Response(hit.data, { headers: { 'content-type': hit.type, 'cache-control': 'no-store' } });
-	// A server fault shows the saved photo; "log in" and "not there" are real answers.
+	// The saved picture of an item or a film shows at once; a newer one is saved meanwhile. "Log in" and
+	// "not there" are real answers when they come in time.
 	const got = await Promise.race([net.then((r) => (r.status >= 500 ? null : r), () => null), after(PHOTO_WAIT, null)]);
 	return got ?? saved();
 }
