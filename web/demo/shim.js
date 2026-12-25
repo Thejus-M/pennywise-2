@@ -21,6 +21,16 @@
 		history.pushState = (s, t, u) => pushState.call(history, s, t, up ? out(u) : u);
 		history.replaceState = (s, t, u) => replaceState.call(history, s, t, up ? out(u) : u);
 		addEventListener('popstate', () => { strip(); setTimeout(show); }, true);
+		// A link that opens another tab, or is copied, needs the whole address.
+		const whole = (e) => {
+			const a = e.target.closest?.('a[href^="/"]');
+			if (!a) return;
+			const app = '/' + a.getAttribute('href').replace(BASE, '').replace(/^\//, '');
+			const plain = e.type === 'click' && !(e.ctrlKey || e.metaKey || e.shiftKey);
+			a.setAttribute('href', plain ? app : BASE + app.slice(1));
+			if (!plain) setTimeout(() => a.setAttribute('href', app), e.type === 'contextmenu' ? 20_000 : 500);
+		};
+		for (const kind of ['click', 'auxclick', 'contextmenu']) addEventListener(kind, whole, true);
 		const look = setInterval(() => { if (document.querySelector('.app nav, .app main')) { clearInterval(look); setTimeout(() => { up = true; show(); }, 300); } }, 150);
 	}
 	// The app's own worker would take the place of the demo's.

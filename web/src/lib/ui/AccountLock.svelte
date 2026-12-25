@@ -18,12 +18,12 @@
 </script>
 
 {#if through}
-	<Ask text="Unlock this account? A fetch can then change or remove payments up to {M.formatDate(through)}." yes="Unlock" onyes={unlock}>{#snippet children(ask)}<button class="lock on" title="Rows up to {M.formatDate(through)} are locked. Click to unlock." onclick={ask}>
+	<Ask text="Unlock this account? A fetch can then change or remove payments up to {M.formatDate(through)}." yes="Unlock" onyes={unlock}>{#snippet children(ask)}<button type="button" class="lock on" title="Rows up to {M.formatDate(through)} are locked. Click to unlock." onclick={ask}>
 		<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3" /></svg>
 		<span>locked to {M.formatDate(through)}</span>
 	</button>{/snippet}</Ask>
 {:else}
-	<button class="lock" title={problems ? 'The payments do not add up to the bank’s balance yet, so this account cannot be locked' : 'Check the payments against the bank’s last balance, then lock them'} onclick={lock}>
+	<button type="button" class="lock" title={problems ? 'The payments do not add up to the bank’s balance yet, so this account cannot be locked' : 'Check the payments against the bank’s last balance, then lock them'} onclick={lock}>
 		<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0" /></svg>
 		<span>lock</span>
 	</button>

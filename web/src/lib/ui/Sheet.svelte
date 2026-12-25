@@ -21,7 +21,7 @@
 	<div class="grab" aria-hidden="true"></div>
 	<header>
 		<div class="t"><h2>{title}</h2>{#if sub}<p>{sub}</p>{/if}</div>
-		<button class="sh-x" data-close aria-label="Close" onclick={onclose}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+		<button type="button" class="sh-x" data-close aria-label="Close" onclick={onclose}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
 	</header>
 	</div>
 	<div class="body">{@render children()}</div>

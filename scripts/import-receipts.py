@@ -32,6 +32,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 import urllib.error
 import urllib.parse
 from pathlib import Path
@@ -208,6 +209,13 @@ def main() -> int:
                     read["details"] = {**read["details"], "import_key": rid}
                     api.cmd("bill.read", {"id": bid, **read})
                     now = next((x for x in bills() if x["id"] == bid), None)
+                    if same_day_and_total(live, rc, set(done["bills"].values())):
+                        # Pennywise looks now if its picture is here already: the split must not go on a copy.
+                        for _ in range(20):
+                            if not now:
+                                break
+                            time.sleep(0.5)
+                            now = next((x for x in bills() if x["id"] == bid), None)
                     if not now:  # the same picture was here already: that bill has this receipt now
                         now = next((x for x in live.values() if (x.get("details") or {}).get("import_key") == rid), None) or \
                             same_day_and_total(live, rc, set(done["bills"].values()))

@@ -54,6 +54,9 @@
 	}
 	HTMLInputElement.prototype.click = new Proxy(HTMLInputElement.prototype.click, { apply: (f, el, a) => (el.type === 'file' ? void sample(el) : Reflect.apply(f, el, a)) });
 	addEventListener('click', (e) => { if (e.target instanceof HTMLInputElement && e.target.type === 'file') { e.preventDefault(); void sample(e.target); } }, true);
+	// A code from a real SMS has no place here; the tour's own paste is not a trusted one.
+	addEventListener('paste', (e) => { if (e.isTrusted && e.target.closest?.('.boxes')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+	for (const kind of ['dragenter', 'dragover']) addEventListener(kind, (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.stopImmediatePropagation(); e.dataTransfer.dropEffect = 'none'; } }, true);
 	for (const kind of ['drop', 'paste']) addEventListener(kind, (e) => { if ((e.dataTransfer ?? e.clipboardData)?.files?.length) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 
 	// ---- what comes next
@@ -68,6 +71,8 @@
 	function step(s) {
 		const path = globalThis.demoPath();
 		const busy = s.job && !s.job.over && !s.job.stopped;
+		// The code comes from here at each fetch, also long after the tour.
+		if (s.asks && document.querySelector('dialog[open] .boxes')) return { n: s.has ? 0 : 2, head: 'The bank asks for a code', text: 'It comes as an SMS. The demo has one ready.', next: 'Fill the code', run: code, ...(s.has ? { skip: '' } : {}) };
 		if (at === 'off') return null;
 		if (at === 'hello') return { mid: true, head: 'Welcome to pennywise', text: 'See how a new user starts: add a bank, fetch the payments, add a bill. It takes about a minute. All data is made up, and nothing that you do leaves this browser.', next: 'Start the tour', run: () => to('on'), skip: 'Show me everything' };
 		if (!s.bank) {
@@ -79,7 +84,6 @@
 		}
 		if (!s.has) {
 			if (!s.asks && document.querySelector('dialog[open]')) return { n: 2, head: 'The bank checks the code', text: 'One moment.' };
-			if (s.asks && document.querySelector('dialog[open] .boxes')) return { n: 2, head: 'The bank asks for a code', text: 'It comes as an SMS. The demo has one ready.', next: 'Fill the code', run: code };
 			if (busy) {
 				const watch = [...document.querySelectorAll('.dock button')].find((b) => /^Watch$/.test(b.textContent.trim()));
 				return { n: 2, el: watch, head: 'The fetch works alone', text: 'Three banks at once. Tap “Watch” to see the page of a bank as Pennywise reads it.', ...(watch ? { next: 'Watch', run: press(watch) } : {}) };
@@ -102,7 +106,7 @@
 			}
 			const slip = document.querySelector('section[aria-label="Reading a bill"]');
 			if (!s.read || (slip && !button(/Open$/, slip))) return { n: 4, head: 'A model on your own computer reads it', text: 'You see its words as they come. No photo goes to a cloud service.' };
-			return { n: 4, head: 'The bill found its payment', text: 'The items, their prices and categories are on the payment now.', next: 'Open the bill', run: () => { if (slip) button(/Open$/, slip)?.click(); to('bill'); } };
+			return { n: 4, head: 'The bill found its payment', text: 'The items, their prices and categories are on the payment now.', next: slip ? 'Open the bill' : 'Next', run: () => { if (slip) button(/Open$/, slip)?.click(); to('bill'); } };
 		}
 		if (document.querySelector('[role=dialog], dialog[open]')) return { n: 4, head: 'Each item with its price', text: 'In the real app, a tap on a value corrects it. Close the bill to go on.', skip: '' };
 		return { mid: true, head: 'That was the start', text: 'Look around: Bills, Trips, People, Insights and Settings have made-up data too. Changes are not kept.', next: 'Look around', run: () => to('off'), skip: '' };
@@ -181,9 +185,9 @@
 			const was = seen;
 			seen = await api('state');
 			// The bill is read: the page asks for it itself. Nothing more to do here than to draw.
-			if (!was || at !== 'off') draw();
+			draw();
 		} catch { /* the worker starts again by itself */ }
-		setTimeout(look, at === 'off' ? 4000 : 500);
+		setTimeout(look, at === 'off' ? 1000 : 500);
 	}
 	new MutationObserver(lock).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] });
 	addEventListener('scroll', () => at !== 'off' && draw(), { capture: true, passive: true });
