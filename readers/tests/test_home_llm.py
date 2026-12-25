@@ -11,6 +11,7 @@ from pwread import guess, home_llm, llm
 class Fake(BaseHTTPRequestHandler):
     busy = vision = False
     task = 7
+    path = "/m/Qwen3.5-9B.gguf"
     asked: list = []
     reply = '{"ok": 1}'
     cut = False
@@ -27,7 +28,7 @@ class Fake(BaseHTTPRequestHandler):
         c = type(self)
         assert self.headers["Authorization"] == "Bearer k"
         if self.path == "/props":
-            return self._json({"modalities": {"vision": c.vision}, "model_path": "/m/Big-9B.gguf"})
+            return self._json({"modalities": {"vision": c.vision}, "model_path": c.path})
         self._json([{"is_processing": c.busy, "id_task": c.task, "n_ctx": 8000}])
 
     def do_POST(self):
@@ -53,7 +54,9 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setenv("PW_LLM_DIR", str(tmp_path))
     monkeypatch.setattr(home_llm, "QUIET", 0.05)
     monkeypatch.setattr(home_llm, "LOOK_EVERY", 0.02)
+    monkeypatch.setattr(home_llm, "WAIT", 0.0)
     monkeypatch.setattr(home_llm, "_last_task", None)
+    monkeypatch.setattr(home_llm, "_gave_up", None)
     yield F
     s.shutdown()
 
@@ -61,7 +64,7 @@ def server(tmp_path, monkeypatch):
 def test_an_answer_with_its_model_and_times(server):
     seen = []
     a = home_llm.answer("hi", on_text=lambda k, p: seen.append(k))
-    assert a["text"] == '{"ok": 1}' and a["model"] == "Big-9B (home server)" and not a["capped"]
+    assert a["text"] == '{"ok": 1}' and a["model"] == "Qwen3.5-9B (home server)" and not a["capped"]
     assert a["stats"]["eval_count"] == 3 and a["stats"]["eval_duration"] == 4_000_000
     assert seen == ["thinking", "answer"]
 
@@ -83,12 +86,30 @@ def test_it_stays_away_from_a_server_that_works_for_another_job(server):
     assert server.asked == []
 
 
+def test_a_busy_server_is_waited_for_and_the_reason_is_told(server, monkeypatch):
+    monkeypatch.setattr(home_llm, "WAIT", 5.0)
+    server.busy, waits = True, []
+
+    def wait():
+        waits.append(1)
+        server.busy = False
+    assert home_llm.answer("hi", on_wait=wait) and waits == [1] and home_llm.why == ""
+    monkeypatch.setattr(home_llm, "WAIT", 0.1)
+    server.busy = True
+    assert home_llm.answer("hi", on_wait=lambda: waits.append(2)) is None and home_llm.why == "busy"
+    # One wait for nothing is enough for a while.
+    assert home_llm.answer("hi", on_wait=lambda: waits.append(3)) is None and waits == [1, 2]
+    assert home_llm.answer("hi", images=["AA"]) is None and home_llm.why == "blind"
+
+
 def test_no_photo_for_a_model_that_cannot_see_and_no_text_that_is_too_long(server):
     assert home_llm.answer("hi", images=["AA"]) is None
     assert home_llm.answer("x" * 30000) is None
     assert server.asked == []
     server.vision = True
     assert home_llm.answer("hi", images=["AA"])
+    server.path = "/m/gemma-4-E4B.gguf"  # it sees, but it reads bills badly
+    assert home_llm.answer("hi", images=["AA"]) is None and home_llm.why == "blind"
 
 
 def test_an_answer_that_was_cut_off_is_no_answer(server):
@@ -114,7 +135,7 @@ def test_the_reader_and_the_category_guess_ask_it_first_and_the_local_model_afte
     said = []
     monkeypatch.setattr(guess, "out", lambda **f: said.append(f))
     assert guess.run({"rows": rows, "categories": cats}) == 0
-    assert said[0]["results"][0]["category"] == "Food Out" and said[-1]["model"] == "Big-9B (home server)"
+    assert said[0]["results"][0]["category"] == "Food Out" and said[-1]["model"] == "Qwen3.5-9B (home server)"
     server.busy = True
     assert llm.generate_json("gemma4:e2b", "hi") == {"ok": 2} and local
 

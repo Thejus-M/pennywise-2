@@ -26,6 +26,17 @@ pub struct Ask {
     take: Option<String>,
 }
 
+/// A ticket that was read just now: save its film's poster when one film surely has this name.
+pub(crate) async fn by_itself(st: &AppState, db: &UserDb, id: &str) -> bool {
+    let ask = Ask {
+        film: None,
+        list: false,
+        take: None,
+    };
+    let r = look(st, db, id.to_string(), ask, true).await;
+    r.is_ok_and(|r| r["saved"] == json!(true))
+}
+
 /// `POST /api/v1/bills/{id}/poster`: `{saved}` when one film has this name, else
 /// `{found}`: up to four pages with their pictures, for the user to pick from.
 pub async fn find(
@@ -34,6 +45,11 @@ pub async fn find(
     Path(id): Path<String>,
     Json(a): Json<Ask>,
 ) -> ApiResult<Json<Value>> {
+    Ok(Json(look(&st, &db, id, a, false).await?))
+}
+
+/// `only_sure`: nobody is there to pick from a list.
+async fn look(st: &AppState, db: &UserDb, id: String, a: Ask, only_sure: bool) -> ApiResult<Value> {
     let id2 = id.clone();
     let (kind, film, year) = db
         .with(move |v| {
@@ -56,7 +72,7 @@ pub async fn find(
         return Err(ApiError::invalid("type the name of the film first"));
     }
     let away = || ApiError::invalid("No poster source answered. Try again later.");
-    let mut films = from_media(name).await;
+    let mut films = from_media(&st.tune().text("poster_media"), name).await;
     if films.is_empty() {
         let raw = get(&search_url(name), 512 * 1024).await.ok_or_else(away)?;
         let answer: Value = serde_json::from_slice(&raw).map_err(|_| away())?;
@@ -68,6 +84,9 @@ pub async fn find(
         None => sure(&films, name, year),
     };
     let Some(f) = one else {
+        if only_sure {
+            return Ok(json!({ "saved": false }));
+        }
         let mut out = Vec::new();
         for f in &films {
             if let Some(b) = get(&f.picture, 2 * 1024 * 1024).await
@@ -77,12 +96,12 @@ pub async fn find(
                     "image_b64": data_encoding::BASE64.encode(&b) }));
             }
         }
-        return Ok(Json(json!({ "saved": false, "found": out })));
+        return Ok(json!({ "saved": false, "found": out }));
     };
     let bytes = get(&f.picture, 2 * 1024 * 1024).await.ok_or_else(away)?;
     let mime = crate::bills::sniff(&bytes).ok_or_else(away)?;
     // The cutter does not have to look for a poster on the photo any more.
-    let cut = crate::bills::cutter(&st);
+    let cut = crate::bills::cutter(st);
     db.with(move |v| {
         let blob = bill::put_photo(&v.blobs, &bytes, mime)?;
         let args = json!({ "id": id, "photos": [{ "line": 0, "poster": true, "blob_id": blob }], "cut": cut });
@@ -90,7 +109,7 @@ pub async fn find(
     })
     .await?;
     db.changed().await;
-    Ok(Json(json!({ "saved": true, "title": f.title })))
+    Ok(json!({ "saved": true, "title": f.title }))
 }
 
 struct Film {
@@ -108,10 +127,10 @@ fn search_url(name: &str) -> String {
 }
 
 /// The films the media server on this computer knows by this name. None when it is off.
-async fn from_media(name: &str) -> Vec<Film> {
-    let Ok(base) = std::env::var("PW_MEDIA") else {
+async fn from_media(base: &str, name: &str) -> Vec<Film> {
+    if base.is_empty() {
         return Vec::new();
-    };
+    }
     let name = name.split(['(', '[']).next().unwrap_or(name).trim();
     let url = format!(
         "{}/api/tmdb/search-movies?query={}",

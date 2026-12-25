@@ -32,14 +32,18 @@ fn stamp() -> Option<String> {
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;
-    Some(format!("{}:{}", t.as_secs(), m.len()))
+    // The number goes up when the script brings more than before: then it runs once more.
+    Some(format!("2:{}:{}", t.as_secs(), m.len()))
 }
 
 /// Start the import for `username` when it is the owner's account (`PW_IMPORT_USER`,
 /// default `admin`). Returns at once.
 pub(crate) fn after_unlock(st: &AppState, username: &str, token: &str, csrf: &str) {
     let owner = std::env::var("PW_IMPORT_USER").unwrap_or_else(|_| "admin".into());
-    if std::env::var("PW_IMPORT_OFF").is_ok() || !username.eq_ignore_ascii_case(&owner) {
+    if !st.tune().on("widget_import")
+        || std::env::var("PW_IMPORT_OFF").is_ok()
+        || !username.eq_ignore_ascii_case(&owner)
+    {
         return;
     }
     let Some(now) = stamp() else { return };

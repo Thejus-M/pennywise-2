@@ -43,6 +43,8 @@ from .meta import meal_period, prompt_context
 # Deliberately not "localhost" (which can resolve over the network on a
 # misconfigured system) and deliberately not read from the environment.
 OLLAMA_URL = "http://127.0.0.1:11434"
+LOCAL = True  # may this computer do the work (tune.py)
+THINK = True
 CONNECT_TIMEOUT = 5
 
 TEXT_MODEL = "qwen2.5:3b"
@@ -303,6 +305,8 @@ Read it directly from the image.
 
 
 def available() -> bool:
+    if not LOCAL:
+        return False
     try:
         urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=CONNECT_TIMEOUT)
         return True
@@ -441,7 +445,7 @@ class watch_load:
     def __enter__(self):
         if ON_STATE is not None:
             ready = loaded(self.model)
-            tell_state("prompt" if ready else "load", model=self.model, home=False, **self.more)
+            tell_state("prompt" if ready else "load", model=self.model, home=False, why=home_llm.why, **self.more)
             if not ready:
                 threading.Thread(target=self._wait, daemon=True).start()
         return self
@@ -450,7 +454,7 @@ class watch_load:
         while not self.done.wait(2):
             if loaded(self.model):
                 if not self.done.is_set():
-                    tell_state("prompt", model=self.model, home=False, **self.more)
+                    tell_state("prompt", model=self.model, home=False, why=home_llm.why, **self.more)
                 return
 
     def __exit__(self, *exc) -> None:
@@ -698,7 +702,7 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
               # default (5 minutes) unloads it, so the next scan pays a full load.
               "keep_alive": KEEP_ALIVE}
     if thinks(model):
-        payload["think"] = think
+        payload["think"] = think and THINK
     if images:
         payload["images"] = [base64.b64encode(b).decode("ascii") for b in images]
     started = time.monotonic()
@@ -710,7 +714,7 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
         elif on_chunk:
             on_chunk(piece)
 
-    home = home_llm.answer(prompt, payload.get("images"), num_predict, on_text=heard,
+    home = home_llm.answer(prompt, payload.get("images"), num_predict, on_text=heard, on_wait=lambda: tell_state("home"),
                            on_start=lambda m: tell_state("prompt", model=m, home=True, **asked))
     if home is not None:
         out = _wrap(home["text"])
@@ -721,6 +725,8 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
                           image_sizes[0] if image_sizes else None)
             return out
         log(f"{home['model']} gave no usable answer; asking {model}", on_chunk)
+    if not LOCAL:
+        return {}
     attempts = 1 + max(retries, 0)
     resized = False
     waited = False
@@ -852,11 +858,11 @@ def structure_from_text(raw_text: str, model: str = TEXT_MODEL, timeout: int = R
 
 def structure_from_image(color_image: np.ndarray, model: str = DEFAULT_VISION_MODEL,
                          timeout: int = READ_TIMEOUT, on_chunk=None, photo_meta: dict | None = None,
-                         feedback: str | None = None, max_width: int | None = None, extra: str = "") -> dict:
+                         feedback: str | None = None, max_width: int | None = None, question: str = "") -> dict:
     """Hand the photo itself to a vision model. Slower, and not bounded by
     whatever OCR already got wrong. The photo goes at `max_width` (MAX_WIDTH)."""
-    prompt = (VISION_PROMPT.replace("<<<PHOTO_META>>>", prompt_context(photo_meta))
-              .replace("<<<FEEDBACK>>>", _feedback(feedback))) + extra
+    prompt = ((question or VISION_PROMPT).replace("<<<PHOTO_META>>>", prompt_context(photo_meta))
+              .replace("<<<FEEDBACK>>>", _feedback(feedback)))
     image, size = _encode(color_image, max_width)
     # The feedback call is a second chance already: it gets no retry of its own.
     return generate_json(model, prompt, images=[image], image_sizes=[size], timeout=timeout,

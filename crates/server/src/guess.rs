@@ -56,7 +56,7 @@ fn set(st: &AppState, vault: &str, f: impl FnOnce(&mut Run)) {
 /// to the user, how many payments could still be asked about, and the run.
 pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
     let (list, open, seen_at, reasons) = db
-        .with(|v| {
+        .read(|v| {
             Ok((
                 guess::list(&v.main)?,
                 guess::n_open(&v.main)?,
@@ -73,7 +73,7 @@ pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
             .get(db.vault_id())
             .cloned()
     };
-    if get().is_none() && open > 0 {
+    if get().is_none() && open > 0 && crate::tune::mine(&db).await.on("ai_auto") {
         kick(st.clone(), db.clone(), Vec::new());
     }
     let run = get().unwrap_or_default();
@@ -167,6 +167,16 @@ pub async fn start(
     let n = ids.len();
     kick(st, db, ids);
     Ok(Json(json!({ "running": true, "asked": n })))
+}
+
+/// Payments came: ask about them, unless an admin turned that off.
+pub(crate) fn by_itself(st: &AppState, db: &UserDb) {
+    let (st, db) = (st.clone(), db.clone());
+    tokio::spawn(async move {
+        if crate::tune::mine(&db).await.on("ai_auto") {
+            kick(st, db, Vec::new());
+        }
+    });
 }
 
 /// Start a run in the background; one that works already looks again when it
@@ -324,6 +334,7 @@ async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
         .map_err(|_| "the local model could not start".to_string())?;
     let mut line = req.to_string();
     line.push('\n');
+    let line = crate::tune::mine(db).await.with_models(&line, db.admin);
     drop(req);
     let mut stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");

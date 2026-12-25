@@ -464,7 +464,9 @@ pub async fn bank_log(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Valu
 }
 
 pub async fn banks(State(st): State<AppState>, who: Authed, db: UserDb) -> ApiResult<Json<Value>> {
-    let clipboard = is_admin(&who) && !st.cfg().clipboard.is_empty();
+    let clipboard = is_admin(&who)
+        && !st.cfg().clipboard.is_empty()
+        && crate::tune::mine(&db).await.on("otp_clipboard");
     let job = crate::jobs::current(&st, &db);
     let mut banks =
         serde_json::to_value(db.banks().await?).map_err(|_| crate::error::ApiError::internal())?;
@@ -614,7 +616,7 @@ pub async fn job_cancel(
 /// People I split with, what each owes, and their parts.
 pub async fn people(db: UserDb) -> ApiResult<Json<Value>> {
     let (p, contacts) = db
-        .with(|v| {
+        .read(|v| {
             Ok((
                 pennywise_store::split::people(&v.main)?,
                 pennywise_store::views::contacts(&v.main)?,
@@ -637,7 +639,7 @@ pub async fn recurring(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Va
         .and_then(pennywise_core::calendar::Date::parse)
         .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?;
     let (s, g) = db
-        .with(move |v| {
+        .read(move |v| {
             Ok((
                 pennywise_store::recurring::series(&v.main, today)?,
                 pennywise_store::recurring::suggestions(&v.main, today)?,
@@ -655,7 +657,7 @@ pub async fn cards(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value>
         .and_then(pennywise_core::calendar::Date::parse)
         .ok_or_else(|| crate::error::ApiError::invalid("today: use YYYY-MM-DD"))?;
     let c = db
-        .with(move |v| Ok(pennywise_store::card::cards(&v.main, today)?))
+        .read(move |v| Ok(pennywise_store::card::cards(&v.main, today)?))
         .await?;
     Ok(Json(json!({ "cards": c })))
 }
@@ -689,7 +691,7 @@ pub async fn wealth(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value
 /// `GET /api/v1/views/goods`: items from the bills with their price history.
 pub async fn goods(db: UserDb) -> ApiResult<Json<Value>> {
     let g = db
-        .with(|v| Ok(pennywise_store::goods::list(&v.main)?))
+        .read(|v| Ok(pennywise_store::goods::list(&v.main)?))
         .await?;
     Ok(Json(json!({ "goods": g })))
 }
@@ -761,7 +763,7 @@ pub async fn trips(db: UserDb, Query(q): Query<TodayQ>) -> ApiResult<Json<Value>
         ),
     };
     let (t, never) = db
-        .with(move |v| Ok(pennywise_store::trip::list_on(&v.main, today)?))
+        .read(move |v| Ok(pennywise_store::trip::list_on(&v.main, today)?))
         .await?;
     Ok(Json(json!({ "trips": t, "never": never })))
 }

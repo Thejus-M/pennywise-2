@@ -109,11 +109,7 @@ async fn start_session(
 ) -> ApiResult<Response> {
     let (token, csrf) = state
         .blocking(move |st| {
-            let vault = crate::tenancy::open_vault(st, &who)?;
-            crate::feed::refresh(st, &vault);
-            let vid = vault.id.clone();
-            st.inner.registry.insert(vault);
-            crate::tenancy::after_unlock(st, vid);
+            crate::tenancy::unlock(st, &who)?;
             st.system(|s| -> ApiResult<(String, String)> {
                 s.login_succeeded(&who)?;
                 if let Some(old) = old {
@@ -202,11 +198,7 @@ pub async fn unlock(
     }
     state
         .blocking(move |st| {
-            let vault = crate::tenancy::open_vault(st, &who)?;
-            crate::feed::refresh(st, &vault);
-            let vid = vault.id.clone();
-            st.inner.registry.insert(vault);
-            crate::tenancy::after_unlock(st, vid);
+            crate::tenancy::unlock(st, &who)?;
             st.system(|s| Ok(s.login_succeeded(&who)?))
         })
         .await?;
@@ -223,7 +215,7 @@ pub async fn logout(State(state): State<AppState>, a: Authed) -> ApiResult<Respo
             st.not_away(&a.token);
             // The PC in use stays open when the phone logs out.
             let elsewhere = st.system(|s| -> ApiResult<bool> {
-                Ok(s.used_elsewhere(&a.session.user_id, &a.token)?)
+                Ok(s.used_elsewhere(&a.session.user_id, &a.token, &st.all_away())?)
             })?;
             if !elsewhere {
                 st.inner.registry.lock_vault(&vault_id);
@@ -673,11 +665,7 @@ async fn open_with(
             let who = st.system(|s| s.device_slot_unlock(&user_id, kind, &device_id, &material));
             let out: ApiResult<Result<(), bool>> = match who {
                 Ok(who) => {
-                    let vault = crate::tenancy::open_vault(st, &who)?;
-                    crate::feed::refresh(st, &vault);
-                    let vid = vault.id.clone();
-                    st.inner.registry.insert(vault);
-                    crate::tenancy::after_unlock(st, vid);
+                    crate::tenancy::unlock(st, &who)?;
                     st.system(|s| s.login_succeeded(&who))?;
                     Ok(Ok(()))
                 }

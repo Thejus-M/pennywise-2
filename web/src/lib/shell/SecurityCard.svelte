@@ -8,6 +8,7 @@
 	import SettingRow from '#lib/settings/SettingRow.svelte';
 	import { settings } from '#lib/settings/state.svelte.ts';
 	import { p2, setCsrf } from '#lib/p2/client.ts';
+	import { api } from '#lib/api.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import * as device from '#lib/device.ts';
 	import Segment from '#lib/ui/Segment.svelte';
@@ -95,7 +96,8 @@
 	}
 	async function logOut() {
 		autolock.end();
-		const told = p2('/auth/logout', { body: {}, timeout: 6000 }).catch(() => null);
+		// By the bridge: it remembers a log out that the server did not hear.
+		const told = api.post('/logout').catch(() => null);
 		await device.lock();
 		await told;
 		location.href = '/';

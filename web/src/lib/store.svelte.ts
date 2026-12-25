@@ -332,6 +332,8 @@ class Store {
 		});
 		return moreFilter(rows, f, { receipts: this.receiptsByTxn, notes: this.txnNotes });
 	}
+	/** The same, with the picked categories: how long the list would be. */
+	listWith = (change: Any): Any[] => filterByPicks(this.rowsWith(change), this.picks);
 	filtered: Any[] = $derived(filterByPicks(this.beforeCategory, this.picks));
 	/** The list without the petrol returns: each is in its petrol payment. A search or a filter shows them. */
 	private joined: Any[] = $derived(this.filterCount || this.filter.q ? this.filtered : this.filtered.filter((t: Any) => !t.fuelReturn));
@@ -1385,6 +1387,14 @@ class Store {
 		if (patch.total !== undefined && ops.every((o) => o.op.startsWith('item'))) text += ` The total is now ₹${M.formatGrouped(patch.total)}.`;
 		void this.billWrite(text, ['receipt-patch', id, JSON.stringify(patch)], this.patchReceipt(id, patchedReceipt(r, patch)));
 		return true;
+	}
+	/** Which of a bill's two days counts: the printed one or the photo's. */
+	pickDay(id: string, from: 'printed' | 'photo') {
+		const r = this.receipts.find((x: Any) => x.id === id);
+		const day = r?.days?.[from];
+		if (!day) return;
+		const patch = { date: day, details: { date_from: from } };
+		void this.billWrite('Date saved.', ['receipt-patch', id, JSON.stringify(patch)], this.patchReceipt(id, { date: day, days: { ...r.days, from } }));
 	}
 	/** Yes, the payment Pennywise found for this bill is the one. */
 	confirmReceipt(id: string, txnId: string) {

@@ -124,6 +124,16 @@ case "$req" in *'"t":"guess"'*)
   echo "{\"t\":\"guess\",\"model\":\"fake\",\"done\":1,\"results\":[{\"id\":\"$id\",\"category\":\"$cat\",\"subcategory\":\"\",\"reason\":\"Because of $cat.\"}]}"
   echo '{"t":"done"}'
   exit 0;; esac
+# The small looks: a photo that says "same picture" looks like every other one that says so.
+case "$req" in *'"t":"look"'*)
+  l="$(grep -o '"[A-Za-z0-9+/=]*"' <<EOF | grep '/9j/' | while read -r p; do
+$req
+EOF
+  if printf %s "$p" | tr -d '"' | base64 -d 2>/dev/null | grep -qa 'same picture'; then g=80; else g=$(printf %s "$p" | cksum | cut -c1-2); fi
+  printf '"1500:%s",' "$g$g$g$g"; done)"
+  echo "{\"t\":\"look\",\"looks\":[${l%,}]}"; exit 0;; esac
+case "$req" in *'"t":"twin"'*)
+  if [ "$(printf %s "$req" | grep -o 'c2FtZSBwaWN0dXJl' | wc -l)" -ge 2 ]; then echo '{"t":"twin","same":true}'; else echo '{"t":"twin","same":false}'; fi; exit 0;; esac
 # A photo of zero bytes stands for a reader that dies without a word.
 case "$req" in *'"image_b64":"/9j/4AAAAAAAAAAA'*) echo run >> "$(dirname "$0")/crash.runs"; sleep 0.3; exit 1;; esac
 case "$req" in *'"image_b64":"/9j/'*) ;; *) echo '{"t":"error","msg":"no photo"}'; exit 1;; esac
@@ -2635,4 +2645,162 @@ async fn the_times_of_the_app_hold_names_only() {
         let r = t.call("POST", url, &boss, Some(bad)).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
     }
+}
+
+/// The long lists read on their own connections: they show a save at once, they close with the
+/// vault, and a second login does not disturb the first.
+#[tokio::test]
+async fn the_long_lists_see_each_save_and_close_with_the_vault() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let phone = t.login("anu", "anu-long-password-1").await;
+    let people = "/api/v1/views/people";
+    for (n, name) in ["Demo One", "Demo Two", "Demo Three"].iter().enumerate() {
+        let body = json!({"cmd_id": format!("test-person-{n}"), "name": "person.add", "args": {"name": name}});
+        let r = t.call("POST", "/api/v1/commands", &phone, Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        // Both reading connections, one after the other and at once.
+        let (a, b, c) = tokio::join!(
+            t.call("GET", people, &phone, None),
+            t.call("GET", people, &phone, None),
+            t.call("GET", "/api/v1/views/accounts", &phone, None)
+        );
+        for r in [&a, &b] {
+            assert_eq!(r.body["people"].as_array().unwrap().len(), n + 1);
+        }
+        assert_eq!(c.status, StatusCode::OK);
+        if n == 1 {
+            let laptop = t.login("anu", "anu-long-password-1").await;
+            let r = t.call("GET", people, &laptop, None).await;
+            assert_eq!(r.body["people"].as_array().unwrap().len(), 2);
+            t.call("POST", "/api/v1/auth/logout", &laptop, Some(json!({})))
+                .await;
+        }
+    }
+    // Every list of the first screen works on a connection that cannot write.
+    for v in [
+        "accounts",
+        "bills",
+        "banks",
+        "cards",
+        "goods",
+        "guesses",
+        "recurring",
+        "trips",
+        "vehicles",
+    ] {
+        let r = t
+            .call(
+                "GET",
+                &format!("/api/v1/views/{v}?today=2026-12-26"),
+                &phone,
+                None,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{v}: {}", r.raw);
+    }
+    t.call("POST", "/api/v1/auth/logout", &phone, Some(json!({})))
+        .await;
+    assert_eq!(
+        t.call("GET", people, &phone, None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+/// The same picture in another file (from the old Pennywise, or sent again) goes away by itself: before
+/// it is read when it waits, and after its reading came when an import brings it.
+#[tokio::test]
+async fn the_same_picture_in_another_file_goes_away() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let jpeg = |tail: &str| {
+        let mut j = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0];
+        j.extend(format!("same picture {tail}").repeat(9).bytes());
+        j
+    };
+    let bills = async |n: usize| {
+        for _ in 0..200 {
+            let r = t.call("GET", "/api/v1/views/bills", &boss, None).await;
+            let b = r.body["bills"].as_array().unwrap().clone();
+            if b.len() == n && b.iter().all(|b| b["state"] == json!("read")) {
+                return b;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the copy is still here");
+    };
+    let (_, first) = t.upload(&boss, "/api/v1/bills", jpeg("one")).await;
+    bills(1).await;
+    // Sent again by the phone, in another size.
+    let (_, r) = t.upload(&boss, "/api/v1/bills", jpeg("two!")).await;
+    assert_eq!(r["here"], json!(false));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let b = bills(1).await;
+    assert_eq!(b[0]["id"], first["id"]);
+    // Brought by the import, with a reading of its own.
+    let (_, r) = t.upload(&boss, "/api/v1/bills?read=0", jpeg("three")).await;
+    let read = json!({"cmd_id": "import-read-1", "name": "bill.read", "args": {"id": r["id"], "merchant": "DEMO CAFE", "date": "2026-04-02", "total": 99.0, "details": {"import_key": "old-1"}}});
+    let r = t
+        .call("POST", "/api/v1/enrich/command", &boss, Some(read))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let b = bills(1).await;
+    assert_eq!(b[0]["id"], first["id"]);
+    // Another picture stays.
+    let mut other = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0];
+    other.extend(b"another photo".repeat(20));
+    t.upload(&boss, "/api/v1/bills", other).await;
+    bills(2).await;
+}
+
+/// Each person has settings of their own; those of the whole server are for an admin.
+#[tokio::test]
+async fn each_person_sets_their_own_models() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let tune = "/api/v1/tune";
+    let value = |r: &Value, k: &str| {
+        let all = r["settings"].as_array().unwrap();
+        all.iter().find(|s| s["key"] == json!(k)).unwrap()["value"].clone()
+    };
+    let r = t.call("GET", tune, &boss, None).await;
+    assert_eq!(value(&r.body, "ai_home"), json!(true));
+    let set = |k: &str, v: Value| Some(json!({"key": k, "value": v}));
+    let r = t.call("POST", tune, &boss, set("ai_wait", json!(12))).await;
+    assert_eq!(value(&r.body, "ai_wait"), json!(12), "{}", r.raw);
+    let r = t
+        .call("POST", tune, &boss, set("ai_wait", json!(1000)))
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // Anu has her own, and none of the server.
+    let r = t.call("GET", tune, &anu, None).await;
+    assert_eq!(value(&r.body, "ai_wait"), json!(3));
+    assert!(!r.raw.contains("fetch_minutes"));
+    let r = t
+        .call("POST", tune, &anu, set("fetch_minutes", json!(60)))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    t.call(
+        "POST",
+        tune,
+        &anu,
+        set("home_url", json!("http://10.0.0.4:8080")),
+    )
+    .await;
+    let r = t
+        .call("POST", tune, &anu, set("home_key", json!("a-secret-key")))
+        .await;
+    assert_eq!(value(&r.body, "home_url"), json!("http://10.0.0.4:8080"));
+    assert_eq!(value(&r.body, "home_key"), json!(true));
+    let all = t.call("GET", "/api/v1/views/settings", &anu, None).await;
+    assert!(!r.raw.contains("a-secret-key") && !all.raw.contains("a-secret-key"));
+    let r = t
+        .call("POST", tune, &boss, set("fetch_minutes", json!(60)))
+        .await;
+    assert_eq!(value(&r.body, "fetch_minutes"), json!(60), "{}", r.raw);
+    let r = t.call("GET", tune, &boss, None).await;
+    assert_eq!(value(&r.body, "ai_wait"), json!(12));
 }

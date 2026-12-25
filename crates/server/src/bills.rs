@@ -23,10 +23,6 @@ use tokio::process::Command;
 
 /// The largest photo accepted (a phone camera JPEG is 2-6 MB).
 pub const MAX_PHOTO: usize = 12 * 1024 * 1024;
-/// The longest one read may take (the vision model on a CPU). One model call
-/// may run 30 minutes (pwread's READ_TIMEOUT), and a read is the bill, at most
-/// one re-read and the category calls, so 15 minutes stopped slow reads.
-const READ_LIMIT: Duration = Duration::from_secs(45 * 60);
 
 /// Bills waiting or being read, by bill id. The model's text is kept in
 /// memory only while the bill is read, for the bill's own vault, and dropped
@@ -54,6 +50,8 @@ pub struct Live {
     model: String,
     /// The model runs on the server at home, not on this computer.
     home: bool,
+    /// Why it does not: away, busy, blind, long or failed.
+    why: &'static str,
     /// Tokens of the question with its photo (about), and of the answer so far.
     tokens_in: u64,
     tokens: u64,
@@ -69,6 +67,8 @@ impl Live {
     fn state(&mut self, m: &Value) {
         let step = match m["step"].as_str() {
             Some("load") => "load",
+            // It waits for the server at home: another job uses that.
+            Some("home") => "home",
             Some("prompt") => "prompt",
             Some("think") => {
                 self.tokens += 1;
@@ -90,6 +90,10 @@ impl Live {
             // A new question.
             self.model = model.chars().take(80).collect();
             self.home = m["home"] == json!(true);
+            self.why = ["away", "busy", "blind", "long", "failed"]
+                .into_iter()
+                .find(|w| m["why"] == *w)
+                .unwrap_or("");
             self.job = m["job"]
                 .as_str()
                 .unwrap_or_default()
@@ -200,7 +204,7 @@ pub async fn live(
     };
     Ok(Json(json!({
         "stage": l.stage, "text": l.text, "place": place, "of": mine.len(), "behind": behind,
-        "step": l.step, "seconds": l.since.elapsed().as_secs(), "job": l.job, "model": l.model, "home": l.home,
+        "step": l.step, "seconds": l.since.elapsed().as_secs(), "job": l.job, "model": l.model, "home": l.home, "why": l.why,
         "tokens_in": l.tokens_in, "tokens": l.tokens, "thought": l.thought,
     })))
 }
@@ -228,6 +232,8 @@ pub struct UploadQuery {
     read: Option<u8>,
     /// The bill this is another photo of (a second screenshot of one order).
     page_of: Option<String>,
+    /// When the picture was made, as the phone says it ("2026-12-22 19:51:34"). The photo's own date wins.
+    taken: Option<String>,
 }
 
 /// `POST /api/v1/bills`: the body is the photo itself.
@@ -264,7 +270,7 @@ pub async fn upload(
             let r = UserDb::server_cmd(
                 v,
                 "bill.add",
-                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn, "taken": pennywise_store::exif::photo_info(&bytes).taken }),
+                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn, "taken": pennywise_store::exif::photo_info(&bytes).taken.or(q.taken) }),
             )?;
             let id = r["id"].as_str().unwrap_or_default().to_string();
             if let Some(main) = q.page_of {
@@ -518,7 +524,10 @@ fn crop_old(st: &AppState, db: &UserDb) {
     let cut = cutter(&st);
     tokio::spawn(async move {
         drop_copies(&db).await;
-        if st.cfg().cropper.is_empty() {
+        if let Ok(_turn) = st.inner.readers.acquire().await {
+            same_photos(&st, &db, None).await;
+        }
+        if st.cfg().cropper.is_empty() || !crate::tune::mine(&db).await.on("item_cut") {
             return;
         }
         let mut ids = db.with(move |v| Ok(bill::uncropped(&v.main, cut)?)).await;
@@ -684,7 +693,7 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
 /// `GET /api/v1/views/bills`.
 pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
     let (bills, unread, same_order, deliveries) = db
-        .with(|v| {
+        .read(|v| {
             let today = delivery::today(&v.main)?;
             Ok((
                 bill::list(&v.main)?,
@@ -744,6 +753,7 @@ fn queue(st: &AppState, db: &UserDb, id: &str) -> bool {
             job: String::new(),
             model: String::new(),
             home: false,
+            why: "",
             tokens_in: 0,
             tokens: 0,
         },
@@ -757,6 +767,15 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
     }
     tokio::spawn(async move {
         let outcome = read_one(&st, &db, &id).await;
+        if matches!(&outcome, Err(e) if e == HERE_ALREADY) {
+            st.inner
+                .bill_live
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&id);
+            db.changed().await;
+            return;
+        }
         let (name, args) = match outcome {
             Ok(bill) => ("bill.read", bill_args(&id, bill)),
             Err(msg) => ("bill.failed", json!({ "id": id, "error": msg })),
@@ -776,13 +795,23 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
             .remove(&id);
         db.changed().await;
         drop_copies(&db).await;
-        // A shop bill has pictures of its items, a movie ticket its poster.
+        // A shop bill has pictures of its items, a movie ticket its poster: it is there before the
+        // ticket is opened.
         let id2 = id.clone();
-        let shop = db
+        let kind = db
             .with(move |v| Ok(bill::cut_kind(&v.main, &id2)?))
             .await
-            .is_ok_and(|k| k == "bill" || k == "movie");
-        let cut = shop && r.is_ok() && name == "bill.read" && !st.cfg().cropper.is_empty();
+            .unwrap_or_default();
+        let set = crate::tune::mine(&db).await;
+        let poster = kind == "movie"
+            && set.on("poster_auto")
+            && crate::poster::by_itself(&st, &db, &id).await;
+        let shop = (kind == "bill" || kind == "movie") && !poster;
+        let cut = shop
+            && set.on("item_cut")
+            && r.is_ok()
+            && name == "bill.read"
+            && !st.cfg().cropper.is_empty();
         // No items (another kind of photo) is not a fault.
         if cut && let Ok(_turn) = st.inner.readers.acquire().await {
             let _ = crop(&st, &db, id).await;
@@ -819,6 +848,7 @@ fn bill_args(id: &str, b: Value) -> Value {
         "trip",
         "fuel",
         "same_lines",
+        "printed_on",
     ] {
         if let Some(v) = b.get(k).filter(|v| !v.is_null()) {
             details.insert(k.into(), v.clone());
@@ -844,12 +874,24 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
     live_set(st, id, |l| {
         (l.stage, l.since) = ("reading", std::time::Instant::now())
     });
+    // The same picture is here already, in another file: nothing to read.
+    if first_read(db, id).await && same_photos(st, db, Some(id)).await {
+        return Err(HERE_ALREADY.into());
+    }
     let id2 = id.to_string();
-    let (photo, cats, kind) = db
+    let (photo, cats, kind, taken) = db
         .with(move |v| {
             let p = bill::photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found)?;
             let kind = pennywise_store::bill_kind::chosen(&v.main, &id2)?;
-            Ok((p, bill::reader_categories(&v.main)?, kind))
+            let taken: Option<String> = v
+                .main
+                .query_row(
+                    "SELECT json_extract(details, '$.taken') FROM bill WHERE id = ?1",
+                    [&id2],
+                    |r| r.get(0),
+                )
+                .map_err(pennywise_store::Error::from)?;
+            Ok((p, bill::reader_categories(&v.main)?, kind, taken))
         })
         .await
         .map_err(|_| "the bill is no longer there".to_string())?;
@@ -859,7 +901,7 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         _ => "bill.jpg",
     };
     let mut req = json!({
-        "t": "read", "name": ext, "categories": cats, "kind": kind,
+        "t": "read", "name": ext, "categories": cats, "kind": kind, "taken": taken,
         "image_b64": data_encoding::BASE64.encode(&photo.1),
     })
     .to_string();
@@ -906,6 +948,8 @@ enum Answer {
     /// The model is at it.
     Asked,
     Lines(Vec<usize>),
+    /// The pixels: is it the same picture?
+    Twin(bool),
     /// It gave no answer then.
     Failed(std::time::Instant),
 }
@@ -936,6 +980,181 @@ fn answer_for(key: &str, can: bool) -> (Answer, bool) {
     (Answer::Asked, true)
 }
 
+/// Are the photos of two bills the same picture? Compared once, without a model.
+/// None: not known yet. The same picture is no question: the copy goes away by
+/// itself, and when both bills hold something of the user, both stay.
+fn twins(st: &AppState, db: &UserDb, main: &str, page: &str, can: bool) -> Option<bool> {
+    static ONE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let key = format!("{}/twin/{main}/{page}", db.vault_id());
+    let (answer, start) = answer_for(&key, can);
+    if start {
+        let (st, db) = (st.clone(), db.clone());
+        let (main, page) = (main.to_string(), page.to_string());
+        tokio::spawn(async move {
+            let _one = ONE.acquire().await;
+            let same = same_picture(&st, &db, &main, &page).await;
+            if same == Some(true) {
+                drop_twin(&db, main, page).await;
+            }
+            let failed = Answer::Failed(std::time::Instant::now());
+            pairs_known().insert(key, same.map_or(failed, Answer::Twin));
+            db.changed().await;
+        });
+    }
+    match answer {
+        Answer::Twin(same) => Some(same),
+        Answer::Asked => None,
+        _ => Some(false),
+    }
+}
+
+async fn same_picture(st: &AppState, db: &UserDb, main: &str, page: &str) -> Option<bool> {
+    let (m, g) = (main.to_string(), page.to_string());
+    let (a, b) = db
+        .with(move |v| {
+            let of = |id: &str| bill_page::photos(&v.main, &v.blobs, id);
+            Ok((of(&m)?, of(&g)?))
+        })
+        .await
+        .ok()?;
+    let b = b.first()?;
+    if a.contains(b) {
+        return Some(true);
+    }
+    let text = |x: &Vec<u8>| data_encoding::BASE64.encode(x);
+    let req = json!({ "t": "twin", "a": a.iter().map(text).collect::<Vec<_>>(), "b": text(b) });
+    let r = run_reader(st, db, page, format!("{req}\n"), "twin").await;
+    r.ok()?["same"].as_bool()
+}
+
+const HERE_ALREADY: &str = "the same picture is here already";
+
+/// This photo was never read before (a photo that is read again stays).
+async fn first_read(db: &UserDb, id: &str) -> bool {
+    let id = id.to_string();
+    db.with(move |v| {
+        Ok(v.main
+            .query_row(
+                "SELECT merchant IS NULL AND total_minor IS NULL AND bill_on IS NULL FROM bill WHERE id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap_or(false))
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Is a photo here already, in another file (sent again, or brought from the old Pennywise)? The copy
+/// goes away by itself. `only`: this bill; else every bill whose photo was never looked at. True when
+/// `only` was the copy. The caller holds the reader's turn.
+async fn same_photos(st: &AppState, db: &UserDb, only: Option<&str>) -> bool {
+    if db.demo || st.cfg().reader.is_empty() {
+        return false;
+    }
+    let one = only.map(str::to_string);
+    let list = db
+        .with(move |v| {
+            Ok(pennywise_store::bill_copy::no_look(
+                &v.main,
+                &v.blobs,
+                one.as_deref(),
+            )?)
+        })
+        .await
+        .unwrap_or_default();
+    // First all looks, then the pairs: a pair needs both.
+    for some in list.chunks(6) {
+        let ids: Vec<String> = some.iter().map(|(id, _)| id.clone()).collect();
+        let photos = db
+            .with(move |v| {
+                let mut out = Vec::new();
+                for id in &ids {
+                    let p = bill::photo(&v.main, &v.blobs, id)?.map(|(_, b)| b);
+                    out.push(data_encoding::BASE64.encode(&p.unwrap_or_default()));
+                }
+                Ok(out)
+            })
+            .await;
+        let Ok(photos) = photos else { return false };
+        let req = format!("{}\n", json!({ "t": "look", "photos": photos }));
+        let Ok(r) = run_reader(st, db, &some[0].0, req, "look").await else {
+            continue;
+        };
+        let looks: Vec<(String, String)> = some
+            .iter()
+            .zip(r["looks"].as_array().into_iter().flatten())
+            .map(|((_, blob), l)| (blob.clone(), l.as_str().unwrap_or("").to_string()))
+            .collect();
+        let _ = db
+            .with(move |v| {
+                for (blob, look) in &looks {
+                    pennywise_store::bill_copy::keep_look(&v.blobs, blob, look)?;
+                }
+                Ok(())
+            })
+            .await;
+    }
+    let mut gone = std::collections::HashSet::new();
+    for (id, _) in list {
+        let of = id.clone();
+        let pairs = db
+            .with(move |v| {
+                Ok(pennywise_store::bill_copy::may_be_same(
+                    &v.main, &v.blobs, &of,
+                )?)
+            })
+            .await
+            .unwrap_or_default();
+        for (keep, drop) in pairs {
+            if gone.contains(&keep) || gone.contains(&drop) {
+                continue;
+            }
+            if same_picture(st, db, &keep, &drop).await == Some(true)
+                && drop_twin(db, keep, drop.clone()).await
+            {
+                gone.insert(drop);
+            }
+        }
+    }
+    if !gone.is_empty() {
+        db.changed().await;
+    }
+    only.is_some_and(|id| gone.contains(id))
+}
+
+/// A reading came from outside (`bill.read` by the import): is its photo here already?
+pub(crate) fn brought(st: AppState, db: UserDb, id: String) {
+    tokio::spawn(async move {
+        if let Ok(_turn) = st.inner.readers.acquire().await {
+            same_photos(&st, &db, Some(&id)).await;
+        }
+    });
+}
+
+/// True when one of the two went away.
+async fn drop_twin(db: &UserDb, a: String, b: String) -> bool {
+    let r = db
+        .with(move |v| {
+            let alike = [pennywise_core::bill_join::pair_key(&a, &b)].into();
+            let pairs: Vec<Value> = pennywise_store::bill_copy::find_with(&v.main, &alike)?
+                .into_iter()
+                .filter(|(k, d)| [k, d].iter().all(|x| **x == a || **x == b))
+                .map(|(keep, drop)| json!({ "keep": keep, "drop": drop }))
+                .collect();
+            if !pairs.is_empty() {
+                let args = json!({ "pairs": pairs, "same_picture": true });
+                return Ok(UserDb::server_cmd(v, "bill.drop_copies", &args)?["n"] != json!(0));
+            }
+            Ok(false)
+        })
+        .await;
+    if r.is_err() {
+        tracing::warn!("a copy of a bill photo could not be put away");
+    }
+    r.unwrap_or(false)
+}
+
 /// Say on each "Same order?" pair what the second photo adds. Lines only the
 /// model can tell apart are asked about once; meanwhile the pair says `checking`.
 /// Bills that changed since are another question.
@@ -948,6 +1167,9 @@ async fn with_adds(st: &AppState, db: &UserDb, pairs: Vec<Value>) -> ApiResult<V
             p["id"].as_str().unwrap_or("").to_string(),
             p["page_id"].as_str().unwrap_or("").to_string(),
         );
+        if !db.demo && twins(st, db, &main, &page, can) != Some(false) {
+            continue;
+        }
         let adds = |same: Vec<String>| {
             let (m, g) = (main.clone(), page.clone());
             db.with(move |v| Ok(bill_page::adds(&v.main, &m, &g, &same)?))
@@ -997,7 +1219,7 @@ async fn with_adds(st: &AppState, db: &UserDb, pairs: Vec<Value>) -> ApiResult<V
 }
 
 /// Run the reader on one request line. Its answer is the line of kind `want`.
-async fn run_reader(
+pub(crate) async fn run_reader(
     st: &AppState,
     db: &UserDb,
     id: &str,
@@ -1031,6 +1253,8 @@ async fn run_reader(
         tracing::error!("could not start the bill reader");
         "the bill reader could not start".to_string()
     })?;
+    let set = crate::tune::mine(db).await;
+    let req = set.with_models(&req, db.admin);
     let mut stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     let mut stderr = child.stderr.take().expect("piped");
@@ -1079,7 +1303,7 @@ async fn run_reader(
         }
         Err("the bill reader stopped without an answer".to_string())
     };
-    let out = tokio::time::timeout(READ_LIMIT, lines).await;
+    let out = tokio::time::timeout(set.read_limit(), lines).await;
     let _ = child.start_kill();
     let _ = child.wait().await;
     out.unwrap_or_else(|_| Err("reading the bill took too long".into()))

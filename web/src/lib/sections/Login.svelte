@@ -35,7 +35,18 @@
 		demo = await demoAvailable();
 	});
 	/** Only for a session that is logged in: the finger opens the vault, not the account. */
+	let looking = false;
 	async function lookForFinger() {
+		// The network, the page in sight and the timer can all ask at once.
+		if (looking) return;
+		looking = true;
+		try {
+			await look();
+		} finally {
+			looking = false;
+		}
+	}
+	async function look() {
 		// A lock that did not reach the server goes first, else its session is still open.
 		if (autolock.mustLock()) await autolock.lockNow();
 		const user = await lockedUser();

@@ -14,6 +14,7 @@
 		['arriving', 'Arriving', 'truck'],
 		['owed', 'Owed to me', 'users'],
 		['nocat', 'No category', 'tag'],
+		['date', 'Which date?', 'calendar'],
 		['all', 'All', 'receipt']
 	];
 	const rest: [Filter, string, IconName][] = [

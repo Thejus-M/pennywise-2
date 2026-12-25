@@ -13,3 +13,9 @@ test('the model loads, looks, writes; the tokens and the speed show', () => {
 	expect(readWords({ ...base, home: true, model: 'q (home server)', step: 'prompt' }).facts[0]).toBe('q, on the home server');
 });
 test('nothing known yet is said too', () => expect(readWords({ stage: 'reading', text: '' }).head).toBe('Starts the reader'));
+test('the laptop says why it is not the home server', () => {
+	const l = { stage: 'reading', text: '', model: 'm:1', home: false, step: 'think' };
+	expect(readWords({ ...l, why: 'busy' }).why).toBe('The home server is busy with another job, so this computer reads it. Its answer comes after this.');
+	expect(readWords({ ...l, home: true, why: 'busy' }).why).toBe('Its answer comes after this.');
+	expect(readWords({ stage: 'reading', text: '', step: 'home' }).head).toBe('Waits for the home server');
+});

@@ -92,6 +92,8 @@ export function billFromReply(o: any, id: string): any {
 function progressOf(text: string): number {
 	let last = -1;
 	for (let i = 0; i < FIELDS.length; i++) if (text.includes(`"${FIELDS[i]}"`)) last = i;
+	// A ticket has its own short answer: the ticket first, then the money.
+	if (/^\s*\{\s*"ticket"/.test(text)) return text.includes('"total"') ? 0.95 : text.includes('"merchant"') ? 0.7 : 0.3;
 	return last < 0 ? 0.02 : Math.min(0.98, (last + 1) / FIELDS.length);
 }
 

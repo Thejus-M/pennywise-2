@@ -28,7 +28,7 @@
 		{ label: '₹5,000 to ₹20,000', min: 5000, max: 20000 },
 		{ label: 'Over ₹20,000', min: 20000, max: null }
 	];
-	const sizes = $derived(store.rowsWith({ min: null, max: null }).map((t: any) => Math.abs(Number(t.amount))));
+	const sizes = $derived(store.listWith({ min: null, max: null }).map((t: any) => Math.abs(Number(t.amount))));
 	const count = (r: (typeof RANGES)[number]) => sizes.filter((n) => n >= (r.min ?? 0) && n <= (r.max ?? Infinity)).length;
 	const isOn = (r: (typeof RANGES)[number]) => (store.filter.min ?? null) === r.min && (store.filter.max ?? null) === r.max;
 </script>

@@ -6,7 +6,7 @@
 //
 // Android can end the app with no word to the page (swiped away in the list of apps). So an open
 // page also notes the time each second (`beat`), and a page that starts looks how old that note is.
-import { p2 } from '#lib/p2/client.ts';
+import { p2, setCsrf } from '#lib/p2/client.ts';
 import * as finger from '#lib/auth/fingerprint.ts';
 
 /** Seconds; -1: only the server's own lock after a time with no use. */
@@ -92,10 +92,13 @@ export function left(busy: boolean, now = Date.now()) {
 }
 
 /** Back again: is the time over? `reload`: the page only loaded again. `start`: a page that
- *  starts; the one before it may have ended with no word. */
-export function over(reload = false, now = Date.now(), start = false): boolean {
+ *  starts; the one before it may have ended with no word. `other`: another window is open, and only
+ *  one in sight writes the note, each second: an old note says that nobody used any of them. */
+export function over(reload = false, now = Date.now(), start = false, other = false): boolean {
 	if (start && mustLock()) return true;
-	const l = read(LEFT) ?? (start ? read(SEEN) : null);
+	const left = read(LEFT);
+	const seen = !left && start ? read(SEEN) : null;
+	const l = left ?? (seen && other ? { ...seen, wait: Math.max(seen.wait, GRACE) } : seen);
 	held = 0;
 	if (!l || choice().after < 0) return false;
 	const gone = (now - l.at) / 1000;
@@ -124,14 +127,23 @@ export async function lockNow() {
 	write(MUST, true);
 	write(LEFT, null);
 	write(SEEN, null);
+	const say = () => p2('/auth/away', { body: { after: 0 }, timeout: 6000 });
 	try {
-		await p2('/auth/away', { body: { after: 0 }, timeout: 6000 });
+		await say().catch(async (e) => {
+			// A page that just started has no token yet.
+			if (e?.status !== 403) throw e;
+			const s = await p2('/auth/session', { timeout: 6000 });
+			if (s?.csrf) setCsrf(s.csrf);
+			await say();
+		});
 		write(MUST, null);
 	} catch (e) {
 		// No session, or locked already: nothing is left to lock.
 		if ([401, 423].includes((e as { status?: number })?.status ?? 0)) write(MUST, null);
 	}
 }
+/** The lock could not even be asked for (no network at the start): it is owed. */
+export const owe = () => write(MUST, true);
 /** A lock that the server has not heard yet. */
 export const mustLock = () => read(MUST) === true;
 

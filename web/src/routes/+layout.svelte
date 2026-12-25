@@ -200,7 +200,7 @@
 			if (!document.hidden) checkBuild();
 		});
 		// Data saved on this device: draw it at once, and check the session in parallel.
-		const late = autolock.over((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type === 'reload', Date.now(), !(await autolock.another()) || autolock.mustLock());
+		const late = autolock.over((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type === 'reload', Date.now(), true, await autolock.another());
 		watchLeaving();
 		let saved = await device.openDevice();
 		if (late) {
@@ -229,6 +229,7 @@
 			start();
 		} catch {
 			store.offline = true;
+			if (late) autolock.owe();
 			// Nothing open here: the password can open what is saved.
 			if (!saved) auth = 'out';
 		}
