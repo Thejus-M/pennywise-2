@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pennywise demo</title>
+<style>html{background:#0f1012;color:#d9d4ca;font:16px/1.5 system-ui,sans-serif}body{min-height:90vh;display:grid;place-content:center;text-align:center;margin:0;padding:16px}</style>
+<p id="t">The demo starts…</p>
+<script>
+	const say = (t) => (document.getElementById('t').textContent = t);
+	const sw = navigator.serviceWorker;
+	if (!sw) say('This demo needs a browser window that is not private.');
+	else {
+		const go = () => location.reload();
+		sw.register('__BASE__demo-sw.js', { scope: '__BASE__' }).then(async () => {
+			await sw.ready;
+			if (sw.controller) go();
+			else { sw.addEventListener('controllerchange', go); setTimeout(() => say('Load the page again to start the demo.'), 8000); }
+		}, () => say('The demo could not start in this browser.'));
+	}
+</script>
+</html>
