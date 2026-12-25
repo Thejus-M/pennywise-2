@@ -157,6 +157,8 @@
 {#if store.snap && !store.loading && rows.length === 0 && !store.partial}
 	{#if store.transactions.length === 0}
 		<div class="none"><EmptyState title="No payments yet" text="They come from your bank, or from a statement file that you import."><Button kind="main" href="/accounts">Go to Accounts</Button></EmptyState></div>
+	{:else if store.oneMonth && !store.filterCount && !store.filter.q}
+		<div class="none"><EmptyState title="{store.filter.month > store.today.slice(0, 7) ? 'Nothing yet' : 'No payments'} in {M.monthLabel(store.filter.month)}" text={store.filter.month > store.today.slice(0, 7) ? 'Its payments show here when your bank has them.' : 'Pick another month above.'} /></div>
 	{:else}
 		<div class="none"><EmptyState title="No payment fits" text="Change or clear the filters to see more."><Button onclick={() => store.clearFilters()}>Clear the filters</Button></EmptyState></div>
 	{/if}

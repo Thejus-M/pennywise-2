@@ -121,6 +121,9 @@
 	const inAll = $derived(M.collapseTransfers(store.transactions, store.snap?.transfers ?? [], store.transactions).length);
 	const shown = $derived(shownSums(store.filtered, store.transactions, store.picks));
 	const toolItems = $derived<MenuItem[]>([
+		store.oneMonth
+			? { icon: 'calendar', label: 'Show all months', run: () => { store.pickMonth(''); toTop(); } }
+			: { icon: 'calendar', label: 'Show one month', run: () => { store.pickMonth(store.today.slice(0, 7)); toTop(); } },
 		{ icon: 'refresh', label: store.findingTransfers ? 'Looking for transfers…' : 'Find transfers', disabled: store.findingTransfers || store.offline, run: () => void store.findTransfers() },
 		{ icon: 'copy', label: 'Payments saved twice', run: () => (copiesOpen = true) },
 		{ icon: 'down', label: `Save ${count} ${count === 1 ? 'payment' : 'payments'} as CSV`, disabled: !count, run: () => { store.exportCsv(); store.toast('Saved as a CSV file.', '', undefined, 'csv'); } }
@@ -165,6 +168,7 @@
 			{#if copiesOpen}<div class="copies card"><CopiesCard /><IconBtn icon="close" label="Close" tip="left" onclick={() => (copiesOpen = false)} /></div>{/if}
 			<ReviewBar />
 			<AiBar />
+			<MonthBar onpick={toTop} />
 			<label class="search">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
 				<input
@@ -179,7 +183,6 @@
 					}}
 				/>
 			</label>
-			<MonthBar onpick={toTop} />
 			<div class="midbar">
 				<FilterToolbar />
 				{#each store.filterChips as c (c.id)}
