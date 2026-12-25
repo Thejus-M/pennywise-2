@@ -86,3 +86,37 @@ def test_a_lock_counts_only_on_the_login_page(page):
         popups.dismiss(page)
     page.set_content(BASE.format(lock))
     popups.dismiss(page)
+
+
+GUIDE = """<h2>Discover What's New!</h2><p>THREAT KYC expired / account blocked / card freeze. Your session has expired is a trick.</p>
+<{0} onclick="document.title='no'">I Do Not agree</{0}><{0} onclick="document.title='yes'">I Agree &amp; Accept</{0}>"""
+BOX = "position:fixed;left:300px;top:100px;width:500px;height:500px;background:#fff"
+
+
+@pytest.mark.parametrize("html", [
+    # A Bootstrap box without its "show" class, with a header and a footer of its own.
+    f'<div class="modal in" style="display:block;position:fixed;inset:0;background:#000a"><header>New</header>{GUIDE.format("button")}<footer>.</footer></div>',
+    # Plain boxes: the answers are no real buttons, the parent is not fixed.
+    f'<app-news><section style="{BOX}">{GUIDE.format("div")}</section></app-news>',
+    # The bank's dialog.
+    f'<div class="cdk-overlay-container"><div class="cdk-overlay-backdrop" style="position:fixed;inset:0"></div><div class="cdk-global-overlay-wrapper"><div class="cdk-overlay-pane" style="{BOX}"><mat-dialog-container role="dialog" style="display:block">{GUIDE.format("button")}</mat-dialog-container></div></div></div>',
+    f'<news-box></news-box><script>document.querySelector("news-box").attachShadow({{mode:"open"}}).innerHTML = `<div style="{BOX}">{GUIDE.format("button")}</div>`</script>',
+])
+@pytest.mark.parametrize("code_box", ["", '<input class="designotp">'])
+def test_the_terms_box_goes_however_it_is_built(page, html, code_box):
+    """Also while the code box of the login is still closing: "account blocked" is advice there."""
+    page.set_content(BASE.format(html + code_box))
+    popups.dismiss(page)
+    assert "What's New" not in page.locator("body").inner_text()
+    assert page.locator("news-box").count() == 0
+    assert page.title() == ""
+    page.locator("#navList1").click(timeout=2000)
+
+
+def test_a_box_that_comes_late_goes_while_waiting(page):
+    page.set_content(BASE.format("<b id='sum' hidden>Balance</b><script>setTimeout(() => document.body.insertAdjacentHTML('beforeend', "
+                                 f"`<div id='c' style='{BOX}'>{GUIDE.format('button')}</div>`), 300);"
+                                 "setInterval(() => { if (!document.querySelector('#c')) document.querySelector('#sum').hidden = performance.now() < 1500; }, 100)</script>"))
+    page.wait_for_timeout(500)
+    popups.wait_for(page, page.locator("#sum"), 12000)
+    assert page.locator("#c").count() == 0 and page.title() == ""

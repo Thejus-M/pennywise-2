@@ -47,7 +47,7 @@ def _open_accounts(page) -> None:
     for last in (False, True):
         try:
             popups.click(page, page.locator(ACCOUNTS_NAV))
-            page.locator(account.BALANCE_SELECTOR).first.wait_for(state="visible", timeout=30000)
+            popups.wait_for(page, page.locator(account.BALANCE_SELECTOR).first)
             popups.dismiss(page)
             return
         except PlaywrightError:
