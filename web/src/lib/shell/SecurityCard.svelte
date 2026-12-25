@@ -10,6 +10,7 @@
 	import { p2, setCsrf } from '#lib/p2/client.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import * as device from '#lib/device.ts';
+	import * as finger from '#lib/auth/fingerprint.ts';
 
 	const me = $derived(settings.me);
 	const loadMe = settings.loadMe;
@@ -39,6 +40,41 @@
 			pwBad = (e as Error).message;
 		} finally {
 			busy = false;
+		}
+	}
+
+	// ---- fingerprint of this device ----
+	let canFinger = $state(false);
+	let fingerOn = $state(false);
+	let fingerOpen = $state(false);
+	let fingerPw = $state('');
+	let fingerBad = $state('');
+	$effect(() => {
+		fingerOn = !!me && !!finger.saved(me.username);
+		void finger.possible().then((x) => (canFinger = x));
+	});
+	async function fingerTurnOn() {
+		busy = true;
+		fingerBad = '';
+		try {
+			if (!(await finger.turnOn(me!.username, fingerPw))) return void (fingerBad = 'Not turned on: the finger check was stopped.');
+			fingerPw = '';
+			fingerOpen = false;
+			fingerOn = true;
+			store.toast('The fingerprint unlocks the vault on this device.', 'credit');
+		} catch (e) {
+			fingerBad = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
+	async function fingerTurnOff() {
+		try {
+			await finger.turnOff();
+			fingerOn = false;
+			store.toast('The fingerprint is off on this device.', 'credit');
+		} catch (e) {
+			fail(e);
 		}
 	}
 
@@ -121,6 +157,20 @@
 			<p class="help">Every other device signs out. Your recovery code still works.</p>
 			<span><Button type="submit" kind="main" {busy} disabled={!oldPw || !newPw || !newPw2}>Change the password</Button></span>
 		</form>
+	{/if}
+
+	{#if me && (canFinger || fingerOn)}
+		<SettingRow id="fingerprint" name="Fingerprint" help={fingerOn ? 'On. Your finger, face or screen lock unlocks the vault on this device.' : 'Unlock the vault with the finger, face or screen lock of this device. A new login still needs the password.'}>
+			{#if fingerOn}<Button onclick={fingerTurnOff}>Turn off</Button>{:else}<Button onclick={() => ((fingerOpen = !fingerOpen), (fingerBad = ''))}>{fingerOpen ? 'Cancel' : 'Turn on'}</Button>{/if}
+		</SettingRow>
+		{#if fingerOpen && !fingerOn}
+			<form class="stack" onsubmit={(e) => (e.preventDefault(), fingerTurnOn())}>
+				<input class="gone" type="text" autocomplete="username" value={me?.username ?? ''} readonly tabindex="-1" aria-hidden="true" />
+				<label class="field">Your password, one time<input type="password" autocomplete="current-password" bind:value={fingerPw} /></label>
+				{#if fingerBad}<p class="bad" role="alert">{fingerBad}</p>{/if}
+				<span><Button type="submit" kind="main" {busy} disabled={!fingerPw}>Use my fingerprint</Button></span>
+			</form>
+		{/if}
 	{/if}
 
 	<SettingRow id="two-step" name="Two-step codes" help={me?.totp ? 'On. A login also needs a code from your phone.' : 'Off. With it, a login also needs a code from your phone.'}>

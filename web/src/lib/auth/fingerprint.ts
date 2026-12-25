@@ -1,0 +1,119 @@
+// The phone's own unlock (finger, face or screen lock) opens the vault again after it locked.
+//
+// It never logs in: the server takes it only from a browser that is logged in already, so the
+// password and the two-step code still guard the account. The phone's authenticator holds a
+// secret that comes out only after the finger check (WebAuthn, the PRF extension). The server
+// keeps the vault's key wrapped by that secret, and not the secret.
+import { p2 } from '#lib/p2/client.ts';
+
+type Saved = { user: string; id: string; salt: string };
+const KEY = 'pw2.fingerprint';
+
+const b64 = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b as ArrayBuffer)));
+const url = (b: ArrayBuffer) => b64(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const raw = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+
+/** The fingerprint that is set up in this browser for this user. */
+export function saved(user?: string): Saved | null {
+	try {
+		const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Saved | null;
+		return s?.id && s.salt && (user === undefined || s.user === user) ? s : null;
+	} catch {
+		return null;
+	}
+}
+function keep(s: Saved | null) {
+	try {
+		if (s) localStorage.setItem(KEY, JSON.stringify(s));
+		else localStorage.removeItem(KEY);
+	} catch {
+		/* storage is blocked: it is asked for again */
+	}
+}
+
+/** Does this device have a finger, face or screen lock that a web page can ask for? */
+export async function possible(): Promise<boolean> {
+	try {
+		// A passkey belongs to a name: an address in numbers cannot have one.
+		if (/^[\d.]+$|:/.test(location.hostname)) return false;
+		return !!globalThis.isSecureContext && !!(await globalThis.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.());
+	} catch {
+		return false;
+	}
+}
+
+const NO_SECRET = 'This browser cannot use the fingerprint for the vault. On Android, use Chrome with a Google account and a screen lock.';
+const stopped = (e: unknown) => (e as Error)?.name === 'NotAllowedError' || (e as Error)?.name === 'AbortError';
+
+/** The secret behind the finger check; null when the user stopped it. */
+async function ask(id: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>): Promise<string | null> {
+	try {
+		const got = (await navigator.credentials.get({
+			publicKey: {
+				challenge: rnd(32),
+				rpId: location.hostname,
+				allowCredentials: [{ type: 'public-key', id, transports: ['internal'] }],
+				userVerification: 'required',
+				timeout: 60_000,
+				extensions: { prf: { eval: { first: salt } } }
+			}
+		})) as PublicKeyCredential | null;
+		const first = got?.getClientExtensionResults().prf?.results?.first;
+		if (!first) throw new Error(NO_SECRET);
+		return b64(first as ArrayBuffer);
+	} catch (e) {
+		if (stopped(e)) return null;
+		throw e;
+	}
+}
+
+/** Turn it on for this device. False: the user stopped it. */
+export async function turnOn(user: string, password: string): Promise<boolean> {
+	const salt = rnd(32);
+	let made: PublicKeyCredential | null;
+	try {
+		made = (await navigator.credentials.create({
+			publicKey: {
+				rp: { name: 'Pennywise', id: location.hostname },
+				user: { id: rnd(16), name: user, displayName: `${user} (unlock)` },
+				challenge: rnd(32),
+				pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+				authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' },
+				timeout: 60_000,
+				extensions: { prf: { eval: { first: salt } } }
+			}
+		})) as PublicKeyCredential | null;
+	} catch (e) {
+		if (stopped(e)) return false;
+		throw e;
+	}
+	if (!made) return false;
+	const prf = made.getClientExtensionResults().prf;
+	if (prf?.enabled === false) throw new Error(NO_SECRET);
+	// Some phones give the secret at once, the others at the next finger check.
+	const secret = prf?.results?.first ? b64(prf.results.first as ArrayBuffer) : await ask(new Uint8Array(made.rawId), salt);
+	if (!secret) return false;
+	const id = url(made.rawId);
+	await p2('/auth/fingerprint', { body: { password, id, prf: secret } });
+	keep({ user, id, salt: b64(salt) });
+	return true;
+}
+
+/** Open the vault with the finger. 'gone': it no longer works here, so the password is needed. */
+export async function unlock(user: string): Promise<'open' | 'stopped' | 'gone'> {
+	const s = saved(user);
+	if (!s) return 'gone';
+	const prf = await ask(raw(s.id), raw(s.salt));
+	if (!prf) return 'stopped';
+	const r = await p2('/auth/fingerprint/unlock', { body: { id: s.id, prf } });
+	if (r.unlocked) return 'open';
+	keep(null);
+	return 'gone';
+}
+
+export async function turnOff(): Promise<void> {
+	const s = saved();
+	if (s) await p2('/auth/fingerprint/remove', { body: { id: s.id } });
+	keep(null);
+}

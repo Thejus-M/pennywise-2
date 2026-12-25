@@ -766,7 +766,7 @@ impl System {
         let r = (|| -> Result<()> {
             self.rewrap(who, SlotKind::Password, new)?;
             self.db.execute(
-                "DELETE FROM key_slot WHERE user_id = ?1 AND kind = 'device'",
+                "DELETE FROM key_slot WHERE user_id = ?1 AND kind IN ('device', 'passkey_prf')",
                 [&who.user_id],
             )?;
             self.revoke_user_sessions(&who.user_id)?;
@@ -797,7 +797,7 @@ impl System {
             self.rewrap(who, SlotKind::Password, password)?;
             self.rewrap(who, SlotKind::Recovery, recovery)?;
             self.db.execute(
-                "DELETE FROM key_slot WHERE user_id = ?1 AND kind = 'device'",
+                "DELETE FROM key_slot WHERE user_id = ?1 AND kind IN ('device', 'passkey_prf')",
                 [&who.user_id],
             )?;
             self.revoke_user_sessions(&who.user_id)?;
@@ -815,56 +815,71 @@ impl System {
         }
     }
 
-    // ------------------------------------------------------------ passcode (device slot)
+    // ------------------------------------------------------------ passcode, fingerprint (device slots)
 
-    /// Turn on a passcode for one device of an unlocked user. `material` is the
-    /// device secret (kept only on the device) followed by the passcode; the
+    /// Turn on a passcode or a fingerprint for one device of an unlocked user.
+    /// `material` is, for a passcode, the device secret (kept only on the device)
+    /// and the code; for a fingerprint, the secret that the device's own
+    /// authenticator gives out after a finger or face check (WebAuthn PRF). The
     /// data key is wrapped with a key made from it. Replaces that device's slot.
-    pub fn passcode_set(&mut self, who: &Unlocked, device_id: &str, material: &[u8]) -> Result<()> {
+    pub fn device_slot_set(
+        &mut self,
+        who: &Unlocked,
+        kind: SlotKind,
+        device_id: &str,
+        material: &[u8],
+    ) -> Result<()> {
         let slot_id = crate::new_id();
-        let kek = crypto::Kek::from_high_entropy(material, SlotKind::Device);
-        let w = crypto::wrap(
-            &who.dek,
-            &kek,
-            &binding(&who.vault_id, &slot_id, SlotKind::Device, 1),
-        )?;
+        let kek = crypto::Kek::from_high_entropy(material, kind);
+        let w = crypto::wrap(&who.dek, &kek, &binding(&who.vault_id, &slot_id, kind, 1))?;
         self.db.execute(
-            "DELETE FROM key_slot WHERE user_id = ?1 AND kind = 'device' AND device_id = ?2",
-            params![who.user_id, device_id],
+            "DELETE FROM key_slot WHERE user_id = ?1 AND kind = ?3 AND device_id = ?2",
+            params![who.user_id, device_id, kind.as_str()],
         )?;
         self.db.execute(
             &format!(
                 "INSERT INTO key_slot (id, user_id, kind, nonce, wrapped_dek, version, device_id, tries, created_at) \
-                 VALUES (?1, ?2, 'device', ?3, ?4, 1, ?5, 0, {NOW_SQL})"
+                 VALUES (?1, ?2, ?6, ?3, ?4, 1, ?5, 0, {NOW_SQL})"
             ),
-            params![slot_id, who.user_id, w.nonce.to_vec(), w.ciphertext, device_id],
+            params![slot_id, who.user_id, w.nonce.to_vec(), w.ciphertext, device_id, kind.as_str()],
         )?;
-        self.event(Some(&who.user_id), "passcode_set")
+        self.event(Some(&who.user_id), &format!("{}_set", kind.as_str()))
     }
 
-    /// Whether this device has a passcode for the user.
-    pub fn passcode_exists(&self, user_id: &str, device_id: &str) -> Result<bool> {
+    /// Whether this device has a slot of this kind for the user.
+    pub fn device_slot_exists(
+        &self,
+        user_id: &str,
+        kind: SlotKind,
+        device_id: &str,
+    ) -> Result<bool> {
         Ok(self.db.query_row(
-            "SELECT EXISTS (SELECT 1 FROM key_slot WHERE user_id = ?1 AND kind = 'device' AND device_id = ?2)",
-            params![user_id, device_id],
+            "SELECT EXISTS (SELECT 1 FROM key_slot WHERE user_id = ?1 AND kind = ?3 AND device_id = ?2)",
+            params![user_id, device_id, kind.as_str()],
             |r| r.get(0),
         )?)
     }
 
-    pub fn passcode_remove(&mut self, user_id: &str, device_id: &str) -> Result<()> {
+    pub fn device_slot_remove(
+        &mut self,
+        user_id: &str,
+        kind: SlotKind,
+        device_id: &str,
+    ) -> Result<()> {
         self.db.execute(
-            "DELETE FROM key_slot WHERE user_id = ?1 AND kind = 'device' AND device_id = ?2",
-            params![user_id, device_id],
+            "DELETE FROM key_slot WHERE user_id = ?1 AND kind = ?3 AND device_id = ?2",
+            params![user_id, device_id, kind.as_str()],
         )?;
         Ok(())
     }
 
-    /// Unlock with a device passcode. A wrong one counts; after
+    /// Unlock with a device's passcode or fingerprint. A wrong one counts; after
     /// [`PASSCODE_TRIES`] wrong ones the device slot is removed (the password
     /// is needed again). A locked or disabled account is refused.
-    pub fn passcode_unlock(
+    pub fn device_slot_unlock(
         &mut self,
         user_id: &str,
+        kind: SlotKind,
         device_id: &str,
         material: &[u8],
     ) -> Result<Unlocked> {
@@ -876,9 +891,9 @@ impl System {
                     "SELECT s.id, s.nonce, s.wrapped_dek, s.version, s.tries, u.vault_id, u.role, \
                      u.state = 'active', coalesce(u.locked_until > {NOW_SQL}, 0) \
                      FROM key_slot s JOIN user u ON u.id = s.user_id \
-                     WHERE s.user_id = ?1 AND s.kind = 'device' AND s.device_id = ?2"
+                     WHERE s.user_id = ?1 AND s.kind = ?3 AND s.device_id = ?2"
                 ),
-                params![user_id, device_id],
+                params![user_id, device_id, kind.as_str()],
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
@@ -904,12 +919,8 @@ impl System {
             nonce: nonce.as_slice().try_into().map_err(|_| fail())?,
             ciphertext: ct,
         };
-        let kek = crypto::Kek::from_high_entropy(material, SlotKind::Device);
-        match crypto::unwrap(
-            &wrapped,
-            &kek,
-            &binding(&vault_id, &slot_id, SlotKind::Device, version),
-        ) {
+        let kek = crypto::Kek::from_high_entropy(material, kind);
+        match crypto::unwrap(&wrapped, &kek, &binding(&vault_id, &slot_id, kind, version)) {
             Ok(dek) => {
                 self.db.execute(
                     &format!(
@@ -928,13 +939,16 @@ impl System {
                 if tries + 1 >= PASSCODE_TRIES {
                     self.db
                         .execute("DELETE FROM key_slot WHERE id = ?1", [&slot_id])?;
-                    self.event(Some(user_id), "passcode_removed_after_tries")?;
+                    self.event(
+                        Some(user_id),
+                        &format!("{}_removed_after_tries", kind.as_str()),
+                    )?;
                 } else {
                     self.db.execute(
                         "UPDATE key_slot SET tries = tries + 1 WHERE id = ?1",
                         [&slot_id],
                     )?;
-                    self.event(Some(user_id), "passcode_failed")?;
+                    self.event(Some(user_id), &format!("{}_failed", kind.as_str()))?;
                 }
                 Err(fail())
             }

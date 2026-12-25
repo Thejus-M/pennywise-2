@@ -428,6 +428,24 @@ export function openedOffline() {
 	if (load(LOGOUT)) save(LOGOUT, 'server');
 }
 
+/** The user of this browser's session when the server locked the vault, else ''. */
+export async function lockedUser(): Promise<string> {
+	if (load(LOGOUT)) return ''; // logged out here: only the password opens
+	try {
+		const s = await p2('/auth/session', { timeout: 6000 });
+		if (s.unlocked || otherThanShown(String(s.username ?? ''))) return '';
+		setCsrf(s.csrf);
+		return String(s.username ?? '');
+	} catch {
+		return '';
+	}
+}
+/** The vault opened without the login form: old reads go. */
+export function unlockedHere() {
+	forgetViews();
+	invalidate();
+}
+
 async function login(body: Any): Promise<Any> {
 	const username = String(body?.username ?? '').trim();
 	const password = String(body?.password ?? '');

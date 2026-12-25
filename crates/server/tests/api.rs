@@ -1634,6 +1634,107 @@ async fn admin_clears_a_users_data_and_keeps_the_login() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
 }
 
+/// The fingerprint opens a locked vault of a session that is logged in; it never logs in.
+#[tokio::test]
+async fn a_fingerprint_unlocks_the_vault_and_never_logs_in() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let key = |b: u8| {
+        let mut k = [b; 32];
+        k[0] = 1;
+        data_encoding::BASE64.encode(&k)
+    };
+    let at = |p: &str| format!("/api/v1/auth/fingerprint{p}");
+    let set = |pw: &str, prf: String| json!({"password": pw, "id": "cred-0001_x", "prf": prf});
+    // The password is asked once, and an empty key is no key.
+    for (pw, prf) in [
+        ("wrong-password-x", key(7)),
+        (
+            "anu-long-password-1",
+            data_encoding::BASE64.encode(&[0; 32]),
+        ),
+        ("anu-long-password-1", "AAAA".to_string()),
+    ] {
+        let r = t.call("POST", &at(""), &anu, Some(set(pw, prf))).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+    }
+    let r = t
+        .call(
+            "POST",
+            &at(""),
+            &anu,
+            Some(set("anu-long-password-1", key(7))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+
+    let open = |id: &str, prf: String| json!({"id": id, "prf": prf});
+    t.state.lock_all();
+    // Another user's session cannot use it, and another key does not open it.
+    let r = t
+        .call(
+            "POST",
+            &at("/unlock"),
+            &boss,
+            Some(open("cred-0001_x", key(7))),
+        )
+        .await;
+    assert_eq!(r.body["gone"], json!(true), "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            &at("/unlock"),
+            &anu,
+            Some(open("cred-0001_x", key(8))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/settings", &anu, None).await;
+    assert_eq!(r.status, StatusCode::LOCKED);
+    let r = t
+        .call(
+            "POST",
+            &at("/unlock"),
+            &anu,
+            Some(open("cred-0001_x", key(7))),
+        )
+        .await;
+    assert_eq!(r.body["unlocked"], json!(true), "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/settings", &anu, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    // A log out ends it: with no session the finger opens nothing.
+    t.call("POST", "/api/v1/auth/logout", &anu, Some(json!({})))
+        .await;
+    let r = t
+        .call(
+            "POST",
+            &at("/unlock"),
+            &anu,
+            Some(open("cred-0001_x", key(7))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+    // A new password removes it.
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let new = json!({"old": "anu-long-password-1", "new": "anu-long-password-2"});
+    let r = t
+        .call("POST", "/api/v1/auth/password", &anu, Some(new))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let anu = t.login("anu", "anu-long-password-2").await;
+    let r = t
+        .call(
+            "POST",
+            &at("/unlock"),
+            &anu,
+            Some(open("cred-0001_x", key(7))),
+        )
+        .await;
+    assert_eq!(r.body["gone"], json!(true), "{}", r.raw);
+}
+
 #[tokio::test]
 async fn a_device_passcode_unlocks_and_five_wrong_ones_remove_it() {
     let t = setup(1000);
