@@ -21,7 +21,7 @@
 		history.pushState = (s, t, u) => pushState.call(history, s, t, up ? out(u) : u);
 		history.replaceState = (s, t, u) => replaceState.call(history, s, t, up ? out(u) : u);
 		addEventListener('popstate', () => { strip(); setTimeout(show); }, true);
-		const look = setInterval(() => { if (document.querySelector('.app nav')) { clearInterval(look); setTimeout(() => { up = true; show(); }, 300); } }, 150);
+		const look = setInterval(() => { if (document.querySelector('.app nav, .app main')) { clearInterval(look); setTimeout(() => { up = true; show(); }, 300); } }, 150);
 	}
 	// The app's own worker would take the place of the demo's.
 	const sw = navigator.serviceWorker;
