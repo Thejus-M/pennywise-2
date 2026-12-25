@@ -197,6 +197,12 @@ or amounts. A canary test enforces this.
 - The fetcher's stderr is read and dropped, because it can hold bank page
   text. Nothing a fetch reads is written outside the vault; lines stay in
   memory until the single `import.commit` command.
+- Vehicles: "Find a picture" asks en.wikipedia.org for a vehicle model, and
+  Wikimedia for the pictures. It is the only request to the internet that is not
+  to the user's bank. It runs only on that button, sends only the model that the
+  user typed and a neutral client name, follows no redirect, and is blocked in the
+  demo. The page itself loads nothing from there (the CSP stays closed): the
+  server hands the pictures over, and a chosen one is kept in the vault.
 - The bill reader may use the owner's own model server on the home network
   (`PW_LLM_DIR`: a folder with `url` and `key`; `readers/src/pwread/home_llm.py`).
   Only a private address is accepted, with no proxy and no redirect, and only

@@ -26,6 +26,7 @@ use crate::settings;
 use crate::split;
 use crate::transfer;
 use crate::trip;
+use crate::vehicle;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -238,6 +239,16 @@ pub enum Command {
     TripMember(trip::Member),
     #[serde(rename = "trip.never")]
     TripNever(trip::Never),
+    #[serde(rename = "vehicle.add")]
+    VehicleAdd(vehicle::Fields),
+    #[serde(rename = "vehicle.update")]
+    VehicleUpdate(vehicle::Update),
+    #[serde(rename = "vehicle.remove")]
+    VehicleRemove(vehicle::Id),
+    #[serde(rename = "vehicle.tag")]
+    VehicleTag(vehicle::Tag),
+    #[serde(rename = "vehicle.picture")]
+    VehiclePicture(vehicle::Picture),
     #[serde(rename = "txn.not_duplicate")]
     TxnNotDuplicate(refund::TxnId),
     #[serde(rename = "rule.add")]
@@ -305,6 +316,10 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "trip.remove",
     "trip.member",
     "trip.never",
+    "vehicle.add",
+    "vehicle.update",
+    "vehicle.remove",
+    "vehicle.tag",
     "goal.add",
     "goal.update",
     "goal.remove",
@@ -473,6 +488,11 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::TripRemove(a) => command::execute(db, meta, |tx| trip::remove(tx, &a)),
         Command::TripMember(a) => command::execute(db, meta, |tx| trip::member(tx, &a)),
         Command::TripNever(a) => command::execute(db, meta, |tx| trip::never(tx, &a)),
+        Command::VehicleAdd(a) => command::execute(db, meta, |tx| vehicle::add(tx, &a)),
+        Command::VehicleUpdate(a) => command::execute(db, meta, |tx| vehicle::update(tx, &a)),
+        Command::VehicleRemove(a) => command::execute(db, meta, |tx| vehicle::remove(tx, &a)),
+        Command::VehicleTag(a) => command::execute(db, meta, |tx| vehicle::tag(tx, &a)),
+        Command::VehiclePicture(a) => command::execute(db, meta, |tx| vehicle::picture(tx, &a)),
         Command::RuleAdd(a) => command::execute(db, meta, |tx| rule::add(tx, &a)),
         Command::RuleUpdate(a) => command::execute(db, meta, |tx| rule::update(tx, &a)),
         Command::RuleRemove(a) => command::execute(db, meta, |tx| rule::remove(tx, &a)),

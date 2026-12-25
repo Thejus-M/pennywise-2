@@ -2061,6 +2061,45 @@ async fn the_fetch_log_is_private_to_the_owner_of_the_bank() {
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
 }
 
+/// A vehicle and its picture are for their owner only, and a picture is a picture.
+#[tokio::test]
+async fn a_vehicle_and_its_picture_are_private() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let cmd = |id: &str, name: &str, args: Value| json!({"cmd_id": id, "name": name, "args": args});
+    let body = cmd(
+        "anu-veh-0001",
+        "vehicle.add",
+        json!({"name": "Bike", "kind": "bike"}),
+    );
+    let r = t.call("POST", "/api/v1/commands", &anu, Some(body)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let id = r.body["result"]["id"].as_str().unwrap().to_string();
+    let url = format!("/api/v1/vehicles/{id}/photo");
+    let r = t.call("GET", &url, &anu, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+    // Not a picture.
+    let r = t.call("POST", &url, &anu, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    // Another user cannot set one, and does not see the vehicle.
+    let r = t.call("POST", &url, &boss, Some(json!({}))).await;
+    assert_ne!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/vehicles", &boss, None).await;
+    assert_eq!(r.body["vehicles"], json!([]), "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/vehicles", &anu, None).await;
+    assert_eq!(r.body["vehicles"][0]["name"], json!("Bike"), "{}", r.raw);
+    // The server sets the picture, never a command of the page.
+    let body = cmd(
+        "anu-veh-0002",
+        "vehicle.picture",
+        json!({"id": id, "blob_id": "x"}),
+    );
+    let r = t.call("POST", "/api/v1/commands", &anu, Some(body)).await;
+    assert_ne!(r.status, StatusCode::OK, "{}", r.raw);
+}
+
 impl T {
     fn put(&self, file: &str, text: &str) {
         std::fs::write(self.dir.path().join(file), text).unwrap();

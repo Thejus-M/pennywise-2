@@ -627,15 +627,16 @@ fn rebuild_txn(
             _ => None,
         };
         row.map(|(user, ptext, pamount, _)| {
-            user.or(bill).or_else(|| {
-                pennywise_core::payee::parse(&ptext)
-                    .and_then(|p| ctx.payees.get(&p.key))
-                    .and_then(|(_, c, _)| c.clone())
-            })
-            .or_else(|| {
-                pennywise_core::payee::builtin(&ptext, pamount)
-                    .and_then(|k| ctx.keys.get(k).cloned())
-            })
+            user.or(bill)
+                .or_else(|| {
+                    pennywise_core::payee::parse(&ptext)
+                        .and_then(|p| ctx.payees.get(&p.key))
+                        .and_then(|(_, c, _)| c.clone())
+                })
+                .or_else(|| {
+                    pennywise_core::payee::builtin(&ptext, pamount)
+                        .and_then(|k| ctx.keys.get(k).cloned())
+                })
         })
     };
 

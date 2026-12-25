@@ -29,6 +29,8 @@
 	import CategoryPicker from './CategoryPicker.svelte';
 	import RefundSect from './RefundSect.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import VehicleTag from '#lib/vehicles/VehicleTag.svelte';
+	import { isPetrol } from '#lib/vehicles/vehicles.ts';
 	import RecurringForm from '#lib/recurring/RecurringForm.svelte';
 	import SplitLines from './SplitLines.svelte';
 
@@ -150,6 +152,7 @@
 	let repeating = $state(false);
 	let refunding = $state(false);
 	let tripping = $state(false);
+	let onVehicle = $state(false);
 	/** The empty note was asked for: its field is there until it is left. */
 	let noting = $state(false);
 	async function writeNote() {
@@ -163,6 +166,7 @@
 		const list: MenuItem[] = [];
 		if (!noteShown && !folds) list.push({ icon: 'note', label: 'Add a note', disabled: off, run: () => void writeNote() });
 		if (isLeg) return list;
+		if (out && !t.vehicleId && store.vehicles.length && !isPetrol(t, store.receiptsByTxn[t.id] ?? [])) list.push({ icon: 'car', label: 'It was for a vehicle', disabled: off, run: () => (onVehicle = true) });
 		if (out && !receipt) list.push({ icon: 'link', label: 'Link a bill', disabled: off, run: () => (linking = true) });
 		if (out && folds && receipt) list.push({ icon: 'unlink', label: 'Unlink the bill', disabled: off, run: () => void store.unlinkReceipt(receipt.id) });
 		if (out && store.trips.length && !trip) list.push({ icon: 'plane', label: 'Add to a trip', disabled: off, run: () => (tripping = true) });
@@ -340,6 +344,7 @@
 	{#if noteShown || noting || more}
 		<div class="note" class:empty={!noteShown}><TxnMark kind="note" size={18} /><div>{@render noteField()}</div></div>
 	{/if}
+	{#if out && !isLeg && !reviewing}<VehicleTag {t} bind:picking={onVehicle} />{/if}
 	{#if folds && more}<div class="edit" transition:slide={{ duration: reduced() ? 0 : 240, easing: quintOut }}>{@render facts()}{@render doing()}</div>{/if}
 	{#if !folds}{@render facts()}{@render state()}{/if}
 

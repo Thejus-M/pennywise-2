@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { openTransaction } from '#lib/open.ts';
 	// Activity: every saved change to a payment, newest first. Nothing here is deleted: the log is read
 	// from the vault's command log and history. An undo is its own line and can be taken back too.
 	// What the bank said has no undo (the server decides, `can_undo`).
@@ -8,19 +7,17 @@
 	import { onMount, untrack } from 'svelte';
 	import { store } from '#lib/store.svelte.ts';
 	import { p2, P2Error, commandWithId } from '#lib/p2/client.ts';
-	import { day, dayLong, isoDay, time } from '#lib/format.ts';
+	import { day, dayLong, isoDay } from '#lib/format.ts';
+	import EntryRow from '#lib/activity/Entry.svelte';
+	import { linesOf, type Entry } from '#lib/activity/entries.ts';
+	import Icon from '#lib/ui/Icon.svelte';
+
 	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Segment from '#lib/ui/Segment.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 
-	type Change = { label: string; from: string | null; to: string | null; text: string | null };
-	type Item = { txn_id: string; name: string; amount: string; date: string; account: string; changes: Change[] };
-	type Entry = {
-		cmd_id: string; seq: number; at: string; name: string; title: string; items: Item[]; more: number;
-		undone: boolean; undone_at: string | null; is_undo: boolean; can_undo: boolean; changed_later: boolean; source: string;
-	};
 	type Show = 'all' | 'mine' | 'auto';
 	const PAGE = 50;
 	const KIND = { all: 'all', mine: 'manual', auto: 'auto' } as const;
@@ -34,6 +31,8 @@
 
 	let entries = $state<Entry[]>([]);
 	let ready = $state(false);
+	/** The newest change of the last look: what is above it slides in. */
+	let seen = $state(Infinity);
 	let loading = $state(false);
 	let slow = $state(false);
 	let more = $state(false);
@@ -67,6 +66,7 @@
 			if (!keep || r.entries.length < limit) more = r.entries.length === limit;
 			failed = '';
 			ready = true;
+			setTimeout(() => (seen = entries[0]?.seq ?? 0), 400);
 		} catch (e) {
 			if (mine !== ask) return;
 			console.error('activity', e);
@@ -115,10 +115,8 @@
 			if (out.at(-1)?.day !== d) out.push({ day: d, items: [] });
 			out.at(-1)!.items.push(e);
 		}
-		return out;
+		return out.map((g) => ({ day: g.day, lines: linesOf(g.items) }));
 	});
-
-	const act = (e: Entry) => (e.is_undo ? (e.title.startsWith('Put again') ? 'Undo' : 'Bring it back') : 'Undo');
 
 	async function undo(e: Entry) {
 		if (working) return;
@@ -156,15 +154,13 @@
 </script>
 
 <main class="pw-page read">
-	<PageHeader title="Activity" lead="Every change to your payments. Nothing is lost: an undo is a new line, and you can take it back.">
-		{#snippet actions()}
-			<label class="find">
-				<span class="sr-only">Find a payment</span>
-				<input type="search" placeholder="Find a payment" value={text} oninput={(e) => type(e.currentTarget.value)} />
-			</label>
-		{/snippet}
-	</PageHeader>
+	<PageHeader title="Activity" />
 
+	<label class="find">
+		<Icon name="search" size={17} />
+		<span class="sr-only">Find a payment</span>
+		<input type="search" placeholder="Find a payment" value={text} oninput={(e) => type(e.currentTarget.value)} />
+	</label>
 	<div class="tools">
 		<Segment label="Whose changes" value={show} onpick={(v) => set({ show: v === 'all' ? '' : v })} options={[{ id: 'all', label: 'All' }, { id: 'mine', label: 'My changes' }, { id: 'auto', label: 'Automatic' }]} />
 		{#if txn}<Button small kind="tonal" icon="close" label="Show every payment again" onclick={() => set({ txn: '' })}>One payment</Button>{/if}
@@ -195,38 +191,8 @@
 				<section>
 					<h2>{dayLong(g.day)}</h2>
 					<ul>
-						{#each g.items as e (e.cmd_id)}
-							<li class:undone={e.undone}>
-								<time datetime={e.at}>{time(e.at)}</time>
-								<div class="what">
-									<p class="head"><b>{e.title}</b> <span class="src">{e.source}</span></p>
-									{#each e.items as it (it.txn_id)}
-										<div class="item">
-											<button type="button" class="pay" onclick={() => openTransaction(it.txn_id)} title="Open this payment">
-												<span class="pname">{it.name}</span>
-												{#if it.amount}<span class="num">{it.amount}</span>{/if}
-												<span class="meta">{[it.date && day(it.date), it.account].filter(Boolean).join(' · ')}</span>
-											</button>
-											{#if it.changes.length}
-												<dl>
-													{#each it.changes as c, k (k)}
-														<div>
-															<dt>{c.label}</dt>
-															<dd>{#if c.from !== null && c.to !== null}<s>{c.from}</s><span class="sr-only"> is now </span><svg viewBox="0 0 16 10" aria-hidden="true"><path d="M1 5h13M10 1l4 4-4 4" /></svg><span>{c.to}</span>{:else}<span>{c.text}</span>{/if}</dd>
-														</div>
-													{/each}
-												</dl>
-											{/if}
-										</div>
-									{/each}
-									{#if e.more > 0}<p class="note">and {e.more} more payment{e.more === 1 ? '' : 's'}</p>{/if}
-									{#if e.undone_at}<p class="note">Taken back {isoDay(e.undone_at) === g.day ? `at ${time(e.undone_at)}` : `on ${day(isoDay(e.undone_at))}`}</p>
-									{:else if e.changed_later}<p class="note">Changed again later. Undo the newer change first.</p>{/if}
-								</div>
-								{#if e.can_undo && !e.changed_later}
-									<Button small kind="quiet" busy={working === e.cmd_id} disabled={!!working && working !== e.cmd_id} label={`${act(e)}: ${e.title}${e.items[0] ? ', ' + e.items[0].name : ''}`} onclick={() => undo(e)}>{working === e.cmd_id ? 'Working…' : act(e)}</Button>
-								{/if}
-							</li>
+						{#each g.lines as l (l.key)}
+							<EntryRow line={l} today={g.day} fresh={l.e.seq > seen} {working} onundo={(id) => { const e = entries.find((x) => x.cmd_id === id); if (e) void undo(e); }} />
 						{/each}
 					</ul>
 				</section>
@@ -243,95 +209,15 @@
 </main>
 
 <style>
-	.find input {
-		width: 220px;
-		height: var(--ctl);
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--r-md);
-		background: var(--chip);
-		color: var(--fg);
-		font: 500 14px var(--sans);
-	}
+	.find { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; border-radius: var(--r-lg); background: var(--surface); color: var(--dim-2); }
+	.find:focus-within { outline: 2px solid var(--focus); }
+	.find input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--fg); font: 500 16px var(--sans); }
 	.find input::placeholder { color: var(--dim-2); }
 	.tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-	.log { display: grid; gap: 20px; transition: opacity var(--t-mid) var(--ease-out); }
+	.log { display: grid; gap: 16px; transition: opacity var(--t-mid) var(--ease-out); }
 	.log.old { opacity: 0.5; }
-	h2 {
-		position: sticky;
-		top: 0;
-		z-index: var(--z-sticky);
-		margin: 0;
-		padding: 8px 0;
-		background: var(--bg);
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--dim-2);
-	}
-	ul { list-style: none; margin: 0; padding: 0; }
-	li {
-		display: grid;
-		grid-template-columns: 48px minmax(0, 1fr) auto;
-		gap: 4px 12px;
-		align-items: start;
-		padding: 12px 0;
-		border-top: 1px solid var(--sep);
-	}
-	li > :global(.b) { margin-top: -4px; justify-self: end; }
-	time {
-		font-size: 13px;
-		line-height: 20px;
-		font-variant-numeric: tabular-nums;
-		color: var(--dim-2);
-	}
-	.what { display: grid; gap: 6px; min-width: 0; }
-	p { margin: 0; }
-	.head { font-size: 14px; line-height: 20px; }
-	.head b { font-weight: 650; }
-	.src { color: var(--dim-2); font-size: 13px; margin-left: 6px; }
-	.item { display: grid; gap: 2px; min-width: 0; }
-	.pay {
-		justify-self: start;
-		max-width: 100%;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 0 10px;
-		min-height: 28px;
-		padding: 3px 8px;
-		margin-left: -8px;
-		border-radius: var(--r-sm);
-		text-align: left;
-		font-size: 14px;
-		color: var(--fg);
-	}
-	.pname { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.meta { color: var(--dim-2); font-size: 13px; }
-	@media (hover: hover) { .pay:hover { background: var(--fill-hover); } }
-	dl { margin: 0; display: grid; gap: 2px; }
-	dl div { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 10px; font-size: 13px; line-height: 20px; }
-	dt { color: var(--dim-2); overflow-wrap: anywhere; }
-	dd { margin: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-	s { color: var(--dim-2); text-decoration-thickness: 1px; }
-	dd svg { width: 14px; height: 9px; margin: 0 7px; fill: none; stroke: var(--dim-2); stroke-width: 1.5; }
-	.note { color: var(--dim-2); font-size: 13px; }
-	li.undone .head b, li.undone dd span { text-decoration: line-through; text-decoration-thickness: 1px; color: var(--dim-2); }
-	.late { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--dim-1); font-size: 14px; }
-	.end { min-height: 20px; color: var(--dim-2); font-size: 13px; text-align: center; }
-	@media (min-width: 600px) { li { grid-template-columns: 48px minmax(0, 1fr) 104px; } }
-	@media (min-width: 1100px) {
-		.item { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; align-items: start; }
-		.item dl { padding-top: 4px; }
-	}
-	@media (pointer: coarse) { .pay { min-height: 44px; align-items: center; align-content: center; } }
-	@media (max-width: 599px) {
-		.find, .find input { width: 100%; }
-		.find { flex: 1 1 100%; }
-		:global(.pw-page .acts:has(.find)) { flex: 1 1 100%; }
-		li { grid-template-columns: minmax(0, 1fr) auto; }
-		time { grid-column: 2; grid-row: 1; }
-		.what { grid-column: 1 / -1; grid-row: 1; padding-right: 0; }
-		.head { padding-right: 52px; }
-		li > :global(.b) { grid-column: 1 / -1; justify-self: end; margin-top: -4px; }
-	}
+	h2 { position: sticky; top: 0; z-index: var(--z-sticky); margin: 0; padding: 8px 12px; background: var(--bg); font-size: 13px; font-weight: 600; color: var(--dim-2); }
+	ul { list-style: none; margin: 0; padding: 4px; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-xl); background: var(--surface); }
+	.late { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; color: var(--dim-1); font-size: 14px; }
+	.end { min-height: 20px; margin: 0; color: var(--dim-2); font-size: 13px; text-align: center; }
 </style>

@@ -58,6 +58,7 @@ pub mod system;
 pub mod transfer;
 pub mod trip;
 pub mod vault;
+pub mod vehicle;
 pub mod views;
 pub mod wealth;
 
