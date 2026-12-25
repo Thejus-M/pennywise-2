@@ -794,7 +794,7 @@ fn demo_data_fills_every_screen() {
     );
     assert_eq!(
         n("SELECT count(*) FROM refund_link WHERE deleted_at IS NULL"),
-        1
+        2
     );
     assert_eq!(
         n("SELECT count(*) FROM account_lock WHERE deleted_at IS NULL"),

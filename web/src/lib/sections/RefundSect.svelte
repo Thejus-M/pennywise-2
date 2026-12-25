@@ -95,6 +95,16 @@
 			</p>
 			{@render picker()}
 		</div>
+	{:else if isCredit && t.refundMaybe}
+		{@const p = byId(t.refundMaybe)}
+		<div class="sect refund">
+			<div class="sect-head"><span class="lbl">Is this money back?</span></div>
+			{#if p}<p>It fits <button class="go" onclick={() => openTransaction(p.id)}>{nameOf(p)} <span class="dim3">{day(p.date)} · {r(p.amount)}</span></button></p>{/if}
+			<p class="acts-line">
+				<button class="link" onclick={() => store.confirmRefund(t.id)}>Yes</button>
+				<button class="link quiet" onclick={() => store.markNotRefund(t.id)}>No</button>
+			</p>
+		</div>
 	{:else if isCredit && linked}
 		<div class="sect refund">
 			<div class="sect-head"><span class="lbl">Refund</span></div>

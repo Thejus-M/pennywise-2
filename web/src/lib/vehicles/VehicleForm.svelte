@@ -93,7 +93,7 @@
 			{#if shown}<Button small kind="quiet" icon="trash" onclick={() => { picture = null; shown = ''; }}>No picture</Button>{/if}
 			<input bind:this={fileEl} type="file" accept="image/*" hidden onchange={own} />
 		</div>
-		{#if model.trim() && !shown}<p class="hint">“Find a picture” asks Wikipedia. It sends the model and nothing else.</p>{/if}
+		{#if model.trim() && !shown}<p class="hint">“Find a picture” asks Wikipedia and its photo library. It sends the model and nothing else.</p>{/if}
 		{#if found}
 			{#if !found.length}<p class="hint" role="status">No picture for this model. Try the maker and the model, like “Honda Activa”.</p>{/if}
 			<ul class="found">{#each found as x (x.source_url)}<li><button type="button" onclick={() => take(x)}><img src="data:{x.mime};base64,{x.image_b64}" alt="" /><b>{x.title}</b>{#if x.what}<small>{x.what}</small>{/if}</button></li>{/each}</ul>

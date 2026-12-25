@@ -351,7 +351,11 @@ export function buildSnapshot(v: Views): Any {
 			if (r.transfer.kind === 'card_bill') t.transferCard = true;
 		}
 		if (r.refund === 'linked' || r.refund === 'suggested') {
-			t.refundOf = null;
+			// Only a match that counts takes the money out of the income: a question does not.
+			if (r.refund === 'linked') t.refundOf = r.refund_of || null;
+			else if (r.refund_of) t.refundMaybe = r.refund_of;
+			// The 1% that a card takes at a petrol pump and gives back later: part of that payment, not one of its own.
+			if (t.refundOf && /(petro|fuel).*(surcharge|cashback|waiver|rebate)/i.test(r.text)) t.fuelReturn = true;
 			t.refundState = r.refund === 'linked' ? 'linked' : 'suggested';
 		} else if (r.refund === 'pending') t.refundState = 'pending';
 		else if (r.refund === 'refunded') t.refunded = true;
@@ -375,6 +379,19 @@ export function buildSnapshot(v: Views): Any {
 		}
 		return t;
 	});
+	// Each purchase knows what came back for it.
+	const txnById = new Map<string, Any>(transactions.map((t: Any) => [t.id, t]));
+	for (const t of transactions) {
+		const p = t.refundOf && t.amount > 0 ? txnById.get(t.refundOf) : null;
+		if (!p) {
+			if (t.fuelReturn) delete t.fuelReturn; // its payment is not here: a line of its own
+			continue;
+		}
+		p.refundedBy = [...(p.refundedBy ?? []), t.id];
+		p.refundedAmount = Math.round(((p.refundedAmount ?? 0) + t.amount) * 100) / 100;
+		if (t.fuelReturn) p.fuelBack = Math.round(((p.fuelBack ?? 0) + t.amount) * 100) / 100;
+		else if (p.refundState !== 'pending') p.refundState = p.refundedAmount >= -p.amount - 0.005 ? 'full' : 'partial';
+	}
 
 	// ---- accounts, balances and cards -------------------------------------
 	const accountNames: Record<string, string> = {};
@@ -678,6 +695,8 @@ export function buildSnapshot(v: Views): Any {
 		trips,
 		tripNever,
 		vehicles: v.vehicles?.vehicles ?? [],
+		/** Petrol returns that one tap puts in their payments. */
+		fuelReturns: v.vehicles?.returns_open ?? 0,
 		/** Whose data this is: parts of it are never mixed with another user's. */
 		owner: lastUser,
 		failed: failedParts,

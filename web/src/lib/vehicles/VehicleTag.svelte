@@ -11,7 +11,7 @@
 	let { t, picking = $bindable(false) }: { t: any; picking?: boolean } = $props();
 	const mine = $derived(store.vehicles.find((v) => v.id === t.vehicleId) ?? null);
 	const petrol = $derived(isPetrol(t, store.receiptsByTxn[t.id] ?? []));
-	const asks = $derived(picking || (petrol && !mine));
+	const asks = $derived(picking || (petrol && !mine && !store.snap?.failed?.includes('vehicles')));
 	let adding = $state(false);
 	function pick(id: string | null) {
 		picking = false;

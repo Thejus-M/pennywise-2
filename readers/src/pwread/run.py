@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 METHOD = "H-vision-llm-gemma"
@@ -24,8 +25,14 @@ FIELDS = (
 )
 
 
+_LINE = threading.Lock()
+
+
 def out(**m) -> None:
-    print(json.dumps(m, ensure_ascii=False), flush=True)
+    line = json.dumps(m, ensure_ascii=False) + "\n"
+    with _LINE:  # the watcher of a model that loads writes too (llm.watch_load)
+        sys.stdout.write(line)
+        sys.stdout.flush()
 
 
 def chunk(text: str) -> None:
@@ -102,6 +109,7 @@ def main() -> int:
     from . import llm
 
     llm.ON_TIMING = lambda t: out(t="timing", **t)
+    llm.ON_STATE = lambda s: out(t="state", **s)
     line = sys.stdin.readline()
     try:
         req = json.loads(line)

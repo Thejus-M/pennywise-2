@@ -276,6 +276,9 @@ function startWatcher() {
 
 let aiTimer: ReturnType<typeof setTimeout> | undefined;
 let aiDone = -1;
+/** A reload reads everything and a save waits for it: during a run it comes at most this often. */
+const AI_RELOAD = 30_000;
+let aiReloaded = 0;
 /** Tells the page how the run goes, and follows it while it works. The model's
  *  answers are not in the change stream, so the page reloads as they come. */
 function aiSay(g: Any) {
@@ -289,7 +292,8 @@ function aiSay(g: Any) {
 async function aiLook() {
 	try {
 		const g = await p2('/views/guesses');
-		if (!g.run.running || g.run.done !== aiDone) {
+		if (!g.run.running || (g.run.done !== aiDone && Date.now() - aiReloaded > AI_RELOAD)) {
+			aiReloaded = Date.now();
 			invalidate();
 			emit('snapshot', {});
 		}

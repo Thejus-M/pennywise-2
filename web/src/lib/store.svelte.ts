@@ -327,9 +327,11 @@ class Store {
 		})
 	);
 	filtered: Any[] = $derived(filterByPicks(this.beforeCategory, this.picks));
+	/** The list without the petrol returns: each is in its petrol payment. A search or a filter shows them. */
+	private joined: Any[] = $derived(this.filterCount || this.filter.q ? this.filtered : this.filtered.filter((t: Any) => !t.fuelReturn));
 	rows: Any[] = $derived(
 		M.flattenGroups(
-			M.groupByDate(M.collapseTransfers(this.filtered, this.snap?.transfers ?? [], this.transactions), this.today)
+			M.groupByDate(M.collapseTransfers(this.joined, this.snap?.transfers ?? [], this.transactions), this.today)
 		)
 	);
 	/** Rows not reviewed yet (the header badge, N TO REVIEW). */
@@ -443,9 +445,17 @@ class Store {
 			}
 			// With no live stream nobody told us about changes, so what the bridge holds may be old.
 			if (force || this.source?.readyState !== 1) invalidate();
+			const wrote = this.writeNo;
 			const res = await getSnapshot(force || this.partial ? null : this.etag);
 			this.offline = false;
 			this.refreshError = '';
+			// The user changed something while this answer was on its way: it can be from before the change, and
+			// would put the old value back on the screen. Drop it and ask again after the change is saved.
+			if (this.snap && !this.partial && this.writeNo !== wrote) {
+				if (this.pendingWrites > 0) this.stale = true;
+				else this.again = true;
+				return;
+			}
 			if (res) {
 				const before = this.snap && !this.partial ? new Set<string>(this.transactions.map((t: Any) => t.id)) : null;
 				const next = JSON.parse(res.text);
@@ -1163,7 +1173,8 @@ class Store {
 	/** Shows a payment in the list, wherever it is: the row opens, the list goes to it. The page goes to
 	 *  /transactions itself (lib/open.ts). */
 	showTransaction(id: string) {
-		const t = this.transactions.find((x: Any) => x.id === id);
+		let t = this.transactions.find((x: Any) => x.id === id);
+		if (t?.fuelReturn) t = this.transactions.find((x: Any) => x.id === (id = t.refundOf)) ?? t;
 		const row = t?.transferId ?? (t?.transferSelf ? 'self:' + id : id);
 		this.closeRow();
 		this.endSelect();
@@ -1224,6 +1235,13 @@ class Store {
 	// ---- refunds (txdb refunds; same commands as the widget, Panel.qml linkRefund … unexpectRefund)
 	linkRefund(refundId: string, originalId: string, note = '') {
 		this.write(['refund-link', refundId, originalId || '-', note]);
+	}
+	confirmRefund(refundId: string) {
+		this.write(['refund-yes', refundId]);
+	}
+	/** Every petrol return into its petrol payment; one Undo takes all back. */
+	matchFuelReturns() {
+		return this.change(['fuel-returns'], (s) => ({ ...s, fuelReturns: 0 }), 'Petrol returns are in their payments.');
 	}
 	unlinkRefund(refundId: string) {
 		this.write(['refund-unlink', refundId]);
@@ -1437,6 +1455,21 @@ class Store {
 	posterUrl(r: any): string {
 		return r?.kind === 'movie' && r.poster ? this.itemPhotoUrl(r.poster, 1_000_000) : '';
 	}
+	/** Films this visit asked for already: a ticket does not ask again each time it is drawn. */
+	private posterAsked = new Set<string>();
+	/** The poster of a ticket's film, from Wikipedia. Saved at once when one film has the name; else the pages to pick from. */
+	async findPoster(r: Any, take = '', film = ''): Promise<Any[] | null> {
+		const a = await p2(`/bills/${encodeURIComponent(r.id)}/poster`, { body: { ...(take ? { take } : {}), ...(film ? { film } : {}) }, timeout: 70_000 });
+		if (a.saved) await this.refresh(true);
+		return a.saved ? null : (a.found ?? []);
+	}
+	/** By itself, once: only a sure hit is taken, and a miss says nothing. */
+	async autoPoster(r: Any) {
+		const key = `${r.id}|${r.ticket?.film ?? ''}`;
+		if (!r.ticket?.film || r.scanning || r.poster || this.offline || this.posterAsked.has(key)) return;
+		this.posterAsked.add(key);
+		await this.findPoster(r).catch(() => {});
+	}
 	itemPhotoUrl(id: string, line: number): string {
 		return `${billPhoto(id)}`.replace(/\/photo$/, '') + `/items/${line - 1}/photo`;
 	}
@@ -1487,9 +1520,16 @@ class Store {
 			this.scanning = true;
 			this.jobLines = { ...this.jobLines, scan: [] };
 			this.toast(text, 'credit');
-			// A read takes minutes: check every 10 s until the bill is read or failed.
+			// A read takes minutes. Only this bill is asked about: to load all the data each time would hold up
+			// every change that the user makes meanwhile.
 			const started = Date.now();
+			let asking = false;
 			const tick = setInterval(async () => {
+				if (asking) return;
+				asking = true;
+				const busy = await billLive(id).then((l) => !!l, () => true);
+				asking = false;
+				if (busy && Date.now() - started < 50 * 60_000) return;
 				await this.refresh(true);
 				const r = (this.snap?.receipts ?? []).find((x: Any) => x.id === id);
 				if (r?.scanning && Date.now() - started < 50 * 60_000) return;
@@ -1498,7 +1538,7 @@ class Store {
 				// A bill that was read before stays as it was when a new read fails.
 				const ok = r?.readState === 'read' && !r.error;
 				this.toast(ok ? 'Bill read again.' : `Reading it again failed.${r?.readState === 'read' ? ' The bill stays as it was.' : ''}`, ok ? 'credit' : 'debit');
-			}, 10_000);
+			}, 5000);
 		} catch (e) {
 			if ((e as { status?: number }).status === 0) this.offline = true;
 			this.toast(`Could not read it again: ${(e as Error).message}`, 'debit');

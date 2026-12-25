@@ -23,38 +23,60 @@ export const factsOf = (v: Vehicle): string => [FUELS.find(([id]) => id === v.fu
 
 /** Money paid for petrol: its category says so, or the photo of a pump's slip or a dashboard. */
 export function isPetrol(t: any, receipts: any[] = []): boolean {
-	if (!(t.amount < 0) || t.transferId || t.transferSelf || t.refundOf !== undefined) return false;
+	if (!(t.amount < 0) || t.transferId || t.transferSelf || t.refundOf !== undefined || /surcharge/i.test(t.merchant ?? '')) return false;
 	return /\b(petrol|fuel|diesel)\b/i.test(`${t.category ?? ''} ${t.subcategory ?? ''}`) || receipts.some((r) => r.kind === 'petrol' || !!r.fuel);
 }
 
+const paise = (n: number) => Math.round(n * 100) / 100;
+/** The card's 1% on this petrol payment that has not come back: how much, and whether it is late (after 40 days).
+ *  Only the pump's slip can tell that the 1% was taken. Null: nothing is missing. */
+export function dueOf(t: any, bills: any[], today: string): { amount: number; late: boolean } | null {
+	const slip = bills.find((r) => r.fuel && r.total > 0);
+	if (!slip || t.fuelBack || !(t.amount < 0)) return null;
+	const paid = -t.amount;
+	if (![1.01, 1.0118].some((k) => Math.abs(paid - slip.total * k) <= 0.0201)) return null;
+	return { amount: paise(slip.total / 100), late: (Date.parse(today) - Date.parse(t.date)) / 86_400_000 > 40 };
+}
+
+/** One petrol payment, with what its dashboard photo and its slip say. */
+export type Fill = {
+	t: any; /** Paid less what came back. */ net: number; due: ReturnType<typeof dueOf>; litres: number | null; km: number | null; perKm: number | null; kmPerLitre: number | null;
+	odometer: number | null; bars: number | null; most: number | null; dash: boolean; slip: boolean;
+};
+/** The petrol payments of a vehicle, in the order of `rows`. */
+export function fillsOf(rows: any[], receiptsOf: (id: string) => any[], today: string): Fill[] {
+	return rows.filter((t) => isPetrol(t, receiptsOf(t.id))).map((t) => {
+		const bills = receiptsOf(t.id);
+		// The dashboard and the slip of one fill say the same: the first one that knows.
+		const first = (f: (r: any) => number | null | undefined) => bills.map(f).find((x) => x != null) ?? null;
+		const net = paise(Math.max(0, -t.amount - (t.refundedAmount ?? 0)));
+		const [ml, tenths, each] = [first((r) => r.facts?.litres_ml), first((r) => r.facts?.since?.km_tenths), first((r) => r.facts?.since?.km_per_litre_tenths)];
+		return {
+			t, net, due: dueOf(t, bills, today), litres: ml == null ? null : ml / 1000, km: tenths ? tenths / 10 : null, perKm: tenths ? net / (tenths / 10) : null, kmPerLitre: each == null ? null : each / 10,
+			odometer: first((r) => r.trip?.odometer_km), bars: first((r) => r.trip?.fuel_bars), most: first((r) => r.trip?.fuel_max), dash: bills.some((r) => r.kind === 'petrol'), slip: bills.some((r) => !!r.fuel)
+		};
+	});
+}
+
 export type Costs = { petrol: number; other: number; fills: number; litres: number; perKm: number | null; kmPerLitre: number | null; odometer: number | null };
-const mid = (a: number[]): number | null => {
-	const s = [...a].sort((x, y) => x - y);
+const mid = (a: (number | null)[]): number | null => {
+	const s = a.filter((x): x is number => x !== null).sort((x, y) => x - y);
 	return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null;
 };
 /** What these payments of one vehicle say. The cost for a km and the km for a litre are the middle of its fills. */
 export function costsOf(rows: any[], receiptsOf: (id: string) => any[], costOf: (t: any) => number): Costs {
-	const c: Costs = { petrol: 0, other: 0, fills: 0, litres: 0, perKm: null, kmPerLitre: null, odometer: null };
-	const [km, litre]: number[][] = [[], []];
-	for (const t of rows) {
-		const bills = receiptsOf(t.id);
-		if (!isPetrol(t, bills)) {
-			c.other += costOf(t);
-			continue;
-		}
-		c.petrol += costOf(t);
-		c.fills++;
-		// The dashboard and the slip of one fill say the same: the first one that knows.
-		const first = (f: (r: any) => number | null | undefined) => bills.map(f).find((x) => x != null) ?? null;
-		c.litres += (first((r) => r.facts?.litres_ml) ?? 0) / 1000;
-		const [a, b, o] = [first((r) => r.facts?.since?.per_km_minor), first((r) => r.facts?.since?.km_per_litre_tenths), first((r) => r.trip?.odometer_km)];
-		if (a != null) km.push(a / 100);
-		if (b != null) litre.push(b / 10);
-		if (o != null) c.odometer = Math.max(c.odometer ?? 0, o);
-	}
-	c.perKm = mid(km);
-	c.kmPerLitre = mid(litre);
-	return c;
+	const fills = fillsOf(rows, receiptsOf, '');
+	const petrol = new Set(fills.map((f) => f.t));
+	const odo = fills.map((f) => f.odometer).filter((x): x is number => x !== null);
+	return {
+		petrol: paise(fills.reduce((n, f) => n + costOf(f.t), 0)),
+		other: paise(rows.reduce((n, t) => n + (petrol.has(t) ? 0 : costOf(t)), 0)),
+		fills: fills.length,
+		litres: fills.reduce((n, f) => n + (f.litres ?? 0), 0),
+		perKm: mid(fills.map((f) => f.perKm)),
+		kmPerLitre: mid(fills.map((f) => f.kmPerLitre)),
+		odometer: odo.length ? Math.max(...odo) : null
+	};
 }
 
 /** A photo made small, as a JPEG: no place and no camera data stays in it. */

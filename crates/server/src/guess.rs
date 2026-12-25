@@ -240,6 +240,22 @@ pub async fn note_changed(st: AppState, db: UserDb, id: String) {
     }
 }
 
+pub(crate) fn is_running(st: &AppState) -> bool {
+    st.inner
+        .guess_live
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+        .any(|r| r.running)
+}
+
+/// A photo of a bill came: somebody waits for that one, and nobody for this run.
+async fn bill_waits(st: &AppState) {
+    while !crate::bills::one_waits(st) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 /// How long to wait before a round, so notes written one after another are
 /// asked about together.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -385,8 +401,23 @@ async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
         }
         Err("the local model stopped without an answer".to_string())
     };
-    let out = tokio::time::timeout(RUN_LIMIT, lines).await;
+    let out = tokio::select! {
+        out = tokio::time::timeout(RUN_LIMIT, lines) => Some(out),
+        () = bill_waits(st) => None,
+    };
     let _ = child.start_kill();
     let _ = child.wait().await;
+    let Some(out) = out else {
+        // The bill is next in the line. The rest of these payments come after it.
+        set(st, db.vault_id(), |r| {
+            for id in by_hand {
+                if !r.answers.contains_key(&id) && !r.asked.contains(&id) {
+                    r.asked.push(id);
+                }
+            }
+            r.again = true;
+        });
+        return Ok(());
+    };
     out.unwrap_or_else(|_| Err("the guess took too long".into()))
 }

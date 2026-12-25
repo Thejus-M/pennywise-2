@@ -190,7 +190,7 @@
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5 M4 12h11a5 5 0 0 1 0 10h-2" /></svg>
 						</span>{/if}
 				</span>
-				<span class="amt" class:debit={!isLeg && t.amount < 0} class:credit={!isLeg && t.amount > 0} class:xfer={isLeg}>{M.formatAmount(t)}</span>
+				<span class="amt" class:debit={!isLeg && t.amount < 0} class:credit={!isLeg && t.amount > 0} class:xfer={isLeg}>{M.formatAmount(t.fuelBack ? { ...t, amount: t.amount + t.fuelBack } : t)}</span>
 			</span>
 			<span class="r meta">
 				<span class="where">
@@ -198,6 +198,7 @@
 					<span class="acct"><AccountMark bank={t.bank} last4={t.last4} {network} text={store.wide || !t.last4 ? account : ''} /></span>
 					{#if t.refundOf !== undefined}<span class="rfd" title="A refund">↩ refund</span>
 					{:else if t.refundState === 'full' || t.refundState === 'partial'}<span class="rfd" title="Refunded ₹{t.refundedAmount}">{t.refundState === 'full' ? 'refunded' : 'part refunded'}</span>
+					{:else if t.refundMaybe}<span class="rfd wait" title="Open it to answer">refund?</span>
 					{:else if t.refundState === 'pending'}<span class="rfd wait" title="A refund is expected">refund due</span>{/if}
 					{#if mark}<span class="mark">{mark}</span>{/if}
 					{#if t.tripId != null && !onTrip}{@const trip = store.trips.find((x: any) => x.id === t.tripId)}{#if trip}<a class="trip" href="/trips/{trip.id}" title="Trip {trip.name}" onclick={(e) => e.stopPropagation()}><Icon name="plane" size={11} /> {trip.name}</a>{/if}{/if}

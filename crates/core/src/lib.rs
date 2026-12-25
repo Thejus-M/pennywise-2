@@ -67,6 +67,7 @@ pub mod category;
 pub mod delivery;
 pub mod display;
 pub mod flow;
+pub mod fuel;
 pub mod goods;
 pub mod itemize;
 pub mod matcher;

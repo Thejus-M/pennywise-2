@@ -209,6 +209,8 @@ pub enum Command {
     PayeeMerge(payee::Merge),
     #[serde(rename = "refund.scan")]
     RefundScan(refund::Scan),
+    #[serde(rename = "refund.fuel")]
+    RefundFuel(refund::Scan),
     #[serde(rename = "refund.link")]
     RefundLink(refund::Link),
     #[serde(rename = "refund.confirm")]
@@ -360,6 +362,7 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "payee.rename",
     "payee.merge",
     "refund.scan",
+    "refund.fuel",
     "refund.link",
     "refund.confirm",
     "refund.reject",
@@ -550,6 +553,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::PayeeRename(a) => command::execute(db, meta, |tx| payee::rename(tx, &a)),
         Command::PayeeMerge(a) => command::execute(db, meta, |tx| payee::merge(tx, &a)),
         Command::RefundScan(_) => command::execute(db, meta, refund::scan),
+        Command::RefundFuel(a) => command::execute(db, meta, |tx| refund::match_fuel(tx, &a)),
         Command::RefundLink(a) => command::execute(db, meta, |tx| refund::link(tx, &a)),
         Command::RefundConfirm(a) => command::execute(db, meta, |tx| refund::confirm(tx, &a)),
         Command::RefundReject(a) => command::execute(db, meta, |tx| refund::reject(tx, &a)),
