@@ -13,11 +13,15 @@
 	const show = (v: unknown) => (v !== null && v !== undefined && v !== '') || (editable && blank());
 	const t = $derived(receipt.ticket ?? {});
 	const save = (name: string, what: string) => (v: string | number | null) => store.editBill(receipt.id, [{ op: 'block', block: 'ticket', set: { [name]: v } }], `${what} saved.`);
+	const poster = $derived(store.posterUrl(receipt));
+	/** The address of a picture that did not load: the ticket then looks like one without a poster. */
+	let gone = $state('');
 	const meta = $derived([t.rating, t.language, t.format].filter(Boolean));
 </script>
 
 <article class="ticket" aria-label="Movie ticket{t.film ? ': ' + t.film : ''}">
-	<div class="stub">
+	<div class="stub" class:art={poster && poster !== gone}>
+		{#if poster && poster !== gone}<img class="poster" src={poster} alt="Poster of {t.film || 'the film'}" width="92" height="138" onerror={() => (gone = poster)} />{/if}
 		<header>
 			{#if show(t.film)}<h3><InlineEdit value={t.film} label="Film" {editable} empty="Add the film" onsave={save('film', 'Film')} /></h3>{/if}
 			{#if meta.length}<p class="meta">{#each meta as m (m)}<span>{m}</span>{/each}</p>{/if}
@@ -38,6 +42,15 @@
 <style>
 	.ticket { --notch: 9px; container-type: inline-size; min-width: 0; filter: drop-shadow(0 0 0.5px rgb(var(--fg-rgb) / 0.55)); }
 	.stub { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px 20px; padding: 20px 20px 18px; border-radius: var(--r-lg) var(--r-lg) 0 0; background: radial-gradient(circle var(--notch) at 0 100%, transparent 97%, var(--surface)) left / 51% 100% no-repeat, radial-gradient(circle var(--notch) at 100% 100%, transparent 97%, var(--surface)) right / 51% 100% no-repeat; }
+	.stub.art { grid-template-columns: 92px minmax(0, 1fr) auto; }
+	.poster { display: block; width: 92px; height: 138px; object-fit: cover; border-radius: var(--r-md); box-shadow: 0 2px 10px rgb(0 0 0 / 0.28); }
+	/* On a narrow ticket the seats go under the names, beside the poster. */
+	@container (max-width: 419px) {
+		.stub.art { grid-template-columns: 92px minmax(0, 1fr); gap: 10px 16px; }
+		.art .poster { grid-row: 1 / 3; }
+		.art .seats { max-width: none; justify-items: start; text-align: left; }
+		.art dl { margin-top: 6px; }
+	}
 	.cost { padding: 4px 0 0; border-radius: 0 0 var(--r-lg) var(--r-lg); background: radial-gradient(circle var(--notch) at 0 0, transparent 97%, var(--surface)) left / 51% 100% no-repeat, radial-gradient(circle var(--notch) at 100% 0, transparent 97%, var(--surface)) right / 51% 100% no-repeat; }
 	.tear { height: 0; margin: 0 16px -2px; border-top: 2px dashed rgb(var(--fg-rgb) / 0.24); position: relative; z-index: 1; }
 	header { min-width: 0; display: grid; gap: 4px; justify-items: start; align-content: start; }

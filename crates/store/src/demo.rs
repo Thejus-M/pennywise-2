@@ -206,12 +206,13 @@ const MORE_JPG: [&[u8]; 6] = [
 ];
 
 /// One photo for each kind that is not a shop bill.
-const KIND_JPG: [&[u8]; 5] = [
+const KIND_JPG: [&[u8]; 6] = [
     include_bytes!("../demo/demo-upi.jpg"),
     include_bytes!("../demo/demo-salary.jpg"),
     include_bytes!("../demo/demo-train.jpg"),
     include_bytes!("../demo/demo-movie.jpg"),
     include_bytes!("../demo/demo-petrol.jpg"),
+    include_bytes!("../demo/demo-poster.jpg"),
 ];
 
 /// Fill a new, seeded vault with demo data ending on `today`.
@@ -833,11 +834,11 @@ fn kinds(
         Some("entertainment.movies"),
         "card_online",
     )?;
-    let add = |f: &mut Filler, photo: &str, mut read: Value| -> crate::Result<()> {
+    let add = |f: &mut Filler, photo: &str, mut read: Value| -> crate::Result<String> {
         let id = Filler::id(&f.run("bill.add", json!({"blob_id": photo, "mime": "image/jpeg"}))?);
         read["id"] = json!(id);
         f.run("bill.read", read)?;
-        Ok(())
+        Ok(id)
     };
     add(
         f,
@@ -848,7 +849,7 @@ fn kinds(
                     "date": day(2).to_string(), "time": "19:05", "app": "DemoPay", "status": "Completed",
                     "remark": "1kg chicken", "remark_is": "item"}}}),
     )?;
-    add(
+    let ticket = add(
         f,
         &photos[3],
         json!({"merchant": "Galaxy Cinemas", "date": day(11).to_string(), "total": 748.0, "tax_total": 16.48, "details": {
@@ -857,6 +858,10 @@ fn kinds(
             "ticket": {"type": "movie", "film": "The Paper Lighthouse", "rating": "UA", "date": day(11).to_string(),
                        "time": "19:15", "screen": "Audi 3", "seats": "G7, G8", "tickets": 2, "format": "2D",
                        "language": "English", "booking_id": "DEMO4821"}}}),
+    )?;
+    f.run(
+        "bill.item_photos",
+        json!({"id": ticket, "photos": [{"line": 0, "poster": true, "blob_id": &photos[5]}]}),
     )?;
     add(
         f,

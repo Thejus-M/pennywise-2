@@ -2,6 +2,7 @@
 	// The user's vehicles: a picture, the basic facts, and what each one costs. Petrol with no vehicle yet is
 	// asked for here too, a few at a time.
 	/* eslint-disable @typescript-eslint/no-explicit-any */
+	import { grouped } from '#lib/format.ts';
 	import { slide } from 'svelte/transition';
 	import { quintOut, reduced } from '#lib/motion.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -67,7 +68,7 @@
 						{#if c.fills}<div><dt>Petrol</dt><dd class="num">{rs(c.petrol)}</dd><small>{c.fills} {c.fills === 1 ? 'fill' : 'fills'}{c.litres ? ` · ${one(c.litres)} L` : ''}</small></div>{/if}
 						{#if c.perKm !== null}<div><dt>For each km</dt><dd class="num">₹{c.perKm.toFixed(2)}</dd></div>{/if}
 						{#if c.kmPerLitre !== null}<div><dt>With a litre</dt><dd class="num">{one(c.kmPerLitre)} km</dd></div>{/if}
-						{#if c.odometer !== null}<div><dt>Driven in all</dt><dd class="num">{c.odometer.toLocaleString('en-IN')} km</dd></div>{/if}
+						{#if c.odometer !== null}<div><dt>Driven in all</dt><dd class="num">{grouped(c.odometer, 0)} km</dd></div>{/if}
 						{#if c.other}<div><dt>Other costs</dt><dd class="num">{rs(c.other)}</dd></div>{/if}
 					</dl>
 					<button type="button" class="more" aria-expanded={openId === v.id} onclick={() => (openId = openId === v.id ? '' : v.id)}>{rows.length} {rows.length === 1 ? 'payment' : 'payments'}<Icon name={openId === v.id ? 'up' : 'down'} size={14} /></button>
