@@ -6,9 +6,13 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
+	import { empties } from '#lib/receipts/empties.ts';
 	import { km, litres } from '../kinds.ts';
 
 	let { receipt, txn = null, editable = false }: { receipt: any; txn?: any; editable?: boolean } = $props();
+	const blank = empties();
+	/** Has this value, or it can be added now. */
+	const show = (v: unknown) => (v !== null && v !== undefined && v !== '') || (editable && blank());
 	const p = $derived(receipt.trip ?? {});
 	const save = (set: Record<string, unknown>, what: string) => store.editBill(receipt.id, [{ op: 'block', block: 'trip', set }], `${what} saved.`);
 	const has = $derived(p.trip_tenths != null);
@@ -19,18 +23,18 @@
 
 <article class="dash" aria-label="Petrol dashboard">
 	<div class="panel">
-		<div class="clock num"><InlineEdit value={p.time} text={p.time ? M.formatClock(p.time) : ''} kind="time" label="Time on the dashboard" {editable} empty="Add the time" allowEmpty onsave={(v) => save({ time: v }, 'Time')} /></div>
-		<p class="trip">
+		{#if show(p.time)}<div class="clock num"><InlineEdit value={p.time} text={p.time ? M.formatClock(p.time) : ''} kind="time" label="Time on the dashboard" {editable} empty="Add the time" allowEmpty onsave={(v) => save({ time: v }, 'Time')} /></div>{/if}
+		{#if show(p.trip_tenths)}<p class="trip">
 			<small>Trip</small>
 			<b class="num"><InlineEdit value={has ? p.trip_tenths / 10 : null} text={has ? km(p.trip_tenths) : ''} kind="number" label="Trip in km" {editable} empty="– – –" allowEmpty align="right" onsave={setKm} /></b>
 			<span>km</span>
-		</p>
+		</p>{/if}
 		{#if most > 0}
 			<div class="fuel" role="img" aria-label="{p.fuel_bars} of {most} fuel blocks">
 				<Icon name="fuel" size={18} />
 				<span class="bars">{#each { length: most } as _, i (i)}<i class:on={i < p.fuel_bars}></i>{/each}</span>
 			</div>
-		{:else if p.fuel_bars != null || editable}
+		{:else if show(p.fuel_bars)}
 			<div class="fuel"><Icon name="fuel" size={18} /><InlineEdit value={p.fuel_bars} text={p.fuel_bars != null ? `${p.fuel_bars} ${p.fuel_bars === 1 ? 'block' : 'blocks'} left` : ''} kind="number" label="Fuel blocks left" {editable} empty="Add fuel blocks" allowEmpty onsave={(v) => save({ fuel_bars: v == null ? null : Math.max(0, Math.min(20, Math.round(Number(v)))) }, 'Fuel')} /></div>
 		{/if}
 		{#if p.odometer_km != null}<p class="odo num">{grouped(p.odometer_km, 0)} km in all</p>{/if}
@@ -49,8 +53,8 @@
 	{/if}
 
 	<dl>
-		<div><dt>Paid for petrol</dt><dd>{txn ? rs(Math.abs(txn.amount)) : 'Not linked yet'}</dd></div>
-		<div><dt>Date</dt><dd><InlineEdit value={receipt.date} text={receipt.date ? M.formatDate(receipt.date) : ''} kind="date" label="Date" {editable} empty="Add the date" onsave={(value) => store.editBill(receipt.id, [{ op: 'head', field: 'date', value }], 'Date saved.')} /></dd></div>
+		{#if txn}<div><dt>Paid for petrol</dt><dd>{rs(Math.abs(txn.amount))}</dd></div>{/if}
+		{#if show(receipt.date)}<div><dt>Date</dt><dd><InlineEdit value={receipt.date} text={receipt.date ? M.formatDate(receipt.date) : ''} kind="date" label="Date" {editable} empty="Add the date" onsave={(value) => store.editBill(receipt.id, [{ op: 'head', field: 'date', value }], 'Date saved.')} /></dd></div>{/if}
 		{#if receipt.facts?.litres_ml}<div><dt>Petrol</dt><dd>{litres(receipt.facts.litres_ml)}</dd></div>{/if}
 		{#if receipt.facts?.rate}<div><dt>Price of a litre</dt><dd>{rs(receipt.facts.rate)}</dd></div>{/if}
 		{#if since}

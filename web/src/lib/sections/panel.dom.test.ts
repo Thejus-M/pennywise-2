@@ -24,7 +24,7 @@ const open = (i = 0) => { const c = mount(RowPanel, { target: document.body, pro
 
 test('a note that was typed goes to its own payment when the next one opens', async () => {
 	const c = open();
-	by('Note').click(); await settle();
+	by('More').click(); await settle(); by('Note').click(); await settle();
 	type(document.querySelector('textarea')!, 'for the party');
 	await unmount(c); await settle();
 	expect(w.mock.calls.map((x: any) => x[0])).toEqual([['txn-note', 'a', 'for the party']]);
@@ -64,7 +64,7 @@ test('the name of another payee asks first and is never saved by leaving', async
 test('a save that fails keeps the text in the field', async () => {
 	w.mockResolvedValue(null);
 	open();
-	by('Note').click(); await settle();
+	by('More').click(); await settle(); by('Note').click(); await settle();
 	const f = document.querySelector('textarea')!;
 	type(f, 'keep me');
 	f.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); await settle();

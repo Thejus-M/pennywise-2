@@ -56,7 +56,7 @@ test('after a new name, "Make them one" sends the payee that is there now', asyn
 
 test('a note that could not be saved as the next payment opened is not gone', async () => {
 	const c = mount(RowPanel, { target: document.body, props: { t: store.transactions[0], side: true } as any }); flushSync();
-	by('Note').click(); await settle();
+	by('More').click(); await settle(); by('Note').click(); await settle();
 	type(document.querySelector('textarea'), 'for the party');
 	store.offline = true; flushSync();
 	await unmount(c); await settle();

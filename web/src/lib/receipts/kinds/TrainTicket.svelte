@@ -5,10 +5,14 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
+	import { empties } from '#lib/receipts/empties.ts';
 	import Fact from './Fact.svelte';
 	import { spaced } from '../kinds.ts';
 
 	let { receipt, txn = null, editable = false }: { receipt: any; txn?: any; editable?: boolean } = $props();
+	const blank = empties();
+	/** Has this value, or it can be added now. */
+	const show = (v: unknown) => (v !== null && v !== undefined && v !== '') || (editable && blank());
 	const t = $derived(receipt.ticket ?? {});
 	const save = (name: string, what: string) => (v: string | number | null) => store.editBill(receipt.id, [{ op: 'block', block: 'ticket', set: { [name]: v } }], `${what} saved.`);
 	const count = (n: number | null | undefined, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : '');
@@ -18,11 +22,11 @@
 
 <article class="ticket" aria-label="Train ticket{t.from && t.to ? `, ${t.from} to ${t.to}` : ''}">
 	<div class="stub">
-		<div class="way">
-			<div class="stop"><small>From</small><b><InlineEdit value={t.from} label="From" {editable} empty="Add" onsave={save('from', 'Station')} /></b></div>
+		{#if show(t.from || t.to)}<div class="way">
+			{#if show(t.from)}<div class="stop"><small>From</small><b><InlineEdit value={t.from} label="From" {editable} empty="Add" onsave={save('from', 'Station')} /></b></div>{/if}
 			<div class="line" aria-hidden="true"><i></i><Icon name="train" size={20} /><i></i></div>
-			<div class="stop to"><small>To</small><b><InlineEdit value={t.to} label="To" {editable} empty="Add" align="right" onsave={save('to', 'Station')} /></b></div>
-		</div>
+			{#if show(t.to)}<div class="stop to"><small>To</small><b><InlineEdit value={t.to} label="To" {editable} empty="Add" align="right" onsave={save('to', 'Station')} /></b></div>{/if}
+		</div>{/if}
 		{#if t.via || t.km}<p class="via">{[t.via ? 'via ' + t.via : '', t.km ? t.km + ' km' : ''].filter(Boolean).join(', ')}</p>{/if}
 		<dl>
 			<Fact label="Travel date" value={t.date} text={t.date ? M.formatDate(t.date) : ''} kind="date" {editable} onsave={save('date', 'Travel date')} />
@@ -38,8 +42,8 @@
 	</div>
 	<div class="tear" aria-hidden="true"></div>
 	<div class="cost">
-		<span>Fare</span>
-		<b><InlineEdit value={receipt.total} text={receipt.total != null ? money(receipt.total) : ''} kind="number" label="Fare" {editable} empty="Add the fare" align="right" onsave={(v) => store.editBill(receipt.id, [{ op: 'block', block: 'ticket', set: { fare: v == null ? null : Math.round(Number(v) * 100) } }], 'Fare saved.')} /></b>
+		{#if show(receipt.total)}<span>Fare</span>
+		<b><InlineEdit value={receipt.total} text={receipt.total != null ? money(receipt.total) : ''} kind="number" label="Fare" {editable} empty="Add the fare" align="right" onsave={(v) => store.editBill(receipt.id, [{ op: 'block', block: 'ticket', set: { fare: v == null ? null : Math.round(Number(v) * 100) } }], 'Fare saved.')} /></b>{/if}
 		{#if same}<p><Icon name="checkcircle" size={15} /> This is what you paid</p>{/if}
 	</div>
 </article>

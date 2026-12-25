@@ -103,8 +103,8 @@
 
 	<button type="button" class="main" data-bill-row aria-label="{verb} the bill from {name}{r.date ? ', ' + M.formatDate(r.date) : ''}{r.total != null ? ', ' + rs(r.total) : ''}, {mark.label}{photos > 1 ? `, ${photos} photos` : ''}{coming ? `, delivery: ${coming}` : ''}" onclick={onopen} onkeydown={keys}>
 		<span class="name">{name}</span>
-		{#if wide}<span class="sub">{@render extras()}{names || (r.scanning ? 'The photo is being read' : r.readState === 'failed' ? 'The photo could not be read. Open it to type the bill' : 'No items')}</span>
-		{:else}<span class="sub">{@render extras()}{[r.date ? M.formatDate(r.date) : 'No date', owed ? `${rs(owed)} owed` : '', kind.id === 'bill' ? count : kindLine(r)].filter(Boolean).join(' · ')}</span>{/if}
+		{#if wide}<span class="sub">{@render extras()}{names || (r.scanning ? 'The photo is being read' : r.readState === 'failed' ? 'The photo could not be read. Open it to type the bill': '')}</span>
+		{:else}<span class="sub">{@render extras()}{[r.date ? M.formatDate(r.date) : '', owed ? `${rs(owed)} owed` : '', kind.id === 'bill' ? count : kindLine(r)].filter(Boolean).join(' · ')}</span>{/if}
 	</button>
 
 	{#if wide}

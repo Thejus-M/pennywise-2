@@ -185,7 +185,7 @@
 			</span>
 			<span class="r meta">
 				<span class="where">
-					{#if !isLeg}{#if !t.category && store.wide && !store.selectionMode}<button type="button" class="cat set" tabindex="-1" onclick={(e) => { e.stopPropagation(); store.edit(t.id, 'category'); }}>Set category</button>{:else if !t.category}<span class="cat set">No category</span>{:else if store.wide}<span class="cat">{t.category}{#if t.categoryParts}<span class="part">{' · '}{t.categoryParts.length} categories</span>{:else if t.subcategory}<span class="part">{' · '}{t.subcategory}</span>{/if}</span>{:else}<span class="sr">{catLabel}</span>{/if}{#if store.wide || !t.category}<span class="sep">·</span>{/if}{/if}
+					{#if !isLeg}{#if !t.category && store.wide && !store.selectionMode}<button type="button" class="cat set" tabindex="-1" onclick={(e) => { e.stopPropagation(); store.edit(t.id, 'category'); }}>Set category</button>{:else if store.wide}<span class="cat">{t.category}{#if t.categoryParts}<span class="part">{' · '}{t.categoryParts.length} categories</span>{:else if t.subcategory}<span class="part">{' · '}{t.subcategory}</span>{/if}</span>{:else}<span class="sr">{catLabel}</span>{/if}{#if store.wide && t.category || store.wide && !store.selectionMode}<span class="sep">·</span>{/if}{/if}
 					{#if network}<NetworkMark {network} size={10} />{/if}
 					<BankMark bank={t.bank} size={10} />
 					<span class="acct">{store.wide ? account : t.last4 ? `••${t.last4}` : account}</span>

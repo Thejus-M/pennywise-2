@@ -34,14 +34,30 @@ test('with a bill: the remark as the note, then the bill; nothing to edit until 
 	expect(document.querySelector('dl.facts')).toBeNull();
 	btn('More').click(); flushSync();
 	expect(document.querySelector('dl.facts')).not.toBeNull();
-	expect(btn('Unlink the bill')).toBeTruthy();
+	btn('More actions').click(); flushSync();
+	expect([...document.querySelectorAll('[role=menuitem]')].map((x) => x.textContent!.trim())).toContain('Unlink the bill');
 });
-test('without a bill the details stand there at once, under the note', () => {
+test('without a bill: the note and two buttons; every other thing is behind More', () => {
 	open(1);
-	expect(document.querySelector('dl.facts')).not.toBeNull();
-	expect(document.querySelector('.morebtn')).toBeNull();
-	expect(btn('Link a bill')).toBeTruthy();
 	expect(document.querySelector('.note')!.textContent).toContain('BIRTHDAY LUNCH');
+	expect(document.querySelector('dl.facts')).toBeNull();
+	expect(document.querySelector('.do')!.textContent!.replace(/\s+/g, ' ').trim()).toMatch(/^Add a photo ?Split$/);
+	btn('More').click(); flushSync();
+	expect(document.querySelector('dl.facts')).not.toBeNull();
+	btn('More actions').click(); flushSync();
+	[...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((x) => x.textContent!.includes('Link a bill'))!.click(); flushSync();
+	expect(document.body.textContent).toContain('No bill waits for a payment.');
+});
+test('a split shows everybody, me first, without a button for each; a tap on a person shows it', () => {
+	const people = ['Asha', 'Ravi', 'Mina', 'Jo', 'Kim', 'Lee'].map((person, i) => ({ person, share: 100, settled: i < 2 }));
+	store.snap = { ...store.snap, transactions: store.snap!.transactions.map((x: any) => (x.id === 'a' ? { ...x, split: { paid: 700, myShare: 100, owed: 400, people } } : x)) } as any;
+	open(0);
+	const rows = [...document.querySelectorAll('.split li')];
+	expect(rows.map((r) => r.querySelector('.who')!.firstChild!.textContent)).toEqual(['You', 'Mina', 'Jo', 'Kim', 'Lee', 'Asha', 'Ravi']);
+	expect(rows[0].textContent).toContain('your part');
+	expect(btn('Mark Mina as paid')).toBeFalsy();
+	(rows[1].querySelector('button') as HTMLElement).click(); flushSync();
+	expect(btn('Mark Mina as paid')).toBeTruthy();
 });
 test('a remark is only shown as the note: opening, leaving or clearing it saves nothing', async () => {
 	open(0);
