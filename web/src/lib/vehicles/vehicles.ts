@@ -18,8 +18,21 @@ export const photoOf = (v: Vehicle): string => (v.picture ? `/api/v1/vehicles/${
 
 /** The model, the year and the number plate, whatever is known. */
 export const lineOf = (v: Vehicle): string => [v.model, v.year, v.plate].filter(Boolean).join(' · ');
+const STATES: Record<string, string> = {
+	AN: 'Andaman and Nicobar', AP: 'Andhra Pradesh', AR: 'Arunachal Pradesh', AS: 'Assam', BR: 'Bihar', CG: 'Chhattisgarh', CH: 'Chandigarh', DD: 'Dadra, Nagar Haveli, Daman and Diu',
+	DL: 'Delhi', GA: 'Goa', GJ: 'Gujarat', HP: 'Himachal Pradesh', HR: 'Haryana', JH: 'Jharkhand', JK: 'Jammu and Kashmir', KA: 'Karnataka', KL: 'Kerala', LA: 'Ladakh', LD: 'Lakshadweep',
+	MH: 'Maharashtra', ML: 'Meghalaya', MN: 'Manipur', MP: 'Madhya Pradesh', MZ: 'Mizoram', NL: 'Nagaland', OD: 'Odisha', OR: 'Odisha', PB: 'Punjab', PY: 'Puducherry', RJ: 'Rajasthan',
+	SK: 'Sikkim', TG: 'Telangana', TN: 'Tamil Nadu', TR: 'Tripura', TS: 'Telangana', UK: 'Uttarakhand', UA: 'Uttarakhand', UP: 'Uttar Pradesh', WB: 'West Bengal'
+};
+/** Where a number plate was registered: "Kerala, RTO 07". Read from its letters here; nothing is looked up. */
+export function placeOf(plate: string | null): string {
+	const p = (plate ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+	if (/^\d{2}BH\d{4}[A-Z]{1,2}$/.test(p)) return 'Bharat series, all of India';
+	const m = /^([A-Z]{2})(\d{1,2})[A-Z]{0,3}\d{1,4}$/.exec(p);
+	return m && STATES[m[1]] ? `${STATES[m[1]]}, RTO ${m[2].padStart(2, '0')}` : '';
+}
 /** The fuel and the tank, whatever is known. */
-export const factsOf = (v: Vehicle): string => [FUELS.find(([id]) => id === v.fuel)?.[1], v.tank_ml ? `${v.tank_ml / 1000} L tank` : ''].filter(Boolean).join(' · ');
+export const factsOf = (v: Vehicle): string => [FUELS.find(([id]) => id === v.fuel)?.[1], v.tank_ml ? `${v.tank_ml / 1000} L tank` : '', placeOf(v.plate)].filter(Boolean).join(' · ');
 
 /** Money paid for petrol: its category says so, or the photo of a pump's slip or a dashboard. */
 export function isPetrol(t: any, receipts: any[] = []): boolean {
