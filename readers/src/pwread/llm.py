@@ -28,6 +28,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -380,6 +381,7 @@ _STATS = ("total_duration", "load_duration", "prompt_eval_count", "prompt_eval_d
 TIMINGS_LOG = Path(__file__).resolve().parent.parent / "output" / "model-timings.jsonl"
 CURRENT_RECEIPT: str | None = None            # set by ingest while it reads a stored bill
 ON_TIMING = None                              # called with the time of every model call (run.py)
+ON_STATE = None                               # called with what the model does now (run.py)
 _TIMING: dict | None = None                   # the bill being read: {"file", "calls"}
 
 
@@ -412,6 +414,47 @@ def tell_timing(job: str, model: str, seconds: float, stats: dict, ok: bool = Tr
                "load_s": _seconds(stats.get("load_duration")), "prompt_s": _seconds(stats.get("prompt_eval_duration")),
                "answer_s": _seconds(stats.get("eval_duration")), "prompt_tokens": stats.get("prompt_eval_count"),
                "answer_tokens": stats.get("eval_count")})
+
+
+def tell_state(step: str, **more) -> None:
+    """What the model does now, for whoever waits: load, prompt (it reads the question and the
+    photo), think. Names and numbers only. The answer itself comes through on_chunk."""
+    if ON_STATE is not None:
+        ON_STATE({"step": step, **more})
+
+
+def loaded(model: str) -> bool:
+    """The model is in memory (Ollama's list of running models)."""
+    try:
+        with urllib.request.urlopen(f"{OLLAMA_URL}/api/ps", timeout=CONNECT_TIMEOUT) as r:
+            return any(model in (m.get("name"), m.get("model")) for m in json.loads(r.read()).get("models") or [])
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+class watch_load:
+    """While a call runs: says when the model is in memory. Ollama itself says nothing before the first word."""
+
+    def __init__(self, model: str, **more):
+        self.model, self.more, self.done = model, more, threading.Event()
+
+    def __enter__(self):
+        if ON_STATE is not None:
+            ready = loaded(self.model)
+            tell_state("prompt" if ready else "load", model=self.model, home=False, **self.more)
+            if not ready:
+                threading.Thread(target=self._wait, daemon=True).start()
+        return self
+
+    def _wait(self) -> None:
+        while not self.done.wait(2):
+            if loaded(self.model):
+                if not self.done.is_set():
+                    tell_state("prompt", model=self.model, home=False, **self.more)
+                return
+
+    def __exit__(self, *exc) -> None:
+        self.done.set()
 
 
 def record_timing(model: str, kind: str, seconds: float, stats: dict,
@@ -659,8 +702,16 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
     if images:
         payload["images"] = [base64.b64encode(b).decode("ascii") for b in images]
     started = time.monotonic()
-    home = home_llm.answer(prompt, payload.get("images"), num_predict,
-                           on_text=on_chunk and (lambda _k, piece: on_chunk(piece)))
+    asked = {"job": kind, "tokens_in": len(prompt) // 4 + sum(image_tokens(model, w, h) for w, h in image_sizes)}
+
+    def heard(what: str, piece: str) -> None:
+        if what == "thinking":
+            tell_state("think")
+        elif on_chunk:
+            on_chunk(piece)
+
+    home = home_llm.answer(prompt, payload.get("images"), num_predict, on_text=heard,
+                           on_start=lambda m: tell_state("prompt", model=m, home=True, **asked))
     if home is not None:
         out = _wrap(home["text"])
         tell_timing(kind, home["model"], time.monotonic() - started, home["stats"], bool(out))
@@ -677,7 +728,12 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
     while attempt < attempts:
         attempt += 1
         started = time.monotonic()
-        reply = _call(payload, timeout, on_chunk)
+        with watch_load(model, **dict(asked, job="retry" if attempt > 1 else kind)) as watch:
+            def first(piece: str) -> None:
+                watch.done.set()  # it writes, so it is loaded
+                on_chunk(piece)
+
+            reply = _call(payload, timeout, on_chunk and first)
         out = _wrap(reply.text)
         tell_timing("retry" if attempt > 1 else kind, model, time.monotonic() - started, reply.stats or {}, bool(out))
         if out:
@@ -740,6 +796,8 @@ def _stream(payload: dict, timeout: int, on_chunk) -> _Reply:
                     obj = json.loads(line)
                 except ValueError:
                     continue
+                if obj.get("thinking"):
+                    tell_state("think")
                 piece = obj.get("response", "")
                 if piece:
                     pieces.append(piece)

@@ -27,8 +27,10 @@
 	import BankFacts from './BankFacts.svelte';
 	import CategoryChoice from './CategoryChoice.svelte';
 	import CategoryPicker from './CategoryPicker.svelte';
+	import ReadStatus from '#lib/receipts/ReadStatus.svelte';
 	import RefundSect from './RefundSect.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import FuelBack from '#lib/vehicles/FuelBack.svelte';
 	import VehicleTag from '#lib/vehicles/VehicleTag.svelte';
 	import { isPetrol } from '#lib/vehicles/vehicles.ts';
 	import RecurringForm from '#lib/recurring/RecurringForm.svelte';
@@ -155,6 +157,8 @@
 
 	let repeating = $state(false);
 	let refunding = $state(false);
+	/** Money back, other than the card's petrol return (that one has its own line). */
+	const refunds = $derived((t.refundedAmount ?? 0) > (t.fuelBack ?? 0) + 0.001);
 	let tripping = $state(false);
 	let onVehicle = $state(false);
 	/** The empty note was asked for: its field is there until it is left. */
@@ -177,7 +181,7 @@
 		if (out && store.trips.length && !trip) list.push({ icon: 'plane', label: 'Add to a trip', disabled: off, run: () => (tripping = true) });
 		if (hasPayee && !t.recurring) list.push({ icon: 'repeat', label: 'It comes back regularly', disabled: off, run: () => (repeating = true) });
 		if (canWait) list.push({ icon: 'truck', label: 'Wait for a delivery', disabled: off, run: waitFor });
-		if (!t.refundedBy?.length && t.refundOf === undefined && t.refundState !== 'pending') list.push({ icon: 'undo', label: out ? 'Refund' : 'This is a refund', disabled: off, run: () => (refunding = true) });
+		if (!refunds && t.refundOf === undefined && t.refundState !== 'pending') list.push({ icon: 'undo', label: out ? 'Refund' : 'This is a refund', disabled: off, run: () => (refunding = true) });
 		if (!split && t.refundOf === undefined && !t.ai && store.snap?.ai?.ready) list.push({ icon: 'sparkle', label: 'Ask the AI for a category', disabled: off || !!store.aiAsking[t.id], run: () => void store.askAi([t.id]) });
 		list.push(past);
 		return list;
@@ -297,7 +301,7 @@
 	{/if}
 
 	{#if !isLeg}
-		{#if refunding || t.refundedBy?.length || t.refundOf !== undefined || t.refundState === 'pending'}<RefundSect {t} />{/if}
+		{#if refunding || refunds || t.refundMaybe || t.refundOf !== undefined || t.refundState === 'pending'}<RefundSect {t} />{/if}
 		<div class="do">
 			{@render quick()}
 			{#if rare.length}<Menu items={rare} label="More actions" />{/if}
@@ -350,7 +354,7 @@
 	{#if noteShown || noting || more}
 		<div class="note" class:empty={!noteShown}><TxnMark kind="note" size={18} /><div>{@render noteField()}</div></div>
 	{/if}
-	{#if out && !isLeg && !reviewing}<VehicleTag {t} bind:picking={onVehicle} />{/if}
+	{#if out && !isLeg && !reviewing}<FuelBack {t} /><VehicleTag {t} bind:picking={onVehicle} />{/if}
 	{#if folds && more}<div class="edit" transition:slide={{ duration: reduced() ? 0 : 240, easing: quintOut }}>{@render facts()}{@render doing()}</div>{/if}
 	{#if !folds}{@render facts()}{@render state()}{/if}
 
@@ -368,7 +372,7 @@
 		</section>
 	{:else if receipt && !side}
 		<section class="paperside" aria-label={kindOf(receipt).label}>
-			{#if receipt.scanning}<p class="dim" role="status">Reading the photo…</p>
+			{#if receipt.scanning}<ReadStatus id={receipt.id} />
 			{:else if receipt.readState === 'failed'}<p class="dim">The app could not read this photo. Open it to read it again.</p>
 			{:else}<KindBody {receipt} txn={t} compact />{/if}
 			<Button small kind="quiet" icon="image" onclick={() => store.openViewer(receipt.id)}>Open the {kindOf(receipt).id === 'bill' ? 'bill' : 'photo'}</Button>

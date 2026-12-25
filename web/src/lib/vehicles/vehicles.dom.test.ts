@@ -5,7 +5,7 @@ import { flushSync, mount, tick } from 'svelte';
 vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn(), beforeNavigate: vi.fn(), replaceState: vi.fn(), pushState: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://x/vehicles'), params: {}, status: 200, state: {} } }));
 import { store } from '#lib/store.svelte.ts';
-import { costsOf, isPetrol } from './vehicles.ts';
+import { costsOf, dueOf, isPetrol } from './vehicles.ts';
 import VehicleTag from './VehicleTag.svelte';
 
 const car: any = { id: 'c', name: 'Car', kind: 'car', model: 'Demo Hatch', plate: null, fuel: null, tank_ml: null, year: null, picture: null, about: null, source_url: null, txns: [] };
@@ -53,8 +53,20 @@ test('what is petrol, and what the fills say', () => {
 	expect(isPetrol(pay('x', { category: 'Bills', subcategory: '' }), [{ kind: 'petrol' }])).toBe(true);
 	expect(isPetrol(pay('x', { amount: 300 }))).toBe(false);
 	expect(isPetrol(pay('x', { transferId: 'a>b' }))).toBe(false);
-	const fact = (km: number | null, litre: number | null) => [{ kind: 'petrol', facts: { litres_ml: 3000, since: km === null ? null : { per_km_minor: km, km_per_litre_tenths: litre } }, trip: { odometer_km: 5000 + (km ?? 0) } }];
+	const fact = (km: number | null, litre: number | null) => [{ kind: 'petrol', facts: { litres_ml: 3000, since: km === null ? null : { km_tenths: 300_000 / km, km_per_litre_tenths: litre } }, trip: { odometer_km: 5000 + (km ?? 0) } }];
 	const bills: Record<string, any[]> = { a: fact(200, 450), b: fact(240, 470), c: fact(null, null) };
 	const rows = [pay('a'), pay('b'), pay('c'), pay('wash', { category: 'Repairs', subcategory: '', amount: -500 })];
 	expect(costsOf(rows, (id) => bills[id] ?? [], (t) => -t.amount)).toEqual({ petrol: 900, other: 500, fills: 3, litres: 9, perKm: 2.2, kmPerLitre: 46, odometer: 5240 });
+});
+test('the 1% of the card: due only when the slip shows it, late after 40 days, never twice', () => {
+	const slip = [{ kind: 'bill', fuel: { pump: '1' }, total: 500 }];
+	const t = (amount: number, more = {}) => pay('x', { amount, date: '2026-12-01', ...more });
+	expect(dueOf(t(-505), slip, '2026-12-10')).toEqual({ amount: 5, late: false });
+	expect(dueOf(t(-505.9), slip, '2027-01-12')).toEqual({ amount: 5, late: true });
+	expect(dueOf(t(-500), slip, '2026-12-10')).toBe(null);
+	expect(dueOf(t(-505), [], '2026-12-10')).toBe(null);
+	expect(dueOf(t(-505, { fuelBack: 5 }), slip, '2026-12-10')).toBe(null);
+});
+test('a line for the surcharge is not petrol', () => {
+	expect(isPetrol(pay('x', { merchant: 'Fuel Surcharge for trxn dated 01-DEC-2026' }))).toBe(false);
 });

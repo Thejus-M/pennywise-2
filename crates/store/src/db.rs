@@ -49,6 +49,9 @@ impl Db {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "FULL")?;
+        // Every page that is not in here is read and decrypted again: with the 2 MB that SQLite
+        // takes by itself, one look at all bills of a large vault took seconds.
+        conn.pragma_update(None, "cache_size", -32_768)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let purge = Arc::new(AtomicBool::new(false));
         let flag = purge.clone();

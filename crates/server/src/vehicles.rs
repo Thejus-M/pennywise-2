@@ -1,7 +1,7 @@
 //! The user's vehicles: their pictures, and a look at Wikipedia for a model.
 //!
-//! The lookup is the only place where the server asks a site on the internet
-//! that is not a bank. It runs only when the user presses the button, and it
+//! The lookup and the film posters (poster.rs) are the only places where the server
+//! asks a site on the internet that is not a bank. The lookup runs only when the user presses the button, and it
 //! sends nothing but the model that the user typed ("Honda Activa").
 
 use crate::error::{ApiError, ApiResult};
@@ -23,8 +23,17 @@ const MAX_PICTURE: usize = 8 * 1024 * 1024;
 
 /// `GET /api/v1/views/vehicles`.
 pub async fn list(db: UserDb) -> ApiResult<Json<Value>> {
-    let v = db.with(|v| Ok(vehicle::list(&v.main)?)).await?;
-    Ok(Json(json!({ "vehicles": v })))
+    let (v, open) = db
+        .with(|v| {
+            let open = pennywise_store::refund::fuel_returns(&v.main, "", true)?;
+            Ok((
+                vehicle::list(&v.main)?,
+                open.iter().filter(|f| f.sure).count(),
+            ))
+        })
+        .await?;
+    // Petrol returns that one tap would put in their payments.
+    Ok(Json(json!({ "vehicles": v, "returns_open": open })))
 }
 
 /// `GET /api/v1/vehicles/{id}/photo`.
@@ -84,10 +93,11 @@ pub async fn set_photo(
                 .ok_or_else(|| ApiError::invalid("the picture is a JPEG, PNG or WebP photo"))?,
         )
     };
-    if q.source_url
-        .as_deref()
-        .is_some_and(|u| !u.is_empty() && !u.starts_with("https://en.wikipedia.org/wiki/"))
-    {
+    if q.source_url.as_deref().is_some_and(|u| {
+        !u.is_empty()
+            && !u.starts_with("https://en.wikipedia.org/wiki/")
+            && !u.starts_with("https://commons.wikimedia.org/wiki/File:")
+    }) {
         return Err(ApiError::invalid("the source is a page of Wikipedia"));
     }
     db.with(move |v| {
@@ -112,18 +122,37 @@ pub struct Lookup {
     model: String,
 }
 
-/// `POST /api/v1/vehicles/lookup`: up to four pages of Wikipedia that fit the
-/// model, each with its picture (as data, the page never loads it from there).
+/// `POST /api/v1/vehicles/lookup`: pages of Wikipedia and photos of Wikimedia
+/// Commons that fit the model, each with its picture (as data, the page never loads it from there).
 pub async fn lookup(_db: UserDb, Json(q): Json<Lookup>) -> ApiResult<Json<Value>> {
     let model = q.model.trim();
     if model.is_empty() || model.chars().count() > 80 || model.chars().any(char::is_control) {
         return Err(ApiError::invalid("type the model first"));
     }
     let away = || ApiError::invalid("Wikipedia did not answer. Try again, or add your own photo.");
-    let raw = get(&search_url(model), 512 * 1024).await.ok_or_else(away)?;
-    let found: Value = serde_json::from_slice(&raw).map_err(|_| away())?;
+    // Wikipedia has one picture and the text of a model; Commons has more pictures of it.
+    let json = |raw: Option<Vec<u8>>| raw.and_then(|r| serde_json::from_slice::<Value>(&r).ok());
+    let (wiki, commons) = (search_url(model), commons_url(model));
+    // The search of Commons often says that it is busy: one more try.
+    let twice = async {
+        let first = get(&commons, 512 * 1024).await;
+        let busy =
+            |b: &Vec<u8>| serde_json::from_slice::<Value>(b).is_ok_and(|v| v["error"].is_object());
+        if !first.as_ref().is_some_and(busy) {
+            return first;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        get(&commons, 512 * 1024).await
+    };
+    let (wiki, commons) = tokio::join!(get(&wiki, 512 * 1024), twice);
+    let (wiki, commons) = (json(wiki), json(commons));
+    if wiki.is_none() && commons.is_none() {
+        return Err(away());
+    }
+    let mut all = pages(&wiki.unwrap_or_default());
+    all.extend(photos(&commons.unwrap_or_default()));
     let mut out = Vec::new();
-    for (mut page, picture) in pages(&found) {
+    for (mut page, picture) in all {
         if let Some(b) = get(&picture, 2 * 1024 * 1024).await
             && let Some(mime) = crate::bills::sniff(&b)
         {
@@ -135,19 +164,100 @@ pub async fn lookup(_db: UserDb, Json(q): Json<Lookup>) -> ApiResult<Json<Value>
     Ok(Json(json!({ "found": out })))
 }
 
-fn search_url(model: &str) -> String {
-    let words: String = model
+pub(crate) fn encoded(words: &str) -> String {
+    words
         .bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => char::from(b).to_string(),
             b => format!("%{b:02X}"),
         })
-        .collect();
+        .collect()
+}
+
+fn search_url(model: &str) -> String {
+    let words = encoded(model);
     format!(
         "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch={words}\
          &gsrlimit=4&prop=pageimages%7Cdescription%7Cextracts%7Cinfo&inprop=url&piprop=thumbnail\
          &pithumbsize=640&exintro=1&explaintext=1&exsentences=2&exlimit=4"
     )
+}
+
+/// A picture on Wikimedia; a logo (SVG) does not count.
+pub(crate) fn on_wikimedia(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|u| u.split('/').next())
+        .is_some_and(|h| {
+            h.ends_with(".wikimedia.org")
+                && h.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+        })
+        && !url.to_ascii_lowercase().contains(".svg")
+}
+
+const COMMONS: &str = "https://commons.wikimedia.org/";
+
+fn commons_url(model: &str) -> String {
+    format!(
+        "{COMMONS}w/api.php?action=query&format=json&generator=search&gsrsearch={}&gsrnamespace=6&gsrlimit=8\
+         &prop=imageinfo&iiprop=url%7Cmime%7Cextmetadata&iiurlwidth=640&iiextmetadatafilter=Artist%7CLicenseShortName",
+        encoded(model)
+    )
+}
+
+/// The photos of a Commons answer, each with who made it and under which licence.
+fn photos(found: &Value) -> Vec<(Value, String)> {
+    let mut all: Vec<&Value> = found["query"]["pages"]
+        .as_object()
+        .map(|m| m.values().collect())
+        .unwrap_or_default();
+    all.sort_by_key(|p| p["index"].as_i64().unwrap_or(i64::MAX));
+    all.into_iter()
+        .filter_map(|p| {
+            let i = &p["imageinfo"][0];
+            let (url, page) = (i["thumburl"].as_str()?, i["descriptionurl"].as_str()?);
+            if i["mime"] != "image/jpeg"
+                || !on_wikimedia(url)
+                || !page.starts_with(&format!("{COMMONS}wiki/File:"))
+            {
+                return None;
+            }
+            let said = |k: &str| words_of(i["extmetadata"][k]["value"].as_str().unwrap_or(""));
+            let title = p["title"].as_str()?.trim_start_matches("File:");
+            let title = title.rsplit_once('.').map_or(title, |t| t.0);
+            let by: Vec<String> = [said("Artist"), said("LicenseShortName")]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect();
+            Some((
+                json!({ "title": title.chars().take(60).collect::<String>(), "what": null,
+                    "about": format!("Photo: {}", if by.is_empty() { "Wikimedia Commons".into() } else { by.join(", ") }),
+                    "source_url": page }),
+                url.to_string(),
+            ))
+        })
+        .take(6)
+        .collect()
+}
+
+/// The words of a small piece of HTML.
+fn words_of(html: &str) -> String {
+    let mut out = String::new();
+    let mut tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => tag = true,
+            '>' => tag = false,
+            c if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(80)
+        .collect()
 }
 
 /// The pages of an answer in its own order, each with the address of its
@@ -161,11 +271,8 @@ fn pages(found: &Value) -> Vec<(Value, String)> {
     all.into_iter()
         .filter_map(|p| {
             let url = p["thumbnail"]["source"].as_str()?;
-            let host = url.strip_prefix("https://")?.split('/').next()?;
             let page = p["canonicalurl"].as_str()?;
-            if !host.ends_with(".wikimedia.org")
-                || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
-                || url.to_ascii_lowercase().contains(".svg")
+            if !on_wikimedia(url)
                 || !page.starts_with("https://en.wikipedia.org/wiki/")
             {
                 return None;
@@ -182,7 +289,7 @@ fn pages(found: &Value) -> Vec<(Value, String)> {
 /// One page of the internet, over HTTPS only and with no redirect. `curl` does
 /// it: the server itself has no web client. The name it gives says nothing
 /// about the user.
-async fn get(url: &str, max: usize) -> Option<Vec<u8>> {
+pub(crate) async fn get(url: &str, max: usize) -> Option<Vec<u8>> {
     let mut cmd = Command::new("curl");
     cmd.args(["-q", "-g", "-sSf", "--proto", "=https", "--max-time", "12"])
         .args(["-A", "vehicle-lookup/1.0", "--url", url])
@@ -241,5 +348,20 @@ mod tests {
             .collect();
         assert_eq!(got, [json!("P1"), json!("P2")]);
         assert!(pages(&json!({})).is_empty());
+        // Commons: only photos, with the name of who made them and the licence.
+        let f = |i: i64, mime: &str, page: &str| {
+            json!({ "index": i, "title": "File:Red bike.jpg", "imageinfo": [{ "mime": mime,
+                "thumburl": "https://upload.wikimedia.org/t.jpg", "descriptionurl": page,
+                "extmetadata": { "Artist": { "value": "<a href=\"x\">A  Person</a>" }, "LicenseShortName": { "value": "CC BY 4.0" } } }] })
+        };
+        let v = json!({ "query": { "pages": {
+            "1": f(1, "image/jpeg", "https://commons.wikimedia.org/wiki/File:Red_bike.jpg"),
+            "2": f(2, "application/pdf", "https://commons.wikimedia.org/wiki/File:Book.pdf"),
+            "3": f(3, "image/jpeg", "https://evil.example/wiki/File:Red_bike.jpg"),
+        } } });
+        let got = photos(&v);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0["title"], json!("Red bike"));
+        assert_eq!(got[0].0["about"], json!("Photo: A Person, CC BY 4.0"));
     }
 }
