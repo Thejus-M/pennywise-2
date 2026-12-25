@@ -759,6 +759,8 @@ fn merge(tx: &Transaction, a: &MergeCopies, mut o: Opts) -> R<Value> {
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    // The user's own pick may merge a payment that they once brought back.
+    let picked = a.keep.is_some();
     let one_line = |a: &Row, b: &Row| -> bool {
         let (oa, ob) = (seen.get(&a.0), seen.get(&b.0));
         let pairs = || {
@@ -769,8 +771,7 @@ fn merge(tx: &Transaction, a: &MergeCopies, mut o: Opts) -> R<Value> {
         if (!o.same_read && pairs().any(|(x, y)| x.0 == y.0))
             || pennywise_core::matcher::other_ref(&a.4, &b.4)
             || (both_real.contains(&a.0) && both_real.contains(&b.0))
-            || brought_back.contains(&a.0)
-            || brought_back.contains(&b.0)
+            || (!picked && (brought_back.contains(&a.0) || brought_back.contains(&b.0)))
         {
             return false;
         }

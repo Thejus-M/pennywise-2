@@ -428,16 +428,16 @@ export function openedOffline() {
 	if (load(LOGOUT)) save(LOGOUT, 'server');
 }
 
-/** The user of this browser's session when the server locked the vault, else ''. */
-export async function lockedUser(): Promise<string> {
+/** The user of this browser's session when the server locked the vault, else ''. Null: the server did not answer. */
+export async function lockedUser(): Promise<string | null> {
 	if (load(LOGOUT)) return ''; // logged out here: only the password opens
 	try {
 		const s = await p2('/auth/session', { timeout: 6000 });
 		if (s.unlocked || otherThanShown(String(s.username ?? ''))) return '';
 		setCsrf(s.csrf);
 		return String(s.username ?? '');
-	} catch {
-		return '';
+	} catch (e) {
+		return e instanceof P2Error && e.status === 401 ? '' : null;
 	}
 }
 /** The vault opened without the login form: old reads go. */

@@ -1029,6 +1029,18 @@ impl System {
         Ok(())
     }
 
+    /// Did another live session of this user ask for something just now? (The time is written every 5 minutes.)
+    pub fn used_elsewhere(&self, user_id: &str, token: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM session WHERE user_id = ?1 AND token_hash <> ?2 AND revoked_at IS NULL \
+                 AND expires_at > {NOW_SQL} AND julianday(last_seen_at) > julianday('now', '-6 minutes'))"
+            ),
+            params![user_id, token_hash(token)],
+            |r| r.get(0),
+        )?)
+    }
+
     /// End every live session of a user but this one. How many ended.
     pub fn revoke_other_sessions(&mut self, user_id: &str, token: &str) -> Result<usize> {
         Ok(self.db.execute(

@@ -79,6 +79,7 @@ export function notNow(user: string) {
 
 /** The secret behind the finger check; null when the user stopped it. */
 async function ask(id: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>): Promise<string | null> {
+	hold(true);
 	try {
 		const got = (await navigator.credentials.get({
 			publicKey: {
@@ -97,16 +98,24 @@ async function ask(id: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>): 
 		void trouble('finger check', e);
 		if (stopped(e)) return null;
 		throw e;
+	} finally {
+		hold(false);
 	}
 }
 
 /** Set by autolock.ts: the finger check is not leaving the app. */
-let hold: () => unknown = () => undefined;
-export const onAsk = (f: () => unknown) => (hold = f);
+let hold: (asking: boolean) => unknown = () => undefined;
+export const onAsk = (f: (asking: boolean) => unknown) => (hold = f);
+/** The password changed: the server took every fingerprint away. True when this browser had one. */
+export function forget(): boolean {
+	const had = !!saved();
+	keep(null);
+	return had;
+}
 
 /** Turn it on for this device. False: the user stopped it. */
 export async function turnOn(user: string, password: string): Promise<boolean> {
-	hold();
+	hold(true);
 	const salt = rnd(32);
 	let made: PublicKeyCredential | null;
 	try {
@@ -125,6 +134,8 @@ export async function turnOn(user: string, password: string): Promise<boolean> {
 		void trouble('finger set up', e);
 		if (stopped(e)) return false;
 		throw e;
+	} finally {
+		hold(false);
 	}
 	if (!made) return false;
 	const prf = made.getClientExtensionResults().prf;

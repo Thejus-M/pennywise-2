@@ -157,10 +157,13 @@ def _asks_for_login(page: Any) -> bool:
     return False
 
 
-_TYPED = "input, textarea, [contenteditable]:not([contenteditable=false])"
+_TYPED = "input, textarea, select, [contenteditable]:not([contenteditable=false])"
 # A code to scan or to read: a drawing, a picture made on the page, or one that says so.
 _CODES = ("canvas, img[src^='data:'], img[src^='blob:'], "
-          + ", ".join(f"{t}[{a}*='{w}' i]" for t in ("img", "svg") for a in ("src", "id", "class", "alt") for w in ("captcha", "qr")))
+          + ", ".join(f"{t}[{a}*='{w}' i]" for t in ("img", "svg") for a in ("src", "alt") for w in ("captcha", "qr"))
+          # Also a box around the code, a code as a background and a code in letters.
+          + ", " + ", ".join(f"body [{a}*='{w}' i]" for a in ("id", "class") for w in ("captcha", "qrcode", "qr-", "qr_", "-qr", "_qr"))
+          + ", body [id^='qr' i], body [class^='qr' i]")
 
 
 def _shot(view: dict, page: Any, step: str, failed: bool = False) -> None:
