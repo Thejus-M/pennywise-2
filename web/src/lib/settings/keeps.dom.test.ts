@@ -28,6 +28,14 @@ function rules(list: any[]) {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const text = () => document.body.textContent ?? '';
 const btn = (t: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === t) as HTMLButtonElement;
+/** A tap on the rule, then on Change. */
+const change = (n: string) => {
+	const row = [...document.querySelectorAll<HTMLElement>('button.main')].find((b) => b.textContent?.includes(n))!;
+	if (row.getAttribute('aria-expanded') !== 'true') row.click();
+	flushSync();
+	document.querySelector<HTMLElement>(`[aria-label="Change ${n}"]`)!.click();
+	flushSync();
+};
 const nameField = () => document.querySelector('input[maxlength="80"]') as HTMLInputElement;
 const type = (el: HTMLInputElement, v: string) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
 let mounted: any[] = [];
@@ -38,10 +46,10 @@ test('a changed draft is not thrown away by a tap on another rule', async () => 
 	rules([rule('a', 'Milk'), rule('b', 'Rent')]);
 	put(RulesCard);
 	await vi.waitFor(() => expect(text()).toContain('Milk'));
-	(document.querySelector('[aria-label="Edit Milk"]') as HTMLElement).click(); flushSync();
+	change('Milk');
 	type(nameField(), 'Milk and curd, a long name');
 	expect(nameField().value).toContain('curd');
-	(document.querySelector('[aria-label="Edit Rent"]') as HTMLElement).click(); flushSync();
+	change('Rent');
 	const kept = nameField().value.includes('curd');
 	const asked = /not saved|without saving/i.test(text() + JSON.stringify(store.toasts));
 	expect({ keptOrAsked: kept || asked }).toEqual({ keptOrAsked: true });
@@ -51,7 +59,7 @@ test('a change of only "Works on" is a change: Cancel asks', async () => {
 	rules([rule('a', 'Milk')]);
 	put(RulesCard);
 	await vi.waitFor(() => expect(text()).toContain('Milk'));
-	(document.querySelector('[aria-label="Edit Milk"]') as HTMLElement).click(); flushSync();
+	change('Milk');
 	const seg = [...document.querySelectorAll('button, input, label')].find((b) => b.textContent?.trim() === 'New payments only') as HTMLElement;
 	expect(seg).toBeTruthy();
 	seg.click(); flushSync();
@@ -63,7 +71,7 @@ test('staying after the question of the browser: the next link still warns', asy
 	rules([rule('a', 'Milk')]);
 	put(RulesCard);
 	await vi.waitFor(() => expect(text()).toContain('Milk'));
-	(document.querySelector('[aria-label="Edit Milk"]') as HTMLElement).click(); flushSync();
+	change('Milk');
 	type(nameField(), 'Milk and curd');
 	const guard = nav.before[0];
 	const go = (willUnload: boolean) => { const cancel = vi.fn(); guard({ willUnload, cancel }); return cancel.mock.calls.length; };
