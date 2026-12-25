@@ -1310,6 +1310,16 @@ async fn a_silent_reader_crash_fails_once() {
     }
     let runs = std::fs::read_to_string(t.dir.path().join("crash.runs")).unwrap();
     assert_eq!(runs.lines().count(), 1, "the reader ran more than once");
+    // An import brings its own reading of a photo: never the bill that is here.
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    jpeg.resize(4000, 1);
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let (_, r) = t.upload(&boss, "/api/v1/bills?read=0", jpeg.clone()).await;
+        assert_eq!(r["here"], json!(false));
+        ids.push(r["id"].clone());
+    }
+    assert_ne!(ids[0], ids[1]);
 }
 
 #[tokio::test]

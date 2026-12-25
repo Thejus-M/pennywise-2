@@ -10,6 +10,7 @@
 //! - `PW_INSECURE_COOKIES=1` plain-HTTP development only (no `Secure` cookie)
 //! - `PW_TRUSTED_PROXY` the proxy address whose `X-Forwarded-For` is trusted
 //! - `PW_IDLE_LOCK_MINUTES` (default 30)
+//! - `PW_MEDIA` the media server on this computer (`http://localhost:4300`), for film posters
 //! - `PW_DEMO=1` a shared demo login with made-up data, rebuilt at each start
 //! - `PW_PROBE_DIR` a folder for the fetcher's control-label probe (off when unset)
 //! - `PW_OTP_CLIPBOARD=0` never take a bank's OTP from this PC's Wayland clipboard (an admin's banks do, unless the box in Settings is off)

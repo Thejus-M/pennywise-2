@@ -335,7 +335,7 @@ class Store {
 		)
 	);
 	/** Rows not reviewed yet (the header badge, N TO REVIEW). */
-	toReview: number = $derived(this.transactions.filter((t: Any) => !t.tracked && !t.accountClosed).length);
+	toReview: number = $derived(this.transactions.filter((t: Any) => !t.tracked && !t.accountClosed && !t.fuelReturn).length);
 
 	// ---- loading ---------------------------------------------------------
 
@@ -1457,9 +1457,9 @@ class Store {
 	}
 	/** Films this visit asked for already: a ticket does not ask again each time it is drawn. */
 	private posterAsked = new Set<string>();
-	/** The poster of a ticket's film, from Wikipedia. Saved at once when one film has the name; else the pages to pick from. */
-	async findPoster(r: Any, take = '', film = ''): Promise<Any[] | null> {
-		const a = await p2(`/bills/${encodeURIComponent(r.id)}/poster`, { body: { ...(take ? { take } : {}), ...(film ? { film } : {}) }, timeout: 70_000 });
+	/** The poster of a ticket's film, from the media server or Wikipedia. Saved at once when one film has the name; else the pages to pick from. */
+	async findPoster(r: Any, take = '', list = false): Promise<Any[] | null> {
+		const a = await p2(`/bills/${encodeURIComponent(r.id)}/poster`, { body: { ...(take ? { take } : {}), ...(list ? { list } : {}) }, timeout: 70_000 });
 		if (a.saved) await this.refresh(true);
 		return a.saved ? null : (a.found ?? []);
 	}
@@ -1536,7 +1536,8 @@ class Store {
 				clearInterval(tick);
 				this.scanning = false;
 				// A bill that was read before stays as it was when a new read fails.
-				const ok = r?.readState === 'read' && !r.error;
+				if (!r) return void this.toast('This bill was here twice. The other one stays. Activity can bring this one back.');
+				const ok = r.readState === 'read' && !r.error;
 				this.toast(ok ? 'Bill read again.' : `Reading it again failed.${r?.readState === 'read' ? ' The bill stays as it was.' : ''}`, ok ? 'credit' : 'debit');
 			}, 5000);
 		} catch (e) {

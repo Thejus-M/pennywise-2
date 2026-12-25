@@ -479,3 +479,30 @@ fn old_petrol_returns_wait_for_the_user() {
         v.healthy();
     }
 }
+
+#[test]
+fn one_payment_gets_two_returns() {
+    let mut lines = vec![
+        line("2026-12-01", -505_00, "HP PETROL PUMP", 99_495_00, 0),
+        line("2026-12-02", -505_90, "HP PETROL PUMP", 98_989_10, 1),
+        line("2026-12-09", 5_00, "PETRO SURCHARGE WAIVER", 98_994_10, 2),
+    ];
+    let (mut v, conn) = petrol_vault(lines.clone());
+    lines.push(line(
+        "2026-12-10",
+        5_00,
+        "FUEL SURCHARGE WAIVER",
+        98_999_10,
+        3,
+    ));
+    v.import(&conn, &read(lines, 98_999_10, "2026-12-20"))
+        .unwrap();
+    for t in ["PETRO SURCHARGE WAIVER", "FUEL SURCHARGE WAIVER"] {
+        let (id, state) = refund_of(&v, t).unwrap();
+        if state == "suggested" {
+            v.run("refund.confirm", json!({ "id": id })).unwrap();
+        }
+    }
+    let n: i64 = v.v.main.query_row("SELECT max(n) FROM (SELECT count(*) n FROM refund_link WHERE deleted_at IS NULL AND state = 'linked' GROUP BY purchase_txn_id)", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1, "one petrol payment has two returns");
+}

@@ -46,17 +46,19 @@
 	.line {
 		position: fixed;
 		top: calc(6px + env(safe-area-inset-top));
-		left: 50%;
-		transform: translateX(-50%);
+		/* In the middle with no transform: the entry motion needs that for itself. */
+		left: 0;
+		right: 0;
+		max-width: calc(100vw - 24px);
+		box-sizing: border-box;
 		z-index: 30;
 		pointer-events: none;
-		white-space: nowrap;
 		box-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		width: fit-content;
-		margin: 0;
+		margin: 0 auto;
 		padding: 4px 12px;
 		border-radius: var(--r-pill);
 		background: var(--raised);

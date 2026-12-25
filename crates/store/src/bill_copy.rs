@@ -22,6 +22,8 @@ struct Seen {
     txn: Option<String>,
     /// The user changed it, or it is more than one photo.
     touched: bool,
+    /// Put away by the user (ignored, cash …): a new photo of it is not lost in there.
+    filed: bool,
     day: Option<String>,
     total: Option<i64>,
     merchant: String,
@@ -45,8 +47,27 @@ fn empty(v: &Value) -> bool {
     }
 }
 
+/// `a` says all that `b` says, in the same way. What only `a` knows is no difference.
+fn agrees(a: &Value, b: &Value) -> bool {
+    if empty(b) {
+        return true;
+    }
+    match (a, b) {
+        (Value::Object(a), Value::Object(b)) => b
+            .iter()
+            .all(|(k, v)| agrees(a.get(k).unwrap_or(&Value::Null), v)),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| agrees(x, y))
+        }
+        (Value::String(a), Value::String(b)) => plain(a) == plain(b),
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        _ => a == b,
+    }
+}
+
 /// What a photo says beside its lines. Not among them: how sure the reader was.
-const SKIP: [&str; 6] = [
+const SKIP: [&str; 7] = [
+    "items",
     "confidence",
     "warnings",
     "category",
@@ -73,15 +94,16 @@ impl Seen {
         .collect()
     }
 
-    /// Each line: its name and its amount in paise.
-    fn lines(&self) -> Vec<(String, Option<i64>)> {
+    /// Each line: its name, its amount in paise and its quantity.
+    fn lines(&self) -> Vec<(String, Option<i64>, i64)> {
         let mut out: Vec<_> = self.details["items"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|i| {
                 let paise = i["amount"].as_f64().map(|a| (a * 100.0).round() as i64);
-                (plain(i["description"].as_str().unwrap_or("")), paise)
+                let qty = (i["qty"].as_f64().unwrap_or(1.0) * 1000.0).round() as i64;
+                (plain(i["description"].as_str().unwrap_or("")), paise, qty)
             })
             .collect();
         out.sort();
@@ -108,9 +130,8 @@ impl Seen {
             && (a.is_empty() || b.is_empty() || a == b)
             && !self.numbers().is_disjoint(&other.numbers())
             && other.details.as_object().is_none_or(|o| {
-                o.iter().all(|(k, v)| {
-                    SKIP.contains(&k.as_str()) || empty(v) || !empty(&self.details[k])
-                })
+                o.iter()
+                    .all(|(k, v)| SKIP.contains(&k.as_str()) || agrees(&self.details[k], v))
             })
     }
 }
@@ -123,7 +144,8 @@ pub fn find(conn: &Connection) -> crate::Result<Vec<(String, String)>> {
              b.bill_on, b.total_minor, coalesce(b.merchant, ''), coalesce(b.details, '{}'), \
              b.filed_as IS NOT NULL \
                OR EXISTS (SELECT 1 FROM bill_page p WHERE p.deleted_at IS NULL AND b.id IN (p.main_id, p.page_id)) \
-               OR EXISTS (SELECT 1 FROM delivery d WHERE d.bill_id = b.id AND d.deleted_at IS NULL) \
+               OR EXISTS (SELECT 1 FROM delivery d WHERE d.bill_id = b.id AND d.deleted_at IS NULL), \
+             b.filed_as IS NOT NULL \
              FROM bill b WHERE b.deleted_at IS NULL AND b.state IN ('read', 'failed') ORDER BY b.created_at, b.id",
         )?
         .query_map([], |r| {
@@ -142,6 +164,7 @@ pub fn find(conn: &Connection) -> crate::Result<Vec<(String, String)>> {
                     || mine
                         .iter()
                         .any(|k| !empty(&details[*k]) && details[*k] != json!(false)),
+                filed: r.get(9)?,
                 details,
             })
         })?
@@ -155,20 +178,22 @@ pub fn find(conn: &Connection) -> crate::Result<Vec<(String, String)>> {
             .collect::<rusqlite::Result<_>>()?)
     };
     let not = ids("SELECT a_id, b_id FROM bill_not_same WHERE deleted_at IS NULL")?;
-    // Removed before and here again: the user took it back.
+    // Removed before and here again: the user took it back. Neither of the two goes for the other then.
     let back = ids(
-        "SELECT json_extract(p.value, '$.drop'), '' FROM command_log l, json_each(l.args, '$.pairs') p \
+        "SELECT json_extract(p.value, '$.drop'), json_extract(p.value, '$.keep') FROM command_log l, json_each(l.args, '$.pairs') p \
          WHERE l.name = 'bill.drop_copies' AND l.outcome = 'ok'",
     )?;
     let mut out: Vec<(String, String)> = Vec::new();
     let mut gone: HashSet<usize> = HashSet::new();
     for (i, d) in seen.iter().enumerate().rev() {
-        if d.touched || back.contains(&(d.id.clone(), String::new())) {
+        if d.touched || back.iter().any(|(drop, _)| *drop == d.id) {
             continue;
         }
         let keep = seen[..i].iter().enumerate().find(|(j, k)| {
             let said = |a: &str, b: &str| not.contains(&(a.to_string(), b.to_string()));
             !gone.contains(j)
+                && !k.filed
+                && !back.contains(&(k.id.clone(), d.id.clone()))
                 && (d.txn.is_none() || d.txn == k.txn)
                 && (k.read || !d.read)
                 && !said(&k.id, &d.id)
@@ -189,7 +214,7 @@ pub fn of_photo(conn: &Connection, blob: &str) -> crate::Result<Option<(String, 
     Ok(conn
         .query_row(
             "SELECT id, CASE WHEN link_state = 'linked' THEN txn_id END FROM bill \
-             WHERE blob_id = ?1 AND deleted_at IS NULL AND state <> 'failed' \
+             WHERE blob_id = ?1 AND deleted_at IS NULL AND state <> 'failed' AND filed_as IS NULL \
              AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = bill.id AND p.deleted_at IS NULL) \
              ORDER BY link_state = 'linked' DESC, created_at LIMIT 1",
             [blob],
