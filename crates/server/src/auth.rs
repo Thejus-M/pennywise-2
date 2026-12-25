@@ -109,11 +109,7 @@ async fn start_session(
 ) -> ApiResult<Response> {
     let (token, csrf) = state
         .blocking(move |st| {
-            let vault = crate::tenancy::open_vault(st, &who)?;
-            crate::feed::refresh(st, &vault);
-            let vid = vault.id.clone();
-            st.inner.registry.insert(vault);
-            crate::tenancy::after_unlock(st, vid);
+            crate::tenancy::unlock(st, &who)?;
             st.system(|s| -> ApiResult<(String, String)> {
                 s.login_succeeded(&who)?;
                 if let Some(old) = old {
@@ -202,11 +198,7 @@ pub async fn unlock(
     }
     state
         .blocking(move |st| {
-            let vault = crate::tenancy::open_vault(st, &who)?;
-            crate::feed::refresh(st, &vault);
-            let vid = vault.id.clone();
-            st.inner.registry.insert(vault);
-            crate::tenancy::after_unlock(st, vid);
+            crate::tenancy::unlock(st, &who)?;
             st.system(|s| Ok(s.login_succeeded(&who)?))
         })
         .await?;
@@ -673,11 +665,7 @@ async fn open_with(
             let who = st.system(|s| s.device_slot_unlock(&user_id, kind, &device_id, &material));
             let out: ApiResult<Result<(), bool>> = match who {
                 Ok(who) => {
-                    let vault = crate::tenancy::open_vault(st, &who)?;
-                    crate::feed::refresh(st, &vault);
-                    let vid = vault.id.clone();
-                    st.inner.registry.insert(vault);
-                    crate::tenancy::after_unlock(st, vid);
+                    crate::tenancy::unlock(st, &who)?;
                     st.system(|s| s.login_succeeded(&who))?;
                     Ok(Ok(()))
                 }

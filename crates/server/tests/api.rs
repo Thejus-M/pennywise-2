@@ -2636,3 +2636,64 @@ async fn the_times_of_the_app_hold_names_only() {
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
     }
 }
+
+/// The long lists read on their own connections: they show a save at once, they close with the
+/// vault, and a second login does not disturb the first.
+#[tokio::test]
+async fn the_long_lists_see_each_save_and_close_with_the_vault() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let phone = t.login("anu", "anu-long-password-1").await;
+    let people = "/api/v1/views/people";
+    for (n, name) in ["Demo One", "Demo Two", "Demo Three"].iter().enumerate() {
+        let body = json!({"cmd_id": format!("test-person-{n}"), "name": "person.add", "args": {"name": name}});
+        let r = t.call("POST", "/api/v1/commands", &phone, Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        // Both reading connections, one after the other and at once.
+        let (a, b, c) = tokio::join!(
+            t.call("GET", people, &phone, None),
+            t.call("GET", people, &phone, None),
+            t.call("GET", "/api/v1/views/accounts", &phone, None)
+        );
+        for r in [&a, &b] {
+            assert_eq!(r.body["people"].as_array().unwrap().len(), n + 1);
+        }
+        assert_eq!(c.status, StatusCode::OK);
+        if n == 1 {
+            let laptop = t.login("anu", "anu-long-password-1").await;
+            let r = t.call("GET", people, &laptop, None).await;
+            assert_eq!(r.body["people"].as_array().unwrap().len(), 2);
+            t.call("POST", "/api/v1/auth/logout", &laptop, Some(json!({})))
+                .await;
+        }
+    }
+    // Every list of the first screen works on a connection that cannot write.
+    for v in [
+        "accounts",
+        "bills",
+        "banks",
+        "cards",
+        "goods",
+        "guesses",
+        "recurring",
+        "trips",
+        "vehicles",
+    ] {
+        let r = t
+            .call(
+                "GET",
+                &format!("/api/v1/views/{v}?today=2026-12-26"),
+                &phone,
+                None,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{v}: {}", r.raw);
+    }
+    t.call("POST", "/api/v1/auth/logout", &phone, Some(json!({})))
+        .await;
+    assert_eq!(
+        t.call("GET", people, &phone, None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}

@@ -54,6 +54,8 @@ pub struct Live {
     model: String,
     /// The model runs on the server at home, not on this computer.
     home: bool,
+    /// Why it does not: away, busy, blind, long or failed.
+    why: &'static str,
     /// Tokens of the question with its photo (about), and of the answer so far.
     tokens_in: u64,
     tokens: u64,
@@ -69,6 +71,8 @@ impl Live {
     fn state(&mut self, m: &Value) {
         let step = match m["step"].as_str() {
             Some("load") => "load",
+            // It waits for the server at home: another job uses that.
+            Some("home") => "home",
             Some("prompt") => "prompt",
             Some("think") => {
                 self.tokens += 1;
@@ -90,6 +94,10 @@ impl Live {
             // A new question.
             self.model = model.chars().take(80).collect();
             self.home = m["home"] == json!(true);
+            self.why = ["away", "busy", "blind", "long", "failed"]
+                .into_iter()
+                .find(|w| m["why"] == *w)
+                .unwrap_or("");
             self.job = m["job"]
                 .as_str()
                 .unwrap_or_default()
@@ -200,7 +208,7 @@ pub async fn live(
     };
     Ok(Json(json!({
         "stage": l.stage, "text": l.text, "place": place, "of": mine.len(), "behind": behind,
-        "step": l.step, "seconds": l.since.elapsed().as_secs(), "job": l.job, "model": l.model, "home": l.home,
+        "step": l.step, "seconds": l.since.elapsed().as_secs(), "job": l.job, "model": l.model, "home": l.home, "why": l.why,
         "tokens_in": l.tokens_in, "tokens": l.tokens, "thought": l.thought,
     })))
 }
@@ -684,7 +692,7 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
 /// `GET /api/v1/views/bills`.
 pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
     let (bills, unread, same_order, deliveries) = db
-        .with(|v| {
+        .read(|v| {
             let today = delivery::today(&v.main)?;
             Ok((
                 bill::list(&v.main)?,
@@ -744,6 +752,7 @@ fn queue(st: &AppState, db: &UserDb, id: &str) -> bool {
             job: String::new(),
             model: String::new(),
             home: false,
+            why: "",
             tokens_in: 0,
             tokens: 0,
         },

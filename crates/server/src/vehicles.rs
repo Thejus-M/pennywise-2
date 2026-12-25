@@ -24,7 +24,7 @@ const MAX_PICTURE: usize = 8 * 1024 * 1024;
 /// `GET /api/v1/views/vehicles`.
 pub async fn list(db: UserDb) -> ApiResult<Json<Value>> {
     let (v, open) = db
-        .with(|v| {
+        .read(|v| {
             let open = pennywise_store::refund::fuel_returns(&v.main, "", true)?;
             Ok((
                 vehicle::list(&v.main)?,

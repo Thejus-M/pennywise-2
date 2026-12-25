@@ -30,10 +30,29 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct Entry {
     vault: Mutex<Option<Vault>>,
+    /// Two more connections, for the long lists only (`UserDb::read`): a photo, a payment or a
+    /// save does not wait behind them. They open and close with the vault.
+    readers: [Mutex<Option<Vault>>; READERS],
+    turn: std::sync::atomic::AtomicUsize,
     last_used: Mutex<Instant>,
 }
 
+const READERS: usize = 2;
+
 impl Entry {
+    /// A free reader, else the next one in turn.
+    fn reader(&self) -> std::sync::MutexGuard<'_, Option<Vault>> {
+        for r in &self.readers {
+            if let Ok(g) = r.try_lock() {
+                return g;
+            }
+        }
+        let n = self.turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.readers[n % READERS]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn touch(&self) {
         *self
             .last_used
@@ -50,6 +69,10 @@ impl Entry {
 
     /// Close the vault (checkpoint and close; the SQLCipher key is wiped on close).
     fn close(&self) {
+        // The readers first: then the last one that closes can fold the WAL.
+        for r in &self.readers {
+            drop(r.lock().unwrap_or_else(PoisonError::into_inner).take());
+        }
         let v = self
             .vault
             .lock()
@@ -79,16 +102,26 @@ impl Registry {
     /// old one in the same entry, so work that holds the entry (a bank fetch,
     /// the bill reader) goes on. The map stays locked for the swap, so no lock
     /// can come between and leave an entry without its vault.
-    pub(crate) fn insert(&self, vault: Vault) {
+    pub(crate) fn insert(&self, vault: Vault, readers: [Vault; READERS]) {
         let old = {
             let mut map = self.lock_map();
             let entry = map.entry(vault.id.clone()).or_insert_with(|| {
                 Arc::new(Entry {
                     vault: Mutex::new(None),
+                    readers: Default::default(),
+                    turn: Default::default(),
                     last_used: Mutex::new(Instant::now()),
                 })
             });
             entry.touch();
+            for (place, r) in entry.readers.iter().zip(readers) {
+                drop(
+                    place
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .replace(r),
+                );
+            }
             entry
                 .vault
                 .lock()
@@ -112,6 +145,16 @@ impl Registry {
         let e = self.get(vault_id)?;
         let g = e.vault.lock().unwrap_or_else(PoisonError::into_inner);
         g.as_ref().map(f)
+    }
+
+    /// Is it open already (on another device)? Then this counts as use.
+    fn use_open(&self, vault_id: &str) -> bool {
+        let map = self.lock_map();
+        let e = map.get(vault_id);
+        if let Some(e) = e {
+            e.touch();
+        }
+        e.is_some()
     }
 
     pub fn is_open(&self, vault_id: &str) -> bool {
@@ -167,7 +210,22 @@ fn opening_lock(vault_id: &str) -> Arc<Mutex<()>> {
     m.entry(vault_id.to_string()).or_default().clone()
 }
 
-pub(crate) fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
+/// The right password, code or finger: open the vault. One that is open on another device stays as
+/// it is: its pages are in memory, and to open it again reads all of them from the disk.
+pub(crate) fn unlock(st: &AppState, who: &Unlocked) -> ApiResult<()> {
+    if st.inner.registry.use_open(&who.vault_id) {
+        return Ok(());
+    }
+    let vault = open_vault(st, who)?;
+    let reader = || Vault::open_reader(&st.cfg().data, &who.vault_id, &who.dek);
+    let readers = [reader()?, reader()?];
+    crate::feed::refresh(st, &vault);
+    st.inner.registry.insert(vault, readers);
+    after_unlock(st, who.vault_id.clone());
+    Ok(())
+}
+
+fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
     let gate = opening_lock(&who.vault_id);
     let _one = gate.lock().unwrap_or_else(PoisonError::into_inner);
     // R12: how long each step takes (durations only), to find a slow unlock.
@@ -184,7 +242,7 @@ pub(crate) fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
 /// found by newer rules, receipt totals, and categories from linked receipts. Each step
 /// takes the vault by itself, so the first screens are not held back. Started after a
 /// short wait, so the first snapshot is built before this begins.
-pub(crate) fn after_unlock(st: &AppState, vault_id: String) {
+fn after_unlock(st: &AppState, vault_id: String) {
     let st = st.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(6));
@@ -399,6 +457,16 @@ pub(crate) fn check_cmd_id(id: &str) -> ApiResult<()> {
     }
 }
 
+/// Work on one connection goes one after the other: is a slow answer slow, or does it wait?
+fn vault_time<F>(asked: Instant, began: Instant) {
+    let wait = (began - asked).as_millis() as u64;
+    let work = began.elapsed().as_millis() as u64;
+    if wait + work >= 50 {
+        let what = std::any::type_name::<F>().replace("::{{closure}}", "");
+        tracing::info!(what = %what.trim_start_matches("pennywise_server::"), wait, work, "vault time");
+    }
+}
+
 impl UserDb {
     /// The same user's vault as it is open now, also after a lock and a new
     /// unlock. None while it is locked. Only for work the user started.
@@ -431,12 +499,34 @@ impl UserDb {
             let v = g.as_mut().ok_or_else(ApiError::locked)?;
             let r = f(v);
             drop(g);
-            let (wait, work) = ((t1 - t0).as_millis() as u64, t1.elapsed().as_millis() as u64);
-            if wait + work >= 50 {
-                // All work on a vault goes one after the other: is a slow answer slow, or does it wait?
-                let what = std::any::type_name::<F>().replace("::{{closure}}", "");
-                tracing::info!(what = %what.trim_start_matches("pennywise_server::"), wait, work, "vault time");
+            vault_time::<F>(t0, t1);
+            if !quiet {
+                entry.touch();
             }
+            r
+        })
+        .await?
+    }
+
+    /// Read a long list. It sees all that is saved, and one state of it from start to end.
+    pub(crate) async fn read<T: Send + 'static, F>(&self, f: F) -> ApiResult<T>
+    where
+        F: FnOnce(&Vault) -> ApiResult<T> + Send + 'static,
+    {
+        let (entry, quiet) = (self.entry.clone(), self.quiet);
+        tokio::task::spawn_blocking(move || {
+            let t0 = Instant::now();
+            let g = entry.reader();
+            let t1 = Instant::now();
+            let v = g.as_ref().ok_or_else(ApiError::locked)?;
+            let one = v
+                .main
+                .unchecked_transaction()
+                .map_err(pennywise_store::Error::from)?;
+            let r = f(v);
+            drop(one);
+            drop(g);
+            vault_time::<F>(t0, t1);
             if !quiet {
                 entry.touch();
             }
@@ -468,11 +558,11 @@ impl UserDb {
     }
 
     pub async fn accounts(&self) -> ApiResult<Vec<views::AccountView>> {
-        self.with(|v| Ok(views::accounts(&v.main)?)).await
+        self.read(|v| Ok(views::accounts(&v.main)?)).await
     }
 
     pub async fn health(&self) -> ApiResult<Vec<held::AccountHealth>> {
-        self.with(|v| Ok(held::health(&v.main)?)).await
+        self.read(|v| Ok(held::health(&v.main)?)).await
     }
 
     pub async fn held(&self) -> ApiResult<Vec<held::HeldView>> {
@@ -653,7 +743,7 @@ impl UserDb {
     }
 
     pub async fn banks(&self) -> ApiResult<Vec<bank::ConnectorView>> {
-        self.with(|v| Ok(bank::connectors(&v.main, &v.blobs)?))
+        self.read(|v| Ok(bank::connectors(&v.main, &v.blobs)?))
             .await
     }
 
