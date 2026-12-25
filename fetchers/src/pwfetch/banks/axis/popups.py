@@ -1,8 +1,11 @@
 """Axis popups: which overlays count as popups and which must stop the run.
 The generic handling lives in guard.handle_popups."""
+import re
+from contextlib import suppress
+
 from playwright.sync_api import Page
 
-from ..guard import FetchError, StopRule, handle_popups
+from ..guard import FetchError, PlaywrightError, StopRule, _try_close, handle_popups, mask_digits
 
 # Angular Material dialogs/overlays and Bootstrap modals. The always-present
 # side menu (.submenu-container, role=dialog aria-modal=false) and dropdown
@@ -12,12 +15,17 @@ DIALOGS = (".cdk-overlay-container mat-dialog-container, .cdk-overlay-container 
 NOT_POPUPS = ("app-cards-flyout, .submenu-container, .mat-select-panel, .mat-datepicker-content, .mat-menu-panel, .mat-tooltip, "
               "input.designotp")  # the OTP dialog holds the OTP boxes: never a popup to close
 
-STOP_RULES = [
+# Only while the login page is open. Inside, news and terms use the same words
+# ("your login can be blocked if…"), and that is no lock.
+LOGIN_RULES = [
     StopRule(r"(account|user|login|customer id)\b.{0,40}\b(is )?(locked|blocked|disabled|suspended)|"
              r"(maximum|too many) (invalid |wrong )?(attempts|tries)|attempts exceeded",
-             "Axis has locked login after too many attempts. Unlock it with Axis, then fetch again."),
+             "Axis said on its login page that this login is locked or blocked. Pennywise stopped and does not try again by itself. "
+             "Log in once in the Axis app or on its website to check, then fetch again."),
     StopRule(r"(invalid|incorrect|wrong).{0,30}(customer id|password|login id|credentials)",
              "Axis rejected the customer ID or password. Stopped after one try so the account doesn't lock. Change the login in Pennywise, then fetch again."),
+]
+STOP_RULES = [
     StopRule(r"password.{0,40}(expired|must (be )?change|change your password to continue|reset your password)",
              "Axis requires a password change. Change it on the Axis website, then change the login in Pennywise.",
              soft=True),
@@ -31,5 +39,112 @@ STOP_RULES = [
 KEEPALIVE = r"^(continue|extend( session)?|stay( logged)? in|keep me logged in|login here|continue here)$"
 
 
+# Boxes that ask for a consent (new terms, "I Agree & Accept" / "I Do Not agree").
+# That answer is the user's: nothing is pressed, the box only leaves this page.
+CONSENT = re.compile(r"\bI (do not |don'?t )?(agree|accept)\b", re.I)
+
+# Offers and notices lie over the page in a box fixed to the window, some in a
+# shadow root or a frame. None of their buttons is pressed ("Book FD"): the box is
+# taken out of the page. Never the page itself, a menu, a dialog of the bank (those
+# go through handle_popups), a loader (no words) or a box that asks for typing.
+_COVER_JS = """(remove) => {
+  const W = innerWidth, H = innerHeight;
+  const page = 'app-root, router-outlet, nav, header, footer, main, [role=main], #navList1, .submenu-container, app-cards-flyout, .logoutButtonDesktop';
+  const keep = page + ', .cdk-overlay-container, .modal, .mat-select-panel, .mat-datepicker-content, .mat-menu-panel, .mat-tooltip';
+  const typed = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]), textarea, select';
+  const up = e => e.parentElement || (e.getRootNode() instanceof ShadowRoot ? e.getRootNode().host : null);
+  const deep = (x, y) => { let e = document.elementFromPoint(x, y);
+    while (e && e.shadowRoot) { const n = e.shadowRoot.elementFromPoint(x, y); if (!n || n === e) break; e = n; } return e; };
+  // All of it: its own words, those in shadow roots, and whether it has a picture or a frame.
+  const look = root => { let text = root.innerText || '', pic = false, asks = false;
+    const go = r => { if (r.matches && r.matches('img, picture, video, iframe')) pic = true;
+      if (r.matches && r.matches(typed)) asks = true;
+      for (const e of r.children || []) go(e);
+      if (r.shadowRoot) { text += ' ' + (r.shadowRoot.textContent || ''); go(r.shadowRoot); } };
+    go(root); return { text: text.trim(), pic, asks }; };
+  const spots = [[.5, .5, .12], [.5, .33, .12], [.5, .67, .12], [.08, .9, .03], [.92, .9, .03]];
+  for (const [fx, fy, least] of spots) {
+    let cover = null;
+    for (let e = deep(W * fx, H * fy); e && e !== document.body; e = up(e)) {
+      const s = getComputedStyle(e), r = e.getBoundingClientRect();
+      if (s.position === 'fixed' && r.width * r.height >= W * H * least && (least > .1 || Number(s.zIndex) >= 100)) cover = e;
+    }
+    if (!cover) continue;
+    // Out of the shadow root: its host goes, not only the box inside.
+    while (cover.getRootNode() instanceof ShadowRoot) cover = cover.getRootNode().host;
+    if (cover.closest(keep) || cover.querySelector(page)) continue;
+    const { text, pic, asks } = look(cover);
+    if (asks) continue;
+    const r = cover.getBoundingClientRect();
+    // The grey shade an offer leaves behind.
+    const shade = remove === 'shade' && !text && !pic && !cover.children.length && r.width * r.height >= W * H * .9;
+    if (!shade && ((text.length < 3 && !pic) || /^\\W*(loading|please wait|processing)/i.test(text))) continue;
+    if (remove) { cover.remove(); document.body.style.overflow = ''; }
+    return text.slice(0, 2000) || '(a picture)';
+  }
+  return null;
+}"""
+
+
+def at_login(page: Page) -> bool:
+    """The login form or the code boxes are on the page."""
+    try:
+        return page.locator("#custid, #pass, input.designotp").count() > 0
+    except PlaywrightError:
+        return True
+
+
+def _covers(page: Page, rules) -> list[str]:
+    notes: list[str] = []
+    for _ in range(8):  # one can lie under another
+        try:
+            text = page.evaluate(_COVER_JS, "")
+            if text:
+                for rule in rules:
+                    if not rule.soft and rule.pattern.search(text):
+                        raise rule.exc(rule.message)
+            if not page.evaluate(_COVER_JS, "shade" if notes else "yes"):
+                break
+        except PlaywrightError:
+            break
+        notes.append(mask_digits(" ".join((text or "shade").split())[:60]))
+        print(f"popup handled (taken off the page): {notes[-1]}", flush=True)
+    return notes
+
+
+def _consents(page: Page) -> list[str]:
+    notes = []
+    dialogs = page.locator(DIALOGS)
+    for i in reversed(range(min(dialogs.count(), 10))):
+        with suppress(PlaywrightError):
+            d = dialogs.nth(i)
+            if not d.is_visible() or d.locator("input.designotp").count():
+                continue
+            if CONSENT.search(" ".join(d.locator("button, a, [role=button]").all_inner_texts())):
+                _try_close(page, d, 4, None)  # 4: taken off the page, nothing pressed
+                notes.append("a consent box")
+                print("popup handled (taken off the page): a consent box; its question stays open for you", flush=True)
+    return notes
+
+
 def dismiss(page: Page) -> list[str]:
-    return handle_popups(page, DIALOGS, STOP_RULES, keepalive_re=KEEPALIVE, ignore_selector=NOT_POPUPS)
+    rules = (LOGIN_RULES if at_login(page) else []) + STOP_RULES
+    notes = _covers(page, rules)
+    if at_login(page):
+        # A lock can be told in a box of any kind: the rules see it before it goes.
+        return notes + handle_popups(page, DIALOGS, rules, keepalive_re=KEEPALIVE, ignore_selector=NOT_POPUPS)
+    with suppress(PlaywrightError):
+        notes += _consents(page)
+    return notes + handle_popups(page, DIALOGS, rules, keepalive_re=KEEPALIVE, ignore_selector=NOT_POPUPS)
+
+
+def click(page: Page, locator, timeout: int = 15000) -> None:
+    """Click, also when an offer comes late and covers the button."""
+    for left in (2, 1, 0):
+        dismiss(page)
+        try:
+            locator.click(timeout=timeout if not left else min(timeout, 6000))
+            return
+        except PlaywrightError:
+            if not left:
+                raise

@@ -206,8 +206,7 @@ def text_lines(page: Page) -> list[str]:
 
 def list_cards(page: Page) -> list[dict]:
     """Open the CARDS menu and read the cards it shows."""
-    popups.dismiss(page)
-    page.locator(CARDS_MENU).click(timeout=15000)
+    popups.click(page, page.locator(CARDS_MENU))
     page.locator(CARD_FLYOUT).wait_for(state="visible", timeout=20000)
     tiles = page.locator(CARD_TILE)
     return card_last4s([tiles.nth(i).inner_text() for i in range(tiles.count())])
@@ -217,7 +216,7 @@ def open_card_tab(ch, context, page: Page, last4: str) -> Page:
     """Click the card once and wait for the card site's tab (up to TAB_WAIT_S)."""
     popups.dismiss(page)
     if not page.locator(CARD_TILE).first.is_visible():
-        page.locator(CARDS_MENU).click(timeout=15000)
+        popups.click(page, page.locator(CARDS_MENU))
         page.locator(CARD_FLYOUT).wait_for(state="visible", timeout=20000)
     row = page.locator(CARD_OPEN).filter(has_text=last4)
     target = next((row.nth(i) for i in range(row.count()) if row.nth(i).is_visible()), None)

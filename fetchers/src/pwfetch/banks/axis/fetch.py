@@ -43,13 +43,17 @@ def statement_lines(windows: list[list[transactions.Txn]]) -> list[transactions.
 
 
 def _open_accounts(page) -> None:
-    popups.dismiss(page)
-    try:
-        page.locator(ACCOUNTS_NAV).click(timeout=15000)
-        page.locator(account.BALANCE_SELECTOR).first.wait_for(state="visible", timeout=30000)
-    except Exception:
-        popups.dismiss(page)
-        fail(page, config.OUTPUT_DIR, "accounts", "The Axis Accounts page didn't open")
+    # A pop-up can come late, over a page that is already there: close it and try once more.
+    for last in (False, True):
+        try:
+            popups.click(page, page.locator(ACCOUNTS_NAV))
+            page.locator(account.BALANCE_SELECTOR).first.wait_for(state="visible", timeout=30000)
+            popups.dismiss(page)
+            return
+        except PlaywrightError:
+            if last:
+                popups.dismiss(page)
+                fail(page, config.OUTPUT_DIR, "accounts", "The Axis Accounts page didn't open")
 
 
 def _read_window(ch: Channel, page, start: date, end: date, halvings: int = 2) -> list[transactions.Txn]:
