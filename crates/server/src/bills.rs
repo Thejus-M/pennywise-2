@@ -407,7 +407,7 @@ pub async fn categories(
 /// `GET /api/v1/bills/{id}/photo`.
 pub async fn photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
     let (mime, bytes) = db
-        .with(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
+        .read(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
         .await?;
     let mut h = HeaderMap::new();
     h.insert(
@@ -428,7 +428,7 @@ pub async fn photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
 /// `GET /api/v1/bills/{id}/photo/info`: size, camera and time taken.
 pub async fn photo_info(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let (mime, bytes) = db
-        .with(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
+        .read(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
         .await?;
     let i = pennywise_store::exif::photo_info(&bytes);
     Ok(Json(json!({
@@ -449,7 +449,7 @@ pub async fn item_photo(
     // A line that is not a number is just a photo that is not there.
     let line: i64 = line.parse().unwrap_or(-1);
     let (mime, bytes) = db
-        .with(move |v| {
+        .read(move |v| {
             bill::item_photo(&v.main, &v.blobs, &id, line)?.ok_or_else(ApiError::not_found)
         })
         .await?;

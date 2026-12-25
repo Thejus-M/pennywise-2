@@ -120,8 +120,13 @@ pub fn row_key_match(cols: &[Column], param: usize) -> String {
     }
 }
 
-/// (Re)create all triggers. `with_history` is false for `blobs.db` (guards only).
+/// Create all triggers, and create again each that is not as this build writes it. A vault that is up to
+/// date is only read: this runs at every open. `with_history` is false for `blobs.db` (guards only).
 pub fn install(conn: &Connection, with_history: bool) -> Result<()> {
+    let have: std::collections::HashMap<String, String> = conn
+        .prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     for t in user_tables(conn)? {
         let cols = columns(conn, &t)?;
         if cols.len() > 60 {
@@ -131,16 +136,10 @@ pub fn install(conn: &Connection, with_history: bool) -> Result<()> {
             )));
         }
         let q = ident(&t);
-        let mut sql = String::new();
-        for suffix in ["_h_ins", "_h_upd", "_h_del", "_g_del"] {
-            sql.push_str(&format!(
-                "DROP TRIGGER IF EXISTS {};\n",
-                ident(&format!("{suffix}_{t}"))
-            ));
-        }
-        sql.push_str(&format!(
+        let mut want = Vec::new();
+        want.push(format!(
             "CREATE TRIGGER {} BEFORE DELETE ON {q} WHEN pw_purge_allowed() = 0 BEGIN \
-             SELECT RAISE(ABORT, 'pw: delete refused on {t}; use deleted_at or merged_into'); END;\n",
+             SELECT RAISE(ABORT, 'pw: delete refused on {t}; use deleted_at or merged_into'); END",
             ident(&format!("_g_del_{t}"))
         ));
         if with_history {
@@ -164,26 +163,41 @@ pub fn install(conn: &Connection, with_history: bool) -> Result<()> {
             let now = crate::NOW_SQL;
             let (kn, ko) = (row_key_expr(&cols, "NEW"), row_key_expr(&cols, "OLD"));
             let (jn, jo) = (row_json_expr(&cols, "NEW"), row_json_expr(&cols, "OLD"));
-            sql.push_str(&format!(
+            want.push(format!(
                 "CREATE TRIGGER {} AFTER INSERT ON {q} BEGIN \
                  INSERT INTO history (tbl, row_key, op, old, new, cmd_id, at) \
-                 VALUES ({name}, {kn}, 'insert', NULL, {jn}, {cmd}, {now}); END;\n",
+                 VALUES ({name}, {kn}, 'insert', NULL, {jn}, {cmd}, {now}); END",
                 ident(&format!("_h_ins_{t}"))
             ));
-            sql.push_str(&format!(
+            want.push(format!(
                 "CREATE TRIGGER {} AFTER UPDATE ON {q} BEGIN \
                  INSERT INTO history (tbl, row_key, op, old, new, cmd_id, at) \
-                 VALUES ({name}, {kn}, 'update', {jo}, {jn}, {cmd}, {now}); END;\n",
+                 VALUES ({name}, {kn}, 'update', {jo}, {jn}, {cmd}, {now}); END",
                 ident(&format!("_h_upd_{t}"))
             ));
-            sql.push_str(&format!(
+            want.push(format!(
                 "CREATE TRIGGER {} AFTER DELETE ON {q} BEGIN \
                  INSERT INTO history (tbl, row_key, op, old, new, cmd_id, at) \
-                 VALUES ({name}, {ko}, 'delete', {jo}, NULL, {cmd}, {now}); END;\n",
+                 VALUES ({name}, {ko}, 'delete', {jo}, NULL, {cmd}, {now}); END",
                 ident(&format!("_h_del_{t}"))
             ));
         }
-        conn.execute_batch(&sql)?;
+        for suffix in ["_h_ins", "_h_upd", "_h_del", "_g_del"] {
+            let name = format!("{suffix}_{t}");
+            let new = want
+                .iter()
+                .find(|w| w.starts_with(&format!("CREATE TRIGGER {} ", ident(&name))));
+            let old = have.get(&name);
+            if old == new {
+                continue;
+            }
+            if old.is_some() {
+                conn.execute_batch(&format!("DROP TRIGGER {}", ident(&name)))?;
+            }
+            if let Some(sql) = new {
+                conn.execute_batch(sql)?;
+            }
+        }
     }
     Ok(())
 }

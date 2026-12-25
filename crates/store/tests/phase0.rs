@@ -145,6 +145,30 @@ fn every_user_table_has_history_and_guard_triggers() {
     history::install(&v.main, true).unwrap();
     assert!(history::missing_triggers(&v.main, true).unwrap().is_empty());
 
+    // An open of a vault that is up to date writes no trigger; one that an older build wrote is made new.
+    let schema = || -> i64 {
+        v.main
+            .query_row("PRAGMA schema_version", [], |r| r.get(0))
+            .unwrap()
+    };
+    let sql = || -> String {
+        v.main
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE name = '_h_upd_note'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let (was, good) = (schema(), sql());
+    history::install(&v.main, true).unwrap();
+    assert_eq!(schema(), was);
+    v.main
+        .execute_batch("DROP TRIGGER _h_upd_note; CREATE TRIGGER _h_upd_note AFTER UPDATE ON note BEGIN SELECT 1; END;")
+        .unwrap();
+    history::install(&v.main, true).unwrap();
+    assert_eq!(sql(), good);
+
     // A BLOB column in a user table is refused.
     v.main
         .execute_batch("CREATE TABLE bad (id TEXT PRIMARY KEY, b BLOB, deleted_at TEXT)")
