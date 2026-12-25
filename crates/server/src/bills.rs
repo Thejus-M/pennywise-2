@@ -526,9 +526,11 @@ fn crop_old(st: &AppState, db: &UserDb) {
     });
 }
 
-/// Which cutter this server has (`bill::ItemPhotos::cut`).
+/// Which cutter this server has (`bill::ItemPhotos::cut`). Raised when it finds
+/// more than before, so that old bills get one more look: 3 and 4 also find the
+/// photos of an order on a white sheet over a dimmed page.
 pub(crate) fn cutter(st: &AppState) -> i64 {
-    if st.cfg().mirage { 2 } else { 1 }
+    if st.cfg().mirage { 4 } else { 3 }
 }
 
 async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
