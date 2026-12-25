@@ -2,12 +2,16 @@
 	// One open payment: beside the list on a PC, under its row on a phone. There is no edit mode: the name,
 	// the note and the category change where they stand, save at once and have Undo.
 	import { tick, untrack } from 'svelte';
+	import { slide } from 'svelte/transition';
+	import { quintOut, reduced } from '#lib/motion.ts';
 	import { store, M } from '#lib/store.svelte.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import IconBtn from '#lib/ui/IconBtn.svelte';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import Menu, { type MenuItem } from '#lib/ui/Menu.svelte';
+	import CatIcon from '#lib/ui/CatIcon.svelte';
+	import TxnMark from '#lib/ui/TxnMark.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
@@ -38,6 +42,14 @@
 	const out = $derived(t.amount < 0);
 	const note = $derived(store.txnNotes[t.id] || '');
 	const remark = $derived(M.transactionNote(t));
+	/** The remark typed when it was paid is the note until the user writes one. */
+	const noteShown = $derived(store.noteOf(t));
+	function saveNote(v: string | number | null) {
+		const n = String(v ?? '');
+		// Cleared, with no note of the user: the remark stays, and there is nothing to save.
+		if (!n.trim() && !store.txnNotes[own.id]) return;
+		return store.setNote(own.id, n);
+	}
 	const hasPayee = $derived(!!t.groupKey?.startsWith('payee:'));
 	const many = $derived(store.countOf(t.groupKey ?? ''));
 	const reviewing = $derived(store.reviewRun && store.openId === t.id && !isLeg);
@@ -51,6 +63,7 @@
 		const w = store.want;
 		if (w?.id !== own.id) return;
 		untrack(() => {
+			if (w!.what === 'name' || (w!.what === 'category' && !reviewing)) more = true; // the field is under "More"
 			// Set by hand once the panel is drawn: until then the row has the keys.
 			void tick().then(() => {
 				if (store.want === w) store.want = null;
@@ -84,6 +97,17 @@
 
 	// ---- the bill ----------------------------------------------------------
 	const receipt = $derived(store.receiptByTxn[t.id] ?? null);
+	/** On a phone a payment with a bill shows the note and the bill; all that can be changed waits under "More". */
+	const folds = $derived(!!receipt && !side && !isLeg);
+	let more = $state(false);
+	const glyph = $derived(t.category ? M.subcategoryIcon(t.category, t.subcategory, store.categories) || M.categoryIcon(t.category, store.categories) : '');
+	$effect(() => {
+		if (store.infoId === own.id) more = true;
+	});
+	function toggleMore() {
+		more = !more;
+		if (!more && store.infoId === own.id) store.infoId = null;
+	}
 	/** The other photos of this payment: a UPI screen, a petrol dashboard. */
 	const others = $derived<any[]>((store.receiptsByTxn[t.id] ?? []).filter((r: any) => r.id !== receipt?.id));
 	const items = $derived((receipt?.items ?? []).length);
@@ -187,6 +211,73 @@
 	</InlineEdit>
 {/snippet}
 
+{#snippet noteField()}
+	<InlineEdit bind:this={noteEd} value={noteShown} label="Note" lines={2} size="control" wide allowEmpty max={500} empty="Add a note" editable={!store.offline} hint={remark ? 'Empty: the remark typed when you paid.' : ''} onsave={saveNote} />
+{/snippet}
+{#snippet facts()}
+	<dl class="facts">
+		{#if !side && hasPayee}<dt>Name</dt><dd>{@render nameField()}</dd>{/if}
+		{#if !isLeg && !reviewing}<dt>Category</dt>
+			<dd class="cat"><CategoryChoice bind:this={catEd} {t} />
+				{#if !t.ai && !split && t.refundOf === undefined && store.snap?.ai?.ready}<Button small kind="quiet" icon="sparkle" busy={!!store.aiAsking[t.id]} disabled={store.offline} title="The AI on your server suggests a category. Nothing changes until you approve it." onclick={() => void store.askAi([t.id])}>{t.aiReason ? 'Ask again' : 'Ask AI'}</Button>{/if}
+			</dd>{/if}
+		{#if side}<dt>Note</dt>
+		<dd>{@render noteField()}
+			{#if note && remark && remark !== note}<span class="dim small remark">Bank remark: {remark}</span>{/if}
+		</dd>{/if}
+		{#if !store.cashewTracks && !reviewing}<dt class="sr">Reviewed</dt><dd class="rev"><Button small icon={t.tracked ? 'check' : undefined} pressed={!!t.tracked} disabled={store.offline} title="R" onclick={() => void store.toggleReviewed(t)}>{t.tracked ? 'Reviewed' : 'Mark as reviewed'}</Button></dd>{/if}
+	</dl>
+	{#if store.offline}<p class="dim small">Changes need the server.</p>{/if}
+
+	{#if t.ai && !isLeg && !reviewing}{#if !folds}<AiLine {t} />{/if}
+	{:else if t.aiReason && !isLeg}<p class="dim small">AI: {t.aiReason}</p>{/if}
+	{#if delivery && delivery.state !== 'not_online'}<DeliveryLine d={delivery} />{/if}
+	{#if split && out && !isLeg}<SplitLines {t} {receipt} />{/if}
+{/snippet}
+{#snippet doing()}
+	{#if linking}
+		<section>
+			<div class="top"><h3>{allBills ? 'Bills without a payment' : 'Fits'}</h3><Button small kind="quiet" onclick={() => (linking = allBills = false)}>Cancel</Button></div>
+			{#if !listed.length}<p class="dim">{waiting.length ? `No waiting bill fits ${M.formatAmount(t).replace(/^[-+]/, '')}.` : 'No bill waits for a payment.'}</p>{/if}
+			<ul class="bills">
+				{#each listed as c (c.r.id)}
+					<li><button type="button" onclick={() => { linking = allBills = false; void store.linkReceipt(c.r.id, t.id); }}>
+						{#if c.r.thumbPath || c.r.storedPath}<img src={store.photoUrl(c.r.id)} alt="" loading="lazy" />{/if}
+						<span class="mi"><b>{c.r.merchant || kindOf(c.r).label}</b><span class="dim small">{c.r.date ? M.formatDate(c.r.date) : 'No date'}</span></span>
+						<span class="num">₹{M.formatGrouped(Math.abs(Number(c.r.total) || 0))}</span>
+					</button></li>
+				{/each}
+			</ul>
+			{#if !allBills && waiting.length > fits.length}<Button small kind="quiet" onclick={() => (allBills = true)}>Show other bills</Button>{/if}
+		</section>
+	{/if}
+
+	{#if !isLeg}
+		<div class="do">
+			{#if out}
+				{#if !receipt && !linking}<Button small icon="link" disabled={store.offline} onclick={() => (linking = true)}>Link a bill</Button>{/if}
+				<Button small icon="camera" disabled={store.offline} onclick={() => fileEl?.click()}>{receipt ? 'Another photo' : 'Add a photo'}</Button>
+				<input bind:this={fileEl} type="file" accept="image/*" hidden onchange={onFile} />
+				{#if folds}<Button small icon="unlink" disabled={store.offline} onclick={() => void store.unlinkReceipt(receipt.id)}>Unlink the bill</Button>{/if}
+				{#if !split}<Button small icon="users" href="/split/{t.id}">Split</Button>{/if}
+				{#if store.trips.length && !trip}
+					<label class="trip"><Icon name="plane" size={15} /><span>Trip</span>
+						<select value="" disabled={store.offline} aria-label="Add to a trip" onchange={(e) => { const v = e.currentTarget.value; if (v) void store.addToTrip(v, t.id); }}>
+							<option value="">Add to a trip</option>
+							{#each trips as x (x.id)}<option value={x.id}>{x.name}{inDays(x) ? ' (these days)' : ''}</option>{/each}
+						</select></label>
+				{/if}
+				{#if canWait && shopping}<Button small icon="truck" disabled={store.offline} onclick={waitFor}>Delivery</Button>
+				{:else if canWait}<Menu items={[{ icon: 'truck', label: 'Wait for a delivery', run: waitFor }]} label="More actions" />{/if}
+			{/if}
+		</div>
+		{#if trip}<p class="ontrip"><Icon name="plane" size={15} /><a href="/trips/{trip.id}">{trip.name}</a><IconBtn icon="close" label="Take it out of the trip" tip="left" size={15} onclick={() => void store.removeFromTrip(trip.id, t.id)} /></p>{/if}
+		<RefundSect {t} />
+	{/if}
+	{#if t.groupKeyOrig}<p class="dim small">Merged with another payee. <Button small kind="quiet" onclick={() => store.unmergePayee(t.groupKeyOrig)}>Undo the merge</Button></p>{/if}
+	<BankFacts {t} />
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="panel" class:side class:dropping role="region" aria-label="Payment: {name}" ondragover={over} ondragleave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) dropping = false; }} ondrop={onDrop} onkeydown={key}>
 	{#if dropping}<div class="dropzone">{receipt ? 'Drop to add another photo' : 'Drop the photo of the bill here'}</div>{/if}
@@ -218,25 +309,19 @@
 		<div class="pick"><CategoryPicker amount={t.amount} current={t.category} sub={t.subcategory} txn={t} focus={store.wide ? 'first' : false} scope bind:onlyThis onpick={pick} /></div>
 	{/if}
 
-	<dl class="facts">
-		{#if !side && hasPayee}<dt>Name</dt><dd>{@render nameField()}</dd>{/if}
-		{#if !isLeg && !reviewing}<dt>Category</dt>
-			<dd class="cat"><CategoryChoice bind:this={catEd} {t} />
-				{#if !t.ai && !split && t.refundOf === undefined && store.snap?.ai?.ready}<Button small kind="quiet" icon="sparkle" busy={!!store.aiAsking[t.id]} disabled={store.offline} title="The AI on your server suggests a category. Nothing changes until you approve it." onclick={() => void store.askAi([t.id])}>{t.aiReason ? 'Ask again' : 'Ask AI'}</Button>{/if}
-			</dd>{/if}
-		<dt>Note</dt>
-		<dd><InlineEdit bind:this={noteEd} value={note} label="Note" lines={2} size="control" wide allowEmpty max={500} empty="Add a note" editable={!store.offline} onsave={(v) => store.setNote(own.id, String(v ?? ''))} />
-			{#if remark && remark !== note}<span class="dim small remark">Bank remark: {remark}</span>{/if}
-		</dd>
-		{#if !store.cashewTracks && !reviewing}<dt class="sr">Reviewed</dt><dd class="rev"><Button small icon={t.tracked ? 'check' : undefined} pressed={!!t.tracked} disabled={store.offline} title="R" onclick={() => void store.toggleReviewed(t)}>{t.tracked ? 'Reviewed' : 'Mark as reviewed'}</Button></dd>{/if}
-	</dl>
-	{#if store.offline}<p class="dim small">Changes need the server.</p>{/if}
+	{#if folds}
+		<div class="head">
+			<span class="incat" class:none={!t.category}>{#if t.category}<CatIcon {glyph} size={18} />{/if}<span>{t.category || 'No category yet'}{#if t.subcategory}{' › '}{t.subcategory}{/if}</span></span>
+			<button type="button" class="morebtn" aria-expanded={more} onclick={toggleMore}>{more ? 'Less' : 'More'}<Icon name={more ? 'up' : 'down'} size={14} /></button>
+		</div>
+		{#if t.ai && !reviewing}<AiLine {t} />{/if}
+	{/if}
+	{#if folds && more}<div class="edit" transition:slide={{ duration: reduced() ? 0 : 240, easing: quintOut }}>{@render facts()}{@render doing()}</div>{/if}
 
-	{#if t.ai && !isLeg && !reviewing}<AiLine {t} />
-	{:else if t.aiReason && !isLeg}<p class="dim small">AI: {t.aiReason}</p>{/if}
-	{#if delivery && delivery.state !== 'not_online'}<DeliveryLine d={delivery} />{/if}
-
-	{#if split && out && !isLeg}<SplitLines {t} {receipt} />{/if}
+	{#if !side}
+		<div class="note" class:empty={!noteShown}><TxnMark kind="note" size={18} /><div>{@render noteField()}</div></div>
+	{/if}
+	{#if !folds}{@render facts()}{/if}
 
 	{#if receipt && side}
 		<section>
@@ -250,49 +335,17 @@
 				</BillBoard>
 			{/if}
 		</section>
+	{:else if folds}
+		<section class="paperside" aria-label={kindOf(receipt).label}>
+			{#if receipt.scanning}<p class="dim" role="status">Reading the photo…</p>
+			{:else if receipt.readState === 'failed'}<p class="dim">The app could not read this photo. Open it to read it again.</p>
+			{:else}<KindBody {receipt} txn={t} compact />{/if}
+			<Button small kind="quiet" icon="image" onclick={() => store.openViewer(receipt.id)}>Open the {kindOf(receipt).id === 'bill' ? 'bill' : 'photo'}</Button>
+		</section>
 	{:else if receipt}{@render billLine(receipt)}{/if}
 	{#each others as o (o.id)}{@render billLine(o)}{/each}
 
-	{#if linking}
-		<section>
-			<div class="top"><h3>{allBills ? 'Bills without a payment' : 'Fits'}</h3><Button small kind="quiet" onclick={() => (linking = allBills = false)}>Cancel</Button></div>
-			{#if !listed.length}<p class="dim">{waiting.length ? `No waiting bill fits ${M.formatAmount(t).replace(/^[-+]/, '')}.` : 'No bill waits for a payment.'}</p>{/if}
-			<ul class="bills">
-				{#each listed as c (c.r.id)}
-					<li><button type="button" onclick={() => { linking = allBills = false; void store.linkReceipt(c.r.id, t.id); }}>
-						{#if c.r.thumbPath || c.r.storedPath}<img src={store.photoUrl(c.r.id)} alt="" loading="lazy" />{/if}
-						<span class="mi"><b>{c.r.merchant || kindOf(c.r).label}</b><span class="dim small">{c.r.date ? M.formatDate(c.r.date) : 'No date'}</span></span>
-						<span class="num">₹{M.formatGrouped(Math.abs(Number(c.r.total) || 0))}</span>
-					</button></li>
-				{/each}
-			</ul>
-			{#if !allBills && waiting.length > fits.length}<Button small kind="quiet" onclick={() => (allBills = true)}>Show other bills</Button>{/if}
-		</section>
-	{/if}
-
-	{#if !isLeg}
-		<div class="do">
-			{#if out}
-				{#if !receipt && !linking}<Button small icon="link" disabled={store.offline} onclick={() => (linking = true)}>Link a bill</Button>{/if}
-				<Button small icon="camera" disabled={store.offline} onclick={() => fileEl?.click()}>{receipt ? 'Another photo' : 'Add a photo'}</Button>
-				<input bind:this={fileEl} type="file" accept="image/*" hidden onchange={onFile} />
-				{#if !split}<Button small icon="users" href="/split/{t.id}">Split</Button>{/if}
-				{#if store.trips.length && !trip}
-					<label class="trip"><Icon name="plane" size={15} /><span>Trip</span>
-						<select value="" disabled={store.offline} aria-label="Add to a trip" onchange={(e) => { const v = e.currentTarget.value; if (v) void store.addToTrip(v, t.id); }}>
-							<option value="">Add to a trip</option>
-							{#each trips as x (x.id)}<option value={x.id}>{x.name}{inDays(x) ? ' (these days)' : ''}</option>{/each}
-						</select></label>
-				{/if}
-				{#if canWait && shopping}<Button small icon="truck" disabled={store.offline} onclick={waitFor}>Delivery</Button>
-				{:else if canWait}<Menu items={[{ icon: 'truck', label: 'Wait for a delivery', run: waitFor }]} label="More actions" />{/if}
-			{/if}
-		</div>
-		{#if trip}<p class="ontrip"><Icon name="plane" size={15} /><a href="/trips/{trip.id}">{trip.name}</a><IconBtn icon="close" label="Take it out of the trip" tip="left" size={15} onclick={() => void store.removeFromTrip(trip.id, t.id)} /></p>{/if}
-		<RefundSect {t} />
-	{/if}
-	{#if t.groupKeyOrig}<p class="dim small">Merged with another payee. <Button small kind="quiet" onclick={() => store.unmergePayee(t.groupKeyOrig)}>Undo the merge</Button></p>{/if}
-	<BankFacts {t} />
+	{#if !folds}{@render doing()}{/if}
 </div>
 
 <style>
@@ -305,6 +358,19 @@
 	.amt { font-size: 24px; font-weight: 700; line-height: 1.25; }
 	.when { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; color: var(--dim-2); font-size: 13px; }
 	.tag { padding: 1px 8px; border-radius: var(--r-pill); background: var(--pending-container); color: var(--pending); font-size: 12px; font-weight: 600; }
+	.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+	.incat { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--dim-1); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+	.incat.none { color: var(--pending); }
+	.morebtn { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 700; }
+	@media (hover: hover) { .morebtn:hover { background: var(--chip-hover); } }
+	@media (pointer: coarse) { .morebtn { min-height: 44px; } }
+	.edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--sep); }
+	.note { display: flex; align-items: flex-start; gap: 10px; padding: 4px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--mark-note) 12%, var(--surface)); font-size: 15px; }
+	.note > :global(svg) { margin-top: 13px; }
+	.note > div { flex: 1; min-width: 0; }
+	.note.empty { background: none; padding-left: 0; }
+	.paperside { padding-top: 0; border-top: 0; justify-items: start; }
+	.paperside > :global(article) { width: 100%; }
 	.facts { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; align-items: baseline; }
 	dt { color: var(--dim-2); font-size: 13px; }
 	dd { margin: 0; min-width: 0; font-size: 14px; }

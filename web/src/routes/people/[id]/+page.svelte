@@ -104,7 +104,7 @@
 			<p class="sub">You paid {rs(gave)}, you got {rs(got)}. This does not change what they owe for splits.</p>
 			<ul class="list">
 				{#each pays.slice(0, mostPays) as t (t.id)}
-					<li class="row pay"><span class="nm">{store.txnNotes[t.id] || t.subcategory || t.category || 'No category'}<span class="sub">{day(t.date)} · {nameOf(t)}</span></span><span class="num amt" class:in={t.amount > 0}>{t.amount < 0 ? '−' : '+'}{rs(Math.abs(t.amount))}</span></li>
+					<li class="row pay"><span class="nm">{store.noteOf(t) || t.subcategory || t.category || 'No category'}<span class="sub">{day(t.date)} · {nameOf(t)}</span></span><span class="num amt" class:in={t.amount > 0}>{t.amount < 0 ? '−' : '+'}{rs(Math.abs(t.amount))}</span></li>
 				{/each}
 			</ul>
 			{#if pays.length > mostPays}<Button kind="quiet" onclick={() => (mostPays += 50)}>Show more</Button>{/if}
