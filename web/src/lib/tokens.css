@@ -130,7 +130,9 @@
 	--page-pad: 28px;
 	/* One order of layers. */
 	--z-sticky: 10;
+	--z-dock: 35; /* the running fetch: under the More menu (38, 39) */
 	--z-tabbar: 40;
+	--z-full: 45; /* the fetch on the whole screen: over the tab bar, under notices and dialogs */
 	--z-notice: 50;
 	--z-sheet: 85; /* over the full-screen bill (80): it opens pop-ups too */
 	--z-toast: 100;

@@ -617,7 +617,7 @@
 	.acts { display: flex; gap: 8px; margin-top: 12px; }
 	.grow { flex: 1; }
 
-	.dock { position: fixed; z-index: 20; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); max-width: 536px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45), 0 2px 8px rgb(0 0 0 / .3); }
+	.dock { position: fixed; z-index: 20; left: 12px; right: 12px; bottom: calc(68px + var(--dock-h, 0px) + env(safe-area-inset-bottom)); max-width: 536px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 12px 40px rgb(0 0 0 / .45), 0 2px 8px rgb(0 0 0 / .3); }
 	.dock-fig { display: grid; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 	.dock-fig .hint { font-size: 11px; letter-spacing: 0; }
 

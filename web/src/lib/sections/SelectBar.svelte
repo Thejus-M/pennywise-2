@@ -70,7 +70,7 @@
 {/if}
 
 <style>
-	.bar { position: fixed; z-index: var(--z-tabbar); left: 50%; translate: -50% 0; bottom: calc(68px + env(safe-area-inset-bottom)); width: min(calc(100vw - 24px), 560px); display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 4px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev), inset 0 0 0 1px var(--hairline); }
+	.bar { position: fixed; z-index: var(--z-tabbar); left: 50%; translate: -50% 0; bottom: calc(68px + var(--dock-h, 0px) + env(safe-area-inset-bottom)); width: min(calc(100vw - 24px), 560px); display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 4px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev), inset 0 0 0 1px var(--hairline); }
 	.what { flex: 1; min-width: 0; display: grid; font-size: 14px; line-height: 1.25; }
 	.what .num { overflow: hidden; text-overflow: ellipsis; color: var(--dim-1); font-size: 13px; }
 	.acts { flex: none; display: flex; align-items: center; gap: 6px; }

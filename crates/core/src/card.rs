@@ -130,6 +130,11 @@ pub fn parts(
         _ if says_paid => 0,
         (Some(left), _) => left - credits_after,
         (None, Some(b)) => b.amount - b.paid,
+        // The page asks for this bill, and only the day it closed is not known.
+        // Its "spent" figure is not "not billed yet": ICICI's holds the bill too.
+        (None, None) if bank.is_some_and(|b| b.statement.is_some_and(|s| s > 0)) => {
+            bank.and_then(|b| b.statement).unwrap_or(0) - credits_after
+        }
         // No bill is known: all that is owed can be asked for, unless the page
         // says how much is not billed yet.
         (None, None) => bank

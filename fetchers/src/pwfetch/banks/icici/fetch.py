@@ -71,20 +71,30 @@ def card_balance(card: dict) -> tuple[int | None, bool]:
     limit, left = money(card.get("totalLimit")), money(card.get("availableLimit"))
     if limit and left is not None:
         return minor(limit) - minor(left), False
+    # "Total spent" is the page's word for all that is owed now, the bill too:
+    # the bill, plus the spends since, less what was paid.
     due, spent = money(card.get("totalDue")), money(card.get("spentThisCycle"))
     if due is None and spent is None:
         return None, True
-    return minor((due or 0.0) + (spent or 0.0)), True
+    return minor(spent if spent is not None else due), True
+
+
+def not_billed(card: dict, owed: int | None) -> int | None:
+    """What belongs to the next bill: all that is owed, less what the page asks for now."""
+    due = money(card.get("totalDue"))
+    return max(owed - minor(due), 0) if owed is not None and due is not None else None
 
 
 def card_bill(card: dict) -> dict:
-    """The bill the page asks to pay: {due_on, statement_minor, min_due_minor}; each None when not shown."""
+    """The last bill: {due_on, statement_minor, min_due_minor}; each None when not shown.
+    The bill's own amount when the page has it, else what the page still asks for."""
     due = None
     if card.get("dueText"):
         with suppress(ValueError):
             due = datetime.strptime(card["dueText"], "Due on %d %b %Y").date().isoformat()
-    amount, least = money(card.get("totalDue")), money(card.get("minimumDue"))
-    return {"due_on": due, "statement_minor": minor(amount) if due and amount else None,
+    asked, least = money(card.get("totalDue")), money(card.get("minimumDue"))
+    amount = (money(card.get("statementAmount")) or asked) if asked else None
+    return {"due_on": due, "statement_minor": minor(amount) if amount else None,
             "min_due_minor": minor(least) if due and least else None}
 
 
@@ -124,7 +134,8 @@ def _pills(page) -> int:
 
 def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
               first_day: dict[str, str] | None = None, bills: dict[str, dict] | None = None) -> tuple[int, list[str]]:
-    card = reader.card_details(reader._text(page))
+    text = reader._text(page)
+    card = {**reader.card_details(text), **reader.bill_breakdown(page)}
     screen.keep(page, f"Card ••{card.get('last4') or '?'}")
     last4 = card.get("last4")
     if not last4:
@@ -155,13 +166,15 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
 
     owed, guessed = card_balance(card)
     ch.send("card_state", ext_ref=ref, as_of=date.today().isoformat(), outstanding=owed,
-            unbilled=fig("spentThisCycle"), unsettled=None, credits=None,
+            unbilled=not_billed(card, owed), unsettled=None, credits=None,
             available=fig("availableLimit"), limit=fig("totalLimit"), status_text=card.get("dueText", ""),
             estimated=guessed)
     bill = card_bill(card)
-    if bill["due_on"]:
-        # The page prints when the bill is due and never when it closed (see `_older_statements`).
-        ch.send("card_cycle", ext_ref=ref, period_from=None, period_to=None, **bill)
+    if bill["statement_minor"]:
+        # The closing day goes with the bill's own amount only: without it the amount is
+        # what is still asked for, and the store must know that (a part payment).
+        closed = reader.last_close(text) if card.get("statementAmount") else None
+        ch.send("card_cycle", ext_ref=ref, period_from=None, period_to=closed, **bill)
     if bills is not None:
         bills[last4] = bill
     for i, ln in enumerate(lines):
