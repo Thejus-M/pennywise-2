@@ -27,10 +27,4 @@
 	const sw = navigator.serviceWorker;
 	if (sw) sw.register = () => sw.ready;
 	try { localStorage.setItem('pw2.fingerprint.no', 'demo.pennywise'); localStorage.removeItem('pw.autolock'); } catch { /* storage is blocked */ }
-	addEventListener('DOMContentLoaded', () => {
-		const b = document.createElement('p');
-		b.textContent = 'Demo with made-up data. Changes are not kept.';
-		b.style.cssText = 'position:fixed;top:0;left:50%;translate:-50% 0;z-index:60;margin:0;padding:1px 10px 2px;border-radius:0 0 8px 8px;background:#f0a33a;color:#1a1204;font:600 11px/16px system-ui,sans-serif;white-space:nowrap;pointer-events:none';
-		document.body.append(b);
-	});
 })();

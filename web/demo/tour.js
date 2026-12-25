@@ -1,0 +1,194 @@
+// The guided start: a card that says what comes next and a ring around the button to press. It follows
+// what the visitor did (the worker keeps that) and which page is open, so it cannot get stuck.
+(() => {
+	const BASE = '__BASE__';
+	const $ = (q, r = document) => [...r.querySelectorAll(q)].find((e) => e.offsetParent !== null || e.closest('dialog[open]')) ?? null;
+	const button = (words, r = document) => [...r.querySelectorAll('button, a')].find((e) => e.offsetParent !== null && words.test(e.textContent.trim())) ?? null;
+	const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+	const put = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* storage is blocked */ } };
+	const api = (p, method = 'GET') => fetch('/api/v1/demo/' + p, { method }).then((r) => r.json());
+	/** 'on', 'pay' (saw the payments), 'bill' (saw the bill), 'off'. */
+	let at = get('demo.tour') ?? 'hello';
+	const to = (v) => { at = v; put('demo.tour', v); draw(); };
+	const go = (href) => {
+		const nav = $(`nav a[href="${href}"]`);
+		if (nav) return nav.click();
+		const a = document.createElement('a');
+		a.href = href;
+		(document.querySelector('.app') ?? document.body).append(a);
+		a.click();
+		a.remove();
+	};
+
+	// ---- nobody can type a real login here, and no photo of the visitor is used
+	const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+	function fill(el, v) {
+		el.readOnly = true;
+		if (el.value === v) return;
+		set.call(el, v);
+		el.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+	function lock() {
+		for (const p of document.querySelectorAll('input[type=password], .pass input')) {
+			fill(p, 'made-up');
+			const form = p.closest('form');
+			for (const u of form?.querySelectorAll('input[autocomplete=off]:not([type=password])') ?? []) fill(u, 'demo.user');
+		}
+		for (const d of document.querySelectorAll('.boxes input')) d.readOnly = true;
+	}
+	async function sample(el) {
+		const name = 'IMG_20261221_190500.jpg';
+		const c = document.createElement('canvas');
+		[c.width, c.height] = [600, 900];
+		const x = c.getContext('2d');
+		x.fillStyle = '#fff';
+		x.fillRect(0, 0, 600, 900);
+		x.fillStyle = '#222';
+		x.font = '40px sans-serif';
+		x.fillText('Fresh Mart', 60, 100);
+		const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg'));
+		const d = new DataTransfer();
+		d.items.add(new File([blob], name, { type: 'image/jpeg' }));
+		el.files = d.files;
+		el.dispatchEvent(new Event('change', { bubbles: true }));
+	}
+	HTMLInputElement.prototype.click = new Proxy(HTMLInputElement.prototype.click, { apply: (f, el, a) => (el.type === 'file' ? void sample(el) : Reflect.apply(f, el, a)) });
+	addEventListener('click', (e) => { if (e.target instanceof HTMLInputElement && e.target.type === 'file') { e.preventDefault(); void sample(e.target); } }, true);
+	for (const kind of ['drop', 'paste']) addEventListener(kind, (e) => { if ((e.dataTransfer ?? e.clipboardData)?.files?.length) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+
+	// ---- what comes next
+	const code = () => {
+		const first = $('.boxes input');
+		if (!first) return;
+		const d = new DataTransfer();
+		d.setData('text', '482913');
+		first.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+	};
+	const press = (el) => () => el.click();
+	function step(s) {
+		const path = globalThis.demoPath();
+		const busy = s.job && !s.job.over && !s.job.stopped;
+		if (at === 'off') return null;
+		if (at === 'hello') return { mid: true, head: 'Welcome to pennywise', text: 'See how a new user starts: add a bank, fetch the payments, add a bill. It takes about a minute. All data is made up, and nothing that you do leaves this browser.', next: 'Start the tour', run: () => to('on'), skip: 'Show me everything' };
+		if (!s.bank) {
+			if (path !== '/settings/banks') return { n: 1, el: $('main a[href="/settings/banks"]'), head: 'Start with a bank', text: 'Pennywise reads your payments from the bank. You type nothing.', next: 'Add a bank', run: () => go('/settings/banks') };
+			const form = $('#add-bank form');
+			if (!form) return { n: 1, el: button(/^Add a bank$/, $('#add-bank') ?? document), head: 'Add a bank', text: 'Tap the button. The form opens.' };
+			const add = $('button[type=submit]', form);
+			return { n: 1, el: add, head: 'The login is filled in', text: 'It is made up, and you cannot type here. In the real app the login is kept encrypted on your own computer.', next: 'Add it', run: press(add) };
+		}
+		if (!s.has) {
+			if (!s.asks && document.querySelector('dialog[open]')) return { n: 2, head: 'The bank checks the code', text: 'One moment.' };
+			if (s.asks && document.querySelector('dialog[open] .boxes')) return { n: 2, head: 'The bank asks for a code', text: 'It comes as an SMS. The demo has one ready.', next: 'Fill the code', run: code };
+			if (busy) {
+				const watch = [...document.querySelectorAll('.dock button')].find((b) => /^Watch$/.test(b.textContent.trim()));
+				return { n: 2, el: watch, head: 'The fetch works alone', text: 'Three banks at once. Tap “Watch” to see the page of a bank as Pennywise reads it.', ...(watch ? { next: 'Watch', run: press(watch) } : {}) };
+			}
+			const all = path === '/' ? button(/^Fetch (all banks|SBI)/, document.querySelector('main') ?? document) : null;
+			return all ? { n: 2, el: all, head: 'Now fetch', text: 'One button reads all your banks.', next: 'Fetch', run: press(all) } : { n: 2, el: [...document.querySelectorAll('nav a[href="/"]')].filter((e) => e.offsetParent !== null).at(-1), head: 'The banks are ready', text: 'Go to Home and fetch your payments.', next: 'Go to Home', run: () => go('/') };
+		}
+		if (at === 'on') {
+			// The list of the fetch is read: it makes room.
+			const shut = path === '/transactions' && $('section[aria-label="Bank fetch"] button[aria-label=Close]');
+			if (shut) shut.click();
+			if (path !== '/transactions') return { n: 3, el: $('nav a[href="/transactions"]'), head: 'Your payments are here', text: 'Balances, cards and a year of payments.', next: 'See the payments', run: () => go('/transactions') };
+			return { n: 3, head: 'Each payment has a category', text: 'Tap a payment for its details. You can change the name, split it with friends, or add its bill.', next: 'Next: add a bill', run: () => { to('pay'); go('/receipts'); } };
+		}
+		if (at === 'pay') {
+			if (!s.bill) {
+				if (path !== '/receipts') return { n: 4, el: $('nav a[href="/receipts"]'), head: 'Add a bill', text: 'Take a photo of a paper bill, or use a screenshot of an order.', next: 'Go to Receipts', run: () => go('/receipts') };
+				const add = button(/^Add a bill/);
+				return { n: 4, el: add, head: 'Add a photo of a bill', text: 'The demo uses its own sample photo. It does not open your files.', next: 'Add the sample', run: add ? press(add) : () => go('/receipts') };
+			}
+			const slip = document.querySelector('section[aria-label="Reading a bill"]');
+			if (!s.read || (slip && !button(/Open$/, slip))) return { n: 4, head: 'A model on your own computer reads it', text: 'You see its words as they come. No photo goes to a cloud service.' };
+			return { n: 4, head: 'The bill found its payment', text: 'The items, their prices and categories are on the payment now.', next: 'Open the bill', run: () => { if (slip) button(/Open$/, slip)?.click(); to('bill'); } };
+		}
+		if (document.querySelector('[role=dialog], dialog[open]')) return { n: 4, head: 'Each item with its price', text: 'In the real app, a tap on a value corrects it. Close the bill to go on.', skip: '' };
+		return { mid: true, head: 'That was the start', text: 'Look around: Bills, Trips, People, Insights and Settings have made-up data too. Changes are not kept.', next: 'Look around', run: () => to('off'), skip: '' };
+	}
+
+	// ---- the card and the ring
+	const css = document.createElement('style');
+	css.textContent = `
+		.demo-card{position:fixed;z-index:101;left:50%;translate:-50% 0;box-sizing:border-box;width:min(400px,calc(100vw - 24px));padding:14px 16px 12px;border:1px solid #f0a33a;border-radius:16px;background:#201b13;color:#f4eee3;box-shadow:0 14px 40px rgb(0 0 0/.45);font:14px/1.45 system-ui,sans-serif}
+		.demo-card.top{top:26px}.demo-card.low{bottom:calc(var(--tabbar-h,0px) + 16px)}.demo-card.mid{top:50%;translate:-50% -50%}
+		dialog .demo-card{position:static;translate:none;width:100%;margin:14px 0 4px}
+		.demo-card b{display:block;font-size:16px;line-height:1.3}.demo-card p{margin:4px 0 10px;color:#d8cfbf}
+		.demo-card div{display:flex;align-items:center;gap:8px}.demo-card small{margin-right:auto;color:#b3a78f;font-size:12px}
+		.demo-card button,.demo-pill{border:0;border-radius:10px;cursor:pointer;font:600 14px/1 system-ui,sans-serif}
+		.demo-card button{min-height:44px;padding:0 14px;background:transparent;color:#e6d6b8}.demo-card button.go{background:#f0a33a;color:#1a1204}
+		.demo-card button:focus-visible,.demo-pill:focus-visible{outline:2px solid #fff;outline-offset:2px}
+		.demo-ring{position:fixed;z-index:89;pointer-events:none;border:3px solid #f0a33a;border-radius:14px;box-shadow:0 0 0 4px rgb(240 163 58/.25)}
+		.demo-pill{position:fixed;top:0;left:50%;translate:-50% 0;z-index:60;padding:4px 12px 5px;border-radius:0 0 10px 10px;background:#f0a33a;color:#1a1204;font-size:11px;white-space:nowrap}
+		.demo-pill::after{content:'';position:absolute;inset:0 -10px -14px}
+		@media (max-width:899px){.demo-pill span{display:none}}
+		@media (prefers-reduced-motion:no-preference){.demo-card{animation:demo-in .25s ease-out}@keyframes demo-in{from{opacity:0}}}`;
+	const card = document.createElement('section');
+	card.setAttribute('role', 'status');
+	card.setAttribute('aria-label', 'Tour');
+	const ring = document.createElement('i');
+	ring.className = 'demo-ring';
+	ring.setAttribute('aria-hidden', 'true');
+	const pill = document.createElement('button');
+	pill.type = 'button';
+	pill.className = 'demo-pill';
+	pill.append('Demo', Object.assign(document.createElement('span'), { textContent: ', made-up data' }), ' · Start again');
+	let last = '', seen = null, run = null;
+
+	/** Everything that the app and the worker remember, then the first page. */
+	async function again(how) {
+		await api(how, 'POST');
+		for (const db of (await indexedDB.databases?.().catch(() => [])) ?? []) if (db.name) indexedDB.deleteDatabase(db.name);
+		try { const keep = how === 'skip'; localStorage.clear(); sessionStorage.clear(); if (keep) put('demo.tour', 'off'); } catch { /* storage is blocked */ }
+		location.href = BASE;
+	}
+	pill.onclick = () => void again('reset');
+
+	function draw() {
+		if (!seen || !document.querySelector('.app nav, .app main')) return;
+		const st = step(seen);
+		if (!st) return card.remove(), ring.remove();
+		run = st.run;
+		const text = JSON.stringify([st.n, st.head, st.text, st.next]);
+		if (text !== last) {
+			last = text;
+			card.replaceChildren();
+			const add = (tag, words, cls = '') => { const e = document.createElement(tag); e.textContent = words; if (cls) e.className = cls; return e; };
+			const row = document.createElement('div');
+			const skip = add('button', st.skip ?? 'Skip');
+			skip.type = 'button';
+			skip.onclick = () => (seen.has && seen.read ? to('off') : void again('skip'));
+			row.append(add('small', st.n ? `${st.n} of 4` : ''));
+			if (st.skip !== '') row.append(skip);
+			if (st.next) { const b = add('button', st.next, 'go'); b.type = 'button'; b.onclick = () => run?.(); row.append(b); }
+			card.append(add('b', st.head), add('p', st.text), row);
+		}
+		// An open window of the app takes all presses: the card goes into it.
+		const home = document.querySelector('dialog[open]') ?? document.body;
+		if (card.parentNode !== home) home.append(card);
+		const box = st.el?.isConnected ? st.el.getBoundingClientRect() : null;
+		const dock = document.querySelector('.dock[aria-label]');
+		card.className = `demo-card ${st.mid ? 'mid' : dock || (box && box.top > innerHeight / 2) ? 'top' : 'low'}`;
+		if (box?.width) {
+			if (box.bottom < 0 || box.top > innerHeight) st.el.scrollIntoView({ block: 'center' });
+			ring.style.cssText = `left:${box.left - 5}px;top:${box.top - 5}px;width:${box.width + 4}px;height:${box.height + 4}px`;
+			if (ring.parentNode !== document.body) document.body.append(ring);
+		} else ring.remove();
+	}
+	async function look() {
+		try {
+			const was = seen;
+			seen = await api('state');
+			// The bill is read: the page asks for it itself. Nothing more to do here than to draw.
+			if (!was || at !== 'off') draw();
+		} catch { /* the worker starts again by itself */ }
+		setTimeout(look, at === 'off' ? 4000 : 500);
+	}
+	new MutationObserver(lock).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] });
+	addEventListener('scroll', () => at !== 'off' && draw(), { capture: true, passive: true });
+	addEventListener('resize', draw);
+	document.head.append(css);
+	document.body.append(pill);
+	void look();
+})();
