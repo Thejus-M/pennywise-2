@@ -191,18 +191,7 @@
 				{/key}
 			{:else}
 				<div class="hint">
-					<p>Pick a payment to change its category, name or note, or to see what the bank says.</p>
-					<dl>
-						<dt>/</dt><dd>search</dd>
-						<dt>↑ ↓</dt><dd>move between rows</dd>
-						<dt>C</dt><dd>category</dd>
-						<dt>N</dt><dd>note</dd>
-						<dt>F2</dt><dd>name</dd>
-						<dt>I</dt><dd>from the bank</dd>
-						{#if !store.cashewTracks}<dt>R</dt><dd>mark reviewed</dd>{/if}
-						<dt>Esc</dt><dd>close</dd>
-						<dt>?</dt><dd>every key</dd>
-					</dl>
+					<p>Pick a payment to see its note and its bill. Press <kbd>?</kbd> for the keys.</p>
 				</div>
 			{/if}
 		</aside>
@@ -368,20 +357,6 @@
 	}
 	.hint p {
 		margin: 0 0 14px;
-	}
-	.hint dl {
-		margin: 0;
-		display: grid;
-		grid-template-columns: auto 1fr;
-		gap: 6px 14px;
-	}
-	.hint dt {
-		font-family: var(--mono);
-		font-weight: 700;
-		color: var(--fg);
-	}
-	.hint dd {
-		margin: 0;
 	}
 	.tools { display: flex; align-items: center; gap: 4px; }
 	.tools .count { margin-right: auto; padding: 0 8px 0 4px; white-space: nowrap; }
