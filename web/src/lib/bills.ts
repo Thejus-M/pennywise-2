@@ -158,6 +158,16 @@ export function payLine(c: any, v: { line2: string }): string[] {
 	return out;
 }
 
+/** The one line under a card's name: how the bill stands and its day. "Not paid" is the red figure
+ *  itself; what was paid of a part-paid bill is in the details. */
+export function rowLine(c: any, v: { pill: string; line2: string }): string {
+	if (v.pill === 'IN CREDIT') return 'In credit';
+	const word = v.pill === 'NOT PAID' ? '' : v.pill.charAt(0) + v.pill.slice(1).toLowerCase();
+	const facts = payLine(c, v).filter((x) => !/ of ₹.* paid$/.test(x));
+	const line = [word, ...facts].filter(Boolean).join(' · ');
+	return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
 /** The bank still asks for money on this card, so "Mark as paid" makes
  *  sense. A bill marked paid by hand can always be unmarked. */
 export function canMarkPaid(c: any, override: any): boolean {

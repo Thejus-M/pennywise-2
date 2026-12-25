@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextBill, payLine, billDays, billDetails, billView, canMarkPaid, differenceText, fmtDate, fmtMoney, tidy, unreadText } from './bills';
+import { nextBill, payLine, rowLine, billDays, billDetails, billView, canMarkPaid, differenceText, fmtDate, fmtMoney, tidy, unreadText } from './bills';
 import { cardOverview, checksOf } from './p2/snapshot';
 import * as M from './model/widget.js';
 
@@ -126,5 +126,10 @@ describe('the next bill', () => {
 	it('a bill with no due day says so, and the day of the next bill is not said twice', () => {
 		expect(payLine(c({}), { line2: 'closes 10-Jan-27' })).toEqual(['due day not known']);
 		expect(payLine(c({ dueDate: '2026-12-31' }), { line2: 'due 31-Dec-26 (6d) · min ₹50' })).toEqual(['due 31-Dec (6d)']);
+	});	it('every card has one line under its name', () => {
+		const row = (o: object, today = '2026-12-20') => { const x = c(o); return rowLine(x, billView(x, false, today)); };
+		expect(row({ dueDate: '2099-01-05' })).toMatch(/^Due 05-Jan/); // not paid: the red figure says it
+		expect(rowLine(c({ dueDate: '2026-12-31' }), { pill: 'PART PAID', line2: '₹3.00 of ₹1,200.00 paid · ₹1,197.00 left · due 31-Dec-26 (6d)' })).toBe('Part paid · due 31-Dec (6d)');
+		expect(rowLine(c({ total_outstanding: '- ₹40.00' }), { pill: 'IN CREDIT', line2: 'the card holds this for you' })).toBe('In credit');
 	});
 });
