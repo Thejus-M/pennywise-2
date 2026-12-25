@@ -18,19 +18,16 @@
 	function chipText(b: any): string {
 		const bal = balanceOf(b.txdb);
 		if (bal.length > 0) return bal.map((x: any) => rupees(x.balance)).join(' · ');
-		const cards = store.cardList.filter((c: any) => c.bank === b.txdb);
-		if (cards.length > 0) {
-			const p = M.billParts(cards[0]);
-			if (p.inCredit) return `${rupees(Math.abs(p.payNow))} credit`;
-			return p.payNow > 0 ? `${rupees(p.payNow)} due` : 'no dues';
-		}
 		return 'no balance yet';
 	}
 	function tip(b: any): string {
 		if (!b.installed) return `${b.label} is not installed yet. Open Settings → Banks.`;
 		return b.login === 'qr' ? `Fetch ${b.label} (scan the QR)` : `Fetch ${b.label} (asks for the OTP)`;
 	}
-	const shown = $derived(store.banks.filter((b: any) => b.configured));
+	// This row is for money in the bank: a bank with cards only is on Accounts and Bills, not here.
+	const shown = $derived(
+		store.banks.filter((b: any) => b.configured && (balanceOf(b.txdb).length > 0 || !store.cardList.some((c: any) => c.bank === b.txdb)))
+	);
 </script>
 
 <section class="top">
