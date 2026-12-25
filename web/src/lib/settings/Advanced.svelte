@@ -84,7 +84,7 @@
 					{#if s.kind === 'switch'}
 						<Switch bare checked={s.value === true} label={s.name} disabled={store.offline || saving === s.key} onchange={(on: boolean) => put(s, on)} />
 					{:else}
-						<span class="field" class:num={s.kind === 'number'}>
+						<span class="ent" class:n={s.kind === 'number'}>
 							<input
 								type={s.kind === 'number' ? 'number' : s.kind === 'secret' ? 'password' : 'text'}
 								inputmode={s.kind === 'number' ? 'numeric' : undefined}
@@ -113,9 +113,9 @@
 {/if}
 
 <style>
-	.field { display: inline-flex; align-items: center; gap: 8px; }
+	.ent { display: inline-flex; align-items: center; gap: 8px; }
 	input { width: min(240px, 60vw); min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); color: inherit; font-size: 14px; }
-	.num input { width: 84px; text-align: right; }
+	.n input { width: 84px; text-align: right; }
 	input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 	.unit { min-width: 26px; color: var(--dim-2); font-size: 13px; }
 	dl { margin: 0; display: grid; }
