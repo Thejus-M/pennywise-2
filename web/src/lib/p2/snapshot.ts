@@ -78,6 +78,7 @@ export type Views = {
 	bills: Any;
 	people: Any;
 	trips: Any;
+	vehicles: Any;
 	recurring: Any;
 	settings: Any;
 	goods: Any;
@@ -94,7 +95,7 @@ export async function loadViews(): Promise<Views> {
 			return (lastGood[name] as T | undefined) ?? fallback;
 		});
 	const today = todayIso();
-	const [session, accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses] = await Promise.all([
+	const [session, accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses, vehicles] = await Promise.all([
 		p2('/auth/session'),
 		p2('/views/accounts'),
 		soft('cards', p2(`/views/cards?today=${today}`), { cards: [] }),
@@ -106,7 +107,8 @@ export async function loadViews(): Promise<Views> {
 		soft('recurring', p2(`/views/recurring?today=${today}`), { series: [], suggestions: [] }),
 		p2('/views/settings') /* never made up: a write sends whole maps back */,
 		soft('goods', p2('/views/goods'), { goods: [] }),
-		soft('guesses', p2('/views/guesses'), { guesses: [] })
+		soft('guesses', p2('/views/guesses'), { guesses: [] }),
+		soft('vehicles', p2('/views/vehicles'), { vehicles: [] })
 	]);
 	const user = String(session?.username ?? '');
 	// The payments come in pages: another tab can log in between two of them, so ask again at the end.
@@ -116,7 +118,7 @@ export async function loadViews(): Promise<Views> {
 	sameUser(String(end?.username ?? ''), user);
 	if (end?.csrf) setCsrf(end.csrf);
 	lastUser = user;
-	lastGood = { accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses };
+	lastGood = { accounts, cards, categories, txns, bills, people, trips, recurring, settings, goods, guesses, vehicles };
 	failedParts = failed;
 	return lastGood as Views;
 }
@@ -254,6 +256,8 @@ export function buildSnapshot(v: Views): Any {
 	const accountList: Any[] = (v.accounts.accounts ?? []).filter((a: Any) => !a.archived || true);
 
 	// ---- transactions --------------------------------------------------
+	const vehicleOf = new Map<string, string>();
+	for (const x of v.vehicles?.vehicles ?? []) for (const id of x.txns) vehicleOf.set(id, x.id);
 	const tripOf = new Map<string, string>();
 	const inTrip = new Map<string, Any>();
 	for (const t of v.trips.trips ?? [])
@@ -359,6 +363,7 @@ export function buildSnapshot(v: Views): Any {
 			const owed = shares.filter((x: Any) => !x.settled).reduce((n: number, x: Any) => n + x.share, 0);
 			t.split = { people: shares.map(({ detail: _, ...x }: Any) => x), paid, myShare: Math.round((paid - others) * 100) / 100, owed, detail: shares[0].detail };
 		}
+		if (vehicleOf.has(r.id)) t.vehicleId = vehicleOf.get(r.id);
 		const trip = tripOf.get(r.id);
 		if (trip) {
 			t.tripId = trip;
@@ -669,6 +674,7 @@ export function buildSnapshot(v: Views): Any {
 		groups,
 		trips,
 		tripNever,
+		vehicles: v.vehicles?.vehicles ?? [],
 		/** Whose data this is: parts of it are never mixed with another user's. */
 		owner: lastUser,
 		failed: failedParts,

@@ -2061,6 +2061,45 @@ async fn the_fetch_log_is_private_to_the_owner_of_the_bank() {
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
 }
 
+/// A vehicle and its picture are for their owner only, and a picture is a picture.
+#[tokio::test]
+async fn a_vehicle_and_its_picture_are_private() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let cmd = |id: &str, name: &str, args: Value| json!({"cmd_id": id, "name": name, "args": args});
+    let body = cmd(
+        "anu-veh-0001",
+        "vehicle.add",
+        json!({"name": "Bike", "kind": "bike"}),
+    );
+    let r = t.call("POST", "/api/v1/commands", &anu, Some(body)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let id = r.body["result"]["id"].as_str().unwrap().to_string();
+    let url = format!("/api/v1/vehicles/{id}/photo");
+    let r = t.call("GET", &url, &anu, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+    // Not a picture.
+    let r = t.call("POST", &url, &anu, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    // Another user cannot set one, and does not see the vehicle.
+    let r = t.call("POST", &url, &boss, Some(json!({}))).await;
+    assert_ne!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/vehicles", &boss, None).await;
+    assert_eq!(r.body["vehicles"], json!([]), "{}", r.raw);
+    let r = t.call("GET", "/api/v1/views/vehicles", &anu, None).await;
+    assert_eq!(r.body["vehicles"][0]["name"], json!("Bike"), "{}", r.raw);
+    // The server sets the picture, never a command of the page.
+    let body = cmd(
+        "anu-veh-0002",
+        "vehicle.picture",
+        json!({"id": id, "blob_id": "x"}),
+    );
+    let r = t.call("POST", "/api/v1/commands", &anu, Some(body)).await;
+    assert_ne!(r.status, StatusCode::OK, "{}", r.raw);
+}
+
 impl T {
     fn put(&self, file: &str, text: &str) {
         std::fs::write(self.dir.path().join(file), text).unwrap();
@@ -2223,6 +2262,33 @@ async fn a_fetcher_that_does_not_listen_is_stopped() {
     // The bank can be fetched again.
     let r = t.fetch_many(&boss, &[&axis]).await;
     assert_eq!(r["jobs"].as_array().map(Vec::len), Some(1), "{r}");
+}
+
+/// Its log and pictures would come back into the vault, where nobody can see or empty them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bank_that_is_removed_stops_its_own_fetch_only() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let axis = t.add_bank(&boss, "axis").await;
+    let sbi = t.add_bank(&boss, "sbi").await;
+    t.fetch_many(&boss, &[&axis, &sbi]).await;
+    t.job_at(&boss, &axis, "need_otp", 1).await;
+    let r = t
+        .call(
+            "POST",
+            &format!("/api/v1/banks/{axis}/remove"),
+            &boss,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    // The next bank gets its turn.
+    let s = t.job_at(&boss, &sbi, "need_otp", 1).await;
+    let a = t.job_now(&boss, &axis).await["status"].clone();
+    assert!(a == json!("cancelled") || a == json!("failed"), "{a}");
+    t.answer(&boss, s["id"].as_str().unwrap(), "123456", 1)
+        .await;
+    t.job_at(&boss, &sbi, "done", 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

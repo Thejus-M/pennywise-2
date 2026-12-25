@@ -13,6 +13,7 @@ pub mod security;
 pub mod state;
 pub mod tenancy;
 mod totp;
+pub mod vehicles;
 mod web;
 mod widget_import;
 
@@ -91,6 +92,10 @@ routes! {
     GET "/api/v1/views/rules" Vault api::rules;
     POST "/api/v1/views/rules/preview" Vault api::rules_preview;
     GET "/api/v1/views/trips" Vault api::trips;
+    GET "/api/v1/views/vehicles" Vault vehicles::list;
+    POST "/api/v1/vehicles/lookup" Vault vehicles::lookup;
+    GET "/api/v1/vehicles/{id}/photo" Vault vehicles::photo;
+    POST "/api/v1/vehicles/{id}/photo" Vault vehicles::set_photo;
     GET "/api/v1/views/envelopes" Vault api::envelopes;
     POST "/api/v1/bills" Vault bills::upload;
     POST "/api/v1/bills/{id}/read" Vault bills::reread;

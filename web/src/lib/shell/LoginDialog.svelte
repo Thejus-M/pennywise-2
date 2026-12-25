@@ -78,6 +78,14 @@
 			failed = '';
 		});
 	});
+	// The next bank: what was asked or counted for the one before is not for this one.
+	$effect.pre(() => {
+		void who;
+		untrack(() => {
+			stopping = false;
+			again = 0;
+		});
+	});
 	$effect(() => {
 		if (!open) {
 			stopping = false;

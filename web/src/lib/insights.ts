@@ -3,6 +3,8 @@
 // is neither either: it is left out, and the purchase it refunds counts only
 // for the part that was not given back (in the purchase's own month).
 
+import { inPicks, type Pick } from '#lib/categories.ts';
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Txn = any;
 
@@ -15,7 +17,7 @@ const isRepay = (t: Txn) => (t as any).repays !== undefined;
 // refund row counts for nothing, and the purchase it refunds counts only
 // for the part that was not given back. The map is built once per rows array.
 const refundCache = new WeakMap<Txn[], Map<string, number>>();
-function refundedMap(rows: Txn[]): Map<string, number> {
+export function refundedMap(rows: Txn[]): Map<string, number> {
 	let m = refundCache.get(rows);
 	if (m) return m;
 	m = new Map();
@@ -35,7 +37,7 @@ function spendOf(t: Txn, refunded: Map<string, number>): number {
 function tripCostOf(t: Txn, refunded: Map<string, number>): number {
 	return t.tripPart ?? costOf(t, refunded);
 }
-function costOf(t: Txn, refunded: Map<string, number>): number {
+export function costOf(t: Txn, refunded: Map<string, number>): number {
 	if (isTransfer(t) || isRefund(t) || !(t.amount < 0)) return 0;
 	// A payment made for a group: only my share is my spend.
 	const split = (t as any).split as { myShare: number } | undefined;
@@ -516,14 +518,23 @@ export function clipToMonth(p: string, ym: string): string {
 	return lo === ma && hi === mb ? ym : rangeOf(lo, hi);
 }
 
+/** How much of a payment is in the picked categories, 0 to 1. */
+function partIn(t: Txn, picks: Pick[]): number {
+	const parts: { category: string; subcategory: string; amount: number }[] = (t as any).categoryParts ?? [];
+	const all = parts.reduce((s, p) => s + p.amount, 0);
+	if (!picks.length || !(all > 0)) return 1;
+	return parts.filter((p) => inPicks(p, picks)).reduce((s, p) => s + p.amount, 0) / all;
+}
+
 /** The two sums over a filtered list: what these payments cost (a trip's payment too) and what came in.
- *  The same rules as Home: my share of a split, less refunds; no transfers, refunds or money paid back. */
-export function shownSums(shown: Txn[], all: Txn[]): { spent: number; came: number } {
+ *  The same rules as Home: my share of a split, less refunds; no transfers, refunds or money paid back.
+ *  `picks`: the category filter. Of a bill with several categories only the parts in it count. */
+export function shownSums(shown: Txn[], all: Txn[], picks: Pick[] = []): { spent: number; came: number } {
 	const refunded = refundedMap(all);
 	let [spent, came] = [0, 0];
 	for (const t of shown) {
 		if (isTransfer(t)) spent += feeOf(t);
-		else if (t.amount < 0) spent += costOf(t, refunded);
+		else if (t.amount < 0) spent += costOf(t, refunded) * partIn(t, picks);
 		else if (!isRefund(t) && !isRepay(t)) came += t.amount;
 	}
 	return { spent: Math.round(spent * 100) / 100, came: Math.round(came * 100) / 100 };

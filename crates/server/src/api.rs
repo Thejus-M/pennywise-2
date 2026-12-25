@@ -439,8 +439,13 @@ pub async fn bank_legacy_lines(
 }
 
 /// Remove a bank and forget its login. Its accounts and payments stay.
-pub async fn bank_remove(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    db.bank_remove(id).await?;
+pub async fn bank_remove(
+    State(st): State<AppState>,
+    db: UserDb,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    db.bank_remove(id.clone()).await?;
+    crate::jobs::drop_bank(&st, &db, &id);
     Ok(Json(json!({ "ok": true })))
 }
 

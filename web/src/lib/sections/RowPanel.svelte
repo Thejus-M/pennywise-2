@@ -29,6 +29,8 @@
 	import CategoryPicker from './CategoryPicker.svelte';
 	import RefundSect from './RefundSect.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import VehicleTag from '#lib/vehicles/VehicleTag.svelte';
+	import { isPetrol } from '#lib/vehicles/vehicles.ts';
 	import RecurringForm from '#lib/recurring/RecurringForm.svelte';
 	import SplitLines from './SplitLines.svelte';
 
@@ -150,6 +152,7 @@
 	let repeating = $state(false);
 	let refunding = $state(false);
 	let tripping = $state(false);
+	let onVehicle = $state(false);
 	/** The empty note was asked for: its field is there until it is left. */
 	let noting = $state(false);
 	async function writeNote() {
@@ -162,13 +165,15 @@
 		const off = store.offline;
 		const list: MenuItem[] = [];
 		if (!noteShown && !folds) list.push({ icon: 'note', label: 'Add a note', disabled: off, run: () => void writeNote() });
+		if (isLeg) return list;
+		if (out && !t.vehicleId && store.vehicles.length && !isPetrol(t, store.receiptsByTxn[t.id] ?? [])) list.push({ icon: 'car', label: 'It was for a vehicle', disabled: off, run: () => (onVehicle = true) });
 		if (out && !receipt) list.push({ icon: 'link', label: 'Link a bill', disabled: off, run: () => (linking = true) });
 		if (out && folds && receipt) list.push({ icon: 'unlink', label: 'Unlink the bill', disabled: off, run: () => void store.unlinkReceipt(receipt.id) });
 		if (out && store.trips.length && !trip) list.push({ icon: 'plane', label: 'Add to a trip', disabled: off, run: () => (tripping = true) });
 		if (hasPayee && !t.recurring) list.push({ icon: 'repeat', label: 'It comes back regularly', disabled: off, run: () => (repeating = true) });
 		if (canWait) list.push({ icon: 'truck', label: 'Wait for a delivery', disabled: off, run: waitFor });
 		if (!t.refundedBy?.length && t.refundOf === undefined && t.refundState !== 'pending') list.push({ icon: 'undo', label: out ? 'Refund' : 'This is a refund', disabled: off, run: () => (refunding = true) });
-		if (!split && t.refundOf === undefined && !t.ai && !isLeg && store.snap?.ai?.ready) list.push({ icon: 'sparkle', label: 'Ask the AI for a category', disabled: off || !!store.aiAsking[t.id], run: () => void store.askAi([t.id]) });
+		if (!split && t.refundOf === undefined && !t.ai && store.snap?.ai?.ready) list.push({ icon: 'sparkle', label: 'Ask the AI for a category', disabled: off || !!store.aiAsking[t.id], run: () => void store.askAi([t.id]) });
 		return list;
 	});
 	let linking = $state(false);
@@ -291,7 +296,7 @@
 			{@render quick()}
 			{#if rare.length}<Menu items={rare} label="More actions" />{/if}
 		</div>
-	{/if}
+	{:else if rare.length}<div class="do"><Menu items={rare} label="More actions" /></div>{/if}
 	{#if t.groupKeyOrig}<p class="dim small">Merged with another payee. <Button small kind="quiet" onclick={() => store.unmergePayee(t.groupKeyOrig)}>Undo the merge</Button></p>{/if}
 	<BankFacts {t} />
 	{#if repeating}<RecurringForm txn={t} onclose={() => (repeating = false)} />{/if}
@@ -339,6 +344,7 @@
 	{#if noteShown || noting || more}
 		<div class="note" class:empty={!noteShown}><TxnMark kind="note" size={18} /><div>{@render noteField()}</div></div>
 	{/if}
+	{#if out && !isLeg && !reviewing}<VehicleTag {t} bind:picking={onVehicle} />{/if}
 	{#if folds && more}<div class="edit" transition:slide={{ duration: reduced() ? 0 : 240, easing: quintOut }}>{@render facts()}{@render doing()}</div>{/if}
 	{#if !folds}{@render facts()}{@render state()}{/if}
 
