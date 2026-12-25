@@ -256,6 +256,18 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 		case 'trip-remove':
 			await command('trip.member', { trip_id: pos[0], txn_id: pos[1], mode: name === 'trip-add' ? 'add' : 'remove' });
 			return;
+		case 'recurring-save': {
+			const { id, txn, f } = JSON.parse(rest[0]);
+			if (txn) f.payee_id = await payeeIdOf(txn);
+			if (txn && !f.payee_id) throw new P2Error(400, 'invalid', 'This payment has no payee to follow.');
+			return id ? commandWithId('recurring.update', { id, ...f }) : commandWithId('recurring.add', f);
+		}
+		case 'recurring-end':
+			return commandWithId('recurring.end', { id: pos[0], ended_on: pos[1] || null });
+		case 'recurring-remove':
+			return commandWithId('recurring.remove', { id: pos[0] });
+		case 'recurring-dismiss':
+			return commandWithId('recurring.dismiss', { payee_id: pos[0] });
 		case 'trip-recurring':
 			await command('setting.set', { key: 'trip.count_recurring', value: flag(pos[0]) });
 			return;

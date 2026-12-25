@@ -1,0 +1,66 @@
+<script lang="ts">
+	// Add a recurring payment from a payment or from a payee that comes back, or change one.
+	/* eslint-disable @typescript-eslint/no-explicit-any */
+	import { untrack } from 'svelte';
+	import Button from '#lib/ui/Button.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
+	import { store, M } from '#lib/store.svelte.ts';
+	import { parseAmount } from '#lib/receipts/bill-lines.ts';
+	import { EVERY } from './words.ts';
+
+	let { series = null, found = null, txn = null, onclose }: { series?: any; found?: any; txn?: any; onclose: () => void } = $props();
+	// The form is about what it was opened with; a refresh behind it does not change what is typed.
+	const from = untrack(() => series ?? found);
+	const pay = untrack(() => txn);
+	const out = from ? from.out : pay.amount < 0;
+	let name = $state<string>(from ? from.name : M.transactionDisplayName(pay, store.merchantNames));
+	let amount = $state(String(from ? from.amount : Math.abs(pay.amount)));
+	let cadence = $state<string>(from ? from.cadence : 'monthly');
+	let start = $state<string>(from ? from.p2.start_on : pay.date);
+	let error = $state('');
+	let busy = $state(false);
+
+	async function save(e: Event) {
+		e.preventDefault();
+		const n = parseAmount(amount);
+		if (!name.trim()) return void (error = 'Type a name.');
+		if (n === null || n <= 0) return void (error = 'Type an amount above 0, like 649.');
+		if (!start) return void (error = 'Pick a day.');
+		error = '';
+		busy = true;
+		const old = from?.p2 ?? { account_id: null, category_id: pay?.p2?.categoryId ?? null, kind: out ? 'bill' : 'income' };
+		const f = { ...old, name: name.trim(), amount_minor: Math.round(n * 100) * (out ? -1 : 1), cadence, start_on: start };
+		const ok = await store.saveRecurring(f, series?.id ?? '', pay?.id ?? '');
+		busy = false;
+		if (ok) onclose();
+		else error = 'Not saved. Try again.';
+	}
+</script>
+
+<Sheet title={series ? `Change ${from.name}` : 'Recurring payment'} sub={out ? 'Money that goes out' : 'Money that comes in'} {onclose}>
+	<form id="rec-form" onsubmit={save}>
+		<label>Name<input bind:value={name} maxlength="80" autocomplete="off" /></label>
+		<label>Usual amount<input bind:value={amount} inputmode="decimal" autocomplete="off" /></label>
+		<fieldset><legend>Every</legend>
+			<div class="seg">{#each EVERY as [id, word] (id)}<button type="button" aria-pressed={cadence === id} onclick={() => (cadence = id)}>{word}</button>{/each}</div>
+		</fieldset>
+		<label>A day when it is due<input type="date" bind:value={start} /></label>
+		<p class="hint">The app counts on from this day. It finds the payments in your bank by the payee and the amount.</p>
+		{#if error}<p class="err" role="alert">{error}</p>{/if}
+	</form>
+	{#snippet foot()}<Button kind="quiet" onclick={onclose}>Cancel</Button><Button kind="main" type="submit" form="rec-form" {busy} disabled={store.offline}>{series ? 'Save' : 'Add'}</Button>{/snippet}
+</Sheet>
+
+<style>
+	form { display: grid; gap: 14px; }
+	label { display: grid; gap: 6px; color: var(--dim-1); font-size: 13px; font-weight: 600; }
+	input { min-height: 44px; padding: 0 12px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; font-weight: 500; }
+	input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+	fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+	legend { padding: 0 0 6px; color: var(--dim-1); font-size: 13px; font-weight: 600; }
+	.seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+	.seg button { min-height: 44px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; font-weight: 600; }
+	.seg button[aria-pressed='true'] { background: var(--accent-container); color: var(--accent-text); }
+	.hint { margin: 0; color: var(--dim-2); font-size: 13px; }
+	.err { margin: 0; color: var(--debit); font-size: 13px; font-weight: 600; }
+</style>

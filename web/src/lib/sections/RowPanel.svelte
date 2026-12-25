@@ -28,6 +28,7 @@
 	import CategoryChoice from './CategoryChoice.svelte';
 	import CategoryPicker from './CategoryPicker.svelte';
 	import RefundSect from './RefundSect.svelte';
+	import RecurringForm from '#lib/recurring/RecurringForm.svelte';
 	import SplitLines from './SplitLines.svelte';
 
 	// The page draws a new panel for each payment ({#key id}): `own` is the one this panel is about, also
@@ -146,6 +147,7 @@
 		{ icon: 'unlink' as const, label: 'Unlink the bill', run: () => void store.unlinkReceipt(receipt.id) }
 	]);
 
+	let repeating = $state(false);
 	let linking = $state(false);
 	let allBills = $state(false);
 	const days = (a: string, b: string) => Math.abs((new Date(a).getTime() - new Date(b).getTime()) / 86_400_000);
@@ -269,6 +271,7 @@
 							{#each trips as x (x.id)}<option value={x.id}>{x.name}{inDays(x) ? ' (these days)' : ''}</option>{/each}
 						</select></label>
 				{/if}
+				{#if hasPayee && !t.recurring}<Button small icon="repeat" disabled={store.offline} onclick={() => (repeating = true)}>Repeats</Button>{/if}
 				{#if canWait && shopping}<Button small icon="truck" disabled={store.offline} onclick={waitFor}>Delivery</Button>
 				{:else if canWait}<Menu items={[{ icon: 'truck', label: 'Wait for a delivery', run: waitFor }]} label="More actions" />{/if}
 			{/if}
@@ -278,6 +281,7 @@
 	{/if}
 	{#if t.groupKeyOrig}<p class="dim small">Merged with another payee. <Button small kind="quiet" onclick={() => store.unmergePayee(t.groupKeyOrig)}>Undo the merge</Button></p>{/if}
 	<BankFacts {t} />
+	{#if repeating}<RecurringForm txn={t} onclose={() => (repeating = false)} />{/if}
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -360,12 +364,12 @@
 	.amt { font-size: 24px; font-weight: 700; line-height: 1.25; }
 	.when { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; color: var(--dim-2); font-size: 13px; }
 	.tag { padding: 1px 8px; border-radius: var(--r-pill); background: var(--pending-container); color: var(--pending); font-size: 12px; font-weight: 600; }
+	.cats { list-style: none; margin: 0; padding: 0; }
+	.cats li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
 	.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
 	.incat { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--dim-1); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 	.incat.none { color: var(--pending); }
 	.morebtn { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 700; }
-	.cats { list-style: none; margin: 0; padding: 0; }
-	.cats li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
 	@media (hover: hover) { .morebtn:hover { background: var(--chip-hover); } }
 	@media (pointer: coarse) { .morebtn { min-height: 44px; } }
 	.edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--sep); }

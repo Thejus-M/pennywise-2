@@ -17,7 +17,7 @@
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
-	import RecurringList from '#lib/home/RecurringList.svelte';
+	import RecurringCard from '#lib/recurring/RecurringCard.svelte';
 	import { press } from '#lib/motion.ts';
 
 	const rupees = (n: number) => '₹' + M.formatGrouped(n);
@@ -214,7 +214,7 @@
 		{/if}
 	</div>
 	{/if}
-	<div class="rec-wrap"><RecurringList /></div>
+	<div class="rec-wrap"><RecurringCard /></div>
 </main>
 
 <style>

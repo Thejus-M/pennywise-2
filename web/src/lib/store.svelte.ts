@@ -30,7 +30,7 @@ const PART_KEYS: Record<string, string[]> = {
 	bills: ['receipts', 'receiptCategories', 'sameOrder', 'deliveries'],
 	people: ['people', 'contacts', 'groups'],
 	trips: ['trips', 'tripNever'],
-	recurring: ['recurring'],
+	recurring: ['recurring', 'recurringFound'],
 	goods: ['goods']
 };
 
@@ -169,7 +169,7 @@ class Store {
 	creditPools: Any[] = $derived(M.creditLimitPools(this.cardList));
 	creditTotal: Any = $derived(M.creditLimitTotal(this.creditPools));
 	/** Recurring payments past due with no bank row (Cashew's series, dev mode): the Bills badge. */
-	recurringLate: number = $derived((this.snap?.recurring ?? []).filter((s: Any) => s.active && s.state === 'late').length);
+	recurringLate: number = $derived((this.snap?.recurring ?? []).filter((s: Any) => s.active && s.state === 'late' && s.out !== false).length);
 	anyBillDue: boolean = $derived(this.cardList.some((c) => !M.isBillPaid(c, this.bills[c.last4])));
 
 	/** Bank rank from the order set on the Accounts page (AN7). */
@@ -828,6 +828,22 @@ class Store {
 	/** The note of a payment: the user's own, else the remark typed when it was paid. Only shown, never saved by itself. */
 	noteOf(t: Any): string {
 		return this.txnNotes[t.id] || M.transactionNote(t) || '';
+	}
+
+	// ---- recurring payments ----------------------------------------------
+	/** Adds one (`id` empty) or changes one. `txn`: the payment whose payee it follows. */
+	saveRecurring(f: Any, id = '', txn = '') {
+		return this.change(['recurring-save', JSON.stringify({ id, txn, f })], (s) => s, id ? 'Saved.' : `${f.name} is now a recurring payment.`);
+	}
+	/** It stopped (a day), or it goes on again (''). */
+	endRecurring(r: Any, on: string) {
+		return this.change(['recurring-end', r.id, on], (s) => ({ ...s, recurring: s.recurring.map((x: Any) => (x.id === r.id ? { ...x, active: !on, state: on ? 'ended' : x.state } : x)) }), on ? `${r.name} has ended.` : `${r.name} goes on.`);
+	}
+	removeRecurring(r: Any) {
+		return this.change(['recurring-remove', r.id], (s) => ({ ...s, recurring: s.recurring.filter((x: Any) => x.id !== r.id) }), `${r.name} is out of the list. The payments stay.`);
+	}
+	dismissRecurring(g: Any) {
+		return this.change(['recurring-dismiss', g.payeeId], (s) => ({ ...s, recurringFound: s.recurringFound.filter((x: Any) => x.payeeId !== g.payeeId) }), `${g.name} is not asked about again.`);
 	}
 
 	setNote(id: string, note: string) {
