@@ -72,19 +72,19 @@
 	.bar { position: relative; min-width: 0; }
 	/* 100px for a month, and three in sight on the smallest phone. The room at both ends lets the first and
 	   the last month stand in the middle too. */
-	.months { --w: clamp(92px, 30%, 108px); position: relative; display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; box-shadow: inset 0 -2px 0 var(--fill-normal); }
+	.months { --w: clamp(84px, 26%, 100px); position: relative; display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; box-shadow: inset 0 -2px 0 var(--fill-normal); }
 	.months::before, .months::after { content: ''; flex: none; width: calc(50% - var(--w) / 2); }
 	.months::-webkit-scrollbar { display: none; }
-	.months button { position: relative; flex: none; display: grid; align-content: center; justify-items: center; width: var(--w); height: 50px; border-radius: var(--r-md) var(--r-md) 0 0; color: var(--dim-2); font-size: 14px; line-height: 1.25; transition: color 200ms var(--ease); }
+	.months button { position: relative; flex: none; display: grid; align-content: center; justify-items: center; width: var(--w); height: 44px; border-radius: var(--r-md) var(--r-md) 0 0; color: var(--dim-2); font-size: 13.5px; line-height: 1.15; transition: color 200ms var(--ease); }
 	.months button.now { font-weight: 700; }
 	.months button.later { color: var(--dim-3, var(--dim-2)); }
-	small { font-size: 11px; font-weight: 500; }
-	.months button::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; border-radius: 4px 4px 0 0; background: var(--accent); scale: 0 1; opacity: 0; transition: scale 260ms var(--ease-out), opacity 160ms linear; }
+	small { font-size: 10.5px; font-weight: 500; }
+	.months button::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 4px 4px 0 0; background: var(--accent); scale: 0 1; opacity: 0; transition: scale 260ms var(--ease-out), opacity 160ms linear; }
 	.months button.now::after { left: 14%; right: 14%; scale: 1; opacity: 0.35; }
 	.months button[aria-pressed='true'] { color: var(--fg); font-weight: 700; }
 	.months button[aria-pressed='true']::after { left: 0; right: 0; scale: 1; opacity: 1; }
 	.months button:active { background: var(--fill-pressed); }
-	.back { position: absolute; top: 3px; display: grid; place-items: center; width: 44px; height: 42px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); }
+	.back { position: absolute; top: 0; display: grid; place-items: center; width: 44px; height: 41px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); }
 	.back.left { left: 0; }
 	.back.right { right: 0; }
 	@media (hover: hover) { .months button:hover:not([aria-pressed='true']) { background: var(--fill-hover); } }

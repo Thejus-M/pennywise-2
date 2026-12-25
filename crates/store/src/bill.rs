@@ -700,7 +700,7 @@ pub const POSTER: i64 = 999_999;
 pub struct ItemPhotos {
     pub id: String,
     pub photos: Vec<ItemPhoto>,
-    /// The cutter that looked: 1 (pixels) or 2 (with Mirage). A better one looks once more.
+    /// The cutter that looked: odd (pixels) or even (with Mirage). A better one looks once more.
     #[serde(default)]
     pub cut: Option<i64>,
 }

@@ -23,6 +23,7 @@
 	const more = $derived(list.slice(limit));
 	const most = $derived(Math.max(1, list[0]?.amount ?? 1));
 	const touch = 'Open the payments of';
+	const colorOf = (name: string) => store.categories.find((c: any) => c.name === name)?.color || 'var(--dim-4)';
 	// trips in this period: one line each, apart from everyday categories
 	const trips = $derived(tripsInPeriod(store.transactions, store.snap?.trips ?? [], store.homeMonth));
 	const r = (n: number) => '₹' + M.formatGrouped(n);
@@ -60,7 +61,10 @@
 	{:else if list.length === 0}
 		<p class="empty">No spending {words}{runs ? ' yet' : ''}.</p>
 	{:else}
-		<table class="tbl">
+		<div class="stack" aria-hidden="true">
+			{#each list as c (c.name)}<span style="flex: {c.share}; background: {colorOf(c.name)}"></span>{/each}
+		</div>
+		<table class="tbl one">
 			<thead><tr><th>Category</th><th class="r">Spent</th>{#if base.periods}<th class="r">vs usual</th>{/if}<th class="r">Share</th></tr></thead>
 			<tbody>
 				{#each top as c, i (c.name)}
@@ -73,9 +77,9 @@
 							{#if !base.seen.has(c.name)}<span class="sub">new</span>
 							{:else if u <= 0}<span class="sub" title="Nothing by this day in the months before">no usual</span>
 							{:else if how === 'same'}<span class="sub">as usual</span>
-							{:else}<span class="num" class:debit={how === 'more'} class:credit={how === 'less'} title="{Math.round((Math.abs(c.amount - u) / u) * 100)}% {how} than {r(u)}"><Icon name={how === 'more' ? 'up' : 'down'} size={13} />{r(Math.abs(c.amount - u))}<span class="vh"> {how} than usual</span></span>{/if}
+							{:else}<span class="num" class:debit={how === 'more'} class:credit={how === 'less'} title="{Math.round((Math.abs(c.amount - u) / u) * 100)}% {how} than {r(u)}"><Icon name={how === 'more' ? 'up' : 'down'} size={13} /><span class="amt">{r(Math.abs(c.amount - u))}</span><span class="pct">{Math.min(999, Math.round((Math.abs(c.amount - u) / u) * 100))}%</span><span class="vh"> {how} than usual</span></span>{/if}
 						</td>{/if}
-						<td class="r low"><span class="share"><span class="bar-cell"><span style="--i: {i}; width: {Math.max(3, (c.amount / most) * 100)}%; background: var(--accent)"></span></span>{Math.round(c.share * 100)}%<span class="only">&nbsp;of all</span></span></td>
+						<td class="r low"><span class="share"><span class="bar-cell"><span style="--i: {i}; width: {Math.max(3, (c.amount / most) * 100)}%; background: {colorOf(c.name)}"></span></span>{Math.round(c.share * 100)}%<span class="only">&nbsp;of all</span></span></td>
 					</tr>
 				{/each}
 			</tbody>
@@ -86,7 +90,7 @@
 		<div class="trips">
 			{#each trips as t (t.id)}
 				<a class="trip" href="/trips/{t.id}" use:press>
-					<span class="nm"><Icon name="plane" size={14} /> Trip to {t.name}</span>
+					<span class="nm"><Icon name="plane" size={14} /> <span class="to">Trip to {t.name}</span></span>
 					<span class="sub">{t.count} {t.count === 1 ? 'payment' : 'payments'}{t.amount !== t.total ? ' · ' + r(t.total) + ' whole trip' : ''}</span>
 					<span class="num">{r(t.amount)}</span>
 				</a>
@@ -132,6 +136,8 @@
 	button.nm { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
 	.only { display: none; }
 	@media (max-width: 899px) { .only { display: inline; } }
+	.stack { display: flex; gap: 2px; height: 8px; margin: 2px 0 8px; border-radius: var(--r-xs); overflow: hidden; }
+	.pct { display: none; }
 	.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 	.trip { font-size: 13px; }
 	.nm {
@@ -142,6 +148,7 @@
 	.chg :global(svg) { display: inline-block; vertical-align: -2px; margin-right: 2px; }
 	.trip .nm { display: flex; align-items: center; gap: 6px; }
 	.trip .nm :global(svg) { flex: none; }
+	.to { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	/* Phone: two lines for each row, so the name is never cut to a letter. */
 	@media (max-width: 899px) {
 		thead { position: absolute; clip-path: inset(50%); }
@@ -151,6 +158,20 @@
 		tbody td.grow { max-width: none; }
 		tbody td.low { order: 3; justify-self: start; padding-left: 28px; font-size: 12px; }
 		tbody td.chg { order: 4; }
+		/* The categories: one line each, the name, what moved and the amount, over a bar in the category's colour. */
+		.one tbody tr { position: relative; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 10px; min-height: 44px; padding: 4px 0 6px; border-bottom: 0; }
+		.one tbody td.chg { order: 1; }
+		.one tbody td.chg .sub { display: none; }
+		.one tbody td.num { order: 2; min-width: 88px; }
+		.one tbody td.low { position: absolute; left: 28px; right: 0; bottom: 2px; padding: 0; justify-self: stretch; font-size: 0; line-height: 0; }
+		.one .pct { display: inline; }
+		.one .amt { display: none; }
+		.one .share { display: block; font-size: 0; }
+		.one .share .only { display: none; }
+		.one .share .bar-cell { display: block; width: 100%; height: 3px; }
+		.trip { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; padding-inline: 0; }
+		.trip .num { grid-column: 2; grid-row: 1; }
+		.trip .sub { grid-column: 1 / -1; padding-left: 20px; }
 	}
 	.chg {
 		font-size: 12px;

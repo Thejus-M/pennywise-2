@@ -7,6 +7,7 @@
 	import { reduced } from '#lib/motion.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import { api, setUnauthorizedHandler } from '#lib/api.ts';
+	import * as autolock from '#lib/autolock.ts';
 	import * as device from '#lib/device.ts';
 	import { loggedOutHere } from '#lib/p2/bridge.ts';
 	import { install } from '#lib/install.svelte.ts';
@@ -132,7 +133,36 @@
 		}
 	}
 
+	/** The app was left for longer than the user allows: lock, or end the session. */
+	async function shut() {
+		if (autolock.choice().how === 'out') {
+			await autolock.lockNow();
+			await api.post('/logout').catch(() => null);
+		} else await autolock.lockNow();
+		out();
+	}
+	function watchLeaving() {
+		// The camera and the file picker open over the page.
+		document.addEventListener('click', (e) => { if ((e.target as HTMLElement)?.matches?.('input[type=file]')) autolock.hold(); }, true);
+		document.addEventListener('visibilitychange', () => {
+			// The server locked it while the page was away: a log out still has to end the session.
+			if (auth === 'out' && !document.hidden && autolock.choice().how === 'out' && autolock.over()) return void shut().then(() => location.reload());
+			if (auth !== 'in') return;
+			if (document.hidden) return autolock.left(store.anyFetching);
+			if (!autolock.over()) return void autolock.back();
+			// Nothing of the page may be seen while the server answers.
+			hiding = true;
+			void shut().finally(() => (hiding = false));
+		});
+	}
+	let hiding = $state(false);
+
 	onMount(startTouch);
+	onMount(() => {
+		// The installed app on a phone stays upright (an older installation still says it may turn).
+		const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+		if (install.inApp && Math.min(screen.width, screen.height) < 600) o?.lock?.('portrait').catch(() => undefined);
+	});
 	onMount(async () => {
 		applyPrefs();
 		setUnauthorizedHandler(out);
@@ -148,7 +178,14 @@
 			if (!document.hidden) checkBuild();
 		});
 		// Data saved on this device: draw it at once, and check the session in parallel.
+		const late = autolock.over((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type === 'reload');
+		watchLeaving();
 		let saved = await device.openDevice();
+		if (late) {
+			// The session check below gives the token that the lock needs.
+			await device.lock();
+			saved = null;
+		}
 		if (saved && loggedOutHere()) {
 			await device.lock();
 			saved = null;
@@ -156,7 +193,9 @@
 		if (saved) start();
 		try {
 			const s = await api.get<{ loggedIn: boolean; username: string }>('/session');
+			if (late) return void (await shut());
 			if (!s.loggedIn) return out();
+			void autolock.back();
 			if (saved && saved !== s.username) {
 				// Another user logged in from another tab: nothing of the first one stays.
 				await device.lock();
@@ -176,7 +215,7 @@
 
 <svelte:window onkeydown={keys} />
 
-{#if auth === 'in'}
+{#if auth === 'in' && !hiding}
 	<div class="app" class:wide={store.wide}>
 		{#if store.wide}<Rail />{/if}
 		<div class="content" bind:this={contentEl}>

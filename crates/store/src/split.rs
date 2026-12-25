@@ -606,23 +606,47 @@ pub struct MyCategory {
     pub txn_id: String,
     #[serde(default)]
     pub category_id: Option<String>,
+    /// By item instead: the bill, and each of its items with the category it counts in.
+    #[serde(default)]
+    pub bill_id: Option<String>,
+    #[serde(default)]
+    pub items: Vec<CategoryPick>,
 }
 
-/// `split.category`: the category of my part of a split payment.
+/// The category of one bill item on a split payment (`line` counts from 0).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CategoryPick {
+    pub line: usize,
+    #[serde(default)]
+    pub category_id: Option<String>,
+    /// What my share of this item cost, in paise: only its size next to the others counts.
+    pub mine_minor: i64,
+    /// Who else has it, and do I: kept on the bill when it had no pick yet.
+    #[serde(default)]
+    pub people: Vec<String>,
+    #[serde(default = "yes")]
+    pub me: bool,
+}
+
+fn check_category(tx: &Transaction, id: &Option<String>) -> R<()> {
+    let Some(c) = id else { return Ok(()) };
+    let ok: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM category WHERE id = ?1 AND archived_at IS NULL)",
+        [c],
+        |r| r.get(0),
+    )?;
+    ok.then_some(()).ok_or_else(|| rejected("no such category"))
+}
+
+/// `split.category`: the category of my part of a split payment, as one or by
+/// bill item. Who owes what never changes, so it also works after a pay back.
 pub fn my_category(tx: &Transaction, a: &MyCategory) -> R<Value> {
     crate::lock::check(tx, &a.txn_id)?;
-    if let Some(c) = &a.category_id {
-        let ok: Option<i64> = tx
-            .query_row(
-                "SELECT 1 FROM category WHERE id = ?1 AND archived_at IS NULL",
-                [c],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if ok.is_none() {
-            return Err(rejected("no such category"));
-        }
+    if let Some(bill) = &a.bill_id {
+        return my_item_categories(tx, a, bill);
     }
+    check_category(tx, &a.category_id)?;
     let n = tx.execute(
         &format!(
             "UPDATE txn_alloc SET category_id = ?2, updated_at = {NOW_SQL} \
@@ -633,6 +657,91 @@ pub fn my_category(tx: &Transaction, a: &MyCategory) -> R<Value> {
     if n == 0 {
         return Err(rejected("no part of this payment is yours"));
     }
+    Ok(json!({ "txn_id": a.txn_id }))
+}
+
+fn my_item_categories(tx: &Transaction, a: &MyCategory, bill: &str) -> R<Value> {
+    let old = my_parts(tx, &a.txn_id)?;
+    let Some((current, _)) = old.first().cloned() else {
+        return Err(rejected("no part of this payment is yours"));
+    };
+    let details: Option<String> = tx
+        .query_row(
+            "SELECT details FROM bill WHERE id = ?1 AND txn_id = ?2 AND link_state = 'linked' AND deleted_at IS NULL",
+            params![bill, a.txn_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(details) = details.and_then(|d| serde_json::from_str::<Value>(&d).ok()) else {
+        return Err(rejected("this bill is not on this payment"));
+    };
+    let n_items = details["items"].as_array().map_or(0, Vec::len);
+    let mut picks: Vec<ItemPick> =
+        serde_json::from_value(details["assign"].clone()).unwrap_or_default();
+    let mut over: Vec<(Option<String>, i64)> = Vec::new();
+    for i in &a.items {
+        if i.line >= n_items {
+            return Err(rejected(format!("the bill has no item {}", i.line + 1)));
+        }
+        check_category(tx, &i.category_id)?;
+        let c = i.category_id.clone().or_else(|| current.clone());
+        match picks.iter_mut().find(|p| p.line == i.line) {
+            Some(p) => p.category_id = c.clone(),
+            None => picks.push(ItemPick {
+                line: i.line,
+                category_id: c.clone(),
+                people: i.people.clone(),
+                me: i.me,
+            }),
+        }
+        let v = i.mine_minor.clamp(0, 100_000_000_000);
+        if v > 0 {
+            match over.iter_mut().find(|(k, _)| *k == c) {
+                Some((_, x)) => *x += v,
+                None => over.push((c, v)),
+            }
+        }
+    }
+    if over.is_empty() {
+        return Err(rejected("no item on this bill is yours"));
+    }
+    // The largest first: it is the payment's main category.
+    over.sort_by_key(|(_, v)| std::cmp::Reverse(*v));
+    let mine: i64 = old.iter().map(|(_, v)| v).sum();
+    // The other people's lines stay as they are, after mine.
+    type Lent = (i64, Option<String>, Option<String>, Option<String>);
+    let rest: Vec<Lent> = tx
+        .prepare_cached(
+            "SELECT amount_minor, category_id, flow, note FROM txn_alloc \
+             WHERE txn_id = ?1 AND deleted_at IS NULL AND NOT (flow IS NULL AND note = 'My part') ORDER BY line_no",
+        )?
+        .query_map([&a.txn_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    tx.execute(
+        &format!("UPDATE txn_alloc SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE txn_id = ?1 AND deleted_at IS NULL"),
+        [&a.txn_id],
+    )?;
+    let lines = spread(mine, &over)
+        .into_iter()
+        .map(|(c, v)| (-v, c, None, Some("My part".to_string())))
+        .chain(rest);
+    for (n, (amount, category, flow, note)) in lines.enumerate() {
+        tx.execute(
+            &format!(
+                "INSERT INTO txn_alloc (id, txn_id, line_no, amount_minor, category_id, flow, note, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, {NOW_SQL}, {NOW_SQL})"
+            ),
+            params![new_id(), a.txn_id, n as i64 + 1, amount, category, flow, note],
+        )?;
+    }
+    picks.sort_by_key(|p| p.line);
+    let mut details = details;
+    details["assign"] = serde_json::to_value(&picks).unwrap_or(Value::Null);
+    tx.execute(
+        &format!("UPDATE bill SET details = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
+        params![bill, details.to_string()],
+    )?;
     Ok(json!({ "txn_id": a.txn_id }))
 }
 

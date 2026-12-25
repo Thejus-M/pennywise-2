@@ -1954,3 +1954,104 @@ fn a_bill_first_read_after_a_part_payment_is_not_paid() {
     assert_eq!((s[0].3, s[0].4.as_str()), (300_00, "part_paid"), "{s:?}");
     assert_eq!(v.cards("2026-12-09")[0].parts.left_minor, 300_00);
 }
+
+const DESK: (&str, i64, &str) = ("2026-12-10", -100_00, "DESK");
+const CUPPA: (&str, i64, &str) = ("2026-12-08", -50_00, "CUPPA");
+
+impl V {
+    /// The live payments with this text, oldest first.
+    fn live(&self, text: &str) -> Vec<String> {
+        let mut st = self.v.main.prepare(
+            "SELECT id FROM txn WHERE text = ?1 AND status <> 'void' AND deleted_at IS NULL ORDER BY id").unwrap();
+        st.query_map([text], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+}
+
+/// An older reader took one payment from two places on the ICICI page.
+fn saved_twice() -> V {
+    let mut v = vault("icici");
+    let p = || icp(150_00, 0, None, None);
+    v.fetch("2026-12-11", &[ic(&[CUPPA, DESK, DESK], 150_00, p())]);
+    assert_eq!(v.live("DESK").len(), 2);
+    v
+}
+
+#[test]
+fn a_card_payment_saved_twice_can_be_hidden_or_called_real() {
+    let mut v = saved_twice();
+    let ids = v.live("DESK");
+    assert_eq!(
+        pennywise_store::refund::open_counts(&v.v.main).unwrap().1,
+        2
+    );
+    v.run("txn.hide_duplicate", json!({ "id": ids[1] }))
+        .unwrap();
+    assert_eq!(v.live("DESK"), ids[..1]);
+    assert_eq!(
+        pennywise_store::refund::open_counts(&v.v.main).unwrap().1,
+        0
+    );
+    // Another bank's two equal lines are two payments, as before.
+    let mut h = vault("hdfc");
+    h.fetch("2026-12-11", &[one(&[DESK, DESK], 200_00, 0)]);
+    assert_eq!(
+        pennywise_store::refund::open_counts(&h.v.main).unwrap().1,
+        0
+    );
+}
+
+#[test]
+fn a_read_that_lists_a_card_payment_once_hides_the_second_copy() {
+    let mut v = saved_twice();
+    let ids = v.live("DESK");
+    v.run("txn.note", json!({ "id": ids[1], "note": "for the desk" }))
+        .unwrap();
+    let p = || icp(150_00, 0, None, None);
+    let (_, r) = v.fetch("2026-12-12", &[ic(&[CUPPA, DESK], 150_00, p())]);
+    assert_eq!(r["copies"], 1);
+    assert_eq!(v.live("DESK"), ids[1..], "the one with the note stays");
+    assert_eq!(v.first("2026-12-12"), (150_00, None));
+    v.fetch("2026-12-13", &[ic(&[CUPPA, DESK], 150_00, p())]);
+    assert_eq!(v.live("DESK"), ids[1..]);
+    // The user brings it back: it stays.
+    v.run("txn.restore", json!({ "id": ids[0] })).unwrap();
+    v.fetch("2026-12-14", &[ic(&[CUPPA, DESK], 150_00, p())]);
+    assert_eq!(v.live("DESK"), ids);
+}
+
+#[test]
+fn two_real_equal_card_payments_stay() {
+    let p = || icp(250_00, 0, None, None);
+    let check = |v: &mut V, lines: Lines, why: &str| {
+        v.fetch("2026-12-12", &[ic(lines, 250_00, p())]);
+        assert_eq!(v.live("DESK").len(), 2, "{why}");
+    };
+    check(
+        &mut saved_twice(),
+        &[CUPPA, DESK, DESK],
+        "the page lists both",
+    );
+    check(
+        &mut saved_twice(),
+        &[DESK],
+        "the first day of a read may be cut",
+    );
+    let mut v = saved_twice();
+    let ids = v.live("DESK");
+    v.run("txn.not_duplicate", json!({ "id": ids[0] })).unwrap();
+    check(&mut v, &[CUPPA, DESK], "the user said both are real");
+    let mut v = saved_twice();
+    for id in v.live("DESK") {
+        v.run("txn.note", json!({ "id": id, "note": "mine" }))
+            .unwrap();
+    }
+    check(&mut v, &[CUPPA, DESK], "both have the user's work");
+    // A page that misses another payment of that day is no proof.
+    let mut v = vault("icici");
+    let cup = ("2026-12-10", -20_00, "CUP");
+    v.fetch("2026-12-11", &[ic(&[CUPPA, DESK, DESK, cup], 270_00, p())]);
+    check(&mut v, &[CUPPA, DESK], "a page that is not complete");
+}

@@ -7,7 +7,7 @@
 	"scope": "/",
 	"display": "standalone",
 	"display_override": ["window-controls-overlay", "standalone"],
-	"orientation": "any",
+	"orientation": "portrait",
 	"background_color": "#0f1012",
 	"theme_color": "#0f1012",
 	"categories": ["finance", "productivity"],

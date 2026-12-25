@@ -17,7 +17,7 @@
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import { km } from './kinds.ts';
 	import { checkLine, parseAmount, receiptNotes, slipLines } from './bill-lines.ts';
-	import { billCategory, itemDiscount, savedOn, sumsHold } from './bill-list.ts';
+	import { billCategory, countedCategory, itemDiscount, savedOn, sumsHold } from './bill-list.ts';
 	import type { BillOp, HeadField, ItemField, TaxKey } from './bill-patch.ts';
 
 	let {
@@ -72,6 +72,8 @@
 
 	const money = (n: number) => grouped(n);
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
+	/** One piece at its own price: nothing to say under the name (it shows while the bill is changed). */
+	const plain = (it: any, q: number) => !arrange && q === 1 && it.gstRate == null && Math.abs(rateOf(it) - (Number(it.amount) || 0)) < 0.01;
 	const qtyText = (q: number) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 1000) / 1000));
 	const rateOf = (it: any) => (it.rate != null ? Number(it.rate) : (Number(it.amount) || 0) / (Number(it.qty) || 1));
 
@@ -83,19 +85,28 @@
 	// ---- the category of one item ----
 	let picking = $state<number | null>(null);
 	const split = $derived(txn?.split ?? null);
-	/** Picks by item are saved with who had them: on a split payment the split screen does both. */
-	const canPick = $derived(editable && (txn ? txn.amount < 0 : receipt.state === 'unmatched'));
+	/** Also on the short paper in a payment: a tap on the icon, and nothing else, changes there. */
+	const canPick = $derived((editable || compact) && (txn ? txn.amount < 0 : receipt.state === 'unmatched'));
 	const itemCat = (it: any) => {
+		if (split) return countedCategory(receipt, txn, it.line);
 		const a = receipt.assign?.[it.line];
 		const own = a?.category ? a : it.category ? it : null;
 		return own ? { category: own.category, subcategory: own.subcategory ?? '', own: true } : { category: cat.category, subcategory: cat.subcategory, own: false };
 	};
 	function tapCat(it: any) {
-		if (split) return onsplit?.();
 		picking = picking === it.line ? null : it.line;
 	}
 	function pickCat(line: number, category: string, subcategory: string) {
 		picking = null;
+		if (split) {
+			// Only my part changes its category: who owes what stays.
+			return void store.splitCategories(txn.id, receipt.id, items.map((it) => {
+				const c = it.line === line ? { category, subcategory } : countedCategory(receipt, txn, it.line);
+				const had = split.detail ? (lineShares(split.detail, it.line, Number(it.amount)) as { name: string; amount: number }[]) : [];
+				const a = receipt.assign?.[it.line];
+				return { line: it.line, category: c.category, subcategory: c.subcategory, people: a?.people ?? had.map((x) => x.name).filter((n) => n !== 'You'), me: a ? a.me !== false : !had.length || had.some((x) => x.name === 'You'), mine: had.length ? (had.find((x) => x.name === 'You')?.amount ?? 0) : a?.me === false ? 0 : Math.max(0, Number(it.amount) || 0) };
+			}));
+		}
 		const picks = items.map((it) => {
 			const a = receipt.assign?.[it.line];
 			const c = it.line === line ? { category, subcategory } : { category: (a ?? it).category ?? '', subcategory: (a ?? it).subcategory ?? '' };
@@ -168,7 +179,7 @@
 
 <article class="paper" class:compact class:arrange class:bare class:gst={anyGst} aria-label="Bill of {receipt.merchant || 'the shop'}">
 	{#if !bare}<header>
-		<h3><InlineEdit value={receipt.merchant} label="Shop" {editable} empty="Add the shop" align="center" onsave={saveHead('merchant', 'Shop')} /></h3>
+		<h3><InlineEdit value={receipt.merchant} label="Shop" {editable} empty="Add the shop" align={compact ? 'left' : 'center'} onsave={saveHead('merchant', 'Shop')} /></h3>
 		{#if ontoggle}<button class="tg" type="button" aria-label={toggleLabel} title={toggleLabel} onclick={ontoggle}><Icon name="down" size={16} /></button>{/if}
 		<p class="facts">
 			{#if receipt.date || arrange}<span><Icon name="calendar" size={13} /><InlineEdit value={receipt.date} text={receipt.date ? M.formatDate(receipt.date) : ''} kind="date" label="Date" {editable} empty="Add the date" onsave={saveHead('date', 'Date')} /></span>{/if}
@@ -205,8 +216,9 @@
 					{/if}
 					<span class="nm">
 						<InlineEdit value={it.description} text={nm} label="Name" {editable} onsave={saveItem(it, 'description', 'Name')} />
-						<!-- Narrow paper: quantity and rate sit under the name. -->
-						<span class="under num">
+						<!-- Narrow paper: quantity, rate and people sit in one line under the name. One piece at its own price says nothing new. -->
+						<span class="sub" class:plain={plain(it, q) && !off && !who.length}>
+						<span class="under num" class:plain={plain(it, q)}>
 							<InlineEdit value={it.qty} text={qtyText(q)} kind="number" label="Quantity of {nm}" {editable} onsave={saveItem(it, 'qty', 'Quantity')} /> × <InlineEdit value={it.rate ?? rateOf(it)} text={money(rateOf(it))} kind="number" label="Rate of {nm}" {editable} onsave={saveItem(it, 'rate', 'Rate')} />{#if it.gstRate != null || (arrange && anyGst)}<i>GST</i> <InlineEdit value={it.gstRate} text={it.gstRate != null ? it.gstRate + '%' : ''} kind="number" label="GST of {nm}" {editable} empty="add" allowEmpty onsave={saveItem(it, 'gst_rate', 'GST')} />{/if}
 						</span>
 						{#if off}<span class="off num"><s>₹{money(off.original)}</s> {off.free ? 'FREE' : `−₹${money(off.saved)}`}</span>{/if}
@@ -215,6 +227,7 @@
 								{#each who as w (w.name)}<i class:fade={!!active && active !== w.name} style="--c: {splitColor(w.name, order)}" title="{w.name} {rs(w.amount)}">{w.name === 'You' ? 'Y' : personInitials(w.name)}</i>{/each}
 							</span>
 						{/if}
+						</span>
 					</span>
 				</span>
 				<span class="q"><InlineEdit value={it.qty} text={qtyText(q)} kind="number" label="Quantity of {nm}" {editable} align="right" onsave={saveItem(it, 'qty', 'Quantity')} /></span>
@@ -381,7 +394,11 @@
 		line-height: 1.4;
 	}
 	.paper.bare { background: none; box-shadow: none; }
-	.paper.compact { padding: 14px 14px 12px; font-size: 13px; }
+	.paper.compact { gap: 6px; padding: 10px 14px; font-size: 13px; }
+	.compact .sums { gap: 2px; }
+	.compact header { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; justify-items: start; }
+	.compact header h3 { padding: 0; text-align: left; }
+	.compact .facts { justify-content: flex-start; gap: 2px 10px; }
 	header { position: relative; display: grid; gap: 6px; justify-items: center; }
 	h3 { margin: 0; padding: 0 28px; font-size: 17px; font-weight: 750; text-align: center; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 	.compact h3 { font-size: 15px; }
@@ -415,7 +432,8 @@
 	.a small { display: block; font-size: 11.5px; font-weight: 600; }
 	.off { font-size: 12px; font-weight: 500; color: var(--credit); }
 	s { color: var(--dim-3); font-weight: 400; }
-	.who { display: flex; gap: 0; margin-top: 3px; }
+	.sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+	.who { display: flex; gap: 0; margin: 2px 0; }
 	.who i, .pname i {
 		width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; font-size: 9.5px; font-weight: 750; font-style: normal; letter-spacing: -0.02em;
 		background: color-mix(in srgb, var(--c) 30%, var(--surface)); color: color-mix(in srgb, var(--c) 70%, var(--fg)); box-shadow: 0 0 0 2px var(--surface);
@@ -475,10 +493,17 @@
 		.arrange .row, .arrange.gst .row { grid-template-columns: minmax(0, 1fr) auto 28px; }
 		.row > .q, .row > .r, .row > .g { display: none; }
 		.under { display: block; }
+		.under.plain { display: none; }
+		.sub.plain { display: none; }
+		.sub { min-height: 22px; }
+		/* In a payment the paper is short: the name, what it cost, one line of facts. */
+		.compact .row.head { display: none; }
+		.compact:not(.arrange) .item { padding: 1px 0; }
 	}
 	@media (pointer: coarse) {
 		.link { min-height: 44px; }
-		.under { margin-top: 10px; padding-bottom: 8px; } /* a finger hits the name or the price, not both */
+		.nm { gap: 3px; }
+		.arrange .under { margin-top: 10px; padding-bottom: 8px; } /* a finger hits the name or the price, not both */
 		.cut { width: 36px; height: 36px; margin: -3px -8px 0 0; }
 	}
 	@media (prefers-reduced-motion: reduce) { .item { transition: none; } }
