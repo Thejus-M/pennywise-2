@@ -513,6 +513,10 @@ impl System {
         v: &mut crate::vault::Vault,
         today: pennywise_core::calendar::Date,
     ) -> Result<()> {
+        // Made-up data, built anew at each start: a power cut may take it, so it does not wait for the disk.
+        for db in [&v.main, &v.blobs] {
+            db.pragma_update(None, "synchronous", "OFF")?;
+        }
         crate::ledger::seed(&mut v.main).map_err(|e| Error::Invalid(e.to_string()))?;
         crate::demo::fill(v, today)?;
         Ok(())

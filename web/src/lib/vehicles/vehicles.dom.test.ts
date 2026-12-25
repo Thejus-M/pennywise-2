@@ -5,8 +5,9 @@ import { flushSync, mount, tick } from 'svelte';
 vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn(), beforeNavigate: vi.fn(), replaceState: vi.fn(), pushState: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://x/vehicles'), params: {}, status: 200, state: {} } }));
 import { store } from '#lib/store.svelte.ts';
-import { costsOf, dueOf, isPetrol } from './vehicles.ts';
+import { costsOf, dueOf, fillsOf, isPetrol, leftOf } from './vehicles.ts';
 import VehicleTag from './VehicleTag.svelte';
+import Cluster from './Cluster.svelte';
 
 const car: any = { id: 'c', name: 'Car', kind: 'car', model: 'Demo Hatch', plate: null, fuel: null, tank_ml: null, year: null, picture: null, about: null, source_url: null, txns: [] };
 const bike: any = { ...car, id: 'b', name: 'Bike', kind: 'bike', model: null, txns: ['old'] };
@@ -69,4 +70,15 @@ test('the 1% of the card: due only when the slip shows it, late after 40 days, n
 });
 test('a line for the surcharge is not petrol', () => {
 	expect(isPetrol(pay('x', { merchant: 'Fuel Surcharge for trxn dated 01-DEC-2026' }))).toBe(false);
+});
+test('the petrol bar of each dashboard photo is kept: what was left then, newest first', async () => {
+	const rows = [pay('n', { date: '2026-12-21' }), pay('m', { date: '2026-12-10' }), pay('o')];
+	const dash: any = { n: [{ kind: 'petrol', trip: { fuel_bars: 2, fuel_max: 5 } }], m: [], o: [{ kind: 'petrol', trip: { fuel_bars: 0, fuel_max: 5 } }] };
+	const of = (id: string) => dash[id];
+	expect(leftOf(fillsOf(rows, of, '2026-12-25'), 5000).map((f) => [f.t.id, f.bars, f.most, f.litres])).toEqual([['n', 2, 5, 2], ['o', 0, 5, 0]]);
+	expect(leftOf(fillsOf(rows, of, '2026-12-25'), null)[0].litres).toBeNull();
+	mount(Cluster, { target: document.body, props: { v: { ...bike, tank_ml: 5000 }, rows, c: costsOf(rows, of, (t) => -t.amount), bills: of, onedit: () => {} } }); await settle();
+	expect(document.querySelector('.tank p')!.textContent).toContain('2 of 5 bars left');
+	expect(document.querySelector('.tank p')!.textContent).toContain('about 2 L');
+	expect([...document.querySelectorAll('.tank .cells')].map((x) => x.querySelectorAll('.on').length)).toEqual([0, 2]);
 });
