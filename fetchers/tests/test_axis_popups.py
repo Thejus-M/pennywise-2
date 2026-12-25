@@ -120,3 +120,25 @@ def test_a_box_that_comes_late_goes_while_waiting(page):
     page.wait_for_timeout(500)
     popups.wait_for(page, page.locator("#sum"), 12000)
     assert page.locator("#c").count() == 0 and page.title() == ""
+
+
+def test_a_terms_box_inside_the_routed_page_leaves_that_page(page):
+    box = f'<div style="{BOX}">{GUIDE.format("button")}</div>'
+    page.set_content(f"<html><body><app-root><main><div id='routed'><p>Balance and rows</p><app-x>{box}</app-x></div></main></app-root></body></html>")
+    popups.dismiss(page)
+    text = page.locator("body").inner_text()
+    assert "Balance and rows" in text and "What's New" not in text
+    assert page.title() == ""
+
+
+@pytest.mark.parametrize("words", [
+    "You have exceeded the maximum number of attempts.", "Your access has been blocked.", "Internet Banking is locked for 24 hours."])
+def test_a_lock_is_seen_during_the_login_also_without_its_fields(page, words, monkeypatch):
+    html = f"<html><body><div role='dialog' aria-modal='true' style='position:fixed;left:200px;top:200px;width:400px;height:200px'><p>{words}</p><button>OK</button></div></body></html>"
+    monkeypatch.setattr(popups, "logging_in", True)
+    page.set_content(html)
+    with pytest.raises(ActionNeeded, match="on its login page"):
+        popups.dismiss(page)
+    monkeypatch.setattr(popups, "logging_in", False)
+    page.set_content(html)
+    popups.dismiss(page)

@@ -18,8 +18,8 @@ NOT_POPUPS = ("app-cards-flyout, .submenu-container, .mat-select-panel, .mat-dat
 # Only while the login page is open. Inside, news and terms use the same words
 # ("your login can be blocked if…"), and that is no lock.
 LOGIN_RULES = [
-    StopRule(r"(account|user|login|customer id)\b.{0,40}\b(is )?(locked|blocked|disabled|suspended)|"
-             r"(maximum|too many) (invalid |wrong )?(attempts|tries)|attempts exceeded",
+    StopRule(r"(account|user|login|access|customer id|(internet|net) ?banking)\b.{0,40}\b(is )?(locked|blocked|disabled|suspended)|"
+             r"(maximum|too many) (number of )?(allowed |failed |invalid |wrong )*(login )?(attempts|tries)|attempts exceeded",
              "Axis said on its login page that this login is locked or blocked. Pennywise stopped and does not try again by itself. "
              "Log in once in the Axis app or on its website to check, then fetch again."),
     StopRule(r"(invalid|incorrect|wrong).{0,30}(customer id|password|login id|credentials)",
@@ -89,7 +89,7 @@ _COVER_JS = """(remove) => {
 # The same consent box, however the page builds it: found by its two answers, not
 # by its class. It goes up to where the page itself begins, with its grey shade.
 _CONSENT_JS = """() => {
-  const page = 'app-root, router-outlet, #navList1, .submenu-container, .logoutButtonDesktop, .cdk-overlay-container, #custid, #pass, input.designotp';
+  const page = 'app-root, router-outlet, #navList1, .submenu-container, .logoutButtonDesktop, main, [role=main], .cdk-overlay-container, #custid, #pass, input.designotp';
   const up = e => e.parentElement || (e.getRootNode() instanceof ShadowRoot ? e.getRootNode().host : null);
   const said = [];
   const go = r => { for (const e of r.children || []) {
@@ -99,11 +99,21 @@ _CONSENT_JS = """() => {
   const no = said.find(e => /^I (do not|don'?t)/i.test((e.textContent || '').trim()));
   const yes = said.find(e => /^I agree/i.test((e.textContent || '').trim()));
   if (!no || !yes || !no.getClientRects().length) return false;
-  let box = no;
+  // The outermost box that lies over the page. Inside the page's own part, only that one goes.
+  const over = p => p.matches('dialog, [role=dialog], [role=alertdialog], .modal') || getComputedStyle(p).position === 'fixed';
+  let box = no, lies = null;
   for (let p = up(box); p && p !== document.body && p !== document.documentElement; p = up(p)) {
     if (p.matches(page) || p.querySelector(page)) break;
     box = p;
+    if (over(p)) lies = p;
   }
+  if (lies) {
+    box = lies;
+    // With the empty layers round it.
+    const words = p => (p.textContent || '').trim();
+    for (let p = up(box); p && p !== document.body && !p.matches(page) && !p.querySelector(page) && words(p) === words(lies); p = up(p)) box = p;
+  }
+  while (box.getRootNode() instanceof ShadowRoot) box = box.getRootNode().host;
   if (!box.contains(yes) && !(box.shadowRoot && box.shadowRoot.contains(yes))) return false;
   box.remove();
   document.querySelectorAll('.cdk-overlay-backdrop, .modal-backdrop, .overlay-backdrop, .mat-dialog-backdrop').forEach(b => b.remove());
@@ -113,6 +123,10 @@ _CONSENT_JS = """() => {
 }"""
 
 
+# From the start of the login until its end: a lock can be told on a page with no login fields.
+logging_in = False
+
+
 def at_login(page: Page) -> bool:
     """The login form or the code boxes are on the page. Once the bank's menu
     shows, the login is done, also while the code box is still closing."""
@@ -120,7 +134,7 @@ def at_login(page: Page) -> bool:
         menu = page.locator("#navList1")
         if menu.count() and menu.first.is_visible():
             return False
-        return page.locator("#custid, #pass, input.designotp").count() > 0
+        return logging_in or page.locator("#custid, #pass, input.designotp").count() > 0
     except PlaywrightError:
         return True
 

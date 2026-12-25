@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 import time
-from collections import Counter
 from datetime import date
 
 from playwright.sync_api import Error as PlaywrightError
@@ -527,17 +526,21 @@ def dedupe_passes(rows: list[dict]) -> list[dict]:
             starts.append(i)
     out: list[dict] = []
     for a, b in zip(starts, starts[1:] + [len(rows)]):
-        seen: Counter = Counter()
+        used: set[int] = set()                     # rows of `out` that this pass has met
         at = -1                                    # where the row above stands in `out`
         for r in rows[a:b]:
-            k = _key(r)
-            seen[k] += 1
-            same = [n for n, o in enumerate(out) if _key(o) == k]
-            if len(same) >= seen[k]:
-                at = same[seen[k] - 1]
+            k, ref = _key(r), r.get("ref") or ""
+            # Two different numbers of the bank are two payments, however equal the rest is.
+            same = [n for n, o in enumerate(out) if id(o) not in used and _key(o) == k
+                    and (not ref or not o.get("ref") or o["ref"] == ref)]
+            if same:
+                at = next((n for n in same if ref and out[n].get("ref") == ref), same[0])
+                if ref and not out[at].get("ref"):
+                    out[at]["ref"] = ref
             else:
                 at += 1
                 out.insert(at, dict(r))
+            used.add(id(out[at]))
     best_name: dict[tuple, str] = {}
     for r in rows:
         k = _key(r)
@@ -561,7 +564,9 @@ def one_of_each(rows: list[dict]) -> list[dict]:
                 continue
             refs = r.get("ref") or "", o.get("ref") or ""
             places = {r.get("status"), o.get("status")}
-            if _key(r) != _key(o):
+            # The bank's own number: one payment, also when the two places give it another day.
+            one = all(refs) and refs[0] == refs[1] and _key(r)[1] == _key(o)[1] and _key(r)[2][:4] == _key(o)[2][:4]
+            if _key(r) != _key(o) and not one:
                 continue
             if all(refs):
                 if refs[0] != refs[1]:

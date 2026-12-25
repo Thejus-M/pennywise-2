@@ -68,6 +68,20 @@ def test_a_page_that_overlaps_the_last_one_adds_nothing_twice():
     assert names([c, a, dict(c), e]) == ["Cc", "Aa", "Cc", "Ee"]
 
 
+def test_the_numbers_of_the_bank_decide_what_is_one_payment():
+    def r(ref, day="13 Dec", status=""):
+        return {"date_text": day, "amount": 10.0, "direction": "debit", "merchant": "Corner Snacks", "status": status, "ref": ref}
+
+    b = {"date_text": "5 Dec", "amount": 5.0, "direction": "debit", "merchant": "B"}
+    refs = lambda rows: [x.get("ref", "") for x in reader.dedupe_passes(rows)]
+    assert sorted(refs([r("71"), b, r("72"), b])) == ["", "71", "72"]
+    assert sorted(refs([r("71"), b, r("71"), b])) == ["", "71"]
+    assert sorted(refs([r(""), b, r("71"), b])) == ["", "71"]
+    # One number in both places is one payment, also with two days.
+    assert len(reader.one_of_each([r("71", "14 Dec", "Unbilled"), r("71", "13 Dec", "Billed")])) == 1
+    assert len(reader.one_of_each([r("71", "14 Dec", "Unbilled"), r("72", "13 Dec", "Billed")])) == 2
+
+
 def test_a_payment_in_the_billed_and_the_unbilled_list_is_one():
     def r(name, status, ref="", amount=10.0):
         return {"date_text": "13 Dec", "amount": amount, "direction": "debit", "merchant": name, "status": status, "ref": ref}
