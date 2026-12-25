@@ -419,16 +419,24 @@ impl UserDb {
         self
     }
 
-    pub(crate) async fn with<T: Send + 'static>(
-        &self,
-        f: impl FnOnce(&mut Vault) -> ApiResult<T> + Send + 'static,
-    ) -> ApiResult<T> {
+    pub(crate) async fn with<T: Send + 'static, F>(&self, f: F) -> ApiResult<T>
+    where
+        F: FnOnce(&mut Vault) -> ApiResult<T> + Send + 'static,
+    {
         let (entry, quiet) = (self.entry.clone(), self.quiet);
         tokio::task::spawn_blocking(move || {
+            let t0 = Instant::now();
             let mut g = entry.vault.lock().unwrap_or_else(PoisonError::into_inner);
+            let t1 = Instant::now();
             let v = g.as_mut().ok_or_else(ApiError::locked)?;
             let r = f(v);
             drop(g);
+            let (wait, work) = ((t1 - t0).as_millis() as u64, t1.elapsed().as_millis() as u64);
+            if wait + work >= 50 {
+                // All work on a vault goes one after the other: is a slow answer slow, or does it wait?
+                let what = std::any::type_name::<F>().replace("::{{closure}}", "");
+                tracing::info!(what = %what.trim_start_matches("pennywise_server::"), wait, work, "vault time");
+            }
             if !quiet {
                 entry.touch();
             }

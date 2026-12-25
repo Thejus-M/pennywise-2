@@ -11,10 +11,22 @@ test('a button is named by its kind and not by its words', () => {
 	document.body.innerHTML = '<button class="svelte-1ab row" aria-label="Demo shop 500"><b>Demo shop</b></button>';
 	expect(nameOf(document.querySelector('b'))).toBe('button.row');
 });
-test('the same part adds up, and is sent once', () => {
+test('things that run at the same time share the time, and it is sent once', () => {
 	onPage('/trips/[id]');
-	add('script', 60);
-	add('script', 40.4);
-	expect(take()).toEqual([{ page: '/trips/[id]', doing: 'open the page', what: 'script', ms: 100 }]);
+	const t = performance.now();
+	add('wait for views/a', t, t + 100);
+	add('wait for views/b', t, t + 100);
+	add('script', t + 80, t + 140, 1);
+	expect(take()).toEqual([
+		{ page: '/trips/[id]', doing: 'open the page', what: 'script', ms: 60 },
+		{ page: '/trips/[id]', doing: 'open the page', what: 'wait for views/a', ms: 40 },
+		{ page: '/trips/[id]', doing: 'open the page', what: 'wait for views/b', ms: 40 }
+	]);
 	expect(take()).toEqual([]);
+});
+test('what starts long after a tap is not blamed on the tap', () => {
+	onPage('/bills');
+	const t = performance.now();
+	add('script', t + 9000, t + 9100, 1);
+	expect(take()[0].doing).toBe('in the background');
 });
