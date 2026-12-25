@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 WORK = 900  # px wide while searching
+WIDE = 600  # px wide at most when kept
 
 
 def _bins(rgb: np.ndarray, step: int) -> np.ndarray:
@@ -82,5 +83,8 @@ def cut(photo: bytes) -> dict | None:
     if box is None:
         return None
     x, y, w, h = box
-    ok, png = cv2.imencode(".png", img[y : y + h, x : x + w])
+    art = img[y : y + h, x : x + w]
+    if w > WIDE:  # a camera photo: the ticket shows it small
+        art = cv2.resize(art, (WIDE, max(1, round(h * WIDE / w))), interpolation=cv2.INTER_AREA)
+    ok, png = cv2.imencode(".png", art)
     return {"crop": {"x": x, "y": y, "w": w, "h": h}, "png": png.tobytes()} if ok else None

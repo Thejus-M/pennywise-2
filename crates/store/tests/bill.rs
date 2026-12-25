@@ -4411,3 +4411,197 @@ fn the_poster_of_a_movie_ticket_is_kept_beside_the_bill() {
             .is_empty()
     );
 }
+
+fn refunded_bill(v: &mut V) -> (String, String) {
+    let third = v.txn_id(THIRD);
+    let id = add_bill(v, Some(&third));
+    v.run("bill.read", json!({ "id": id, "date": "2026-12-10", "total": 150.0, "details": {
+        "category": { "category": "Groceries" },
+        "items": [
+            { "description": "Rice", "amount": 100.0, "category": { "category": "Groceries" } },
+            { "description": "Soap", "amount": 50.0, "category": { "category": "Personal Care" } } ] } })).unwrap();
+    let account: String =
+        v.v.main
+            .query_row("SELECT account_id FROM txn WHERE id = ?1", [&third], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let (_, r) = v.run("txn.create", json!({ "account_id": account, "booked_on": "2026-12-11", "direction": "in", "amount": "150", "text": "MONEY BACK" })).unwrap();
+    let back = r["id"].as_str().unwrap().to_string();
+    v.run(
+        "refund.link",
+        json!({ "refund_txn_id": back, "purchase_txn_id": third }),
+    )
+    .unwrap();
+    (third, back)
+}
+#[test]
+fn a_refund_follows_a_new_split_of_its_purchase() {
+    let mut v = bill_vault();
+    let (third, back) = refunded_bill(&mut v);
+    let c: String =
+        v.v.main
+            .query_row(
+                "SELECT category_id FROM d_txn WHERE txn_id = ?1 ORDER BY line_no LIMIT 1",
+                [&third],
+                |r| r.get(0),
+            )
+            .unwrap();
+    v.run("alloc.set", json!({ "txn_id": third, "lines": [{ "amount": "-100", "category_id": c }, { "amount": "-50", "category_id": c }] })).unwrap();
+    assert_eq!(counted(&v, &back).len(), 1);
+    assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
+    let mut v = bill_vault();
+    let (third, _) = refunded_bill(&mut v);
+    v.run(
+        "split.set",
+        json!({ "txn_id": third, "shares": [{ "name": "Asha", "amount_minor": 7500 }] }),
+    )
+    .unwrap();
+    assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
+}
+#[test]
+fn a_refund_counts_whole_when_its_purchase_does() {
+    let mut v = bill_vault();
+    let (third, back) = refunded_bill(&mut v);
+    v.run("txn.categorise", json!({ "id": third, "flow": "expense" }))
+        .unwrap();
+    assert_eq!(counted(&v, &third), [(Some("Groceries".into()), -150_00)]);
+    assert_eq!(counted(&v, &back), [(Some("Groceries".into()), 150_00)]);
+}
+#[test]
+fn an_undo_never_gives_two_vehicles_one_name() {
+    let mut v = bill_vault();
+    let (_, r) = v
+        .run("vehicle.add", json!({ "name": "Bike", "kind": "bike" }))
+        .unwrap();
+    let long = v.run(
+        "vehicle.add",
+        json!({ "name": "B2", "kind": "bike", "model": "x".repeat(81) }),
+    );
+    assert!(format!("{:?}", long.err()).contains("up to 80 letters"));
+    let (c, _) = v.run("vehicle.remove", json!({ "id": r["id"] })).unwrap();
+    let (_, new) = v
+        .run("vehicle.add", json!({ "name": "bike", "kind": "car" }))
+        .unwrap();
+    let said = format!("{:?}", v.run("undo", json!({ "target": c })).err());
+    assert!(said.contains("another vehicle has this name"), "{said}");
+    v.run(
+        "vehicle.update",
+        json!({ "id": new["id"], "name": "Car", "kind": "car" }),
+    )
+    .unwrap();
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(pennywise_store::vehicle::list(&v.v.main).unwrap().len(), 2);
+}
+#[test]
+fn a_copy_with_a_vehicle_is_the_one_kept() {
+    for (auto, tagged) in [(false, true), (true, true), (true, false)] {
+        let mut v = vault();
+        let (_, r) = v
+            .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+            .unwrap();
+        let conn = r["id"].as_str().unwrap().to_string();
+        v.import(
+            &conn,
+            &read(
+                vec![
+                    line(
+                        "2026-11-12",
+                        -300_00,
+                        "HP PETROL PUMP PVT L -BANGALORE",
+                        96_184_00,
+                        0,
+                    ),
+                    line("2026-11-12", -300_00, "Hp Petrol Pump Pvt", 95_884_00, 1),
+                ],
+                95_884_00,
+                "2026-11-12",
+            ),
+        )
+        .unwrap();
+        let (a, b) = (
+            v.txn_id("HP PETROL PUMP PVT L -BANGALORE"),
+            v.txn_id("Hp Petrol Pump Pvt"),
+        );
+        v.v.main.execute("INSERT INTO import_run (id, connector_id, started_at, lines, added, matched, held, created_at, updated_at) SELECT 'r2', connector_id, started_at, 0, 0, 0, 0, created_at, updated_at FROM import_run LIMIT 1", []).unwrap();
+        v.v.main
+            .execute(
+                "UPDATE observation SET run_id = 'r2' WHERE text = 'Hp Petrol Pump Pvt'",
+                [],
+            )
+            .unwrap();
+        // Automatic: the bank's own balance proves the copy.
+        v.v.main
+            .execute(
+                "UPDATE observation SET balance_minor = ?1",
+                [auto.then_some(96_184_00)],
+            )
+            .unwrap();
+        if tagged {
+            let (_, r) = v
+                .run("vehicle.add", json!({ "name": "Bike", "kind": "bike" }))
+                .unwrap();
+            v.run(
+                "vehicle.tag",
+                json!({ "txn_ids": [b], "vehicle_id": r["id"] }),
+            )
+            .unwrap();
+        } else {
+            v.run("txn.note", json!({ "id": b, "note": "mine" }))
+                .unwrap();
+        }
+        let r = if auto {
+            v.import(
+                &conn,
+                &read(
+                    vec![line("2026-11-20", -10_00, "TEA STALL", 95_000_00, 0)],
+                    95_000_00,
+                    "2026-11-20",
+                ),
+            )
+            .unwrap()
+            .1
+        } else {
+            v.run("txn.merge_copies", json!({})).unwrap().1
+        };
+        let s = |id: &str| -> String {
+            v.v.main
+                .query_row("SELECT status FROM txn WHERE id = ?1", [id], |x| x.get(0))
+                .unwrap()
+        };
+        assert_eq!(
+            (s(&b).as_str(), s(&a) == "void"),
+            ("settled", true),
+            "auto {auto} tagged {tagged}: {r}"
+        );
+    }
+}
+#[test]
+fn a_fill_with_no_vehicle_in_between_hides_the_km_per_litre() {
+    let today = pennywise_core::calendar::Date::parse("2026-12-11").unwrap();
+    let mut d = vault();
+    pennywise_store::demo::fill(&mut d.v, today).unwrap();
+    let sc = pennywise_store::vehicle::list(&d.v.main).unwrap().remove(0);
+    let newest = sc.txns[0].clone();
+    let since = |d: &V| {
+        pennywise_store::bill::list(&d.v.main)
+            .unwrap()
+            .into_iter()
+            .map(|b| serde_json::to_value(b).unwrap())
+            .find(|b| b["txn"]["id"] == json!(newest) && b["details"]["kind"] == json!("petrol"))
+            .unwrap()["facts"]["since"]
+            .clone()
+    };
+    assert!(since(&d)["km_per_litre_tenths"].is_number());
+    let account: String =
+        d.v.main
+            .query_row("SELECT account_id FROM txn WHERE id = ?1", [&newest], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let (_, r) = d.run("txn.create", json!({ "account_id": account, "booked_on": "2026-12-01", "direction": "out", "amount": "300", "text": "PUMP" })).unwrap();
+    let t = r["id"].as_str().unwrap().to_string();
+    let b = add_bill(&mut d, Some(&t));
+    d.run("bill.read", json!({"id": b, "merchant": "Hilltop Fuels", "date": "2026-12-01", "total": 300.0, "details": {"kind": "bill", "fuel": {"pump": "6"}, "items": [{"description": "Petrol", "qty": 2.985, "unit": "L", "rate": 100.5, "amount": 300.0}]}})).unwrap();
+    assert!(since(&d)["km_per_litre_tenths"].is_null(), "{}", since(&d));
+}

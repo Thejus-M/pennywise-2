@@ -1,0 +1,3 @@
+-- pw:rebuild
+-- Vault main.db, migration 35: no new table. Money back on a purchase counts in the categories
+-- of that purchase (2026-12-25), so the stored sums are worked out once again.

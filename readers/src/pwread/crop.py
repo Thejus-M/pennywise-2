@@ -47,7 +47,8 @@ def run(req: dict, prodcrop: str) -> dict:
             {"description": str(i.get("description") or "")[:200], "qty": i.get("qty"), "amount": i.get("amount")}
             for i in items]}))
         try:
-            seen = ["--mirage", str(tmp / "mirage.json")] if mirage.boxes(shot, tmp / "mirage.json") else []
+            looked = mirage.boxes(shot, tmp / "mirage.json")
+            seen = ["--mirage", str(tmp / "mirage.json")] if looked else []
             p = subprocess.run([prodcrop, str(shot), "--bill", str(tmp / "bill.json"), "--out", str(tmp / "out"), *seen],
                                capture_output=True, text=True, timeout=120)
         except (subprocess.SubprocessError, OSError):
@@ -69,7 +70,8 @@ def run(req: dict, prodcrop: str) -> dict:
                 continue
             found.append({"i": n, "confidence": got.get("confidence"), "crop": got.get("crop"),
                           "png_b64": base64.b64encode(png).decode()})
-        return {"items": found}
+        # Without Mirage this look does not count as its look: the bill gets another one later.
+        return {"items": found, "mirage": looked}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
