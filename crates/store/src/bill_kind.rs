@@ -244,7 +244,7 @@ fn fuel_on(tx: &Transaction, day: &str, not: Option<&str>) -> R<Vec<(String, Opt
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows
         .into_iter()
-        .filter(|(_, words, _, fuel)| *fuel || sells_fuel(words))
+        .filter(|(_, words, _, fuel)| *fuel || pennywise_core::fuel::sells(words))
         .map(|(id, words, screen, _)| {
             let at = screen
                 .as_deref()
@@ -253,24 +253,6 @@ fn fuel_on(tx: &Transaction, day: &str, not: Option<&str>) -> R<Vec<(String, Opt
             (id, at)
         })
         .collect())
-}
-
-fn sells_fuel(words: &str) -> bool {
-    let up = words.to_uppercase();
-    up.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| {
-        matches!(
-            w,
-            "PETROL"
-                | "PETROLEUM"
-                | "PETROLEUMS"
-                | "FUEL"
-                | "FUELS"
-                | "HPCL"
-                | "BPCL"
-                | "IOCL"
-                | "FILLING"
-        )
-    })
 }
 
 /// "14:05" or "14:05:33" in a bank's text.

@@ -58,6 +58,8 @@ pub struct Bill {
     pub total_minor: i64,
     pub day: Option<Date>,
     pub merchant: Option<String>,
+    /// A pump's slip: a card pays 1% more than it says.
+    pub fuel: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -74,11 +76,21 @@ pub struct Txn {
 /// Pennywise 1's auto-link rules, tried in order. The first rule that finds
 /// any payment decides, and links only when it finds exactly one:
 /// 1. same day, exact total; 2. one day apart, exact total;
-/// 3. two days apart, exact total, card payments only; 4. same day, within 50 paise.
+/// 3. two days apart, exact total, card payments only; 4. same day, within 50 paise;
+/// 5. petrol by card, two days apart, with the card's surcharge on the total.
 ///
 /// Returns the payment and the rule's name.
 pub fn strict_pick<'a>(b: &Bill, txns: &'a [Txn]) -> Option<(&'a str, &'static str)> {
     let day = b.day?;
+    let taxed = |t: &Txn| t.card && crate::fuel::with_surcharge(-t.amount_minor, b.total_minor);
+    // A pump's slip belongs to a payment at a pump: another payment of the same amount does not count beside one.
+    let at_pump = |t: &Txn| {
+        crate::fuel::sells(&t.words)
+            && day.days_until(t.day).abs() <= 2
+            && (-t.amount_minor == b.total_minor || taxed(t))
+    };
+    let pumps_only = b.fuel && txns.iter().any(at_pump);
+    let txns = || txns.iter().filter(|t| !pumps_only || at_pump(t));
     let rules: [(&'static str, i64, i64, bool); 4] = [
         ("same-day", 0, 0, false),
         ("near-day", 1, 0, false),
@@ -86,8 +98,7 @@ pub fn strict_pick<'a>(b: &Bill, txns: &'a [Txn]) -> Option<(&'a str, &'static s
         ("round-off", 0, 50, false),
     ];
     for (name, days, paise, card_only) in rules {
-        let hits: Vec<&Txn> = txns
-            .iter()
+        let hits: Vec<&Txn> = txns()
             .filter(|t| {
                 day.days_until(t.day).abs() <= days
                     && (-t.amount_minor - b.total_minor).abs() <= paise
@@ -100,7 +111,14 @@ pub fn strict_pick<'a>(b: &Bill, txns: &'a [Txn]) -> Option<(&'a str, &'static s
             _ => return None,
         }
     }
-    None
+    if !b.fuel {
+        return None;
+    }
+    let mut hits = txns().filter(|t| taxed(t) && day.days_until(t.day).abs() <= 2);
+    match (hits.next(), hits.next()) {
+        (Some(t), None) => Some((t.id.as_str(), "card-surcharge")),
+        _ => None,
+    }
 }
 
 /// 0 to 100; 0 means "cannot be this payment".
@@ -219,6 +237,35 @@ mod tests {
         assert_eq!(strict_pick(&b, std::slice::from_ref(&c)), None);
         c.card = true;
         assert_eq!(strict_pick(&b, &[c]), Some(("a", "card-lag")));
+        // Petrol by card: 1% more, or 1% and the tax on it. Only one such payment.
+        let mut c = t("a", "2026-12-10", -50_590, "");
+        c.card = true;
+        assert_eq!(strict_pick(&b, std::slice::from_ref(&c)), None);
+        let slip = Bill {
+            fuel: true,
+            ..b.clone()
+        };
+        assert_eq!(
+            strict_pick(&slip, std::slice::from_ref(&c)),
+            Some(("a", "card-surcharge"))
+        );
+        let mut two = c.clone();
+        (two.id, two.amount_minor) = ("b".into(), -50_500);
+        assert_eq!(strict_pick(&slip, &[c.clone(), two]), None);
+        // Another payment has the very amount of the slip, but this one is at a pump.
+        let shop = t("shop", "2026-12-08", -50_000, "DEMO GROCERY");
+        let mut pump = c.clone();
+        assert_eq!(
+            strict_pick(&slip, &[shop.clone(), pump.clone()]),
+            Some(("shop", "same-day"))
+        );
+        pump.words = "DEMO PETROL PUMP".into();
+        assert_eq!(
+            strict_pick(&slip, &[shop, pump]),
+            Some(("a", "card-surcharge"))
+        );
+        c.card = false;
+        assert_eq!(strict_pick(&slip, &[c]), None);
         // Round off: same day, within 50 paise.
         let x = [t("a", "2026-12-08", -50_040, "")];
         assert_eq!(strict_pick(&b, &x), Some(("a", "round-off")));
@@ -231,6 +278,7 @@ mod tests {
             total_minor: total,
             day: Date::parse(day),
             merchant: Some(m.into()),
+            fuel: false,
         }
     }
 

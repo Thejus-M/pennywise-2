@@ -169,7 +169,8 @@ function groupByDate(transactions, todayIso) {
     }
     bucket.rows.push(t)
     // Money that only moved between your own accounts is not part of the day's net.
-    if (!t.transferId && !t.transferSelf) bucket.total += t.amount
+    // A petrol return is in its petrol payment.
+    if (!t.transferId && !t.transferSelf && !t.fuelReturn) bucket.total += t.amount + (t.fuelBack || 0)
   }
   return order
 }

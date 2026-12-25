@@ -9,6 +9,7 @@ pub mod error;
 pub mod feed;
 mod guess;
 pub mod jobs;
+pub mod poster;
 pub mod security;
 pub mod state;
 pub mod tenancy;
@@ -102,6 +103,7 @@ routes! {
     POST "/api/v1/bills/{id}/categories" Vault bills::categories;
     GET "/api/v1/bills/{id}/photo" Vault bills::photo;
     GET "/api/v1/bills/{id}/photo/info" Vault bills::photo_info;
+    POST "/api/v1/bills/{id}/poster" Vault poster::find;
     POST "/api/v1/bills/{id}/item-photos" Vault bills::item_photos;
     GET "/api/v1/bills/{id}/items/{line}/photo" Vault bills::item_photo;
     GET "/api/v1/bills/{id}/live" Vault bills::live;

@@ -459,6 +459,11 @@ fn link_one(
         total_minor: total,
         day,
         merchant,
+        fuel: tx.query_row(
+            "SELECT coalesce(json_type(details, '$.fuel') = 'object', 0) FROM bill WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )?,
     };
     let txns = candidates(tx, day)?
         .into_iter()
@@ -808,6 +813,20 @@ pub fn cut_kind(conn: &Connection, id: &str) -> crate::Result<String> {
         [id],
         |r| r.get(0),
     )?)
+}
+
+/// The film of a movie ticket, and the year of its show (else of the bill). `None`: no such bill.
+#[allow(clippy::type_complexity)]
+pub fn film(conn: &Connection, id: &str) -> crate::Result<Option<(Option<String>, Option<i32>)>> {
+    Ok(conn
+        .query_row(
+            "SELECT json_extract(details, '$.ticket.film'), \
+         CAST(substr(coalesce(json_extract(details, '$.ticket.date'), bill_on), 1, 4) AS INTEGER) \
+         FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
 }
 
 /// Bills and movie tickets whose photo no cutter as good as `cut` has searched, newest first.
@@ -1411,7 +1430,12 @@ fn bill_row(r: &rusqlite::Row) -> rusqlite::Result<BillView> {
 
 /// Put each bill's item and charge rows and its pages on it.
 fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
-    let mut items = conn.prepare_cached(
+    // Only a bill with more photos can have an item's picture on another one of them.
+    let own = "SELECT line, name, qty_e6, rate_minor, amount_minor, unit, category, subcategory, \
+         EXISTS (SELECT 1 FROM d_bill_item_photo p WHERE p.bill_id = d_bill_item.bill_id AND p.line = d_bill_item.line), \
+         NULL FROM d_bill_item WHERE bill_id = ?1 ORDER BY line";
+    let mut alone = conn.prepare_cached(own)?;
+    let mut with_pages = conn.prepare_cached(
         "SELECT line, name, qty_e6, rate_minor, amount_minor, unit, category, subcategory, \
          EXISTS (SELECT 1 FROM d_bill_item_photo p WHERE p.bill_id = d_bill_item.bill_id AND p.line = d_bill_item.line), \
          (SELECT json_object('id', q.bill_id, 'line', q.line) FROM d_bill_item q \
@@ -1424,16 +1448,28 @@ fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
         "SELECT kind, label, rate_bps, amount_minor, waived FROM d_bill_charge WHERE bill_id = ?1 ORDER BY pos",
     )?;
     let mut pages = crate::bill_page::of_mains(conn)?;
+    // Few bills have a poster: all of them at once, the bill's own photo before its pages.
+    let mut posters: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for row in conn
+        .prepare_cached(
+            "SELECT coalesce(g.main_id, p.bill_id), p.bill_id FROM d_bill_item_photo p \
+             LEFT JOIN bill_page g ON g.page_id = p.bill_id AND g.deleted_at IS NULL \
+             WHERE p.line = ?1 ORDER BY g.main_id IS NOT NULL, g.page_no",
+        )?
+        .query_map([POSTER], |r| Ok((r.get(0)?, r.get(1)?)))?
+    {
+        let (main, photo) = row?;
+        posters.entry(main).or_insert(photo);
+    }
     for b in bills {
         b.pages = pages.remove(&b.id).unwrap_or_default();
         b.facts = crate::bill_kind::facts(conn, b)?;
-        b.poster = conn
-            .prepare_cached(
-                "SELECT p.bill_id FROM d_bill_item_photo p LEFT JOIN bill_page g ON g.page_id = p.bill_id AND g.deleted_at IS NULL \
-                 WHERE p.line = ?2 AND (p.bill_id = ?1 OR g.main_id = ?1) ORDER BY p.bill_id <> ?1, g.page_no LIMIT 1",
-            )?
-            .query_row(params![b.id, POSTER], |r| r.get(0))
-            .optional()?;
+        b.poster = posters.remove(&b.id);
+        let items = if b.pages.is_empty() {
+            &mut alone
+        } else {
+            &mut with_pages
+        };
         b.items = items
             .query_map([&b.id], |r| {
                 Ok(json!({

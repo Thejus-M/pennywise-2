@@ -232,6 +232,7 @@ fn words(name: &str) -> Option<&'static str> {
         "payee.scan" => "Looked for names",
         "payee.set_category" => "Set the category of a name",
         "refund.scan" => "Looked for refunds",
+        "refund.fuel" => "Put petrol returns in their payments",
         "refund.restore" => "Brought back a refund match",
         "envelope.set" => "Changed a budget",
         "envelope.remove" => "Removed a budget",

@@ -41,6 +41,72 @@ pub struct Live {
     text: String,
     /// When this bill was queued (its place in the line).
     order: u64,
+    /// What the model does with it now: load, prompt, think, write, or nothing yet.
+    step: &'static str,
+    since: std::time::Instant,
+    /// What it is asked for: read, retry or classify.
+    job: String,
+    model: String,
+    /// The model runs on the server at home, not on this computer.
+    home: bool,
+    /// Tokens of the question with its photo (about), and of the answer so far.
+    tokens_in: u64,
+    tokens: u64,
+}
+
+impl Live {
+    fn at(&mut self, step: &'static str) {
+        if self.step != step {
+            (self.step, self.since) = (step, std::time::Instant::now());
+        }
+    }
+    /// A line of the reader about its model.
+    fn state(&mut self, m: &Value) {
+        let step = match m["step"].as_str() {
+            Some("load") => "load",
+            Some("prompt") => "prompt",
+            Some("think") => {
+                self.tokens += 1;
+                "think"
+            }
+            _ => return,
+        };
+        self.at(step);
+        if let Some(model) = m["model"].as_str() {
+            // A new question.
+            self.model = model.chars().take(80).collect();
+            self.home = m["home"] == json!(true);
+            self.job = m["job"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(20)
+                .collect();
+            self.tokens_in = m["tokens_in"].as_u64().unwrap_or(0);
+            self.tokens = 0;
+            if self.job == "retry" {
+                self.text.clear();
+            }
+        }
+    }
+    fn chunk(&mut self, t: &str) {
+        self.at("write");
+        self.tokens += 1;
+        // The categories come after the bill: they are not a part of its text.
+        if self.job != "classify" && self.text.len() + t.len() <= LIVE_TEXT_MAX {
+            self.text.push_str(t);
+        }
+    }
+}
+
+/// A bill waits for the reader. Work that nobody waits for makes room.
+pub(crate) fn one_waits(st: &AppState) -> bool {
+    st.inner
+        .bill_live
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+        .any(|l| l.stage == "waiting")
 }
 
 const LIVE_TEXT_MAX: usize = 256 * 1024;
@@ -108,9 +174,20 @@ pub async fn live(
         .map(|o| o.order)
         .collect();
     let place = mine.iter().filter(|o| **o <= l.order).count();
-    Ok(Json(
-        json!({ "stage": l.stage, "text": l.text, "place": place, "of": mine.len() }),
-    ))
+    // What has the model now, while this bill waits.
+    let other = m.values().any(|o| !matches!(o.stage, "waiting" | "failed"));
+    drop(m);
+    let behind = match l.stage {
+        "waiting" if other => "bill",
+        "waiting" if crate::guess::is_running(&st) => "ai",
+        "waiting" => "pictures",
+        _ => "",
+    };
+    Ok(Json(json!({
+        "stage": l.stage, "text": l.text, "place": place, "of": mine.len(), "behind": behind,
+        "step": l.step, "seconds": l.since.elapsed().as_secs(), "job": l.job, "model": l.model, "home": l.home,
+        "tokens_in": l.tokens_in, "tokens": l.tokens,
+    })))
 }
 
 /// The kind of image, from its first bytes (the header is not trusted).
@@ -262,7 +339,7 @@ pub async fn categories(
                 .acquire()
                 .await
                 .map_err(|_| "the server is stopping".to_string())?;
-            live_set(&st, &id, |l| l.stage = "categories");
+            live_set(&st, &id, |l| (l.stage, l.since) = ("categories", std::time::Instant::now()));
             let found = run_reader(&st, &db, &id, format!("{req}\n"), "categories").await?;
             let args = json!({
                 "id": id, "names": req["items"], "category": found["category"], "items": found["items"],
@@ -410,7 +487,7 @@ fn crop_old(st: &AppState, db: &UserDb) {
 }
 
 /// Which cutter this server has (`bill::ItemPhotos::cut`).
-fn cutter(st: &AppState) -> i64 {
+pub(crate) fn cutter(st: &AppState) -> i64 {
     if st.cfg().mirage { 2 } else { 1 }
 }
 
@@ -601,6 +678,13 @@ fn queue(st: &AppState, db: &UserDb, id: &str) -> bool {
             stage: "waiting",
             text: String::new(),
             order: ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            step: "",
+            since: std::time::Instant::now(),
+            job: String::new(),
+            model: String::new(),
+            home: false,
+            tokens_in: 0,
+            tokens: 0,
         },
     );
     true
@@ -622,13 +706,6 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
         if r.is_err() {
             tracing::warn!("a bill read could not be saved");
         }
-        // A shop bill has pictures of its items, a movie ticket its poster.
-        let id2 = id.clone();
-        let shop = db
-            .with(move |v| Ok(bill::cut_kind(&v.main, &id2)?))
-            .await
-            .is_ok_and(|k| k == "bill" || k == "movie");
-        let cut = shop && r.is_ok() && name == "bill.read" && !st.cfg().cropper.is_empty();
         // Only now: while the result is unsaved the bill still says
         // "reading", and a poll without this entry would start a second read.
         st.inner
@@ -637,6 +714,13 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&id);
         db.changed().await;
+        // A shop bill has pictures of its items, a movie ticket its poster.
+        let id2 = id.clone();
+        let shop = db
+            .with(move |v| Ok(bill::cut_kind(&v.main, &id2)?))
+            .await
+            .is_ok_and(|k| k == "bill" || k == "movie");
+        let cut = shop && r.is_ok() && name == "bill.read" && !st.cfg().cropper.is_empty();
         // No items (another kind of photo) is not a fault.
         if cut && let Ok(_turn) = st.inner.readers.acquire().await {
             let _ = crop(&st, &db, id).await;
@@ -695,7 +779,9 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         .acquire()
         .await
         .map_err(|_| "the server is stopping".to_string())?;
-    live_set(st, id, |l| l.stage = "reading");
+    live_set(st, id, |l| {
+        (l.stage, l.since) = ("reading", std::time::Instant::now())
+    });
     let id2 = id.to_string();
     let (photo, cats, kind) = db
         .with(move |v| {
@@ -907,13 +993,10 @@ async fn run_reader(
                 Some(t) if t == want => return Ok(m),
                 Some("chunk") => {
                     if let Some(t) = m.get("text").and_then(Value::as_str) {
-                        live_set(st, id, |l| {
-                            if l.text.len() + t.len() <= LIVE_TEXT_MAX {
-                                l.text.push_str(t);
-                            }
-                        });
+                        live_set(st, id, |l| l.chunk(t));
                     }
                 }
+                Some("state") => live_set(st, id, |l| l.state(&m)),
                 Some("timing") => {
                     let bill = id.to_string();
                     let _ = db

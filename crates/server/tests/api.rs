@@ -118,6 +118,7 @@ case "$req" in *'"t":"classify"'*)
 # The category guess: "Shopping", or "Groceries" once the note says so.
 case "$req" in *'"t":"guess"'*)
   case "$req" in *'"image_b64"'*) exit 1;; esac
+  if [ -e "$(dirname "$0")/slow-guess" ]; then echo run >> "$(dirname "$0")/guess.runs"; exec sleep 60; fi
   id=$(printf %s "$req" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   cat=Shopping; case "$req" in *'"note":"1kg chicken"'*) cat=Groceries;; esac
   echo "{\"t\":\"guess\",\"model\":\"fake\",\"done\":1,\"results\":[{\"id\":\"$id\",\"category\":\"$cat\",\"subcategory\":\"\",\"reason\":\"Because of $cat.\"}]}"
@@ -128,6 +129,8 @@ case "$req" in *'"image_b64":"/9j/4AAAAAAAAAAA'*) echo run >> "$(dirname "$0")/c
 case "$req" in *'"image_b64":"/9j/'*) ;; *) echo '{"t":"error","msg":"no photo"}'; exit 1;; esac
 case "$req" in *'"categories":[{'*) ;; *) echo '{"t":"error","msg":"no categories"}'; exit 1;; esac
 echo '{"t":"progress","msg":"Reading the bill"}'
+echo '{"t":"state","step":"prompt","model":"fake-model","home":false,"job":"read","tokens_in":1234}'
+if [ -e "$(dirname "$0")/slow-guess" ]; then sleep 2; fi
 echo '{"t":"chunk","text":"{\\"merchant\\": \\"Demo"}'
 echo '{"t":"bill","merchant":"Demo Cafe","date":"2026-04-02","total":99.5,"tax_total":4.74,"delivery_date":"2026-04-05","items":[{"description":"Tea","amount":99.5}]}'
 "#,
@@ -1294,6 +1297,13 @@ async fn a_silent_reader_crash_fails_once() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(bill["state"], json!("failed"), "{bill}");
+    // The read leaves the list right after its result is saved, never before.
+    for _ in 0..100 {
+        if t.call("GET", &live, &boss, None).await.status == StatusCode::NOT_FOUND {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     for _ in 0..5 {
         let r = t.call("GET", &live, &boss, None).await;
         assert_eq!(r.status, StatusCode::NOT_FOUND);
@@ -1921,6 +1931,64 @@ async fn a_fetch_and_a_note_ask_the_local_model() {
         )
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+}
+
+/// Somebody waits for a photo, and nobody for the categories: the photo goes first, and the
+/// page can say what the model does with it. The categories go on after it.
+#[tokio::test]
+async fn a_photo_goes_before_a_category_run() {
+    let t = setup(1000);
+    let slow = t.dir.path().join("slow-guess");
+    std::fs::write(&slow, "").unwrap();
+    let boss = t.login("boss", "boss-long-password").await;
+    fetch_at_qr(&t, &boss).await;
+    scan(&t);
+    t.wait_job(&boss, "done").await;
+    for _ in 0..200 {
+        if t.dir.path().join("guess.runs").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(t.dir.path().join("guess.runs").exists(), "no run started");
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    jpeg.extend(b"another photo".repeat(40));
+    let (st, r) = t.upload(&boss, "/api/v1/bills", jpeg).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let live = format!("/api/v1/bills/{}/live", r["id"].as_str().unwrap());
+    let (mut waited, mut works, mut bill) = (Value::Null, Value::Null, Value::Null);
+    for _ in 0..400 {
+        let r = t.call("GET", &live, &boss, None).await.body;
+        if r["stage"] == json!("waiting") {
+            waited = r["behind"].clone();
+        } else if r["step"] == json!("prompt") {
+            works = r;
+            // The run comes back right after the photo: it must find a quick model then.
+            let _ = std::fs::remove_file(&slow);
+        }
+        let r = t.call("GET", "/api/v1/views/bills", &boss, None).await;
+        bill = r.body["bills"][0].clone();
+        if bill["state"] == json!("read") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(bill["state"], json!("read"), "{bill}");
+    assert_eq!(waited, json!("ai"));
+    assert_eq!(works["model"], json!("fake-model"), "{works}");
+    assert_eq!(works["tokens_in"], json!(1234));
+    // The run that made room goes on by itself.
+    for _ in 0..100 {
+        if guesses_now(&t, &boss).await["guesses"][0]["reason"] == json!("Because of Shopping.") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the categories did not go on");
+}
+
+async fn guesses_now(t: &T, who: &Who) -> Value {
+    t.call("GET", "/api/v1/views/guesses", who, None).await.body
 }
 
 #[tokio::test]

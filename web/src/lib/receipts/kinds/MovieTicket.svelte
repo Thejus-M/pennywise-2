@@ -2,6 +2,7 @@
 	// A movie ticket: the film and the seats on the ticket, and under the tear
 	// line the whole cost, on the same paper as any bill.
 	import { store, M } from '#lib/store.svelte.ts';
+	import Button from '#lib/ui/Button.svelte';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import { empties } from '#lib/receipts/empties.ts';
 	import BillPaper from '../BillPaper.svelte';
@@ -16,6 +17,23 @@
 	const poster = $derived(store.posterUrl(receipt));
 	/** The address of a picture that did not load: the ticket then looks like one without a poster. */
 	let gone = $state('');
+	// No poster on the photo: Wikipedia is asked for it, once, with the name of the film and nothing else.
+	$effect(() => {
+		if (!poster && t.film) void store.autoPoster(receipt);
+	});
+	let looking = $state(false);
+	let found = $state.raw<any[] | null>(null);
+	let error = $state('');
+	async function look(take = '') {
+		[looking, error] = [true, ''];
+		try {
+			found = await store.findPoster(receipt, take);
+			gone = '';
+		} catch (e) {
+			error = (e as Error).message;
+		}
+		looking = false;
+	}
 	const meta = $derived([t.rating, t.language, t.format].filter(Boolean));
 </script>
 
@@ -35,6 +53,17 @@
 			<Fact label="Booking ID" value={t.booking_id} mono {editable} onsave={save('booking_id', 'Booking ID')} />
 		</dl>
 	</div>
+	{#if t.film && editable && (!poster || poster === gone || found)}
+		<div class="find">
+			{#if found?.length}
+				<p>Which film?</p>
+				<ul>{#each found as x (x.title)}<li><button type="button" disabled={looking} onclick={() => look(x.title)}><img src="data:{x.mime};base64,{x.image_b64}" alt="" /><b>{x.title}</b><small>{x.what}</small></button></li>{/each}</ul>
+			{:else}
+				<Button small kind="quiet" icon="search" busy={looking} disabled={store.offline} onclick={() => look()}>Find the poster</Button>
+				{#if found || error}<p role="status">{error || 'No film with this name on Wikipedia. Correct the name of the film and try again.'}</p>{/if}
+			{/if}
+		</div>
+	{/if}
 	<div class="tear" aria-hidden="true"></div>
 	<div class="cost"><BillPaper {receipt} {txn} {editable} {arrange} {compact} bare bind:active {onsplit} /></div>
 </article>
@@ -51,6 +80,12 @@
 		.art .seats { max-width: none; justify-items: start; text-align: left; }
 		.art dl { margin-top: 6px; }
 	}
+	.find { padding: 0 20px 12px; background: var(--surface); }
+	.find p { color: var(--dim-2); font-size: 13px; }
+	.find ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+	.find li button { display: grid; gap: 3px; width: 100%; align-content: start; text-align: left; font-size: 13px; overflow-wrap: anywhere; }
+	.find li img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--r-md); }
+	.find small { color: var(--dim-2); font-size: 12px; }
 	.cost { padding: 4px 0 0; border-radius: 0 0 var(--r-lg) var(--r-lg); background: radial-gradient(circle var(--notch) at 0 0, transparent 97%, var(--surface)) left / 51% 100% no-repeat, radial-gradient(circle var(--notch) at 100% 0, transparent 97%, var(--surface)) right / 51% 100% no-repeat; }
 	.tear { height: 0; margin: 0 16px -2px; border-top: 2px dashed rgb(var(--fg-rgb) / 0.24); position: relative; z-index: 1; }
 	header { min-width: 0; display: grid; gap: 4px; justify-items: start; align-content: start; }

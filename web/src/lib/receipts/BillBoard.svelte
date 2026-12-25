@@ -675,7 +675,7 @@
 			</p>
 		{/if}
 		{#if txn && receipt.total != null && Math.abs(Math.abs(txn.amount) - Math.abs(Number(receipt.total))) >= 0.01}
-			<p class="paid dim3">Paid {rs(txn.amount)}; the difference is shared like tax.</p>
+			<p class="paid dim3">Paid {rs(txn.amount)}; {receipt.fuel ? 'the card took 1% more, and it mostly comes back.' : 'the difference is shared like tax.'}</p>
 		{/if}
 	</div>
 

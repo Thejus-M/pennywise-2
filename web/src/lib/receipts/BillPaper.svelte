@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ReadStatus from './ReadStatus.svelte';
 	import { grouped } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	// The text bill, one look everywhere: the shop, when and where, every item,
@@ -232,7 +233,7 @@
 		<button type="button" class="link more" onclick={() => (unfolded = true)}><Icon name="down" size={14} /> {items.length - shownItems.length} more items</button>
 	{/if}
 	{#if !items.length && !compact && (receipt.scanning || receipt.readState === 'failed')}
-		<p class="none">{receipt.scanning ? 'The photo is being read. Its items show here when it is done.' : 'The photo could not be read. Add the items by hand, or read it again.'}</p>
+		{#if receipt.scanning}<div class="live"><ReadStatus id={receipt.id} lines /></div>{:else}<p class="none">The photo could not be read. Add the items by hand, or read it again.</p>{/if}
 	{/if}
 
 	{#if editable && arrange && adding !== 'item' && !receipt.scanning}
@@ -361,6 +362,7 @@
 {/snippet}
 
 <style>
+	.live { padding: 14px 18px; }
 	.fuel { margin: 4px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px 14px; }
 	.fuel dt { font-size: 12px; color: var(--dim-2); }
 	.fuel dd { margin: 0; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }

@@ -15,6 +15,8 @@
 	const show = (v: unknown) => (v !== null && v !== undefined && v !== '') || (editable && blank());
 	const p = $derived(receipt.trip ?? {});
 	const save = (set: Record<string, unknown>, what: string) => store.editBill(receipt.id, [{ op: 'block', block: 'trip', set }], `${what} saved.`);
+	/** Paid, less the card's 1% that came back. */
+	const net = $derived(txn ? Math.abs(txn.amount) - (txn.fuelBack ?? 0) : 0);
 	const has = $derived(p.trip_tenths != null);
 	const since = $derived(receipt.facts?.since ?? null);
 	const most = $derived(p.fuel_max ?? 0);
@@ -53,14 +55,14 @@
 	{/if}
 
 	<dl>
-		{#if txn}<div><dt>Paid for petrol</dt><dd>{rs(Math.abs(txn.amount))}</dd></div>{/if}
+		{#if txn}<div><dt>Petrol cost</dt><dd>{rs(net)}</dd></div>{/if}
 		{#if show(receipt.date)}<div><dt>Date</dt><dd><InlineEdit value={receipt.date} text={receipt.date ? M.formatDate(receipt.date) : ''} kind="date" label="Date" {editable} empty="Add the date" onsave={(value) => store.editBill(receipt.id, [{ op: 'head', field: 'date', value }], 'Date saved.')} /></dd></div>{/if}
 		{#if receipt.facts?.litres_ml}<div><dt>Petrol</dt><dd>{litres(receipt.facts.litres_ml)}</dd></div>{/if}
 		{#if receipt.facts?.rate}<div><dt>Price of a litre</dt><dd>{rs(receipt.facts.rate)}</dd></div>{/if}
 		{#if since}
 			<div><dt>Since {M.formatDate(since.on)}</dt><dd>{km(since.km_tenths)} km</dd></div>
 			{#if since.km_per_litre_tenths}<div><dt>About</dt><dd>{km(since.km_per_litre_tenths)} km a litre</dd></div>{/if}
-			<div><dt>Cost for each km</dt><dd>{rs(since.per_km_minor / 100)}</dd></div>
+			<div><dt>Cost for each km</dt><dd>{rs(net / (since.km_tenths / 10))}</dd></div>
 		{/if}
 	</dl>
 	{#if txn && !since && p.trip_sure}<p class="later">With a sure trip value at the fill before this one, the cost for each km shows here.</p>{/if}

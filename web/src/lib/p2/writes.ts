@@ -292,6 +292,13 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			await command('refund.reject', { id: link });
 			return;
 		}
+		case 'refund-yes': {
+			const link = await refundLinkOf(pos[0], 'suggested');
+			if (link) return commandWithId('refund.confirm', { id: link });
+			return;
+		}
+		case 'fuel-returns':
+			return commandWithId('refund.fuel', {});
 		case 'refund-expect':
 			await command('refund.expect', { purchase_txn_id: pos[0] });
 			return;

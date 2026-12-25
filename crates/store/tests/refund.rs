@@ -378,3 +378,104 @@ fn hiding_a_copy_survives_a_new_read() {
     assert_eq!(n(&v), 1);
     assert_eq!(v.month().expense_minor, 10_00);
 }
+
+fn petrol_vault(lines: Vec<ReadLine>) -> (V, String) {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let end = lines.last().unwrap().balance_minor.unwrap();
+    v.import(&conn, &read(lines, end, "2026-12-20")).unwrap();
+    (v, conn)
+}
+
+/// The card's 1% on petrol comes back as a line of its own. The import puts it in the
+/// petrol payment: no income, and the petrol counts what it cost in the end.
+#[test]
+fn a_petrol_return_goes_into_its_payment() {
+    let lines = || {
+        vec![
+            line("2026-12-01", -505_90, "HP PETROL PUMP", 99_494_10, 0),
+            line("2026-12-02", -40_00, "TEA STALL", 99_454_10, 1),
+            line("2026-12-09", 5_00, "PETRO SURCHARGE WAIVER", 99_459_10, 2),
+        ]
+    };
+    let (mut v, conn) = petrol_vault(lines());
+    let (id, state) = refund_of(&v, "PETRO SURCHARGE WAIVER").unwrap();
+    assert_eq!(state, "linked");
+    let m = v.month();
+    assert_eq!((m.income_minor, m.expense_minor), (0, 540_90));
+    let row = views::txns(&v.v.main, &views::TxnFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|r| r.text == "PETRO SURCHARGE WAIVER")
+        .unwrap();
+    assert_eq!(row.refund_of, Some(v.txn_id("HP PETROL PUMP")));
+    v.healthy();
+    // "Not for this payment" stays, also after the next fetch.
+    v.run("refund.reject", json!({ "id": id })).unwrap();
+    v.import(&conn, &read(lines(), 99_459_10, "2026-12-20"))
+        .unwrap();
+    v.run("refund.scan", json!({})).unwrap();
+    assert_eq!(
+        refund_of(&v, "PETRO SURCHARGE WAIVER").unwrap().1,
+        "rejected"
+    );
+    assert!(v.run("refund.fuel", json!({})).is_err());
+    v.healthy();
+}
+
+/// A return that the user gave a category waits for the button. One undo takes the
+/// match back, and no later scan does it again.
+#[test]
+fn old_petrol_returns_wait_for_the_user() {
+    let back = "Fuel Cashback Rebates";
+    let open = |v: &V| {
+        pennywise_store::refund::fuel_returns(&v.v.main, "", true)
+            .unwrap()
+            .len()
+    };
+    for sorted in [true, false] {
+        // The return is here first: its payment comes with a later fetch.
+        let (mut v, conn) = petrol_vault(vec![line("2026-12-09", 5_00, back, 100_005_00, 0)]);
+        assert!(refund_of(&v, back).is_none());
+        let id = v.txn_id(back);
+        if sorted {
+            let c = cat(&v, "shopping");
+            v.run("txn.categorise", json!({ "id": id, "category_id": c }))
+                .unwrap();
+        }
+        let pump = vec![line("2026-12-01", -505_00, "HP PETROL PUMP", 99_500_00, 0)];
+        v.import(&conn, &read(pump, 99_500_00, "2026-12-20"))
+            .unwrap();
+        let mine = |v: &V| -> Option<String> {
+            v.v.main
+                .query_row(
+                    "SELECT category_id FROM txn_user WHERE txn_id = ?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(None)
+        };
+        assert_eq!(refund_of(&v, back).is_none(), sorted);
+        if !sorted {
+            continue;
+        }
+        assert_eq!(open(&v), 1);
+        let (c, r) = v.run("refund.fuel", json!({})).unwrap();
+        assert_eq!(r["linked"], json!(1));
+        assert_eq!(refund_of(&v, back).unwrap().1, "linked");
+        assert_eq!((mine(&v), open(&v)), (None, 0));
+        v.healthy();
+        v.run("undo", json!({ "target": c })).unwrap();
+        assert!(mine(&v).is_some() && refund_of(&v, back).is_none());
+        // Even with no category of its own again.
+        v.run("txn.categorise", json!({ "id": id, "category_id": null }))
+            .unwrap();
+        v.run("refund.scan", json!({})).unwrap();
+        assert!(refund_of(&v, back).is_none());
+        assert_eq!(open(&v), 1);
+        v.healthy();
+    }
+}

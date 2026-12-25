@@ -1,0 +1,212 @@
+//! The poster of a film on a movie ticket, from Wikipedia. Only the name of the
+//! film leaves this computer. The picture is kept in the user's vault.
+
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
+use crate::tenancy::UserDb;
+use crate::vehicles::{encoded, get};
+use axum::Json;
+use axum::extract::{Path, State};
+use pennywise_store::bill;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ask {
+    /// Another name to look for, typed by the user. Else the one on the ticket.
+    #[serde(default)]
+    film: Option<String>,
+    /// The page the user picked from the list.
+    #[serde(default)]
+    take: Option<String>,
+}
+
+/// `POST /api/v1/bills/{id}/poster`: `{saved}` when one film has this name, else
+/// `{found}`: up to four pages with their pictures, for the user to pick from.
+pub async fn find(
+    State(st): State<AppState>,
+    db: UserDb,
+    Path(id): Path<String>,
+    Json(a): Json<Ask>,
+) -> ApiResult<Json<Value>> {
+    let id2 = id.clone();
+    let (kind, film, year) = db
+        .with(move |v| {
+            let Some((film, year)) = bill::film(&v.main, &id2)? else {
+                return Ok(None);
+            };
+            Ok(Some((bill::cut_kind(&v.main, &id2)?, film, year)))
+        })
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    if db.demo {
+        return Err(ApiError::invalid("the demo does not ask the internet"));
+    }
+    if kind != "movie" {
+        return Err(ApiError::invalid("only a movie ticket has a poster"));
+    }
+    let film = a.film.or(film).unwrap_or_default();
+    let name = film.trim();
+    if name.is_empty() || name.chars().count() > 120 || name.chars().any(char::is_control) {
+        return Err(ApiError::invalid("type the name of the film first"));
+    }
+    let away = || ApiError::invalid("Wikipedia did not answer. Try again later.");
+    let raw = get(&search_url(name), 512 * 1024).await.ok_or_else(away)?;
+    let answer: Value = serde_json::from_slice(&raw).map_err(|_| away())?;
+    let films = films(&answer);
+    let one = match &a.take {
+        Some(t) => films.iter().find(|f| f.title == *t),
+        None => sure(&films, name, year),
+    };
+    let Some(f) = one else {
+        let mut out = Vec::new();
+        for f in &films {
+            if let Some(b) = get(&f.picture, 2 * 1024 * 1024).await
+                && let Some(mime) = crate::bills::sniff(&b)
+            {
+                out.push(json!({ "title": f.title, "what": f.what, "mime": mime,
+                    "image_b64": data_encoding::BASE64.encode(&b) }));
+            }
+        }
+        return Ok(Json(json!({ "saved": false, "found": out })));
+    };
+    let bytes = get(&f.picture, 2 * 1024 * 1024).await.ok_or_else(away)?;
+    let mime = crate::bills::sniff(&bytes).ok_or_else(away)?;
+    // The cutter does not have to look for a poster on the photo any more.
+    let cut = crate::bills::cutter(&st);
+    db.with(move |v| {
+        let blob = bill::put_photo(&v.blobs, &bytes, mime)?;
+        let args = json!({ "id": id, "photos": [{ "line": 0, "poster": true, "blob_id": blob }], "cut": cut });
+        UserDb::server_cmd(v, "bill.item_photos", &args)
+    })
+    .await?;
+    db.changed().await;
+    Ok(Json(json!({ "saved": true, "title": f.title })))
+}
+
+struct Film {
+    title: String,
+    what: String,
+    picture: String,
+}
+
+fn search_url(name: &str) -> String {
+    format!(
+        "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch={}%20film\
+         &gsrlimit=6&prop=pageimages%7Cdescription&piprop=thumbnail&pilicense=any&pithumbsize=400",
+        encoded(name.split(['(', '[']).next().unwrap_or(name).trim())
+    )
+}
+
+/// The films of an answer that have a picture, in its own order.
+fn films(found: &Value) -> Vec<Film> {
+    let mut all: Vec<&Value> = found["query"]["pages"]
+        .as_object()
+        .map(|m| m.values().collect())
+        .unwrap_or_default();
+    all.sort_by_key(|p| p["index"].as_i64().unwrap_or(i64::MAX));
+    all.into_iter()
+        .filter_map(|p| {
+            let what = p["description"].as_str()?;
+            let low = what.to_lowercase();
+            // "2010 film by …", not "film director" and not "soundtrack album".
+            let film = low
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| w == "film")
+                && ![
+                    "actor",
+                    "actress",
+                    "director and",
+                    "film director",
+                    "festival",
+                    "soundtrack",
+                    "album",
+                ]
+                .iter()
+                .any(|w| low.contains(w));
+            let url = p["thumbnail"]["source"].as_str()?;
+            (film && crate::vehicles::on_wikimedia(url)).then(|| Film {
+                title: p["title"].as_str().unwrap_or_default().to_string(),
+                what: what.to_string(),
+                picture: url.to_string(),
+            })
+        })
+        .take(4)
+        .collect()
+}
+
+/// "Dune: Part Two (2024 film)" and "DUNE PART TWO (UA) - English" are one name.
+fn plain(name: &str) -> String {
+    let cut = name.split(['(', '[']).next().unwrap_or(name);
+    cut.to_lowercase()
+        .replace('&', " and ")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The one film with this very name. Of several, the one of the ticket's year.
+fn sure<'a>(films: &'a [Film], name: &str, year: Option<i32>) -> Option<&'a Film> {
+    let want = plain(name);
+    let same: Vec<&Film> = films.iter().filter(|f| plain(&f.title) == want).collect();
+    let of_year = |f: &&&Film| {
+        year.is_some_and(|y| {
+            [y, y - 1]
+                .iter()
+                .any(|y| f.what.contains(&y.to_string()) || f.title.contains(&y.to_string()))
+        })
+    };
+    match same.as_slice() {
+        [one] => Some(one),
+        many => {
+            let mut hit = many.iter().filter(of_year);
+            let first = hit.next()?;
+            hit.next().is_none().then_some(*first)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(i: i64, title: &str, what: &str) -> Value {
+        json!({ "index": i, "title": title, "description": what,
+            "thumbnail": { "source": "https://upload.wikimedia.org/x.jpg" } })
+    }
+
+    #[test]
+    fn the_film_with_the_name_and_no_soundtrack() {
+        let a = json!({ "query": { "pages": {
+            "1": page(2, "Paper Lighthouse (soundtrack)", "2026 soundtrack album"),
+            "2": page(1, "Paper: Lighthouse", "2026 Indian film by A. Person"),
+            "3": page(3, "A. Person", "Indian film director"),
+            "4": { "index": 4, "title": "No picture", "description": "2020 film" },
+        } } });
+        let f = films(&a);
+        assert_eq!(f.len(), 1);
+        assert!(sure(&f, "PAPER LIGHTHOUSE (UA16+)", None).is_some());
+        assert!(sure(&f, "Paper", None).is_none());
+    }
+
+    #[test]
+    fn of_two_with_one_name_the_year_tells() {
+        let a = json!({ "query": { "pages": {
+            "1": page(1, "Lighthouse (1990 film)", "1990 film"),
+            "2": page(2, "Lighthouse (2026 film)", "2026 film"),
+        } } });
+        let f = films(&a);
+        assert_eq!(
+            sure(&f, "Lighthouse", Some(2026)).unwrap().title,
+            "Lighthouse (2026 film)"
+        );
+        assert!(sure(&f, "Lighthouse", None).is_none());
+        // Only the name is in the address, without the rating and the language of the ticket.
+        assert!(
+            search_url("Lighthouse (UA16+) - English").contains("gsrsearch=Lighthouse%20film&")
+        );
+        assert!(search_url("Lighthouse & Co").contains("gsrsearch=Lighthouse%20%26%20Co%20film&"));
+    }
+}

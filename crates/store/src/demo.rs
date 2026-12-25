@@ -914,7 +914,8 @@ fn kinds(
             card,
             day(n),
             true,
-            300,
+            // The card takes 1% more than the pump's slip says.
+            if n == 33 { 300 } else { 303 },
             "UPI/HP petrol pump",
             Some("transport.fuel"),
             "card_online",
@@ -937,6 +938,17 @@ fn kinds(
                 "items": [{"description": "Petrol", "qty": 2.985, "unit": "L", "rate": 100.5, "amount": 300.0}]}}),
         )?;
     }
+    // The 1% of one fill came back; the newest one still waits for it.
+    f.pay(
+        card,
+        day(9),
+        false,
+        3,
+        "PETRO SURCHARGE WAIVER",
+        None,
+        "card_online",
+    )?;
+    f.run("refund.scan", json!({}))?;
     Ok(())
 }
 

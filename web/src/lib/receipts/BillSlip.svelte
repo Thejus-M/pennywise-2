@@ -53,11 +53,13 @@
 			{/each}
 		</div>
 	{/if}
+	{#if s.printed != null || receipt.total != null}
 	<div class="rule"></div>
 	<div class="rows total">
 		<span class="d">Total</span>
 		{#if print}<span class="a" use:countUp={{ value: totalValue, format: r }}></span>{:else}<span class="a">{r(s.printed ?? receipt.total)}</span>{/if}
 	</div>
+	{/if}
 	{#if receipt.paymentMethod || receipt.saved}
 		<p class="foot">
 			{#if receipt.paymentMethod}Paid by {receipt.paymentMethod}{/if}{#if receipt.paymentMethod && receipt.saved} · {/if}{#if receipt.saved}You saved <span class="num">{r(receipt.saved)}</span>{/if}

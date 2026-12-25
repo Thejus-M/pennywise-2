@@ -222,6 +222,8 @@ pub struct TxnRow {
     /// suggested (a refund waits for a yes), linked (a refund), pending (a
     /// purchase waits for its refund), refunded (a purchase with refunds).
     pub refund: Option<String>,
+    /// For money that came back: the payment it belongs to (or may belong to).
+    pub refund_of: Option<String>,
     /// Likely a copy of another payment.
     pub dup: bool,
     /// The payee's name, when the narration names one.
@@ -326,7 +328,9 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
           AND ss.deleted_at IS NULL JOIN person p ON p.id = ss.person_id \
           WHERE sp.txn_id = t.id AND sp.deleted_at IS NULL), \
          EXISTS (SELECT 1 FROM recurring rc WHERE rc.payee_id = d0.payee_id AND rc.deleted_at IS NULL \
-          AND rc.ended_on IS NULL), l.source AS link_source \
+          AND rc.ended_on IS NULL), l.source AS link_source, \
+         (SELECT f.purchase_txn_id FROM refund_link f WHERE f.refund_txn_id = t.id AND f.deleted_at IS NULL \
+          AND f.state IN ('linked', 'suggested') LIMIT 1) AS refund_of \
          FROM txn t \
          LEFT JOIN transfer_link l ON l.deleted_at IS NULL AND l.state <> 'rejected' \
               AND (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
@@ -404,6 +408,7 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
                         None => None,
                     },
                     refund: r.get(18)?,
+                    refund_of: r.get("refund_of")?,
                     dup: r.get(19)?,
                     payee: r.get(20)?,
                     name: None,

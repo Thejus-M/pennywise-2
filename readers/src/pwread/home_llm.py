@@ -89,10 +89,11 @@ def up() -> bool:
 
 
 def answer(prompt: str, images: list[str] | None = None, num_predict: int = 2000, think: bool = False,
-           on_text=None) -> dict | None:
+           on_text=None, on_start=None) -> dict | None:
     """{"text", "model", "stats", "capped"} (stats named as Ollama names them), or None. `images`: base64 JPEG.
     `think` is off: the 9B model was as good without it as the local one with it (6 of 8 on made-up
     payments, 2026-12-25), and it writes only about 6 words a second.
+    `on_start(model)`: the server took the question.
     `on_text(kind, piece)`: each piece as it comes, kind "thinking" or "answer"."""
     global _last_task
     setup = _setup()
@@ -114,6 +115,8 @@ def answer(prompt: str, images: list[str] | None = None, num_predict: int = 2000
                 "chat_template_kwargs": {"enable_thinking": bool(think)}}
         req = urllib.request.Request(setup[0] + "/v1/chat/completions", data=json.dumps(body).encode(), headers={
             "Authorization": "Bearer " + setup[1], "Content-Type": "application/json"})
+        if on_start:
+            on_start(Path(str(props.get("model_path") or "model")).name.removesuffix(".gguf"))
         text, reason, times = [], "", {}
         with _open(req, timeout=TIMEOUT) as r:
             for raw in r:

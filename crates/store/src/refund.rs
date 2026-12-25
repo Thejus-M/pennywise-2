@@ -15,7 +15,7 @@
 use crate::command::CmdError;
 use crate::{NOW_SQL, new_id};
 use pennywise_core::calendar::Date;
-use pennywise_core::refund as core;
+use pennywise_core::{fuel, refund as core};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -85,7 +85,151 @@ fn load(tx: &Transaction, sql: &str, since: &str) -> R<Vec<core::Tx>> {
         .collect())
 }
 
-/// `refund.scan` (also run after every import): suggest refunds.
+/// The petrol returns of the card that have a petrol payment and are not matched
+/// with it yet (see `core::fuel`). An import looks at the last months and at money
+/// that the user has not sorted; `all` looks at everything, for the user's button.
+pub fn fuel_returns(conn: &Connection, since: &str, all: bool) -> crate::Result<Vec<fuel::Found>> {
+    let sql = "SELECT t.id, t.account_id, t.booked_on, t.amount_minor, t.text FROM txn t \
+         LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
+         WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status IN ('settled', 'pending') \
+         AND LOCKFREE AND t.amount_minor > 0 AND t.booked_on >= ?1 AND u.flow IS NULL \
+         AND (?2 OR u.category_id IS NULL) \
+         AND NOT EXISTS (SELECT 1 FROM txn_alloc x WHERE x.txn_id = t.id AND x.deleted_at IS NULL) \
+         AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE l.deleted_at IS NULL AND l.state <> 'rejected' \
+              AND (l.out_txn_id = t.id OR l.in_txn_id = t.id)) \
+         AND NOT EXISTS (SELECT 1 FROM refund_link f WHERE f.refund_txn_id = t.id \
+              AND ((f.deleted_at IS NULL AND NOT (?2 AND f.state = 'suggested')) \
+                   OR (NOT ?2 AND f.deleted_at IS NOT NULL AND f.state = 'linked')))"
+        .replace("LOCKFREE", crate::lock::NOT_LOCKED);
+    let backs: Vec<fuel::Back> = conn
+        .prepare_cached(&sql)?
+        .query_map(params![since, all], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|r| fuel::says_return(&r.4))
+        .filter_map(|(id, account, day, amount_minor, _)| {
+            Date::parse(&day).map(|day| fuel::Back {
+                id,
+                account,
+                day,
+                amount_minor,
+            })
+        })
+        .collect();
+    let Some(first) = backs
+        .iter()
+        .map(|b| b.day)
+        .min()
+        .and_then(|d| d.add_days(-fuel::RETURN_DAYS))
+    else {
+        return Ok(Vec::new());
+    };
+    let sql = format!(
+        "SELECT t.id, t.account_id, t.booked_on, t.amount_minor, \
+         t.text || ' ' || coalesce((SELECT p.name FROM payee p WHERE p.id = d.payee_id), ''), \
+         coalesce(c.key = 'transport.fuel' OR lower(c.name) LIKE '%petrol%' OR lower(c.name) LIKE '%fuel%', 0) \
+          OR EXISTS (SELECT 1 FROM bill b WHERE b.txn_id = t.id AND b.link_state = 'linked' AND b.deleted_at IS NULL \
+              AND (json_extract(b.details, '$.kind') = 'petrol' OR json_type(b.details, '$.fuel') = 'object')), \
+         (SELECT b.total_minor FROM bill b WHERE b.txn_id = t.id AND b.link_state = 'linked' AND b.deleted_at IS NULL \
+              AND json_type(b.details, '$.fuel') = 'object' AND b.total_minor > 0 ORDER BY b.created_at, b.id LIMIT 1), \
+         {} \
+         FROM txn t LEFT JOIN d_txn d ON d.txn_id = t.id \
+          AND d.line_no = (SELECT min(x.line_no) FROM d_txn x WHERE x.txn_id = t.id) \
+         LEFT JOIN category c ON c.id = d.category_id \
+         WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status IN ('settled', 'pending') \
+         AND {} AND t.amount_minor < 0 AND t.booked_on >= ?1 \
+         AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE l.deleted_at IS NULL AND l.state = 'linked' \
+              AND l.out_txn_id = t.id) \
+         AND NOT EXISTS (SELECT 1 FROM refund_link f WHERE f.deleted_at IS NULL AND f.purchase_txn_id = t.id \
+              AND f.refund_txn_id IS NOT NULL AND f.state = 'linked')",
+        crate::vehicle::OF_TXN,
+        crate::lock::NOT_LOCKED
+    );
+    let paid: Vec<fuel::Paid> = conn
+        .prepare_cached(&sql)?
+        .query_map([first.to_string()], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, bool>(5)?,
+                r.get::<_, Option<i64>>(6)?,
+                r.get::<_, Option<String>>(7)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|p| !fuel::says_surcharge(&p.4))
+        .filter_map(
+            |(id, account, day, amount, words, known, bill_minor, vehicle)| {
+                Some(fuel::Paid {
+                    id,
+                    account,
+                    day: Date::parse(&day)?,
+                    paid_minor: -amount,
+                    bill_minor,
+                    fuel: known || fuel::sells(&words),
+                    vehicle,
+                })
+            },
+        )
+        .collect();
+    Ok(fuel::returns(&backs, &paid))
+}
+
+fn put_fuel(tx: &Transaction, f: &fuel::Found, state: &str, source: &str) -> R<()> {
+    tx.execute(
+        &format!(
+            "INSERT INTO refund_link (id, purchase_txn_id, refund_txn_id, certainty, state, source, \
+             created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, {NOW_SQL}, {NOW_SQL})"
+        ),
+        params![new_id(), f.paid_id, f.back_id, if f.sure { 3 } else { 1 }, state, source],
+    )?;
+    Ok(())
+}
+
+/// `refund.fuel`: the user wants every petrol return in its petrol payment, old
+/// ones and ones with a category of their own too. That category goes, since the
+/// money counts with the petrol now. Only sure matches; one undo takes all back.
+pub fn match_fuel(tx: &Transaction, _: &Scan) -> R<Value> {
+    let found = fuel_returns(tx, "", true)?;
+    let mut linked = 0;
+    for f in found.iter().filter(|f| f.sure) {
+        tx.execute(
+            &format!(
+                "UPDATE refund_link SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} \
+                 WHERE refund_txn_id = ?1 AND deleted_at IS NULL"
+            ),
+            [&f.back_id],
+        )?;
+        tx.execute(
+            &format!(
+                "UPDATE txn_user SET category_id = NULL, updated_at = {NOW_SQL} \
+                 WHERE txn_id = ?1 AND category_id IS NOT NULL"
+            ),
+            [&f.back_id],
+        )?;
+        put_fuel(tx, f, "linked", "user")?;
+        linked += 1;
+    }
+    if linked == 0 {
+        return Err(rejected("every petrol return is in its payment already"));
+    }
+    Ok(json!({ "linked": linked }))
+}
+
+/// `refund.scan` (also run after every import): put petrol returns in their
+/// payment, and suggest other refunds.
 pub fn scan(tx: &Transaction) -> R<Value> {
     let newest: Option<String> = tx.query_row(
         "SELECT max(booked_on) FROM txn WHERE deleted_at IS NULL",
@@ -100,6 +244,9 @@ pub fn scan(tx: &Transaction) -> R<Value> {
         return Ok(json!({ "suggested": 0 }));
     };
     let since = since.to_string();
+    for f in fuel_returns(tx, &since, false)? {
+        put_fuel(tx, &f, if f.sure { "linked" } else { "suggested" }, "auto")?;
+    }
     // Money in nobody decided about: no category or flow from the user, not a
     // transfer, not already a refund.
     let refunds = load(

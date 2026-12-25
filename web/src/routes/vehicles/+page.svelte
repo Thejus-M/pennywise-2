@@ -2,23 +2,19 @@
 	// The user's vehicles: a picture, the basic facts, and what each one costs. Petrol with no vehicle yet is
 	// asked for here too, a few at a time.
 	/* eslint-disable @typescript-eslint/no-explicit-any */
-	import { grouped } from '#lib/format.ts';
-	import { slide } from 'svelte/transition';
-	import { quintOut, reduced } from '#lib/motion.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
-	import Icon from '#lib/ui/Icon.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import Cluster from '#lib/vehicles/Cluster.svelte';
 	import VehicleForm from '#lib/vehicles/VehicleForm.svelte';
 	import VehicleTag from '#lib/vehicles/VehicleTag.svelte';
-	import { costsOf, factsOf, iconOf, isPetrol, lineOf, photoOf, type Vehicle } from '#lib/vehicles/vehicles.ts';
+	import { costsOf, isPetrol, type Vehicle } from '#lib/vehicles/vehicles.ts';
 	import { costOf, refundedMap } from '#lib/insights.ts';
 	import { openTransaction } from '#lib/open.ts';
 	import { store, M } from '#lib/store.svelte.ts';
 
 	let adding = $state(false);
 	let edit = $state<Vehicle | null>(null);
-	let openId = $state('');
 	let all = $state(false);
 	const byId = $derived(new Map<string, any>(store.transactions.map((t: any) => [t.id, t])));
 	const refunded = $derived(refundedMap(store.transactions));
@@ -29,7 +25,6 @@
 	}));
 	const open = $derived(store.transactions.filter((t: any) => !t.vehicleId && isPetrol(t, bills(t.id))));
 	const rs = (n: number) => '₹' + M.formatGrouped(n);
-	const one = (n: number) => String(Math.round(n * 10) / 10);
 </script>
 
 <main class="pw-page page" class:wide={store.wide}>
@@ -54,33 +49,15 @@
 		</section>
 	{/if}
 
-	<div class="grid">
-		{#each cards as { v, rows, c } (v.id)}
-			<article class="card veh" aria-label={v.name}>
-				{#if photoOf(v)}<img class="pic" src={photoOf(v)} alt={v.model || v.name} loading="lazy" />{/if}
-				<div class="top">
-					{#if !photoOf(v)}<span class="ic"><Icon name={iconOf(v.kind)} size={24} /></span>{/if}
-					<div class="nm"><h2>{v.name}</h2>{#if lineOf(v)}<p>{lineOf(v)}</p>{/if}{#if factsOf(v)}<p>{factsOf(v)}</p>{/if}</div>
-					<Button small kind="quiet" icon="pencil" label="Change {v.name}" disabled={store.offline} onclick={() => (edit = v)}>Change</Button>
-				</div>
-				{#if rows.length}
-					<dl>
-						{#if c.fills}<div><dt>Petrol</dt><dd class="num">{rs(c.petrol)}</dd><small>{c.fills} {c.fills === 1 ? 'fill' : 'fills'}{c.litres ? ` · ${one(c.litres)} L` : ''}</small></div>{/if}
-						{#if c.perKm !== null}<div><dt>For each km</dt><dd class="num">₹{c.perKm.toFixed(2)}</dd></div>{/if}
-						{#if c.kmPerLitre !== null}<div><dt>With a litre</dt><dd class="num">{one(c.kmPerLitre)} km</dd></div>{/if}
-						{#if c.odometer !== null}<div><dt>Driven in all</dt><dd class="num">{grouped(c.odometer, 0)} km</dd></div>{/if}
-						{#if c.other}<div><dt>Other costs</dt><dd class="num">{rs(c.other)}</dd></div>{/if}
-					</dl>
-					<button type="button" class="more" aria-expanded={openId === v.id} onclick={() => (openId = openId === v.id ? '' : v.id)}>{rows.length} {rows.length === 1 ? 'payment' : 'payments'}<Icon name={openId === v.id ? 'up' : 'down'} size={14} /></button>
-					{#if openId === v.id}
-						<div transition:slide={{ duration: reduced() ? 0 : 220, easing: quintOut }}>
-							<ul class="rows">{#each rows.slice(0, 30) as t (t.id)}<li><button type="button" class="pay" onclick={() => openTransaction(t.id)}><span>{M.transactionDisplayName(t, store.merchantNames)}<small>{M.formatFullDate(t.date)}</small></span><b class="num">{rs(Math.abs(t.amount))}</b></button></li>{/each}</ul>
-							{#if v.about}<p class="about">{v.about}{#if v.source_url}{' '}<a href={v.source_url} target="_blank" rel="noreferrer noopener">From Wikipedia</a>{/if}</p>{/if}
-						</div>
-					{/if}
-				{/if}
-			</article>
-		{/each}
+	{#if store.snap?.fuelReturns}
+		<section class="card back">
+			<div><h2>{store.snap.fuelReturns} petrol {store.snap.fuelReturns === 1 ? 'return' : 'returns'} came back</h2><p>The card took 1% more at the pump and gave it back later. Put each one in its petrol payment?</p></div>
+			<Button kind="tonal" disabled={store.offline} onclick={() => void store.matchFuelReturns()}>Yes, put them in</Button>
+		</section>
+	{/if}
+
+	<div class="grid" class:one={store.vehicles.length === 1}>
+		{#each cards as { v, rows, c } (v.id)}<Cluster {v} {rows} {c} {bills} onedit={() => (edit = v)} />{/each}
 	</div>
 </main>
 {#if adding}<VehicleForm onclose={() => (adding = false)} />{/if}
@@ -99,20 +76,10 @@
 	.pay span { min-width: 0; display: grid; overflow-wrap: anywhere; }
 	.pay small { color: var(--dim-2); font-size: 12.5px; }
 	.pay:active { background: var(--fill-pressed); }
-	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; align-items: start; }
-	.veh { padding: 0 16px 14px; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; justify-items: start; }
-	.veh > * { width: 100%; }
-	.pic { width: calc(100% + 32px); max-width: none; margin: 0 -16px; aspect-ratio: 16 / 9; object-fit: cover; background: var(--chip); }
-	.top { display: flex; align-items: flex-start; gap: 12px; }
-	.top:first-child { padding-top: 14px; }
-	.ic { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-md); background: var(--chip); color: var(--dim-1); }
-	.nm { flex: 1; min-width: 0; }
-	.nm p { margin: 2px 0 0; color: var(--dim-2); font-size: 13px; overflow-wrap: anywhere; }
-	dl { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-	dt, dl small { color: var(--dim-2); font-size: 12.5px; }
-	dd { margin: 1px 0 0; font-size: 18px; font-weight: 700; }
-	.more { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--dim-1); font-size: 13.5px; font-weight: 600; }
-	.about { color: var(--dim-2); font-size: 13px; line-height: 1.45; }
-	.about a { color: var(--accent-text); font-weight: 600; }
+	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; align-items: start; }
+	.grid.one { max-width: 760px; }
+	.back { grid-template-columns: minmax(0, 1fr); }
+	.back p { margin: 2px 0 0; color: var(--dim-2); font-size: 13.5px; line-height: 1.4; }
+	.back :global(button) { justify-self: start; }
 	@media (hover: hover) { .pay:hover { background: var(--fill-hover); } }
 </style>
