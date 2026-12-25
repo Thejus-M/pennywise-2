@@ -5,6 +5,7 @@
 	// count is the number of rows the pick shows. One list for the toolbar
 	// popover (laptop) and the filter sheet (phone).
 	import { store } from '#lib/store.svelte.ts';
+	import FilterTile from '#lib/ui/FilterTile.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import { categoryCounts, NO_CATEGORY, UNCATEGORIZED, UNCATEGORIZED_LABEL } from '#lib/categories.ts';
 
@@ -23,7 +24,7 @@
 	const shown = $derived(
 		term
 			? all.filter((c) => label(c.name).toLowerCase().includes(term) || c.subs.some(([s]) => s.toLowerCase().includes(term)))
-			: all
+			: all.filter((c) => c.n > 0 || touched(c.name))
 	);
 	const isPin = (name: string) => pins.includes(name);
 	/** The subcategories worth listing: more than "no subcategory" alone. */
@@ -48,38 +49,27 @@
 			<button type="button" onclick={() => (store.picks = [])}>Clear</button>
 		</div>
 	{/if}
-	<ul class="list" role="list">
+	<!-- Circles, as in the category picker. The subcategories of a picked one open in a row under its line. -->
+	<div class="grid" role="group" aria-label="Categories">
 		{#each shown as c (c.name)}
-			{@const on = has(c.name)}
-			{@const part = !on && touched(c.name)}
-			<li>
-				<button class="row" class:on class:part class:dead={c.n === 0 && !touched(c.name)} aria-pressed={on} onclick={() => pick(c)}>
-					<span class="ic">
-						{#if isPin(c.name)}<span class="q">?</span>{:else}<CatAvatar category={c.name} amount={-1} size={24} badge={false} />{/if}
-					</span>
-					<span class="nm">{label(c.name)}</span>
-					<span class="n">{c.n}</span>
-					<span class="ck" aria-hidden="true">{#if on}✓{:else if part}–{/if}</span>
-				</button>
-				{#if open(c)}
-					<ul class="subs" role="list">
-						{#each subsOf(c) as [s, n] (s)}
-							{@const son = has(c.name, s)}
-							<li>
-								<button class="row sub" class:on={son} aria-pressed={son} onclick={() => pickSub(c, s)}>
-									<span class="nm">{subLabel(s)}</span>
-									<span class="n">{n}</span>
-									<span class="ck" aria-hidden="true">{#if son}✓{/if}</span>
-								</button>
-							</li>
-						{/each}
-					</ul>
-				{/if}
-			</li>
+			<div class="cell" class:part={touched(c.name) && !has(c.name)}>
+				<FilterTile label={label(c.name)} count={c.n} active={has(c.name)} onclick={() => pick(c)}>
+					{#snippet icon()}{#if isPin(c.name)}<span class="q">?</span>{:else}<CatAvatar category={c.name} amount={-1} size={48} badge={false} />{/if}{/snippet}
+				</FilterTile>
+			</div>
+			{#if open(c) && subsOf(c).length}
+				<div class="subs" role="group" aria-label="Subcategories of {label(c.name)}">
+					{#each subsOf(c) as [s, n] (s)}
+						<FilterTile small label={subLabel(s)} count={n} active={has(c.name, s)} onclick={() => pickSub(c, s)}>
+							{#snippet icon()}{#if s === '(none)'}<span class="q sm">–</span>{:else}<CatAvatar category={c.name} sub={s} amount={-1} size={38} badge={false} />{/if}{/snippet}
+						</FilterTile>
+					{/each}
+				</div>
+			{/if}
 		{:else}
-			<li class="none">No category matches "{q}"</li>
+			<p class="none">No category matches "{q}"</p>
 		{/each}
-	</ul>
+	</div>
 </div>
 
 <style>
@@ -106,102 +96,23 @@
 	}
 	.find input {
 		width: 100%;
-		height: 36px;
-		padding: 0 10px 0 30px;
+		height: 42px;
+		padding: 0 12px 0 34px;
+		border: 1px solid transparent;
 		border-radius: var(--r-md);
 		background: var(--chip);
 		color: var(--fg);
-		font-size: 14px;
+		font-size: 16px;
+		outline: none;
 	}
-	.list,
-	.subs {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-	.list {
-		display: grid;
-		gap: 1px;
-		max-height: min(52vh, 420px);
-		overflow-y: auto;
-		overscroll-behavior: contain;
-	}
-	.row {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		width: 100%;
-		min-height: 40px;
-		padding: 0 10px;
-		border-radius: var(--r-md);
-		text-align: left;
-		color: var(--fg);
-		font-size: 14px;
-	}
-	@media (hover: hover) { .row:hover {
-		background: var(--fill-hover);
-	} }
-	.row.on {
-		background: var(--accent-container);
-		color: var(--accent-text);
-		font-weight: 700;
-	}
-	.row.dead {
-		color: var(--dim-2);
-	}
-	.ic {
-		display: inline-grid;
-		place-items: center;
-		width: 24px;
-		height: 24px;
-		flex: none;
-	}
-	.q {
-		display: inline-grid;
-		place-items: center;
-		width: 24px;
-		height: 24px;
-		border-radius: 50%;
-		background: var(--chip);
-		color: var(--dim-1);
-		font-weight: 700;
-		font-size: 13px;
-	}
-	.nm {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.n {
-		font-variant-numeric: tabular-nums;
-		color: var(--dim-2);
-		font-size: 12px;
-	}
-	.subs {
-		margin: 1px 0 4px 34px;
-		display: grid;
-		gap: 1px;
-		border-left: 2px solid var(--border-normal);
-	}
-	.row.sub {
-		min-height: 34px;
-		font-size: 13px;
-	}
-	.none {
-		padding: 12px 10px;
-		color: var(--dim-2);
-		font-size: 13px;
-	}
-	@media (max-width: 899px) {
-		.row {
-			min-height: 44px;
-		}
-		.list {
-			max-height: none;
-		}
-	}
+	.find input:focus { border-color: var(--accent); }
+	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); grid-auto-flow: dense; gap: 8px 4px; justify-items: center; padding-top: 6px; max-height: min(56vh, 460px); overflow-y: auto; overscroll-behavior: contain; }
+	.cell.part :global(.ic > :first-child) { box-shadow: 0 0 0 2px var(--accent); }
+	.subs { grid-column: 1 / -1; justify-self: stretch; display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 6px; border-radius: var(--r-lg); background: var(--fill-normal); }
+	.q { display: grid; place-items: center; width: 48px; height: 48px; background: var(--chip); color: var(--dim-1); font-weight: 700; font-size: 18px; }
+	.q.sm { width: 38px; height: 38px; font-size: 15px; }
+	.none { grid-column: 1 / -1; padding: 12px 10px; color: var(--dim-2); font-size: 13px; }
+	@media (max-width: 899px) { .grid { max-height: none; overflow: visible; } }
 	.sel {
 		display: flex;
 		align-items: center;
@@ -212,11 +123,5 @@
 	.sel button {
 		color: var(--accent);
 		font-size: 12px;
-	}
-	.ck {
-		width: 16px;
-		text-align: center;
-		color: var(--accent);
-		font-weight: 700;
 	}
 </style>
