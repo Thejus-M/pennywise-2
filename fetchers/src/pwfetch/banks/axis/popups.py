@@ -16,9 +16,10 @@ NOT_POPUPS = ("app-cards-flyout, .submenu-container, .mat-select-panel, .mat-dat
               "input.designotp")  # the OTP dialog holds the OTP boxes: never a popup to close
 
 # Only while the login page is open. Inside, news and terms use the same words
-# ("your login can be blocked if…"), and that is no lock.
+# ("your login can be blocked if…"), and that is no lock. On the login page only a
+# lock that is there counts: "will be blocked" is advice.
 LOGIN_RULES = [
-    StopRule(r"(account|user|login|access|customer id|(internet|net) ?banking)\b.{0,40}\b(is )?(locked|blocked|disabled|suspended)|"
+    StopRule(r"(account|user|login|access|customer id|(internet|net) ?banking)\b(?:(?!\b(?:will|can|may|might|could|would|gets?|from being)\b).){0,40}\b(locked|blocked|disabled|suspended)|"
              r"(maximum|too many) (number of )?(allowed |failed |invalid |wrong )*(login )?(attempts|tries)|attempts exceeded",
              "Axis said on its login page that this login is locked or blocked. Pennywise stopped and does not try again by itself. "
              "Log in once in the Axis app or on its website to check, then fetch again."),
@@ -99,19 +100,24 @@ _CONSENT_JS = """() => {
   const no = said.find(e => /^I (do not|don'?t)/i.test((e.textContent || '').trim()));
   const yes = said.find(e => /^I agree/i.test((e.textContent || '').trim()));
   if (!no || !yes || !no.getClientRects().length) return false;
-  // The outermost box that lies over the page. Inside the page's own part, only that one goes.
-  const over = p => p.matches('dialog, [role=dialog], [role=alertdialog], .modal') || getComputedStyle(p).position === 'fixed';
-  let box = no, lies = null;
+  const words = p => (p.textContent || '').trim();
+  // The nearest box that lies over the page and has the question too, not only the two answers. A box
+  // that is a plain part of the page goes alone: the parts beside it stay.
+  const over = p => { const s = getComputedStyle(p); return p.matches('dialog, [role=dialog], [role=alertdialog], .modal') ||
+    s.position === 'fixed' || (s.position === 'absolute' && Number(s.zIndex) > 0); };
+  const asks = p => (p.contains(yes) || p.getRootNode() !== yes.getRootNode()) && words(p).length > words(no).length + words(yes).length + 20;
+  let box = no, lies = null, plain = null;
   for (let p = up(box); p && p !== document.body && p !== document.documentElement; p = up(p)) {
     if (p.matches(page) || p.querySelector(page)) break;
     box = p;
-    if (over(p)) lies = p;
+    if (!asks(p)) continue;
+    plain ||= p;
+    if (over(p)) { lies = p; break; }
   }
-  if (lies) {
-    box = lies;
+  if (lies || plain) {
+    box = lies || plain;
     // With the empty layers round it.
-    const words = p => (p.textContent || '').trim();
-    for (let p = up(box); p && p !== document.body && !p.matches(page) && !p.querySelector(page) && words(p) === words(lies); p = up(p)) box = p;
+    for (let p = up(box); p && p !== document.body && !p.matches(page) && !p.querySelector(page) && words(p) === words(box); p = up(p)) box = p;
   }
   while (box.getRootNode() instanceof ShadowRoot) box = box.getRootNode().host;
   if (!box.contains(yes) && !(box.shadowRoot && box.shadowRoot.contains(yes))) return false;
@@ -157,13 +163,17 @@ def _covers(page: Page, rules) -> list[str]:
     return notes
 
 
-def _consents(page: Page) -> list[str]:
+def _consents(page: Page, rules) -> list[str]:
     notes = []
     dialogs = page.locator(DIALOGS)
     for i in reversed(range(min(dialogs.count(), 10))):
         with suppress(PlaywrightError):
             d = dialogs.nth(i)
             if not d.is_visible() or d.locator("input.designotp").count():
+                continue
+            # A lock can be told in a box of any kind: that one is for handle_popups, which stops the fetch.
+            said = d.inner_text()
+            if any(r.pattern.search(said) for r in rules):
                 continue
             if CONSENT.search(" ".join(d.locator("button, a, [role=button]").all_inner_texts())):
                 _try_close(page, d, 4, None)  # 4: taken off the page, nothing pressed
@@ -181,11 +191,8 @@ def dismiss(page: Page) -> list[str]:
             notes.append("a consent box")
             print("popup handled (taken off the page): a consent box; its question stays open for you", flush=True)
     notes += _covers(page, rules)
-    if at_login(page):
-        # A lock can be told in a box of any kind: the rules see it before it goes.
-        return notes + handle_popups(page, DIALOGS, rules, keepalive_re=KEEPALIVE, ignore_selector=NOT_POPUPS)
     with suppress(PlaywrightError):
-        notes += _consents(page)
+        notes += _consents(page, rules)
     return notes + handle_popups(page, DIALOGS, rules, keepalive_re=KEEPALIVE, ignore_selector=NOT_POPUPS)
 
 

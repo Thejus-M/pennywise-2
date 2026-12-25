@@ -288,8 +288,8 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
 
             counts, warnings = _read_all(ch, context, page, window_from)
         finally:
+            screen.last(page)
             if logged_in:
-                screen.last(page)
                 from ...logout import log_out
                 log_out(page, (LOGOUT_BUTTON,), lambda m: ch.send("progress", stage="logout", msg=m), "Axis")
                 with suppress(Exception):

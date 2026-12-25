@@ -177,8 +177,8 @@ def sbi(ch: Channel, hello: dict, workdir: Path) -> dict:
                     print(f"card: {detail}", file=sys.stderr)
                     warnings.append(f"Card: {detail}")
             finally:
+                screen.last(page)
                 if logged_in:
-                    screen.last(page)
                     from .logout import log_out
                     log_out(page, ("button.logout",), lambda m: ch.send("progress", stage="logout", msg=m), "SBI")
         finally:

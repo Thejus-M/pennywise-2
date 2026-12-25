@@ -137,10 +137,13 @@ impl Job {
         }
     }
     /// A picture for the fetch log. Only after the login, and not while the bank asks something:
-    /// the fetcher marks no such page, and this side does not trust it alone.
-    fn keep_photo(&self, step: &str, jpeg: &[u8]) {
+    /// the fetcher marks no such page, and this side does not trust it alone. `failed`: the page a
+    /// failed fetch stopped on, a login page too; the fetcher covers what was typed and every code.
+    fn keep_photo(&self, step: &str, jpeg: &[u8], failed: bool) {
         let v = self.view();
-        if !v.logged_in || v.status != "running" || jpeg.len() > bank::MAX_PHOTO {
+        let open = v.logged_in && v.status == "running";
+        if !(open || failed) || self.stopping.load(Ordering::SeqCst) || jpeg.len() > bank::MAX_PHOTO
+        {
             return;
         }
         let mut g = self.photos.lock().unwrap_or_else(PoisonError::into_inner);
@@ -835,7 +838,8 @@ async fn read_lines(
                     && jpeg.starts_with(&[0xFF, 0xD8])
                 {
                     if let Some(step) = m.get("keep").and_then(Value::as_str) {
-                        job.keep_photo(step, &jpeg);
+                        let failed = m.get("failed").and_then(Value::as_bool) == Some(true);
+                        job.keep_photo(step, &jpeg, failed);
                     }
                     *job.screen.lock().unwrap_or_else(PoisonError::into_inner) = Some(jpeg);
                     job.set(|v| v.screen_seq += 1);

@@ -14,6 +14,10 @@ the page. Before `logged_in`, and after a question the owner has not passed yet,
 none is taken. A bank can also end the session by itself and show its login or ask
 for a code on any page, so each page is looked at first (`_asks_for_login`), before
 and after the picture, and every field on it is covered.
+
+A fetch that fails is the exception (`last`, `trouble`): the owner must see what the bank showed,
+most of all when the login fails. That picture may show a login page, but never what was typed,
+a CAPTCHA or a QR code: those are covered. A fetch that the owner stopped keeps none.
 """
 from __future__ import annotations
 
@@ -113,13 +117,23 @@ def keep(page: Any, step: str) -> None:
 
 
 def last(page: Any, step: str = "The last page") -> None:
-    """The page a fetch ended on, before the logout (`finally`): what a failed fetch saw last.
-    Not when the owner stopped it (that ends at once), nor when the bank's question is still open."""
+    """The page a fetch ended on, before the logout (`finally`). After a failure it is taken wherever the
+    fetch stopped, the login too. Not when the owner stopped it (that ends at once)."""
     view = _view(page)
     why = sys.exc_info()[1]
-    if view is None or not view.get("in") or _ASKED or type(why).__name__ in ("Cancelled", "KeyboardInterrupt"):
+    if view is None or type(why).__name__ in ("Cancelled", "KeyboardInterrupt", "SystemExit"):
         return
-    _shot(view, view["page"], step)
+    if why is not None:
+        _shot(view, view["page"], "Where it stopped", failed=True)
+    elif view.get("in") and not _ASKED:
+        _shot(view, view["page"], step)
+
+
+def trouble(page: Any, step: str) -> None:
+    """One part failed and the fetch goes on: what the page showed."""
+    view = _view(page)
+    if view is not None:
+        _shot(view, page, step, failed=True)
 
 
 _LOGIN_URL = re.compile(r"/(login|log-in|logon|logout|signin|sign-in|signout|otp|auth|authenticate)\b|auth/realms", re.I)
@@ -143,14 +157,22 @@ def _asks_for_login(page: Any) -> bool:
     return False
 
 
-def _shot(view: dict, page: Any, step: str) -> None:
+_TYPED = "input, textarea, [contenteditable]:not([contenteditable=false])"
+# A code to scan or to read: a drawing, a picture made on the page, or one that says so.
+_CODES = ("canvas, img[src^='data:'], img[src^='blob:'], "
+          + ", ".join(f"{t}[{a}*='{w}' i]" for t in ("img", "svg") for a in ("src", "id", "class", "alt") for w in ("captcha", "qr")))
+
+
+def _shot(view: dict, page: Any, step: str, failed: bool = False) -> None:
     try:
-        if _asks_for_login(page):
+        if not failed and _asks_for_login(page):
             return
-        jpeg = page.screenshot(type="jpeg", quality=55, scale="css", timeout=SHOT_MS,
-                               mask=[f.locator("input, textarea") for f in page.frames])
-        if _asks_for_login(page):  # it changed while the picture was taken
+        cover = f"{_TYPED}, {_CODES}" if failed else _TYPED
+        jpeg = page.screenshot(type="jpeg", quality=55, scale="css", timeout=SHOT_MS * (2 if failed else 1),
+                               mask=[f.locator(cover) for f in page.frames])
+        if not failed and _asks_for_login(page):  # it changed while the picture was taken
             return
-        view["send"]("screen", jpeg_b64=base64.b64encode(jpeg).decode(), keep=step[:80])
+        view["send"]("screen", jpeg_b64=base64.b64encode(jpeg).decode(), keep=step[:80],
+                     **({"failed": True} if failed else {}))
     except Exception:  # noqa: BLE001 - a picture is never worth a fetch
         return
