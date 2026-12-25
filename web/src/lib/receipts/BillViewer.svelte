@@ -576,7 +576,7 @@
 												<CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} size={24} badge={false} />
 												{cat.category ? cat.category + (cat.subcategory ? ' › ' + cat.subcategory : '') : 'Pick a category'}{#if cat.by === 'suggested'}<small>suggested</small>{/if}
 											</button>{/if}
-											{#if store.trips.length && !kind.income}
+											{#if store.trips.length && !kind.income && (tripId || arrange)}
 												<label class="chip" class:unset={!tripId}>
 													<Icon name="plane" size={16} />
 													<select value={String(tripId)} onchange={(e) => setTrip(e.currentTarget.value)} aria-label="Trip">
@@ -585,7 +585,7 @@
 													</select>
 												</label>
 											{/if}
-											{#if !txn}
+											{#if !txn && (plan.note || arrange)}
 												<label class="chip note" class:unset={!plan.note}>
 													<Icon name="note" size={16} />
 													<input value={plan.note ?? ''} placeholder="Add a note" maxlength="1000" aria-label="Note" onchange={(e) => store.planReceipt(receipt.id, { ...plan, note: e.currentTarget.value.trim() })} onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
@@ -598,7 +598,7 @@
 												<CategoryPicker amount={-1} current={cat.category} onpick={setCat} />
 											</div>
 										{/if}
-										{#if waiting}<p class="later">These go onto the payment when the bill is linked.</p>{/if}
+										{#if waiting && (tripId || plan.note || plan.category || arrange)}<p class="later">These go onto the payment when the bill is linked.</p>{/if}
 									{/if}
 								</div>
 							{/key}

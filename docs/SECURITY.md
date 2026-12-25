@@ -197,6 +197,12 @@ or amounts. A canary test enforces this.
 - The fetcher's stderr is read and dropped, because it can hold bank page
   text. Nothing a fetch reads is written outside the vault; lines stay in
   memory until the single `import.commit` command.
+- The bill reader may use the owner's own model server on the home network
+  (`PW_LLM_DIR`: a folder with `url` and `key`; `readers/src/pwread/home_llm.py`).
+  Only a private address is accepted, with no proxy and no redirect, and only
+  while no other job uses it; else Ollama on this computer answers. The key is
+  read from a file, never in argv. Plain HTTP: the text of payments crosses the
+  home network unencrypted, so use it only on a network you trust.
 - One job per bank and vault, at most 3 browsers at once on the server. Logins
   of one vault run one after another, and a code goes only to the bank that
   asked for it. 20 minute limit, line size and line count limits.

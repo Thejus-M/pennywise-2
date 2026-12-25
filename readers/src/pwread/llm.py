@@ -659,7 +659,8 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
     if images:
         payload["images"] = [base64.b64encode(b).decode("ascii") for b in images]
     started = time.monotonic()
-    home = home_llm.answer(prompt, payload.get("images"), num_predict, think, on_chunk and (lambda _k, piece: on_chunk(piece)))
+    home = home_llm.answer(prompt, payload.get("images"), num_predict,
+                           on_text=on_chunk and (lambda _k, piece: on_chunk(piece)))
     if home is not None:
         out = _wrap(home["text"])
         tell_timing(kind, home["model"], time.monotonic() - started, home["stats"], bool(out))
