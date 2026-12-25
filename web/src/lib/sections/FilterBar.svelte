@@ -15,6 +15,8 @@
 	import AccountStrip from './AccountStrip.svelte';
 	import ShowFilters from './ShowFilters.svelte';
 	import AmountFilter from './AmountFilter.svelte';
+	import KindFilter from './KindFilter.svelte';
+	import { kindList, MORE_PARTS } from '#lib/more-filters.ts';
 
 	// showCount: false where the page prints the row count itself (QA R2-2).
 	let { searchEl = $bindable(), showCount = true }: { searchEl?: HTMLInputElement; showCount?: boolean } = $props();
@@ -39,20 +41,22 @@
 	let panelOpen = $state(false);
 	const active = $derived(store.filterCount);
 
-	type Tab = 'date' | 'show' | 'accounts' | 'amount' | 'category';
+	type Tab = 'date' | 'kind' | 'show' | 'accounts' | 'amount' | 'category';
 	const TABS: { id: Tab; name: string }[] = [
 		{ id: 'date', name: 'Date' },
+		{ id: 'kind', name: 'Type' },
+		{ id: 'category', name: 'Category' },
 		{ id: 'show', name: 'Show' },
 		{ id: 'accounts', name: 'Accounts' },
-		{ id: 'amount', name: 'Amount' },
-		{ id: 'category', name: 'Category' }
+		{ id: 'amount', name: 'Amount' }
 	];
 	let tab = $state<Tab>('date');
-	const SHOW_PARTS = ['dir', 'tracked', 'transfers', 'pending', 'bill', 'refund', 'ai'];
+	const SHOW_PARTS = ['dir', 'tracked', 'transfers', 'pending', 'bill', 'refund', 'ai', ...MORE_PARTS.map((p) => p.part)];
 	/** A dot on a tab whose group has a value. */
 	function tabSet(t: Tab): boolean {
 		const f = store.filter;
 		if (t === 'date') return !!((f.month && !store.oneMonth) || f.from || f.to);
+		if (t === 'kind') return kindList(f.kinds).length > 0;
 		if (t === 'show') return SHOW_PARTS.some((p) => (f[p] || 'any') !== 'any');
 		if (t === 'accounts') return f.accounts.length > 0;
 		if (t === 'amount') return f.min != null || f.max != null;
@@ -172,6 +176,7 @@
 			{/if}
 		</div>
 		{/if}
+		{#if tab === 'kind'}<div class="group"><KindFilter /></div>{/if}
 		{#if tab === 'show'}
 		<div class="group">
 			<span class="label">Show</span>
@@ -186,7 +191,6 @@
 		{/if}
 		{#if tab === 'amount'}
 		<div class="group">
-			<span class="label">Amount</span>
 			<AmountFilter />
 		</div>
 		{/if}
