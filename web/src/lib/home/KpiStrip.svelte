@@ -48,7 +48,7 @@
 	<a style="--i: 4" class:stagger-in={intro} class="kpi link lift-on-hover" href="/bills">
 		<span class="label">To pay</span>
 		<span class="v" class:debit={store.billsDue > 0} use:countUp={{ value: store.billsDue, format: (n) => (store.billsUnknown ? '–' : r(n)) }}></span>
-		<span class="sub"><span class="num">{store.billsUnknown ? '–' : r(store.billsNext)}</span> this cycle</span>
+		<span class="sub"><span class="num">{store.billsUnknown ? '–' : r(store.billsNext)}</span> in the next bills</span>
 	</a>
 	<a style="--i: 5" class:stagger-in={intro} class="kpi link lift-on-hover" href="/bills">
 		<span class="label">Credit used</span>

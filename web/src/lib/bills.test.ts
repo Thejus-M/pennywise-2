@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { billDays, billDetails, billView, canMarkPaid, differenceText, fmtDate, fmtMoney, tidy, unreadText } from './bills';
+import { nextBill, payLine, billDays, billDetails, billView, canMarkPaid, differenceText, fmtDate, fmtMoney, tidy, unreadText } from './bills';
 import { cardOverview, checksOf } from './p2/snapshot';
 import * as M from './model/widget.js';
 
@@ -114,5 +114,17 @@ describe('the card as the server sends it', () => {
 		const both = checksOf(accounts, [card({ difference: { more_minor: 15000, since: '2026-12-08' } })]);
 		expect(both.a1).toMatchObject({ problems: 1, gap: 150, bank: 'HDFC', key: 'HDFC|credit|9001', firstDate: '2026-12-08' });
 		expect(both.s1).toMatchObject({ gap: -50, bank: 'SBI', key: 'SBI|checking|1234' });
+	});
+});
+
+describe('the next bill', () => {
+	const c = (o: object) => ({ bank: 'DEMO', last4: '1111', total_outstanding: '₹900.00', last_statement_amount: '₹600.00', unbilled_purchases: '₹300.00', unbilled_amount: '₹300.00', ...o });
+	it('says what this cycle has so far, and nothing when there is none', () => {
+		expect(nextBill(c({}))?.text).toBe('₹300.00');
+		expect(nextBill(c({ total_outstanding: '₹600.00', unbilled_purchases: '₹0.00' }))).toBeNull();
+	});
+	it('a bill with no due day says so, and the day of the next bill is not said twice', () => {
+		expect(payLine(c({}), { line2: 'closes 10-Jan-27' })).toEqual(['due day not known']);
+		expect(payLine(c({ dueDate: '2026-12-31' }), { line2: 'due 31-Dec-26 (6d) · min ₹50' })).toEqual(['due 31-Dec (6d)']);
 	});
 });

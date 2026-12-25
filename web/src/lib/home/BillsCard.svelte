@@ -16,7 +16,7 @@
 
 <section class="card" aria-labelledby="bills-title">
 	<h2 class="card-title" id="bills-title">
-		<span>Bills <span class="sub">· <span class="num">{store.billsUnknown ? '–' : r(store.billsDue)}</span> to pay</span></span>
+		<span>Bills <span class="sub">· <span class="num">{store.billsUnknown ? '–' : r(store.billsDue)}</span> to pay{#if store.billsNext >= 0.005} · <span class="num next">{r(store.billsNext)}</span> in the next bills{/if}</span></span>
 		<a class="hit" href="/bills">Details</a>
 	</h2>
 	{#if !store.cardList.length}
@@ -24,7 +24,7 @@
 	{:else}
 	<table class="tbl">
 		<thead>
-			<tr><th>Card</th><th>Due</th><th class="r">Bill</th><th class="r">This cycle</th><th class="r">State</th></tr>
+			<tr><th>Card</th><th>Due</th><th class="r">Bill</th><th class="r">Next bill</th><th class="r">State</th></tr>
 		</thead>
 		<tbody>
 			{#each store.cardList as c (c.last4)}
@@ -88,6 +88,7 @@
 		color: var(--dim-2);
 		font-weight: 500;
 	}
+	.next { color: var(--pending); }
 	.gap {
 		margin-left: 4px;
 	}

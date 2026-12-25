@@ -12,7 +12,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { openTransaction } from '#lib/open.ts';
 	import RecurringForm from './RecurringForm.svelte';
-	import { everyWord, groupOf, monthly, stateLine, type Group } from './words.ts';
+	import { everyWord, groupOf, monthly, shortState, stateLine, type Group } from './words.ts';
 
 	const all = $derived<any[]>(store.snap?.recurring ?? []);
 	const found = $derived<any[]>(store.snap?.recurringFound ?? []);
@@ -43,11 +43,12 @@
 
 {#snippet row(s: any)}
 	{@const open = openId === s.id}
+	{@const w = shortState(s)}
 	<li class:open>
-		<button type="button" class="line" aria-expanded={open} onclick={() => (openId = open ? '' : s.id)}>
-			<CatAvatar category={s.category} sub={s.subcategory} amount={s.out ? -1 : 1} size={40} />
-			<span class="nm"><b>{s.name}</b><span class="sub" class:late={groupOf(s) === 'late'}>{#each stateLine(s).split(' · ') as w, i (i)}{i ? ' · ' : ''}<span class="w">{w}</span>{/each}</span></span>
-			<span class="amt num" class:credit={!s.out}>{s.out ? '-' : '+'}{rs(s.amount)}<span class="sub">{everyWord(s.cadence)}</span></span>
+		<button type="button" class="line" aria-expanded={open} aria-label="{s.name}, {s.out ? '' : '+'}{rs(s.amount)}, {stateLine(s)}" onclick={() => (openId = open ? '' : s.id)}>
+			<CatAvatar category={s.category} sub={s.subcategory} amount={s.out ? -1 : 1} size={36} badge={false} />
+			<span class="nm"><b>{s.name}</b><span class="sub" class:late={groupOf(s) === 'late'}>{w.left}</span></span>
+			<span class="amt num" class:credit={!s.out}>{s.out ? '-' : '+'}{rs(s.amount)}{#if w.right}<span class="sub">{w.right}</span>{/if}</span>
 		</button>
 		{#if open}
 			<div class="in" transition:slide={dur()}>
@@ -56,7 +57,7 @@
 				{#if s.hits.length}
 					<ul class="hits" aria-label="Last payments">{#each s.hits.slice(0, 5) as h (h.id)}<li><button type="button" onclick={() => openTransaction(h.id)}><span>{M.formatFullDate(h.date)}</span><span class="num">{rs(h.amount)}</span><Icon name="right" size={14} /></button></li>{/each}</ul>
 				{:else}<p class="dim">No payment of this kind is in your bank data yet.</p>{/if}
-				{#if s.account}<p class="dim">{s.account}</p>{/if}
+				<p class="dim">{[everyWord(s.cadence).replace(/^e/, 'E'), s.account].filter(Boolean).join(' · ')}</p>
 				<div class="acts">
 					<Button small icon="pencil" disabled={store.offline} onclick={() => (edit = s)}>Change</Button>
 					{#if groupOf(s) === 'ended'}<Button small icon="repeat" disabled={store.offline} onclick={() => void store.endRecurring(s, '')}>It goes on</Button>
@@ -69,16 +70,16 @@
 {/snippet}
 {#snippet offer(g: any)}
 	<li class="offer">
-		<CatAvatar category={g.category} sub={g.subcategory} amount={g.out ? -1 : 1} size={36} />
+		<CatAvatar category={g.category} sub={g.subcategory} amount={g.out ? -1 : 1} size={36} badge={false} />
 		<span class="nm"><b>{g.name}</b><span class="sub">{g.out ? '' : '+'}{rs(g.amount)} {everyWord(g.cadence)} · {g.count} times</span></span>
 		<Button small kind="quiet" label="{g.name} is not recurring" disabled={store.offline} onclick={() => void store.dismissRecurring(g)}>No</Button>
 		<Button small kind="tonal" label="Add {g.name}" disabled={store.offline} onclick={() => { adding = false; track = g; }}>Add</Button>
 	</li>
 {/snippet}
 
-<section class="card rec" id="recurring" bind:this={el} aria-label="Recurring payments">
+<section class="rec" id="recurring" bind:this={el} aria-label="Recurring payments">
 	<div class="top">
-		<h2>Recurring{#if perMonth}<span class="per num">{rs(perMonth)} a month</span>{/if}</h2>
+		<h2>Recurring{#if perMonth}<span class="per"><span class="num">{rs(perMonth)}</span> a month</span>{/if}</h2>
 		<Button small icon="plus" onclick={() => (adding = true)}>Add</Button>
 	</div>
 	{#if often.length}<button type="button" class="look" onclick={() => (adding = true)}><Icon name="sparkle" size={15} /><span>{often.length === 1 ? '1 payee looks' : `${often.length} payees look`} recurring</span><Icon name="right" size={14} /></button>{/if}
@@ -103,23 +104,26 @@
 {#if track}<RecurringForm found={track} onclose={() => (track = null)} />{/if}
 
 <style>
-	.rec { padding: 12px 16px 14px; scroll-margin-top: calc(72px + env(safe-area-inset-top)); }
+	.rec { display: grid; grid-template-columns: minmax(0, 1fr); scroll-margin-top: calc(72px + env(safe-area-inset-top)); }
 	.top { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; }
 	h2 { margin: 0; font-size: 15px; font-weight: 700; }
 	.per { margin-left: 8px; color: var(--dim-2); font-size: 13px; font-weight: 600; }
-	h3 { margin: 12px 0 2px; color: var(--dim-2); font-size: 12px; font-weight: 700; }
+	h3 { margin: 0; padding: 10px 12px 6px; color: var(--dim-2); font-size: 13px; font-weight: 600; }
+	/* One surface for each group, as the days of Activity. */
+	.rec .rows { display: grid; grid-template-columns: minmax(0, 1fr); padding: 4px; border-radius: var(--r-xl); background: var(--surface); }
+	@media (min-width: 1100px) { .rec .rows:has(li + li) { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; align-items: start; } }
 	h3.late, .sub.late { color: var(--debit); }
 	ul { list-style: none; margin: 0; padding: 0; }
-	.line { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 4px; border-radius: var(--r-md); text-align: left; transition: background-color 120ms var(--ease); }
+	.line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 6px 10px; border-radius: var(--r-lg); text-align: left; transition: background-color 120ms var(--ease); }
 	.line:active { background: var(--fill-pressed); }
 	@media (hover: hover) { .line:hover { background: var(--fill-hover); } }
-	.nm { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: 15px; overflow-wrap: anywhere; }
-	.nm b { font-weight: 600; }
-	.w { white-space: nowrap; }
-	.sub { display: block; color: var(--dim-2); font-family: var(--sans); font-size: 13px; font-weight: 500; }
-	.amt { flex: none; text-align: right; font-size: 15px; font-weight: 700; }
+	.nm { flex: 1; min-width: 0; display: grid; gap: 1px; font-size: 14.5px; line-height: 20px; }
+	.nm b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.sub { display: block; color: var(--dim-1); font-family: var(--sans); font-size: 13px; font-weight: 500; line-height: 18px; }
+	.amt .sub { color: var(--dim-2); font-size: 12px; }
+	.amt { flex: none; text-align: right; font-size: 14px; font-weight: 700; line-height: 20px; }
 	.credit { color: var(--credit); }
-	.in { padding: 0 4px 12px 56px; }
+	.in { padding: 0 10px 10px 56px; }
 	.in p { margin: 4px 0; font-size: 13px; }
 	.note { color: var(--pending); font-weight: 600; }
 	.dim { color: var(--dim-2); font-size: 13px; }
@@ -128,9 +132,9 @@
 	.hits button > :first-child { flex: 1; }
 	@media (hover: hover) { .hits button:hover { background: var(--fill-hover); } }
 	.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-	.look { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; margin-top: 4px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13px; font-weight: 600; text-align: left; }
+	.look { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; margin: 2px 0 4px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13px; font-weight: 600; text-align: left; }
 	.look span { flex: 1; }
-	.ended { display: flex; align-items: center; gap: 6px; min-height: 44px; margin-top: 6px; color: var(--dim-2); font-size: 13px; font-weight: 700; }
+	.ended { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; color: var(--dim-2); font-size: 13px; font-weight: 700; }
 	.offer { display: flex; align-items: center; gap: 8px; min-height: 60px; }
-	@media (max-width: 639px) { .in { padding-left: 4px; } }
+	@media (max-width: 639px) { .in { padding-left: 10px; } }
 </style>
