@@ -248,3 +248,27 @@ def test_the_newest_statement_tells_when_the_bill_closes():
     # One date alone can be the first day; a day to come is no past bill.
     assert statements.last_bill_day([("x", "02/11/2026")], today) is None
     assert statements.last_bill_day([("x", "Oct 2026"), ("y", "3-12-2026-2-1-2027")], today) is None
+
+
+def test_an_unpaid_bill_goes_out_with_its_days_and_nothing_as_not_billed(monkeypatch):
+    """The whole bill is in "Total spent". Sent as "not billed yet", it made the bill look paid."""
+    text = ("Test Card RuPay -1234 ₹ 1,000 DUE IN 9 days Jan 3, 2027 Min amount due ₹100 1111 **** **** 1234 "
+            "Billing cycle(15 Dec - 25 Dec) Total spent ₹1,000 Total amount due ₹1,000 "
+            "Available credit limit ₹49,000 ₹50,000 TOTAL CARD LIMIT")
+    monkeypatch.setattr(fetch.reader, "_text", lambda page: text)
+    monkeypatch.setattr(fetch.reader, "_today", lambda: date(2026, 12, 25))
+    monkeypatch.setattr(fetch.reader, "load_all_transactions", lambda page, **k: ([], True))
+    monkeypatch.setattr(fetch.screen, "keep", lambda *a, **k: None)
+    for breakdown, amount, closed in (({"statementAmount": "₹1,200", "amountPaid": "₹200"}, 120000, "2026-12-15"), ({}, 100000, None)):
+        monkeypatch.setattr(fetch.reader, "bill_breakdown", lambda page, b=breakdown: b)
+        sent = []
+
+        class Ch:
+            def send(self, t, **m):
+                sent.append((t, m))
+
+        fetch._read_one(Ch(), None, "2026-12-20", set())
+        state = next(m for t, m in sent if t == "card_state")
+        cycle = next(m for t, m in sent if t == "card_cycle")
+        assert (state["outstanding"], state["unbilled"]) == (100000, 0)
+        assert (cycle["due_on"], cycle["statement_minor"], cycle["period_to"]) == ("2027-01-03", amount, closed)

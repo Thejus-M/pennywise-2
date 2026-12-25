@@ -42,6 +42,7 @@ def test_icici_sends_the_network(monkeypatch):
     from pwfetch.banks.icici import fetch
     monkeypatch.setattr(fetch.reader, "_text", lambda page: "Test Card RuPay -1234 ₹ 0 Min amount due ₹0")
     monkeypatch.setattr(fetch.reader, "load_all_transactions", lambda page, **k: ([], True))
+    monkeypatch.setattr(fetch.reader, "bill_breakdown", lambda page: {})
     ch = _Ch()
     fetch._read_one(ch, None, "2026-12-01", set())
     assert _account(ch.sent)["network"] == "rupay"
