@@ -55,6 +55,16 @@ fn set(st: &AppState, vault: &str, f: impl FnOnce(&mut Run)) {
 /// `GET /api/v1/views/guesses`: the guesses waiting, how many of them are new
 /// to the user, how many payments could still be asked about, and the run.
 pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
+    let get = || {
+        st.inner
+            .guess_live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(db.vault_id())
+            .cloned()
+    };
+    // Before the lists: a run that is done by now has its answers in them.
+    let before = get();
     let (list, open, seen_at, reasons) = db
         .read(|v| {
             Ok((
@@ -65,18 +75,12 @@ pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
             ))
         })
         .await?;
-    let get = || {
-        st.inner
-            .guess_live
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(db.vault_id())
-            .cloned()
-    };
-    if get().is_none() && open > 0 && crate::tune::mine(&db).await?.on("ai_auto") {
+    let mut run = before;
+    if run.is_none() && open > 0 && crate::tune::mine(&db).await?.on("ai_auto") {
         kick(st.clone(), db.clone(), Vec::new());
+        run = get();
     }
-    let run = get().unwrap_or_default();
+    let run = run.unwrap_or_default();
     let seen_at = seen_at
         .as_ref()
         .and_then(Value::as_str)

@@ -519,7 +519,15 @@ async fn tenancy_and_leak_scan() {
         "banks",
     ] {
         let r = t
-            .call("GET", &format!("/api/v1/views/{list}"), &anu, None)
+            .call(
+                "GET",
+                &format!(
+                    "/api/v1/views/{list}{}today=2026-04-20",
+                    if list.contains('?') { "&" } else { "?" }
+                ),
+                &anu,
+                None,
+            )
             .await;
         assert_eq!(r.status, StatusCode::OK, "{list}: {}", r.raw);
     }
