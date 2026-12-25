@@ -110,9 +110,11 @@
 	function parts(it: any): { name: string; amount: number }[] {
 		const amount = Number(it.amount) || 0;
 		if (split?.detail) return (lineShares(split.detail, it.line, amount) as any[]).filter((x) => x.amount > 0);
+		// Shared with somebody: then each item says who had it, also one that is all mine.
+		const picks = Object.values(receipt.assign ?? {}) as any[];
+		if ((txn && !split) || !picks.some((a) => a.people?.length)) return [];
 		const a = receipt.assign?.[it.line];
-		if (!a?.people?.length) return [];
-		const who = [...(a.me === false ? [] : ['You']), ...a.people];
+		const who = [...(a?.me === false ? [] : ['You']), ...(a?.people ?? [])];
 		return who.map((name) => ({ name, amount: amount / who.length }));
 	}
 
@@ -208,8 +210,8 @@
 							<InlineEdit value={it.qty} text={qtyText(q)} kind="number" label="Quantity of {nm}" {editable} onsave={saveItem(it, 'qty', 'Quantity')} /> × <InlineEdit value={it.rate ?? rateOf(it)} text={money(rateOf(it))} kind="number" label="Rate of {nm}" {editable} onsave={saveItem(it, 'rate', 'Rate')} />{#if it.gstRate != null || (arrange && anyGst)}<i>GST</i> <InlineEdit value={it.gstRate} text={it.gstRate != null ? it.gstRate + '%' : ''} kind="number" label="GST of {nm}" {editable} empty="add" allowEmpty onsave={saveItem(it, 'gst_rate', 'GST')} />{/if}
 						</span>
 						{#if off}<span class="off num"><s>₹{money(off.original)}</s> {off.free ? 'FREE' : `−₹${money(off.saved)}`}</span>{/if}
-						{#if who.length > 0 && who.some((w) => w.name !== 'You')}
-							<span class="who" aria-label="Shared by {who.map((w) => w.name).join(', ')}">
+						{#if who.length > 0}
+							<span class="who" aria-label="Had by {who.map((w) => w.name).join(', ')}">
 								{#each who as w (w.name)}<i class:fade={!!active && active !== w.name} style="--c: {splitColor(w.name, order)}" title="{w.name} {rs(w.amount)}">{w.name === 'You' ? 'Y' : personInitials(w.name)}</i>{/each}
 							</span>
 						{/if}

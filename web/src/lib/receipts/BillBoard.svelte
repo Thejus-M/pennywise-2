@@ -109,10 +109,12 @@
 	const anyone = $derived(names.length > 0);
 	let eye = $state(true);
 	// Hide or show the category and the split on the bill (kept on this device).
-	let showSplit = $state(typeof localStorage === 'undefined' ? true : localStorage.getItem('pw.billEye') !== '0');
+	let eyeOpen = $state(typeof localStorage === 'undefined' ? true : localStorage.getItem('pw.billEye') !== '0');
+	/** Who had what always shows while the split is changed: the eye is only for looking at the bill. */
+	const showSplit = $derived(eyeOpen || unlocked);
 	function toggleSplit() {
-		showSplit = !showSplit;
-		try { localStorage.setItem('pw.billEye', showSplit ? '1' : '0'); } catch {}
+		eyeOpen = !eyeOpen;
+		try { localStorage.setItem('pw.billEye', eyeOpen ? '1' : '0'); } catch {}
 		buzz('tap');
 	}
 	let picking = $state<number | null>(null);
@@ -456,7 +458,8 @@
 
 {#snippet splitRow(parts: { name: string; amount: number }[])}
 	{@const tot = parts.reduce((a, w) => a + w.amount, 0)}
-	{#if parts.length && tot > 0 && parts.some((w) => w.name !== 'You')}
+	<!-- Once anybody shares the bill, each item says who had it, also one that is all mine. -->
+	{#if parts.length && tot > 0 && anyone}
 		{@const pc = (v: number) => Math.round((v / tot) * 1000) / 10}
 		{@const mine = active ? parts.find((w) => w.name === active) : null}
 		<span class="split">
@@ -518,7 +521,7 @@
 		</div>
 		{#if open}<a class="link" href={open}>Open</a>{/if}
 		{@render aside?.()}
-		{#if bds || anyone}
+		{#if (bds || anyone) && !unlocked}
 			<button class="eye-btn" aria-pressed={!showSplit} aria-label={showSplit ? 'Hide category and split' : 'Show category and split'} title={showSplit ? 'Hide category and split' : 'Show category and split'} onclick={toggleSplit}><Icon name={showSplit ? 'eye' : 'eyeoff'} size={18} /></button>
 		{/if}
 		{#if canEdit}

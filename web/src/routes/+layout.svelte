@@ -209,6 +209,10 @@
 	.content:has(:global(.aicard)) {
 		--notice-h: 72px;
 	}
+	/* The status line above it (a fetch, a refresh that failed). */
+	.app.wide .content:has(> .activity :global(.bar)) {
+		--bar-h: 60px;
+	}
 	.activity {
 		position: sticky;
 		top: 0;

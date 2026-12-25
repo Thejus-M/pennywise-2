@@ -64,7 +64,7 @@
 {#if edit}<VehicleForm vehicle={edit} onclose={() => (edit = null)} />{/if}
 
 <style>
-	.page { display: grid; gap: 14px; align-content: start; }
+	.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 	h2 { margin: 0; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
 	section.card { padding: 14px 16px; display: grid; gap: 8px; }
 	section h2 { font-size: 15px; }

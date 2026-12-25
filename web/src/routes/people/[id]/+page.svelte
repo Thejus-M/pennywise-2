@@ -145,7 +145,7 @@
 	.names { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; }
 	.names li { display: flex; align-items: center; gap: 4px; padding-left: 12px; border-radius: var(--r-pill); background: var(--surface); font-size: 13px; }
 	.q { width: 100%; min-height: 44px; padding: 0 16px; border: 0; border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-normal); color: var(--fg); font: inherit; font-size: 16px; }
-	.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+	.list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 	.row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 14px; border: 0; border-radius: var(--r-lg); background: var(--surface); color: var(--fg); font: inherit; text-align: left; text-decoration: none; }
 	@media (pointer: coarse) { a.nm { min-height: 44px; align-content: center; } }
 	.nm { display: grid; min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }

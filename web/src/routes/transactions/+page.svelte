@@ -226,12 +226,12 @@
 		display: grid;
 		position: relative;
 		gap: 20px;
-		height: calc(100dvh - var(--notice-h, 0px));
+		height: calc(100dvh - var(--notice-h, 0px) - var(--bar-h, 0px));
 		grid-template-rows: minmax(0, 1fr);
-		/* A name and its amount stay in one look: the list is no wider than this. */
-		max-width: calc(760px + 20px + 56px + var(--w));
+		/* The same edges as every other page and the lines above it. */
+		max-width: var(--page-max);
 		margin: 0 auto;
-		padding: 16px 28px 0;
+		padding: 16px var(--page-pad) 0;
 	}
 	.midbar {
 		display: flex;
@@ -239,11 +239,17 @@
 		align-items: center;
 		gap: 6px;
 	}
-	/* The saved width of the panel stays; what is drawn leaves the list its room. */
-	.page { --w: min(var(--detail-w, 400px), calc(100vw - 88px - 56px - 20px - 480px)); grid-template-columns: minmax(0, 1fr) var(--w); }
+	/* The saved width of the panel stays; what is drawn leaves the list its room. A name and its amount stay
+	   in one look: the list is no wider than 760px, and the panel takes what is over. 88px: the side bar. */
+	.page {
+		--room: calc(min(100vw - 88px, var(--page-max)) - 2 * var(--page-pad) - 20px);
+		--w: max(min(var(--detail-w, 400px), var(--room) - 480px), var(--room) - 760px);
+		grid-template-columns: minmax(0, 1fr) var(--w);
+	}
 	@media (max-width: 1239px) {
-		.page { --w: clamp(300px, var(--detail-w, 360px), calc(100vw - 88px - 56px - 20px - 340px)); }
-		.page.alone { max-width: 816px; grid-template-columns: minmax(0, 1fr); }
+		.page { --w: clamp(300px, var(--detail-w, 360px), var(--room) - 340px); }
+		/* No payment open: the list has the page, and keeps its left edge when one opens. */
+		.page.alone { grid-template-columns: minmax(0, 860px); }
 		.page.alone .detail, .page.alone .grip { display: none; }
 	}
 	.detail {
@@ -315,7 +321,7 @@
 		z-index: 20;
 		top: 16px;
 		bottom: 0;
-		right: calc(28px + var(--w) + 3px);
+		right: calc(var(--page-pad) + var(--w) + 3px);
 		width: 14px;
 		cursor: col-resize;
 		touch-action: none;
@@ -352,7 +358,8 @@
 	}
 	.detail :global(.panel.side),
 	.hint {
-		min-height: calc(100dvh - 40px);
+		min-height: 100%;
+		box-sizing: border-box;
 	}
 	.detail :global(.panel.side) {
 		background: var(--surface);
@@ -374,11 +381,15 @@
 	.tools { display: flex; align-items: center; gap: 4px; }
 	.tools .count { margin-right: auto; padding: 0 8px 0 4px; white-space: nowrap; }
 	.sums { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 0 4px; color: var(--dim-1); font-size: 13px; }
+	/* Phone: the count and the sums are one group, close to the list. */
+	.feed .sums { margin-top: -14px; }
 	.copies { position: relative; padding-right: 52px; }
 	.copies > :global(:last-child) { position: absolute; top: 8px; right: 8px; }
 	.feed {
 		padding: 8px var(--page-pad) 48px;
 		display: grid;
+		/* Never wider than the screen: a long month bar scrolls inside itself. */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 12px;
 	}
 	.copies {

@@ -122,7 +122,7 @@
 	.left.over { color: var(--debit); }
 	.left b { color: var(--fg); }
 	.grp { margin: 24px 0 8px; font-size: 13px; color: var(--dim-1); }
-	.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+	.list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 	.row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 14px; border: 0; border-radius: var(--r-lg); background: var(--surface); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background 120ms; }
 	@media (hover: hover) { .row:hover { background: var(--raised); } }
 	.ic { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); }
