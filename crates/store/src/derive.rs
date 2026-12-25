@@ -228,6 +228,10 @@ pub fn apply(tx: &Transaction, before: i64) -> std::result::Result<(), CmdError>
                         |r| r.get(0),
                     )
                     .optional()?;
+                // Money back on it is spread like its purchase.
+                if let Some(t) = &t {
+                    txns.extend(refunds_of(tx, t)?);
+                }
                 txns.extend(t);
             }
             "transfer_link" => {
@@ -608,25 +612,27 @@ fn rebuild_txn(
     let refund_of: Option<Option<String>> = if link.is_some() {
         None
     } else {
-        let row: Option<(Option<String>, String, i64, String)> = tx
+        type Row = (Option<String>, String, i64, String, bool);
+        let row: Option<Row> = tx
             .prepare_cached(
-                "SELECT u.category_id, p.text, p.amount_minor, p.id FROM refund_link f \
+                "SELECT u.category_id, p.text, p.amount_minor, p.id, u.flow IS NOT NULL FROM refund_link f \
                  JOIN txn p ON p.id = f.purchase_txn_id \
                  LEFT JOIN txn_user u ON u.txn_id = f.purchase_txn_id AND u.deleted_at IS NULL \
                  WHERE f.refund_txn_id = ?1 AND f.state = 'linked' AND f.deleted_at IS NULL",
             )?
-            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
             .optional()?;
         // The purchase's category as derive gives it: the user's, its receipt, its payee
         // rule, or Pennywise's list.
         let bill = match &row {
-            Some((None, _, _, purchase)) => {
-                refunded_bill = Some(purchase.clone());
+            Some((None, _, _, purchase, whole)) => {
+                // A purchase with a flow of the user counts whole, in one category.
+                refunded_bill = (!whole).then(|| purchase.clone());
                 bill_category(tx, purchase)?.filter(|c| ctx.cats.contains_key(c))
             }
             _ => None,
         };
-        row.map(|(user, ptext, pamount, _)| {
+        row.map(|(user, ptext, pamount, ..)| {
             user.or(bill)
                 .or_else(|| {
                     pennywise_core::payee::parse(&ptext)

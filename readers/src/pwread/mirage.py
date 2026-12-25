@@ -23,7 +23,7 @@ def kit() -> Path | None:
     return d if (d / "libcactus.so").is_file() and (d / "mirage.cact").is_file() else None
 
 
-def boxes(photo: Path, out: Path, timeout: float = 60) -> bool:
+def boxes(photo: Path, out: Path, timeout: float = 45) -> bool:
     """Write Mirage's answer for `photo` to `out`. False: not set up, or it failed."""
     if kit() is None:
         return False

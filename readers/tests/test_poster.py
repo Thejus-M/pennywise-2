@@ -50,3 +50,10 @@ def test_a_movie_needs_no_prodcrop():
     out, code = call({"PW_SANDBOXED": "1", "PRODCROP": ""}, req)
     assert code == 0 and out["items"] == []
     assert base64.b64decode(out["poster"]["png_b64"]).startswith(b"\x89PNG") and out["poster"]["crop"]["w"] > 100
+
+
+def test_a_camera_photo_gives_a_small_picture():
+    big = cv2.imencode(".jpg", cv2.resize(ticket(), None, fx=5, fy=5))[1].tobytes()
+    got = poster.cut(big)
+    assert got["crop"]["w"] > 700
+    assert cv2.imdecode(np.frombuffer(got["png"], np.uint8), 1).shape[1] == 600

@@ -164,6 +164,7 @@ fn pages(found: &Value) -> Vec<(Value, String)> {
             let host = url.strip_prefix("https://")?.split('/').next()?;
             let page = p["canonicalurl"].as_str()?;
             if !host.ends_with(".wikimedia.org")
+                || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
                 || url.to_ascii_lowercase().contains(".svg")
                 || !page.starts_with("https://en.wikipedia.org/wiki/")
             {
@@ -183,7 +184,7 @@ fn pages(found: &Value) -> Vec<(Value, String)> {
 /// about the user.
 async fn get(url: &str, max: usize) -> Option<Vec<u8>> {
     let mut cmd = Command::new("curl");
-    cmd.args(["-q", "-sSf", "--proto", "=https", "--max-time", "12"])
+    cmd.args(["-q", "-g", "-sSf", "--proto", "=https", "--max-time", "12"])
         .args(["-A", "vehicle-lookup/1.0", "--url", url])
         .env_clear()
         .stdin(Stdio::null())
@@ -230,6 +231,8 @@ mod tests {
             "7": p(3, "https://thumb.wikimedia.org/Logo.svg/960px-Logo.svg.png"),
             "6": p(4, "https://evil.example/upload.wikimedia.org/c.jpg"),
             "5": p(5, "http://127.0.0.1/d.jpg"),
+            "3": p(7, "https://127.0.0.1:1#.wikimedia.org/e.jpg"),
+            "2": p(8, "https://127.0.0.1:1?.wikimedia.org/f.jpg"),
             "4": { "index": 6, "title": "No picture" },
         } } });
         let got: Vec<_> = pages(&v)

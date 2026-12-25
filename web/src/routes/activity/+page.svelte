@@ -9,7 +9,7 @@
 	import { p2, P2Error, commandWithId } from '#lib/p2/client.ts';
 	import { day, dayLong, isoDay } from '#lib/format.ts';
 	import EntryRow from '#lib/activity/Entry.svelte';
-	import { linesOf, type Entry } from '#lib/activity/entries.ts';
+	import { keepKeys, linesOf, type Entry } from '#lib/activity/entries.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 
 	import Button from '#lib/ui/Button.svelte';
@@ -82,7 +82,8 @@
 		untrack(() => load());
 	});
 	$effect(() => {
-		if (!sentinel) return;
+		// Look again after each page: many changes can fold into one line, and then the end stays in view.
+		if (!sentinel || loading || failed) return;
 		const io = new IntersectionObserver((hit) => hit[0].isIntersecting && older(), { rootMargin: '600px 0px' });
 		io.observe(sentinel);
 		return () => io.disconnect();
@@ -108,6 +109,8 @@
 		typing = setTimeout(() => set({ find: v.trim() }), 250);
 	}
 
+	/** The key of each change's line, so a line stays itself when its run grows. */
+	const keys = new Map<string, string>();
 	const groups = $derived.by(() => {
 		const out: { day: string; items: Entry[] }[] = [];
 		for (const e of entries) {
@@ -115,7 +118,7 @@
 			if (out.at(-1)?.day !== d) out.push({ day: d, items: [] });
 			out.at(-1)!.items.push(e);
 		}
-		return out.map((g) => ({ day: g.day, lines: linesOf(g.items) }));
+		return out.map((g) => ({ day: g.day, lines: keepKeys(linesOf(g.items), keys) }));
 	});
 
 	async function undo(e: Entry) {

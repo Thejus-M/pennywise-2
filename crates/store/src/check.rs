@@ -110,6 +110,11 @@ pub fn refs(tx: &Transaction, before: i64) -> Result<(), CmdError> {
         match deleted {
             None => {} // purged
             Some(None) => {
+                if tbl == "vehicle" && crate::vehicle::has_twin(tx, &key)? {
+                    return Err(CmdError::Rejected(
+                        "another vehicle has this name now: give that one a new name first".into(),
+                    ));
+                }
                 for fk in fks.iter().filter(|f| f.child == tbl) {
                     let gone: Option<i64> = tx
                         .query_row(
@@ -125,6 +130,9 @@ pub fn refs(tx: &Transaction, before: i64) -> Result<(), CmdError> {
                             |r| r.get(0),
                         )
                         .optional()?;
+                    if gone.is_some() && fk.parent == "vehicle" {
+                        return Err(CmdError::Rejected("that vehicle was removed".into()));
+                    }
                     if gone.is_some() {
                         return Err(CmdError::Rejected(format!(
                             "{tbl} refers to a {} row that was removed",

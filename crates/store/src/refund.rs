@@ -406,7 +406,7 @@ pub struct MergeCopies {
 }
 
 /// The user's own work on a payment: a category or note set by hand, a
-/// split, a bill, a refund link. The copy with it is the one kept.
+/// split, a bill, a refund link, a trip, a vehicle. The copy with it is the one kept.
 fn has_work(tx: &Transaction, id: &str) -> R<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM txn_user WHERE txn_id = ?1 \
@@ -414,7 +414,9 @@ fn has_work(tx: &Transaction, id: &str) -> R<bool> {
          OR EXISTS (SELECT 1 FROM split WHERE txn_id = ?1 AND deleted_at IS NULL) \
          OR EXISTS (SELECT 1 FROM bill WHERE txn_id = ?1 AND deleted_at IS NULL) \
          OR EXISTS (SELECT 1 FROM refund_link WHERE (purchase_txn_id = ?1 OR refund_txn_id = ?1) \
-            AND deleted_at IS NULL)",
+            AND deleted_at IS NULL) \
+         OR EXISTS (SELECT 1 FROM trip_member WHERE txn_id = ?1 AND deleted_at IS NULL) \
+         OR EXISTS (SELECT 1 FROM txn_vehicle WHERE txn_id = ?1 AND deleted_at IS NULL)",
         [id],
         |r| r.get(0),
     )?)

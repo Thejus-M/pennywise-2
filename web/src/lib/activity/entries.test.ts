@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { categoryOf, iconFor, linesOf, namesOf, type Entry } from './entries.ts';
+import { categoryOf, iconFor, keepKeys, linesOf, namesOf, type Entry } from './entries.ts';
 
 const e = (o: Partial<Entry>): Entry => ({ cmd_id: Math.random().toString(), seq: 1, at: '2026-12-24T10:00:00Z', name: 'txn.note', title: 'Edited a note', items: [], more: 0, undone: false, undone_at: null, is_undo: false, can_undo: true, changed_later: false, source: 'You', ...o });
 const it = (name: string) => ({ txn_id: name, name, amount: '-₹1.00', date: '2026-12-24', account: '', changes: [] });
@@ -29,4 +29,13 @@ test('an undo and what was taken back never fold', () => {
 test('the words of a category', () => {
 	expect(categoryOf('Groceries › Tea')).toEqual({ category: 'Groceries', sub: 'Tea' });
 	expect(categoryOf('No category')).toEqual({ category: '', sub: '' });
+});
+test('a run that breaks in two never gives two lines one key', () => {
+	const a = { name: 'transfer.scan', source: 'Automatic', title: 'Looked for transfers' };
+	const [x, y, z] = ['x', 'y', 'z'].map((cmd_id) => e({ ...a, cmd_id }));
+	const was = new Map<string, string>();
+	const first = keepKeys(linesOf([x, y, z]), was)[0].key;
+	const after = keepKeys(linesOf([x, { ...y, undone: true }, z]), was).map((l) => l.key);
+	expect(new Set(after).size).toBe(3);
+	expect(after[0]).toBe(first);
 });

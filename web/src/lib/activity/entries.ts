@@ -64,6 +64,21 @@ export function linesOf(entries: Entry[]): Line[] {
 	});
 }
 
+/** Can be taken back from its line. */
+export const canUndo = (e: Entry): boolean => e.can_undo && !e.changed_later;
+
+/** A run keeps the key it had, also when a newer change or an older page joins it: an open line stays open. */
+export function keepKeys(lines: Line[], was: Map<string, string>): Line[] {
+	const used = new Set<string>();
+	return lines.map((l) => {
+		const ids = l.run.map((e) => e.cmd_id);
+		const key = [...ids.map((i) => was.get(i)), l.key, ...ids, l.key + '+'].find((k): k is string => !!k && !used.has(k))!;
+		used.add(key);
+		for (const i of ids) was.set(i, key);
+		return { ...l, key };
+	});
+}
+
 /** "Uber, Swiggy and 3 more". */
 export function namesOf(items: Item[], count: number): string {
 	const names = [...new Set(items.map((i) => i.name))].slice(0, 2);

@@ -11,7 +11,7 @@
 	import { day, isoDay, time } from '#lib/format.ts';
 	import { openTransaction } from '#lib/open.ts';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { categoryOf, iconFor, namesOf, type Item, type Line } from './entries.ts';
+	import { canUndo as undoable, categoryOf, iconFor, namesOf, type Item, type Line } from './entries.ts';
 
 	let { line, today, fresh = false, working = '', onundo }: { line: Line; /** The day of its group. */ today: string; /** It came while the page was open: it slides in. */ fresh?: boolean; working?: string; onundo: (id: string) => void } = $props();
 	const e = $derived(line.e);
@@ -20,14 +20,15 @@
 	const pay = $derived(one ? payOf(one) : null);
 	const name = (it: Item, t: any) => (t ? M.transactionDisplayName(t, store.merchantNames) : it.name);
 	const icon = $derived(iconFor(e.name) ?? 'info');
-	const canUndo = $derived(line.run.length === 1 && e.can_undo && !e.changed_later && !store.offline);
+	const canUndo = $derived(line.run.length === 1 && undoable(e) && !store.offline);
 	const act = $derived(e.is_undo && !e.title.startsWith('Put again') ? 'Bring it back' : 'Undo');
 	const busy = $derived(working === e.cmd_id);
 	let open = $state(false);
-	const opens = $derived(!!one || line.items.length > 0);
+	const several = $derived(line.run.length > 1);
+	const opens = $derived(!!one || several || line.items.length > 0);
 	function tap() {
 		if (one) openTransaction(one.txn_id);
-		else if (line.items.length) open = !open;
+		else if (opens) open = !open;
 	}
 	const back = () => { if (canUndo && !working) onundo(e.cmd_id); };
 	const out = (amount: string) => /^[-−]/.test(amount);
@@ -74,14 +75,18 @@
 		{/if}
 		{#if open && !one}
 			<ul class="pays" transition:slide={{ duration: reduced() ? 0 : 220, easing: quintOut }}>
-				{#each line.items as it, k (k)}{@const t = payOf(it)}
+				{#each line.run as r (r.cmd_id)}
+				{#each r.items as it, k (k)}{@const t = payOf(it)}
 					<li><button type="button" onclick={() => openTransaction(it.txn_id)}>
 						<CatAvatar category={t?.transferId ? '' : (t?.category ?? '')} sub={t?.subcategory} amount={out(it.amount) ? -1 : 1} transfer={!!(t?.transferId || t?.transferSelf)} parts={t?.categoryParts} size={32} badge={false} />
 						<span class="txt"><b>{name(it, t)}</b><span class="sub">{[it.date && day(it.date), it.account].filter(Boolean).join(' · ')}</span>{@render changes(it)}</span>
 						<span class="num" class:debit={out(it.amount)} class:credit={!out(it.amount)}>{it.amount}</span>
 					</button></li>
 				{/each}
-				{#if line.count > line.items.length}<li class="dim">and {line.count - line.items.length} more</li>{/if}
+				{#if r.more}<li class="dim">and {r.more} more</li>{/if}
+				<!-- Each change of a run has its own undo. -->
+				{#if several && undoable(r) && !store.offline}<li class="undo"><span class="dim">{r.title} · {time(r.at)}</span><Button small kind="quiet" busy={working === r.cmd_id} disabled={!!working && working !== r.cmd_id} label="Undo: {r.title}, {time(r.at)}" onclick={() => { if (!working) onundo(r.cmd_id); }}>Undo</Button></li>{/if}
+				{/each}
 			</ul>
 		{/if}
 	</div>
@@ -121,6 +126,7 @@
 	.pays button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 12px; border-radius: var(--r-md); text-align: left; color: var(--fg); }
 	.pays b { font-size: 14px; }
 	.pays .dim { padding: 6px 12px; }
+	.undo { display: flex; align-items: center; justify-content: space-between; padding-right: 8px; }
 	.undone .main b, .undone .chg { opacity: 0.6; text-decoration: line-through; text-decoration-thickness: 1px; }
 	@media (max-width: 599px) { .pays { padding-left: 8px; } }
 	@media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
