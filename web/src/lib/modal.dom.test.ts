@@ -75,3 +75,21 @@ test('one sheet in place of another: each still closes with one Back', async () 
 	b.m.destroy();
 	expect(history.state?.modal).toBeFalsy();
 });
+
+test('a sheet that asks first stays, and the next Back is for it again', async () => {
+	wide(false);
+	const page = vi.fn();
+	window.addEventListener('popstate', page);
+	const { onclose, m } = sheet();
+	await later();
+	history.back(); // it warns and stays open
+	await later();
+	expect(onclose).toHaveBeenCalledTimes(1);
+	history.back();
+	await later();
+	expect(onclose).toHaveBeenCalledTimes(2);
+	expect(page).not.toHaveBeenCalled();
+	m.destroy();
+	await later();
+	window.removeEventListener('popstate', page);
+});

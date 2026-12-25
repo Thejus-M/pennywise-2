@@ -29,6 +29,12 @@ function pop(e: PopStateEvent) {
 	top.pushed = false;
 	e.stopImmediatePropagation(); // the page is the same one: nobody else needs to know
 	top.close();
+	// It asked first ("not saved") and is still open: the next Back is for it again, not for the page.
+	setTimeout(() => {
+		if (open.at(-1) !== top || top.pushed) return;
+		history.pushState({ ...history.state, modal: true }, '');
+		top.pushed = true;
+	});
 }
 if (typeof window !== 'undefined') window.addEventListener('popstate', pop, true);
 

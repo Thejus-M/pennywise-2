@@ -37,7 +37,9 @@
 			await device.changePassword(s.username, oldPw, newPw);
 			oldPw = newPw = newPw2 = '';
 			pwOpen = false;
-			store.toast('Password changed. Other devices are signed out.', 'credit');
+			const had = finger.forget();
+			fingerOn = false;
+			store.toast(`Password changed. Other devices are signed out.${had ? ' Turn the fingerprint on again.' : ''}`, 'credit');
 		} catch (e) {
 			pwBad = (e as Error).message;
 		} finally {
@@ -86,11 +88,13 @@
 	}
 	let fingerSays = $state('');
 	async function lockHere() {
+		autolock.end();
 		await autolock.lockNow();
 		await device.lock();
 		location.href = '/';
 	}
 	async function logOut() {
+		autolock.end();
 		const told = p2('/auth/logout', { body: {}, timeout: 6000 }).catch(() => null);
 		await device.lock();
 		await told;
@@ -120,6 +124,11 @@
 	let code = $state('');
 	let backup = $state<string[] | null>(null);
 	leaveGuard(() => !!backup, 'Save the backup codes first: you see them only now. Go again to leave.', 'backup');
+	// The key goes into another app, and the backup codes too: coming back must find them here.
+	$effect(() => {
+		autolock.keepOpen(!!setup || !!backup);
+		return () => autolock.keepOpen(false);
+	});
 	let offOpen = $state(false);
 	let offPw = $state('');
 	async function totpBegin() {

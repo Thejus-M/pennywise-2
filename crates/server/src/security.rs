@@ -15,7 +15,20 @@ use std::time::Instant;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Bucket {
     Auth,
+    /// The finger check of a session that is logged in: wrong tries are counted per device slot.
+    Finger,
     Api,
+}
+
+/// The limit a request counts against. Leaving the app and coming back checks no secret, so it
+/// never uses up the few tries of the login: a lock that is refused leaves the vault open.
+fn bucket_of(method: &Method, route: &str) -> Bucket {
+    match route {
+        "/api/v1/auth/away" | "/api/v1/auth/trouble" => Bucket::Api,
+        "/api/v1/auth/fingerprint/unlock" => Bucket::Finger,
+        r if method == Method::POST && r.starts_with("/api/v1/auth/") => Bucket::Auth,
+        _ => Bucket::Api,
+    }
 }
 
 /// Token bucket per (IP, bucket): `per_minute` requests, refilled continuously.
@@ -98,13 +111,10 @@ pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Nex
         .map(|p| p.as_str().to_string())
         .unwrap_or_else(|| "<unmatched>".into());
     let ip = client_ip(&req, &state);
-    let bucket = if method == Method::POST && route.starts_with("/api/v1/auth/") {
-        Bucket::Auth
-    } else {
-        Bucket::Api
-    };
+    let bucket = bucket_of(&method, &route);
     let per_minute = match bucket {
         Bucket::Auth => state.cfg().auth_per_minute,
+        Bucket::Finger => state.cfg().auth_per_minute.saturating_mul(4),
         Bucket::Api => state.cfg().api_per_minute,
     };
 
@@ -174,5 +184,29 @@ mod origin_tests {
             "https://pw.example.in",
             "https://pw.example.in"
         ));
+    }
+}
+
+#[cfg(test)]
+mod bucket_tests {
+    use super::*;
+
+    #[test]
+    fn leaving_the_app_never_uses_up_the_tries_of_the_login() {
+        let b = |r: &str| bucket_of(&Method::POST, r);
+        assert!(b("/api/v1/auth/away") == Bucket::Api);
+        assert!(b("/api/v1/auth/trouble") == Bucket::Api);
+        assert!(b("/api/v1/auth/fingerprint/unlock") == Bucket::Finger);
+        for r in [
+            "login",
+            "unlock",
+            "recover",
+            "signup",
+            "password",
+            "totp/confirm",
+            "fingerprint",
+        ] {
+            assert!(b(&format!("/api/v1/auth/{r}")) == Bucket::Auth, "{r}");
+        }
     }
 }

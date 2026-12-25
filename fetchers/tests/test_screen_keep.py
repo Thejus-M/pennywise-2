@@ -91,7 +91,10 @@ def test_a_failed_login_shows_the_page_but_never_what_was_typed_or_a_code(view):
     page.set_content(
         f"<body style='margin:0;background:#fff'><h1>Your login is locked</h1><input type=password value=secret style='{red}'>"
         f"<input name=otp value=123456 style='{red}'><canvas style='{red}'></canvas><img id=captchaImg alt=x style='{red}'>"
-        f"<div contenteditable style='{red}'>typed</div>")
+        f"<div contenteditable style='{red}'>typed</div>"
+        # A code in a box, a code in letters, a code as a background, a picked value.
+        f"<div class='captcha-box'><img alt=x style='{red}'></div><span id=txtCaptcha style='{red}'>K7P2</span>"
+        f"<div class='qr-container' style='{red}'></div><select style='{red}'><option>me</option></select>")
     with pytest.raises(RuntimeError):
         try:
             raise RuntimeError("locked")
