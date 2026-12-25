@@ -1562,7 +1562,8 @@ class Store {
 			if (quiet) return d.file ?? null;
 			// Pennywise 2 links the bill to `linkTo` as it saves it: nothing to remember here.
 			this.toast(
-				d.scanning
+				d.here ? (linkTo ? 'This photo was here already. It is linked to this payment now.' : 'This photo is here already. Nothing was added.')
+				: d.scanning
 					? linkTo ? 'Photo saved and linked to this payment. Reading it now.' : 'Photo saved. Reading it now.'
 					: 'Photo saved. The receipt reader is not set up, so it is not read yet.',
 				'credit'

@@ -227,9 +227,24 @@ pub async fn upload(
         .map_err(|_| ApiError::invalid("the photo is larger than 12 MB"))?;
     let mime =
         sniff(&bytes).ok_or_else(|| ApiError::invalid("a bill is a JPEG, PNG or WebP photo"))?;
-    let id = db
+    let (id, new) = db
         .with(move |v| {
             let blob = bill::put_photo(&v.blobs, &bytes, mime)?;
+            // The very same photo again: the bill that is here already is meant, unless it is the
+            // bill of another payment.
+            if q.page_of.is_none()
+                && let Some((id, txn)) = pennywise_store::bill_copy::of_photo(&v.main, &blob)?
+            {
+                match (&q.txn, &txn) {
+                    (None, _) => return Ok((id, false)),
+                    (Some(a), Some(b)) if a == b => return Ok((id, false)),
+                    (Some(a), None) => {
+                        UserDb::server_cmd(v, "bill.link", &json!({ "id": id, "txn_id": a }))?;
+                        return Ok((id, false));
+                    }
+                    _ => {}
+                }
+            }
             let r = UserDb::server_cmd(
                 v,
                 "bill.add",
@@ -244,14 +259,14 @@ pub async fn upload(
                     return Err(e);
                 }
             }
-            Ok(id)
+            Ok((id, true))
         })
         .await?;
     db.changed().await;
-    if q.read != Some(0) {
+    if new && q.read != Some(0) {
         spawn_read(st, db, id.clone());
     }
-    Ok(Json(json!({ "id": id })))
+    Ok(Json(json!({ "id": id, "here": !new })))
 }
 
 /// `POST /api/v1/bills/{id}/read`: read a bill again (after a failure, or a
@@ -443,7 +458,27 @@ pub async fn item_photos(
     Ok(Json(crop(&st, &db, id).await?))
 }
 
-/// Cut the pictures of the older bills, one at a time and never beside the
+/// Photos that are here twice go away by themselves (`bill_copy` says which). Nothing is logged when
+/// there is none.
+async fn drop_copies(db: &UserDb) {
+    let n = db
+        .with(|v| {
+            let pairs: Vec<Value> = pennywise_store::bill_copy::find(&v.main)?
+                .into_iter()
+                .map(|(keep, drop)| json!({ "keep": keep, "drop": drop }))
+                .collect();
+            if pairs.is_empty() {
+                return Ok(json!(0));
+            }
+            Ok(UserDb::server_cmd(v, "bill.drop_copies", &json!({ "pairs": pairs }))?["n"].clone())
+        })
+        .await;
+    if n.is_ok_and(|n| n != json!(0)) {
+        db.changed().await;
+    }
+}
+
+/// Look for copies, then cut the pictures of the older bills, one at a time and never beside the
 /// reader. Once for each vault while the server runs; a bill that was looked at
 /// is not looked at again.
 fn crop_old(st: &AppState, db: &UserDb) {
@@ -453,7 +488,7 @@ fn crop_old(st: &AppState, db: &UserDb) {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
     let vault = db.vault_id().to_string();
-    if db.demo || st.cfg().cropper.is_empty() {
+    if db.demo {
         return;
     }
     {
@@ -466,6 +501,10 @@ fn crop_old(st: &AppState, db: &UserDb) {
     let (st, db) = (st.clone(), db.clone().quiet());
     let cut = cutter(&st);
     tokio::spawn(async move {
+        drop_copies(&db).await;
+        if st.cfg().cropper.is_empty() {
+            return;
+        }
         let mut ids = db.with(move |v| Ok(bill::uncropped(&v.main, cut)?)).await;
         for id in ids.as_mut().map(std::mem::take).unwrap_or_default() {
             let Ok(_turn) = st.inner.readers.acquire().await else {
@@ -714,6 +753,7 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&id);
         db.changed().await;
+        drop_copies(&db).await;
         // A shop bill has pictures of its items, a movie ticket its poster.
         let id2 = id.clone();
         let shop = db

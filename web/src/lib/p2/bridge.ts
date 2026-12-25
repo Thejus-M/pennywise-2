@@ -575,14 +575,14 @@ async function asUploadable(file: File): Promise<Blob> {
 
 /** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server).
  *  With `pageOf`, the photo is one more page of that bill. */
-export async function uploadBill(file: File, txnId?: string, pageOf?: string): Promise<{ file: string; scanning: boolean }> {
+export async function uploadBill(file: File, txnId?: string, pageOf?: string): Promise<{ file: string; scanning: boolean; here: boolean }> {
 	try {
 		const raw = await asUploadable(file);
 		const q = new URLSearchParams({ ...(txnId ? { txn: txnId } : {}), ...(pageOf ? { page_of: pageOf } : {}) }).toString();
 		const r = await p2(`/bills${q ? '?' + q : ''}`, { raw });
 		invalidate();
 		emit('snapshot', {});
-		return { file: r.id, scanning: true };
+		return { file: r.id, scanning: !r.here, here: !!r.here };
 	} catch (e) {
 		// fetch() itself failed: the server is not running or not reachable.
 		if (e instanceof TypeError) throw new BridgeError(0, `Could not reach pennywise at ${location.host}. Check the address and that the server runs, then try again.`);

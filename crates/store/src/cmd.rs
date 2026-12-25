@@ -183,6 +183,8 @@ pub enum Command {
     BillKind(crate::bill_kind::SetKind),
     #[serde(rename = "bill.unlink")]
     BillUnlink(bill::BillId),
+    #[serde(rename = "bill.drop_copies")]
+    BillDropCopies(crate::bill_copy::Drop),
     #[serde(rename = "bill.remove")]
     BillRemove(bill::BillId),
     #[serde(rename = "bill.file")]
@@ -538,6 +540,9 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::BillAssign(a) => command::execute(db, meta, |tx| split::assign(tx, &a)),
         Command::BillKind(a) => command::execute(db, meta, |tx| crate::bill_kind::set(tx, &a)),
         Command::BillUnlink(a) => command::execute(db, meta, |tx| bill::unlink(tx, &a)),
+        Command::BillDropCopies(a) => {
+            command::execute(db, meta, |tx| crate::bill_copy::drop_copies(tx, &a))
+        }
         Command::BillRemove(a) => command::execute(db, meta, |tx| bill::remove(tx, &a)),
         Command::BillFile(a) => command::execute(db, meta, |tx| bill::file(tx, &a)),
         Command::BillPlan(a) => command::execute(db, meta, |tx| bill::plan(tx, &a)),
