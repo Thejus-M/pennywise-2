@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The text of a bill photo, drawn as what it is: a shop's paper, a payment
 	// slip, a salary slip, a ticket or a dashboard. Same props for each.
+	import { setEmpties } from './empties.ts';
 	import BillPaper from './BillPaper.svelte';
 	import MovieTicket from './kinds/MovieTicket.svelte';
 	import PetrolDash from './kinds/PetrolDash.svelte';
@@ -30,6 +31,7 @@
 		ontoggle?: () => void;
 		toggleLabel?: string;
 	} = $props();
+	setEmpties(() => arrange);
 	const kind = $derived(kindOf(receipt).id);
 </script>
 

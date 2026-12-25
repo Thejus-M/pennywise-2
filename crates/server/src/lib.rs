@@ -119,9 +119,11 @@ routes! {
     POST "/api/v1/banks/{id}/fetch" Vault api::bank_fetch;
     GET "/api/v1/banks/{id}/log" Vault api::bank_log;
     GET "/api/v1/jobs/current" Vault api::job;
-    GET "/api/v1/jobs/current/screen" Vault api::job_screen;
-    POST "/api/v1/jobs/current/answer" Vault api::job_answer;
-    POST "/api/v1/jobs/current/cancel" Vault api::job_cancel;
+    GET "/api/v1/banks/{id}/log/{seq}/photos/{n}" Vault api::bank_photo;
+    POST "/api/v1/banks/fetch-many" Vault api::banks_fetch;
+    GET "/api/v1/jobs/{id}/screen" Vault api::job_screen;
+    POST "/api/v1/jobs/{id}/answer" Vault api::job_answer;
+    POST "/api/v1/jobs/{id}/cancel" Vault api::job_cancel;
     GET "/api/v1/changes" Vault api::changes;
     POST "/api/v1/enrich/match" Vault enrich::find;
     POST "/api/v1/enrich/command" Vault enrich::command;

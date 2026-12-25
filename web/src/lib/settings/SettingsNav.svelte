@@ -51,7 +51,7 @@
 		</ul>
 	{:else}
 		<ul class="card">
-			{#each settings.sections as s (s.id)}
+			{#each settings.sections.filter((s) => !s.quiet) as s (s.id)}
 				{@const now = settings.says(s.id)}
 				<li>
 					<a href="/settings/{s.id}" class:on={current === s.id} aria-current={current === s.id ? 'page' : undefined} use:press>

@@ -5,6 +5,7 @@
 	// A number that cannot be read says so and is not saved; a save that fails keeps the text.
 	import { onDestroy, tick, type Snippet } from 'svelte';
 	import { parseAmount } from '#lib/receipts/bill-lines.ts';
+	import { empties } from '#lib/receipts/empties.ts';
 
 	let {
 		value,
@@ -60,6 +61,7 @@
 		onsave: (v: string | number | null) => unknown;
 	} = $props();
 
+	const blank = empties();
 	const raw = $derived(value === null || value === undefined ? '' : String(value));
 	const shown = $derived(text ?? raw);
 	let editing = $state(false);
@@ -177,7 +179,7 @@
 		{#if held && stop}{@render stop(draft.trim(), drop)}{/if}
 		{#if error}<span class="err" role="alert">{error}</span>{/if}
 	</span>
-{:else if editable && (shown || empty)}
+{:else if editable && (shown || (empty && blank()))}
 	<button bind:this={btn} type="button" class="val {align}" class:ctl={size === 'control'} class:none={!shown} class:num={kind === 'number'} aria-label="{label}: {shown || 'none'}. Edit" onclick={start}>{shown || empty}</button>
 {:else if shown}
 	<span class="val still {align}" class:num={kind === 'number'}>{shown}</span>

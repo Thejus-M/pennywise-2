@@ -5,10 +5,14 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
+	import { empties } from '#lib/receipts/empties.ts';
 	import Fact from './Fact.svelte';
 	import { spaced } from '../kinds.ts';
 
 	let { receipt, txn = null, editable = false }: { receipt: any; txn?: any; editable?: boolean } = $props();
+	const blank = empties();
+	/** Has this value, or it can be added now. */
+	const show = (v: unknown) => (v !== null && v !== undefined && v !== '') || (editable && blank());
 	const u = $derived(receipt.upi ?? {});
 	const save = (set: Record<string, unknown>, what: string) => store.editBill(receipt.id, [{ op: 'block', block: 'upi', set }], `${what} saved.`);
 	const head = (field: 'merchant' | 'date', what: string) => (value: string | number | null) => store.editBill(receipt.id, [{ op: 'head', field, value }], `${what} saved.`);
@@ -26,14 +30,14 @@
 
 <article class="slip" aria-label="UPI payment to {receipt.merchant || 'someone'}">
 	<header>
-		<p class="to">Paid to</p>
-		<h3><InlineEdit value={receipt.merchant} label="Paid to" {editable} empty="Add who was paid" align="center" onsave={head('merchant', 'Name')} /></h3>
-		{#if u.vpa || editable}<p class="vpa"><InlineEdit value={u.vpa} label="UPI ID" {editable} empty="Add the UPI ID" allowEmpty align="center" onsave={field('vpa', 'UPI ID')} /></p>{/if}
-		<p class="amt"><InlineEdit value={receipt.total} text={receipt.total != null ? money(receipt.total) : ''} kind="number" label="Amount" {editable} empty="Add the amount" align="center" onsave={(v) => save({ amount: v == null ? null : Math.round(Number(v) * 100) }, 'Amount')} /></p>
+		{#if show(receipt.merchant)}<p class="to">Paid to</p>
+		<h3><InlineEdit value={receipt.merchant} label="Paid to" {editable} empty="Add who was paid" align="center" onsave={head('merchant', 'Name')} /></h3>{/if}
+		{#if show(u.vpa)}<p class="vpa"><InlineEdit value={u.vpa} label="UPI ID" {editable} empty="Add the UPI ID" allowEmpty align="center" onsave={field('vpa', 'UPI ID')} /></p>{/if}
+		{#if show(receipt.total)}<p class="amt"><InlineEdit value={receipt.total} text={receipt.total != null ? money(receipt.total) : ''} kind="number" label="Amount" {editable} empty="Add the amount" align="center" onsave={(v) => save({ amount: v == null ? null : Math.round(Number(v) * 100) }, 'Amount')} /></p>{/if}
 		{#if failed}<p class="state bad"><Icon name="warning" size={15} /> The app says this payment failed</p>{/if}
 	</header>
 
-	{#if u.remark || editable}
+	{#if show(u.remark)}
 		<div class="remark">
 			<p class="words"><Icon name={u.remark_is === 'item' ? 'tag' : 'note'} size={16} /><InlineEdit value={u.remark} label="Remark" {editable} empty="Add the remark" allowEmpty onsave={(v) => save({ remark: v, ...(u.remark_is ? {} : { remark_is: 'note' }) }, 'Remark')} /></p>
 			{#if u.remark && editable}

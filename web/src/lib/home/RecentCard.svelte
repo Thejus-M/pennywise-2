@@ -49,7 +49,7 @@
 					<tr class="click" class:arrive={store.fresh.has(t.id)} onclick={() => open(t.id)}>
 						<td class="sub">{M.formatDate(t.date)}</td>
 						<td class="grow"><span class="nm"><CatAvatar category={leg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={leg} size={22} /><button class="text" onclick={(e) => { e.stopPropagation(); open(t.id); }}>{M.transactionDisplayName(t, store.merchantNames)}</button></span></td>
-						<td class="sub cat">{leg ? 'Transfer' : t.category || '–'}</td>
+						<td class="sub cat">{leg ? 'Transfer' : t.category || ''}</td>
 						<td class="sub"><span class="acct">{#if network}<NetworkMark {network} size={10} />{/if}<BankMark bank={t.bank} size={10} />••{t.last4}</span></td>
 						<td class="r num b" class:debit={!leg && t.amount < 0} class:credit={!leg && t.amount > 0}>{M.formatAmount(t)}</td>
 						<td class="r">

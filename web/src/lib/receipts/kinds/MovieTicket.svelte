@@ -3,10 +3,14 @@
 	// line the whole cost, on the same paper as any bill.
 	import { store, M } from '#lib/store.svelte.ts';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
+	import { empties } from '#lib/receipts/empties.ts';
 	import BillPaper from '../BillPaper.svelte';
 	import Fact from './Fact.svelte';
 
 	let { receipt, txn = null, editable = false, arrange = false, compact = false, active = $bindable(null), onsplit }: { receipt: any; txn?: any; editable?: boolean; arrange?: boolean; compact?: boolean; active?: string | null; onsplit?: () => void } = $props();
+	const blank = empties();
+	/** Has this value, or it can be added now. */
+	const show = (v: unknown) => (v !== null && v !== undefined && v !== '') || (editable && blank());
 	const t = $derived(receipt.ticket ?? {});
 	const save = (name: string, what: string) => (v: string | number | null) => store.editBill(receipt.id, [{ op: 'block', block: 'ticket', set: { [name]: v } }], `${what} saved.`);
 	const meta = $derived([t.rating, t.language, t.format].filter(Boolean));
@@ -15,11 +19,11 @@
 <article class="ticket" aria-label="Movie ticket{t.film ? ': ' + t.film : ''}">
 	<div class="stub">
 		<header>
-			<h3><InlineEdit value={t.film} label="Film" {editable} empty="Add the film" onsave={save('film', 'Film')} /></h3>
+			{#if show(t.film)}<h3><InlineEdit value={t.film} label="Film" {editable} empty="Add the film" onsave={save('film', 'Film')} /></h3>{/if}
 			{#if meta.length}<p class="meta">{#each meta as m (m)}<span>{m}</span>{/each}</p>{/if}
-			<p class="hall"><InlineEdit value={receipt.merchant} label="Theatre" {editable} empty="Add the theatre" onsave={(value) => store.editBill(receipt.id, [{ op: 'head', field: 'merchant', value }], 'Theatre saved.')} /></p>
+			{#if show(receipt.merchant)}<p class="hall"><InlineEdit value={receipt.merchant} label="Theatre" {editable} empty="Add the theatre" onsave={(value) => store.editBill(receipt.id, [{ op: 'head', field: 'merchant', value }], 'Theatre saved.')} /></p>{/if}
 		</header>
-		<div class="seats"><small>{t.tickets ? `${t.tickets} ticket${t.tickets === 1 ? '' : 's'}` : 'Seats'}</small><b class="num"><InlineEdit value={t.seats} label="Seats" {editable} empty="Add seats" allowEmpty align="right" onsave={save('seats', 'Seats')} /></b></div>
+		{#if show(t.seats || t.tickets)}<div class="seats"><small>{t.tickets ? `${t.tickets} ticket${t.tickets === 1 ? '' : 's'}` : 'Seats'}</small><b class="num"><InlineEdit value={t.seats} label="Seats" {editable} empty="Add seats" allowEmpty align="right" onsave={save('seats', 'Seats')} /></b></div>{/if}
 		<dl>
 			<Fact label="Show date" value={t.date} text={t.date ? M.formatDate(t.date) : ''} kind="date" {editable} onsave={save('date', 'Show date')} />
 			<Fact label="Show time" value={t.time} text={t.time ? M.formatClock(t.time) : ''} kind="time" {editable} onsave={save('time', 'Show time')} />

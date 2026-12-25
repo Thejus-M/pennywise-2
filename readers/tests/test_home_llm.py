@@ -1,0 +1,119 @@
+"""The model server at home: used when free, never in the way of another job, and never outside the house."""
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from pwread import guess, home_llm, llm
+
+
+class Fake(BaseHTTPRequestHandler):
+    busy = vision = False
+    task = 7
+    asked: list = []
+    reply = '{"ok": 1}'
+    cut = False
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, o):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(o).encode())
+
+    def do_GET(self):
+        c = type(self)
+        assert self.headers["Authorization"] == "Bearer k"
+        if self.path == "/props":
+            return self._json({"modalities": {"vision": c.vision}, "model_path": "/m/Big-9B.gguf"})
+        self._json([{"is_processing": c.busy, "id_task": c.task, "n_ctx": 8000}])
+
+    def do_POST(self):
+        c = type(self)
+        c.asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        c.task += 1
+        self.send_response(200)
+        self.end_headers()
+        for m in ({"choices": [{"delta": {"reasoning_content": "hm"}}]}, {"choices": [{"delta": {"content": c.reply}}]}):
+            self.wfile.write(b"data: " + json.dumps(m).encode() + b"\n\n")
+        if not c.cut:
+            self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"timings":{"prompt_n":5,"prompt_ms":2.0,"predicted_n":3,"predicted_ms":4.0}}\n\ndata: [DONE]\n\n')
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    class F(Fake):
+        asked = []
+    s = HTTPServer(("127.0.0.1", 0), F)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    (tmp_path / "url").write_text(f"http://127.0.0.1:{s.server_port}\n")
+    (tmp_path / "key").write_text("k\n")
+    monkeypatch.setenv("PW_LLM_DIR", str(tmp_path))
+    monkeypatch.setattr(home_llm, "QUIET", 0.05)
+    monkeypatch.setattr(home_llm, "LOOK_EVERY", 0.02)
+    monkeypatch.setattr(home_llm, "_last_task", None)
+    yield F
+    s.shutdown()
+
+
+def test_an_answer_with_its_model_and_times(server):
+    seen = []
+    a = home_llm.answer("hi", on_text=lambda k, p: seen.append(k))
+    assert a["text"] == '{"ok": 1}' and a["model"] == "Big-9B (home server)" and not a["capped"]
+    assert a["stats"]["eval_count"] == 3 and a["stats"]["eval_duration"] == 4_000_000
+    assert seen == ["thinking", "answer"]
+
+
+def test_it_stays_away_from_a_server_that_works_for_another_job(server):
+    server.busy = True
+    assert home_llm.answer("hi") is None
+    server.busy = False
+    old = home_llm._slot
+
+    def between(setup):  # another job came and went while we looked
+        server.task += 1
+        return old(setup)
+    home_llm._slot = between
+    try:
+        assert home_llm.answer("hi") is None
+    finally:
+        home_llm._slot = old
+    assert server.asked == []
+
+
+def test_no_photo_for_a_model_that_cannot_see_and_no_text_that_is_too_long(server):
+    assert home_llm.answer("hi", images=["AA"]) is None
+    assert home_llm.answer("x" * 30000) is None
+    assert server.asked == []
+    server.vision = True
+    assert home_llm.answer("hi", images=["AA"])
+
+
+def test_an_answer_that_was_cut_off_is_no_answer(server):
+    server.cut = True
+    assert home_llm.answer("hi") is None
+
+
+@pytest.mark.parametrize("url", ["http://8.8.8.8:8080", "http://example.com", "ftp://127.0.0.1", ""])
+def test_only_an_address_in_the_house(server, tmp_path, url):
+    (tmp_path / "url").write_text(url)
+    assert home_llm._setup() is None and home_llm.answer("hi") is None
+
+
+def test_the_reader_and_the_category_guess_ask_it_first_and_the_local_model_after(server, monkeypatch):
+    local = []
+    monkeypatch.setattr(llm, "thinks", lambda m: False)
+    monkeypatch.setattr(guess, "reachable", lambda: False)  # no local model needed
+    monkeypatch.setattr(llm, "_call", lambda *a: local.append(1) or llm._Reply('{"ok": 2}'))
+    assert llm.generate_json("gemma4:e2b", "hi") == {"ok": 1} and not local
+    server.reply = '{"results":[{"i":1,"category":"Food Out","subcategory":"","why":"Tea"}]}'
+    rows = [{"id": "a", "text": "TEA", "amount_minor": -1000}]
+    cats = [{"name": "Food Out", "type": "expense", "subcategories": []}]
+    said = []
+    monkeypatch.setattr(guess, "out", lambda **f: said.append(f))
+    assert guess.run({"rows": rows, "categories": cats}) == 0
+    assert said[0]["results"][0]["category"] == "Food Out" and said[-1]["model"] == "Big-9B (home server)"
+    server.busy = True
+    assert llm.generate_json("gemma4:e2b", "hi") == {"ok": 2} and local

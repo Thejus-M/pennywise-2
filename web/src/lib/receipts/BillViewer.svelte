@@ -54,7 +54,8 @@
 	// Side by side already on a tablet or a phone held sideways, where the rest of the app is still the phone one.
 	const wide = $derived(store.wide || (winW.current ?? 0) >= 700);
 	const min = $derived(store.viewerMin);
-	const canArrange = $derived(!!kind.paper || kind.id === 'salary');
+	/** The pencil: every value can be added, and lines come and go. */
+	const canArrange = $derived(!!receipt);
 
 	// ---- the bills to step through ----
 	const ids = $derived.by(() => {
@@ -146,7 +147,8 @@
 		void store.viewerId;
 		untrack(() => {
 			held = null;
-			linking = joining = arrange = splitting = picking = showInfo = false;
+			linking = joining = splitting = picking = showInfo = false;
+			arrange = receipt?.readState === 'failed'; // nothing was read: it is typed by hand
 			shot = 0;
 			active = null;
 			info = null;
@@ -505,7 +507,7 @@
 								{#if hasPhoto && folded === 'photo'}<IconBtn icon="photoside" label="Show the photo" tip="end" onclick={() => (folded = '')} />{/if}
 								{@render mainAction()}
 								{#if canSplit}<IconBtn icon="users" label="Split with people" on={splitting} onclick={toggleSplit} />{/if}
-								{#if canArrange}<IconBtn icon="pencil" label={arrange ? 'Done adding and removing' : 'Add or remove lines'} on={arrange} disabled={receipt.scanning} onclick={toggleArrange} />{/if}
+								{#if canArrange}<IconBtn icon="pencil" label={arrange ? 'Done' : 'Edit the bill'} on={arrange} disabled={receipt.scanning} onclick={toggleArrange} />{/if}
 								{#if kind.paper}<IconBtn icon="calculator" label="Check the sums" disabled={!items.length} onclick={recalc} />{/if}
 								{#if again.length}<Menu icon="refresh" label="Read again" items={again} disabled={receipt.scanning || finding} />{/if}
 								<span class="sp"></span>
@@ -610,7 +612,7 @@
 					{@render mainAction()}
 					<span class="sp"></span>
 					{#if canSplit}<IconBtn icon="users" label="Split with people" tip="top" on={splitting} size={21} onclick={toggleSplit} />{/if}
-					{#if canArrange}<IconBtn icon="pencil" label={arrange ? 'Done' : 'Add or remove lines'} tip="top" on={arrange} disabled={receipt.scanning} size={21} onclick={toggleArrange} />{/if}
+					{#if canArrange}<IconBtn icon="pencil" label={arrange ? 'Done' : 'Edit the bill'} tip="top" on={arrange} disabled={receipt.scanning} size={21} onclick={toggleArrange} />{/if}
 					<Menu items={more} up />
 				</div>
 			{/if}

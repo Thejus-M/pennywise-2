@@ -71,13 +71,13 @@
 	<span class="kbd-hint" title="Command palette (? for every key)">Ctrl K · ?</span>
 	<button
 		class="fetch"
-		class:spin={!!store.running}
+		class:spin={store.anyFetching}
 			class:ok={store.fetchOutcome?.ok === true}
-		disabled={!!store.running || store.offline}
-		title={store.running ? 'Fetching…' : store.offline ? 'Fetching needs the server' : 'Fetch all banks'}
-		aria-label="Fetch all banks"
+		disabled={store.offline}
+		title={store.anyFetching ? 'Show the fetch' : store.offline ? 'Fetching needs the server' : 'Fetch all banks'}
+		aria-label={store.anyFetching ? 'Show the fetch' : 'Fetch all banks'}
 		use:press
-		onclick={() => store.fetchAll()}
+		onclick={() => store.fetchOrShow()}
 	>
 		<FetchGlyph />
 	</button>

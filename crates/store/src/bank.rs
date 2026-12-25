@@ -288,6 +288,82 @@ pub fn log_fetch(blobs: &Connection, connector_id: &str, l: &FetchLog) -> crate:
     Ok(())
 }
 
+/// One picture of the bank's page after the login, for the fetch log.
+#[derive(Debug, Clone)]
+pub struct FetchPhoto {
+    pub taken_at: String,
+    pub step: String,
+    pub jpeg: Vec<u8>,
+}
+
+/// Most pictures kept of one fetch, and the largest one.
+pub const PHOTOS_KEPT: usize = 16;
+pub const MAX_PHOTO: usize = 600 * 1024;
+
+/// Keep the pictures of the newest fetch of a bank (call it right after `log_fetch`).
+/// Every picture place of its slot is written, so nothing of the older fetch stays.
+pub fn save_photos(
+    blobs: &Connection,
+    connector_id: &str,
+    photos: &[FetchPhoto],
+) -> crate::Result<()> {
+    let seq: i64 = blobs.query_row(
+        "SELECT coalesce(max(seq), 0) FROM fetch_log WHERE connector_id = ?1",
+        [connector_id],
+        |r| r.get(0),
+    )?;
+    let slot = seq % LOG_KEPT;
+    empty_photos(blobs, connector_id, Some(slot))?;
+    for (n, p) in photos.iter().take(PHOTOS_KEPT).enumerate() {
+        blobs.execute(
+            "INSERT INTO fetch_photo (connector_id, slot, n, seq, taken_at, step, jpeg) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             ON CONFLICT (connector_id, slot, n) DO UPDATE SET seq = excluded.seq, \
+               taken_at = excluded.taken_at, step = excluded.step, jpeg = excluded.jpeg",
+            params![
+                connector_id,
+                slot,
+                n as i64,
+                seq,
+                p.taken_at,
+                p.step,
+                p.jpeg
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Empty the pictures of one slot, or of the whole bank (it was removed).
+pub fn empty_photos(
+    blobs: &Connection,
+    connector_id: &str,
+    slot: Option<i64>,
+) -> crate::Result<()> {
+    blobs.execute(
+        "UPDATE fetch_photo SET seq = 0, taken_at = '', step = '', jpeg = zeroblob(0) \
+         WHERE connector_id = ?1 AND (?2 IS NULL OR slot = ?2)",
+        params![connector_id, slot],
+    )?;
+    Ok(())
+}
+
+/// One picture of one kept fetch.
+pub fn fetch_photo(
+    blobs: &Connection,
+    connector_id: &str,
+    seq: i64,
+    n: i64,
+) -> crate::Result<Option<Vec<u8>>> {
+    Ok(blobs
+        .query_row(
+            "SELECT jpeg FROM fetch_photo WHERE connector_id = ?1 AND seq = ?2 AND n = ?3 AND seq > 0",
+            params![connector_id, seq, n],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 /// The kept fetches of one bank, newest first.
 pub fn fetch_logs(blobs: &Connection, connector_id: &str) -> crate::Result<Vec<Value>> {
     let mut st = blobs.prepare(
@@ -295,8 +371,22 @@ pub fn fetch_logs(blobs: &Connection, connector_id: &str) -> crate::Result<Vec<V
          FROM fetch_log WHERE connector_id = ?1 ORDER BY seq DESC",
     )?;
     let parse = |s: Option<String>| s.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let mut ph = blobs.prepare(
+        "SELECT seq, n, taken_at, step FROM fetch_photo WHERE connector_id = ?1 AND seq > 0 ORDER BY n",
+    )?;
+    let mut photos: std::collections::HashMap<i64, Vec<Value>> = Default::default();
+    for p in ph.query_map([connector_id], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            json!({ "n": r.get::<_, i64>(1)?, "at": r.get::<_, String>(2)?, "step": r.get::<_, String>(3)? }),
+        ))
+    })? {
+        let (seq, p) = p?;
+        photos.entry(seq).or_default().push(p);
+    }
     let rows = st.query_map([connector_id], |r| {
         Ok(json!({
+            "photos": photos.remove(&r.get::<_, i64>(0)?).unwrap_or_default(),
             "seq": r.get::<_, i64>(0)?, "started_at": r.get::<_, String>(1)?, "finished_at": r.get::<_, String>(2)?,
             "full": r.get::<_, bool>(3)?, "outcome": r.get::<_, String>(4)?, "error": r.get::<_, Option<String>>(5)?,
             "steps": parse(r.get(6)?), "warnings": parse(r.get(7)?), "result": parse(r.get(8)?),

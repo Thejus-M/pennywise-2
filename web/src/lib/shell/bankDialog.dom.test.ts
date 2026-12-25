@@ -8,13 +8,13 @@ import { askOf } from '#lib/shell/ask.ts';
 let c: any;
 afterEach(() => { if (c) c = null; document.body.innerHTML = ''; });
 const say = (job: any, msg = 'step') => {
-	store.fetchStatus = { b1: { stage: job ? 'otp-needed' : 'running', message: msg, ask: job ? askOf(job) : undefined, updated: String(Math.random()) } };
+	store.fetches = [{ bank: 'b1', job: 'j1', loggedIn: false, screen: 0, stage: job ? 'otp-needed' : 'running', message: msg, ask: job ? askOf(job) : undefined, updated: String(Math.random()) }];
 	flushSync();
 };
 const type = (el: HTMLInputElement, v: string) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
 
 test('a half-typed captcha stays when the next poll says the same', () => {
-	store.banks = [{ id: 'b1', label: 'SBI', txdb: 'SBI' }]; store.running = 'b1';
+	store.banks = [{ id: 'b1', label: 'SBI', txdb: 'SBI' }];
 	const job = { asks: 1, status: 'need_input', need: { kind: 'captcha', png_b64: 'AA' } };
 	say(job);
 	c = mount(LoginDialog, { target: document.body }); flushSync();
