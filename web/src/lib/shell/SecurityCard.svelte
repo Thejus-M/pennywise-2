@@ -170,7 +170,7 @@
 
 	{#if me && (canFinger || fingerOn)}
 		<SettingRow id="fingerprint" name="Fingerprint" help={fingerOn ? 'On. Your finger, face or screen lock unlocks the vault on this device.' : 'Unlock the vault with the finger, face or screen lock of this device. A new login still needs the password.'}>
-			{#if fingerOn}<Button onclick={fingerTurnOff}>Turn off</Button>{:else}<Button onclick={() => ((fingerOpen = !fingerOpen), (fingerBad = ''))}>{fingerOpen ? 'Cancel' : 'Turn on'}</Button>{/if}
+			{#if fingerOn}<Ask text="Turn off the fingerprint here?" yes="Turn off" no="Keep it" onyes={fingerTurnOff}>{#snippet children(ask)}<Button onclick={ask}>Turn off</Button>{/snippet}</Ask>{:else}<Button onclick={() => ((fingerOpen = !fingerOpen), (fingerBad = ''))}>{fingerOpen ? 'Cancel' : 'Turn on'}</Button>{/if}
 		</SettingRow>
 		{#if fingerOpen && !fingerOn}
 			<form class="stack" onsubmit={(e) => (e.preventDefault(), fingerTurnOn())}>

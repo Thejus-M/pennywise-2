@@ -360,7 +360,11 @@ export function buildSnapshot(v: Views): Any {
 		} else if (r.refund === 'pending') t.refundState = 'pending';
 		else if (r.refund === 'refunded') t.refunded = true;
 		else if (r.refund === 'rejected') t.refundNot = true;
-		if (r.dup) t.dupeOf = '';
+		// The server names the other payment of the pair: the mark and "Hide this copy" need it.
+		if (r.dup_of) {
+			t.dupeOf = r.dup_of;
+			if (!dupes.some((p) => p.includes(r.id) && p.includes(r.dup_of))) dupes.push([r.id, r.dup_of]);
+		}
 		const shares = sharesOf.get(r.id);
 		if (shares?.length) {
 			const paid = -rupees(r.amount_minor);

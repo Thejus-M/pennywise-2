@@ -30,6 +30,21 @@ test('a copy that was removed can come back', async () => {
 	expect(w.mock.calls.at(-1)![0]).toEqual(['undo', 'c1']);
 	w.mockRestore();
 });
+test('a copy that Pennywise did not see can be paired by hand', async () => {
+	const w = vi.spyOn(store, 'write').mockResolvedValue({ cmd: 'c1' });
+	const one = { ...pay, accountId: 'a1' };
+	store.snap = snap({ transactions: [one, { ...one, id: 'far', date: '2026-12-20' }, { ...one, id: 'y', date: '2026-12-03', merchant: 'SHOP A' }] });
+	mount(RowPanel, { target: document.body, props: { t: store.transactions[0] } as any }); flushSync();
+	expect(by('Hide this copy')).toBeUndefined();
+	const all = () => [...document.querySelectorAll('button,[role=menuitem]')] as HTMLElement[];
+	all().find((b) => /^More/.test(b.textContent?.trim() ?? ''))?.click(); flushSync();
+	(document.querySelector('[aria-label="More actions"]') as HTMLElement).click(); flushSync();
+	all().find((b) => b.textContent?.includes('Saved twice: hide this one'))!.click();
+	await new Promise((r) => setTimeout(r)); flushSync();
+	by('Hide this copy').click();
+	expect(w.mock.calls[0][0]).toEqual(['dupe-remove', 'x', 'y']);
+	w.mockRestore();
+});
 test('one change comes while a write hangs: it is asked for after 20 s', async () => {
 	vi.useFakeTimers();
 	const once = vi.spyOn(store as any, 'refreshOnce').mockResolvedValue(undefined);

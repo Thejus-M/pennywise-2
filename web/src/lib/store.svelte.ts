@@ -1662,9 +1662,10 @@ class Store {
 			transactions: s.transactions.map((t: Any) => (t.id === a || t.id === b ? { ...t, dupeOf: undefined } : t))
 		}));
 	}
-	async removeCopy(id: string) {
+	/** `of`: the user says which payment this one is a copy of. */
+	async removeCopy(id: string, of?: string) {
 		this.closeRow();
-		const done = await this.write(['dupe-remove', id], (s) => ({
+		const done = await this.write(of ? ['dupe-remove', id, of] : ['dupe-remove', id], (s) => ({
 			...s,
 			dupes: (s.dupes ?? []).filter((p: string[]) => !p.includes(id)),
 			transactions: s.transactions.filter((t: Any) => t.id !== id).map((t: Any) => (t.dupeOf === id ? { ...t, dupeOf: undefined } : t))

@@ -174,6 +174,7 @@
 		const list: MenuItem[] = [];
 		if (!noteShown && !folds) list.push({ icon: 'note', label: 'Add a note', disabled: off, run: () => void writeNote() });
 		const past: MenuItem = { icon: 'clock', label: 'Change history', disabled: off, run: () => void goto(`/activity?txn=${encodeURIComponent(t.id)}`) };
+		if (near) list.push({ icon: 'copy', label: 'Saved twice: hide this one', disabled: off, run: () => (pairing = true) });
 		if (isLeg) return [...list, past];
 		if (out && !t.vehicleId && store.vehicles.length && !isPetrol(t, store.receiptsByTxn[t.id] ?? [])) list.push({ icon: 'car', label: 'It was for a vehicle', disabled: off, run: () => (onVehicle = true) });
 		if (out && !receipt) list.push({ icon: 'link', label: 'Link a bill', disabled: off, run: () => (linking = true) });
@@ -230,7 +231,13 @@
 	const delivery = $derived(deliveryOf(store.deliveries, { txnId: t.id }));
 	const canWait = $derived(out && !isLeg && delivery?.state !== 'waiting' && delivery?.state !== 'received');
 	const waitFor = () => void store.setDelivery({ txnId: t.id }, 'wait');
-	const twin = $derived(t.dupeOf ? store.transactions.find((x: any) => x.id === t.dupeOf) : null);
+	/** Another payment with the same account and amount, a few days away at most: the user can say that it is the same one. */
+	const near = $derived(t.dupeOf ? null : (store.transactions
+		.filter((x: any) => x.id !== t.id && x.accountId === t.accountId && x.amount === t.amount && days(x.date, t.date) <= 5)
+		.sort((a: any, b: any) => days(a.date, t.date) - days(b.date, t.date))[0] ?? null));
+	let pairing = $state(false);
+	const seen = $derived(t.dupeOf ? store.transactions.find((x: any) => x.id === t.dupeOf) : null);
+	const twin = $derived(seen ?? (pairing ? near : null));
 </script>
 
 {#snippet billLine(r: any)}
@@ -330,11 +337,11 @@
 	{#if twin}
 		<div class="offer warn">
 			<b>Saved twice?</b>
-			<span>Two payments have the same amount and bank text:</span>
+			<span>Two payments have the same account and amount:</span>
 			{#each [t, twin] as x (x.id)}<span class="pair">{M.formatFullDate(x.date)} · {M.accountChipText(x, store.cardOverviews, store.accountNames)}{x.id === t.id ? ' (this one)' : ''}</span>{/each}
 			<span class="acts">
-				<Button small kind="tonal" onclick={() => void store.removeCopy(t.id)}>Hide this copy</Button>
-				<Button kind="quiet" small onclick={() => store.notDuplicate(t.id, twin.id)}>They are two payments</Button>
+				<Button small kind="tonal" onclick={() => void store.removeCopy(t.id, seen ? undefined : twin.id)}>Hide this copy</Button>
+				<Button kind="quiet" small onclick={() => (seen ? store.notDuplicate(t.id, twin.id) : (pairing = false))}>They are two payments</Button>
 			</span>
 		</div>
 	{/if}
@@ -363,7 +370,7 @@
 			<div class="top"><h3>{kindOf(receipt).label}{#if items}{' · '}{items} {items === 1 ? 'item' : 'items'}{/if}</h3>
 				<span class="acts"><Button small kind="quiet" onclick={() => store.openViewer(receipt.id)}>Open</Button><Menu items={billMenu} label="More about the bill" /></span></div>
 			{#if ticket}<KindBody {receipt} txn={t} />
-			{:else if paper && items}<BillPaper {receipt} txn={t} ontoggle={() => setPaper(false)} toggleLabel="Show the table: split and categories" />
+			{:else if paper && items}<BillPaper {receipt} txn={t} picks={!store.offline} ontoggle={() => setPaper(false)} toggleLabel="Show the table: split and categories" />
 			{:else}
 				<BillBoard {receipt} txn={t} readonly bind:active onmark={(who, settled) => store.markPaid(t, who, settled)} onexpand={() => store.openViewer(receipt.id)}>
 					{#snippet aside()}{#if fanPeople.length > 0 && !isLeg}<AvatarFan people={fanPeople} bind:active />{/if}{/snippet}
@@ -408,7 +415,7 @@
 	.incat.none { color: var(--pending); }
 	.morebtn { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 700; }
 	@media (hover: hover) { .morebtn:hover { background: var(--chip-hover); } }
-	@media (pointer: coarse) { .morebtn { min-height: 44px; } }
+	@media (pointer: coarse) { .morebtn { position: relative; min-height: 32px; padding: 0 10px; } .morebtn::after { content: ''; position: absolute; inset: -6px 0; } }
 	.edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--sep); }
 	.note { display: flex; align-items: flex-start; gap: 10px; padding: 4px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--mark-note) 12%, var(--surface)); font-size: 15px; }
 	.note > :global(svg) { margin-top: 7px; }
