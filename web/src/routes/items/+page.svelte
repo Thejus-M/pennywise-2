@@ -481,7 +481,7 @@
 	.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 	.search { position: relative; flex: 1 1 220px; max-width: 360px; min-width: 0; }
 	.search svg { position: absolute; left: 13px; top: 50%; width: 18px; height: 18px; transform: translateY(-50%); fill: none; stroke: var(--dim-2); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
-	.search input, .find { width: 100%; box-sizing: border-box; height: 40px; padding: 0 14px 0 40px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border-normal); color: var(--fg); font-size: 15px; }
+	.search input, .find { width: 100%; box-sizing: border-box; height: 40px; padding: 0 14px 0 40px; border-radius: var(--r-md); background: var(--surface); border: 0; color: var(--fg); font-size: 15px; }
 	.find { padding-left: 14px; height: 44px; font-size: 16px; }
 	.search input:focus, .find:focus { outline: 2px solid var(--focus); border-color: transparent; }
 	.sel { height: 40px; min-width: 0; max-width: 190px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font: 600 13px var(--sans); cursor: pointer; text-overflow: ellipsis; }
@@ -564,7 +564,7 @@
 	.iname { font-weight: 600; text-transform: capitalize; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.iprice { font-weight: 600; white-space: nowrap; text-align: right; }
 	.isub { min-width: 0; color: var(--dim-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.isub.good { color: var(--credit); }
+	.isub.good { color: var(--credit); white-space: normal; }
 	.end { text-align: right; }
 	.phonedetail { padding: 14px; }
 	.phonedetail .bd { grid-template-columns: minmax(0, 1fr); padding: 12px 0 0; }

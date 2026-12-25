@@ -178,6 +178,7 @@
 	.head { display: flex; align-items: center; justify-content: space-between; }
 	.head b { font-size: 13px; }
 	.nav { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--r-md); background: none; color: var(--dim-1); cursor: pointer; }
+	@media (pointer: coarse) { .nav { width: 44px; height: 44px; } }
 	@media (hover: hover) { .nav:hover { background: var(--fill-hover); color: var(--fg); } }
 	.grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
 	.dow { text-align: center; font-size: 11px; color: var(--dim-3); padding: 2px 0; }

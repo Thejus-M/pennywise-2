@@ -67,7 +67,6 @@
 </main>
 
 <style>
-	.page:not(.wide) { max-width: 640px; }
 	.two { display: grid; grid-template-columns: 264px minmax(0, 720px); gap: 32px; align-items: start; }
 	@media (max-width: 1099px) { .two { grid-template-columns: 200px minmax(0, 1fr); gap: 20px; } }
 	.nav { position: sticky; top: 16px; }

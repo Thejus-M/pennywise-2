@@ -207,7 +207,6 @@
 
 <style>
 	.page { gap: 12px; }
-	.page:not(.wide) { max-width: 560px; }
 	@media (min-width: 600px) { .page:not(.wide) { max-width: 860px; } }
 	.page > :global(*) { min-width: 0; }
 	.note { margin: 0; font-size: 13px; color: var(--dim-2); }

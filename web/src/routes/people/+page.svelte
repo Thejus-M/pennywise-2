@@ -42,7 +42,7 @@
 {/snippet}
 
 <main class="pw-page page" class:wide={store.wide}>
-	<PageHeader title="People" lead="Everyone you split with or paid." />
+	<PageHeader title="People" />
 
 	{#if none && store.failed.includes('people')}
 		<EmptyState error title="Your people did not load" text="They are safe on the server."><Button onclick={() => store.refresh()}>Try again</Button></EmptyState>
@@ -89,7 +89,7 @@
 <style>
 	.page > :global(:not(header)) { max-width: 900px; }
 	.sum { display: grid; gap: 2px; }
-	.q { width: 100%; min-height: 44px; margin-top: 12px; padding: 0 16px; border: 0; border-radius: var(--r-pill); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-normal); color: var(--fg); font: inherit; font-size: 16px; }
+	.q { width: 100%; min-height: 44px; margin-top: 12px; padding: 0 16px; border: 0; border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-normal); color: var(--fg); font: inherit; font-size: 16px; }
 	.row { cursor: pointer; transition: background 120ms; }
 	@media (hover: hover) { .row:hover { background: var(--raised); } }
 	.due { color: var(--pending); }

@@ -402,6 +402,7 @@
 	.qchips button.on { background: var(--accent-container); color: var(--accent-text); }
 
 	.link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; min-height: 36px; }
+	@media (pointer: coarse) { .link { min-height: 44px; min-width: 44px; } }
 	.link.quiet { margin-top: 10px; color: var(--dim-2); font-weight: 600; }
 	.grow { flex: 1; align-self: center; color: var(--dim-2); font-size: 12px; }
 	@media (max-width: 899px) { }

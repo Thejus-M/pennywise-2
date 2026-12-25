@@ -121,6 +121,7 @@
 	input:focus, select:focus { outline: none; box-shadow: 0 0 0 2px var(--focus); }
 	.chips { display: flex; gap: 6px; flex-wrap: wrap; }
 	.chip { height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--chip); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+	@media (pointer: coarse) { .chip { height: 44px; padding: 0 16px; font-size: 13px; } .link { min-height: 44px; } }
 	.chip.on { background: var(--accent-container); color: var(--accent-text); }
 	@media (hover: hover) { .chip:hover { background: var(--accent-container); color: var(--accent-text); } }
 	.hint { margin: 0; font-size: 12px; font-weight: 400; color: var(--dim-2); }
