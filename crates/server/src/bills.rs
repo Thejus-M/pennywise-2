@@ -234,6 +234,8 @@ pub struct UploadQuery {
     page_of: Option<String>,
     /// When the picture was made, as the phone says it ("2026-12-22 19:51:34"). The photo's own date wins.
     taken: Option<String>,
+    /// `weak=1`: that is the date of the file only, which a download changes.
+    weak: Option<u8>,
 }
 
 /// `POST /api/v1/bills`: the body is the photo itself.
@@ -267,10 +269,11 @@ pub async fn upload(
                     _ => {}
                 }
             }
+            let own = pennywise_store::exif::photo_info(&bytes).taken;
             let r = UserDb::server_cmd(
                 v,
                 "bill.add",
-                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn, "taken": pennywise_store::exif::photo_info(&bytes).taken.or(q.taken) }),
+                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn, "taken": own.clone().or(q.taken), "taken_weak": own.is_none() && q.weak == Some(1) }),
             )?;
             let id = r["id"].as_str().unwrap_or_default().to_string();
             if let Some(main) = q.page_of {
@@ -527,7 +530,9 @@ fn crop_old(st: &AppState, db: &UserDb) {
         if let Ok(_turn) = st.inner.readers.acquire().await {
             same_photos(&st, &db, None).await;
         }
-        if st.cfg().cropper.is_empty() || !crate::tune::mine(&db).await.on("item_cut") {
+        if st.cfg().cropper.is_empty()
+            || !crate::tune::mine(&db).await.is_ok_and(|s| s.on("item_cut"))
+        {
             return;
         }
         let mut ids = db.with(move |v| Ok(bill::uncropped(&v.main, cut)?)).await;
@@ -714,6 +719,14 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
         unread.into_iter().filter(|id| !busy(&m, id)).collect()
     };
     for id in stuck {
+        // The list can be a moment old: is it still not read?
+        let id2 = id.clone();
+        let open = db
+            .with(move |v| Ok(bill::unread(&v.main)?.contains(&id2)))
+            .await;
+        if !open.unwrap_or(false) {
+            continue;
+        }
         spawn_read(st.clone(), db.clone(), id);
     }
     crop_old(&st, &db);
@@ -802,16 +815,16 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
             .with(move |v| Ok(bill::cut_kind(&v.main, &id2)?))
             .await
             .unwrap_or_default();
-        let set = crate::tune::mine(&db).await;
-        let poster = kind == "movie"
+        let Ok(set) = crate::tune::mine(&db).await else {
+            return; // locked
+        };
+        let read = r.is_ok() && name == "bill.read";
+        let poster = read
+            && kind == "movie"
             && set.on("poster_auto")
             && crate::poster::by_itself(&st, &db, &id).await;
         let shop = (kind == "bill" || kind == "movie") && !poster;
-        let cut = shop
-            && set.on("item_cut")
-            && r.is_ok()
-            && name == "bill.read"
-            && !st.cfg().cropper.is_empty();
+        let cut = shop && set.on("item_cut") && read && !st.cfg().cropper.is_empty();
         // No items (another kind of photo) is not a fault.
         if cut && let Ok(_turn) = st.inner.readers.acquire().await {
             let _ = crop(&st, &db, id).await;
@@ -879,19 +892,19 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         return Err(HERE_ALREADY.into());
     }
     let id2 = id.to_string();
-    let (photo, cats, kind, taken) = db
+    let (photo, cats, kind, taken, weak) = db
         .with(move |v| {
             let p = bill::photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found)?;
             let kind = pennywise_store::bill_kind::chosen(&v.main, &id2)?;
-            let taken: Option<String> = v
+            let (taken, weak): (Option<String>, bool) = v
                 .main
                 .query_row(
-                    "SELECT json_extract(details, '$.taken') FROM bill WHERE id = ?1",
+                    "SELECT json_extract(details, '$.taken'), coalesce(json_extract(details, '$.taken_weak'), 0) = 1 FROM bill WHERE id = ?1",
                     [&id2],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(pennywise_store::Error::from)?;
-            Ok((p, bill::reader_categories(&v.main)?, kind, taken))
+            Ok((p, bill::reader_categories(&v.main)?, kind, taken, weak))
         })
         .await
         .map_err(|_| "the bill is no longer there".to_string())?;
@@ -901,7 +914,7 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         _ => "bill.jpg",
     };
     let mut req = json!({
-        "t": "read", "name": ext, "categories": cats, "kind": kind, "taken": taken,
+        "t": "read", "name": ext, "categories": cats, "kind": kind, "taken": taken, "weak": weak,
         "image_b64": data_encoding::BASE64.encode(&photo.1),
     })
     .to_string();
@@ -1253,7 +1266,9 @@ pub(crate) async fn run_reader(
         tracing::error!("could not start the bill reader");
         "the bill reader could not start".to_string()
     })?;
-    let set = crate::tune::mine(db).await;
+    let set = crate::tune::mine(db)
+        .await
+        .map_err(|_| "the vault is locked".to_string())?;
     let req = set.with_models(&req, db.admin);
     let mut stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");

@@ -495,6 +495,34 @@ async fn tenancy_and_leak_scan() {
     let r = t.call("GET", "/api/v1/views/accounts", &anu, None).await;
     assert_eq!(r.body["health"][0]["held"], json!(0), "{}", r.raw);
     assert!(r.body["health"][0]["fetched_at"].is_string(), "{}", r.raw);
+    // Every list is read on a connection that cannot write.
+    for list in [
+        "insights?month=2026-04",
+        "people",
+        "recurring",
+        "plan",
+        "wealth",
+        "cards",
+        "duplicates",
+        "split_picks",
+        "bills",
+        "goods",
+        "activity",
+        "rules",
+        "trips",
+        "vehicles",
+        "envelopes?month=2026-04",
+        "guesses",
+        "model_times",
+        "categories",
+        "months/2026-04",
+        "banks",
+    ] {
+        let r = t
+            .call("GET", &format!("/api/v1/views/{list}"), &anu, None)
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{list}: {}", r.raw);
+    }
     // Enrich (imports): update only. txn.create is refused; a note is allowed.
     let r = t
         .call("GET", "/api/v1/views/txns?month=2026-04", &anu, None)

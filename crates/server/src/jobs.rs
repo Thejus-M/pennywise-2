@@ -465,7 +465,7 @@ pub async fn start(
         .and_then(|s| s.remove(bank::OTP_CLIPBOARD))
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let from_clipboard = crate::tune::mine(&db).await.on("otp_clipboard");
+    let from_clipboard = crate::tune::mine(&db).await?.on("otp_clipboard");
     let clipboard_cmd = Some(state.cfg().clipboard.clone())
         .filter(|c| from_clipboard && admin && wanted && !c.is_empty() && bank::needs_login(&bank));
     let hello = json!({

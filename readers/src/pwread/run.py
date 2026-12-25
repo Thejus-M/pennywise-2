@@ -69,10 +69,11 @@ def printed_on(parse) -> str | None:
 
 
 def use_printed(parse) -> None:
-    """No camera date: take the date (and time) printed on the bill."""
-    if not parse.date and parse.meta.get("printed_date"):
+    """No camera date, or a file's date only: take the date (and time) printed on the bill."""
+    if parse.meta.get("printed_date") and (not parse.date or parse.meta.get("date_source") == "modified"):
         parse.date = parse.meta["printed_date"]
-        parse.time = parse.time or parse.meta.get("printed_time")
+        # A file's time belongs to the file's day.
+        parse.time = parse.meta.get("printed_time") or (None if parse.meta.get("date_source") == "modified" else parse.time)
         parse.warnings = [w for w in parse.warnings if not w.startswith("no date")]
 
 
@@ -175,7 +176,8 @@ def main() -> int:
         meta = {k: v for k, v in photo_metadata(path).items() if k != "modified"}
         # The phone says when a picture was made that has no camera date (a screenshot).
         if req.get("taken"):
-            meta.setdefault("taken", str(req["taken"]))
+            # The date of a file (not of a picture's name) can be the day of a download: a weak word.
+            meta.setdefault("modified" if req.get("weak") else "taken", str(req["taken"]))
         try:
             parse, seconds = read_photo(path, METHOD, on_chunk=chunk, meta=meta, kind=req.get("kind"))
         except Exception as e:  # noqa: BLE001 - one bill must never crash the server's job

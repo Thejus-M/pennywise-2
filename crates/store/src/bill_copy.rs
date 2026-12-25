@@ -119,6 +119,20 @@ impl Seen {
     }
 
     /// `other` has the same reading, and nothing that this one lacks.
+    /// Two readings with two other values each: two bills, whatever the pixels say. One can be misread.
+    fn says_another_than(&self, other: &Seen) -> bool {
+        let no = |s: &Seen, k: &str| plain(s.details[k].as_str().unwrap_or(""));
+        let other_no = |k: &str| {
+            let (a, b) = (no(self, k), no(other, k));
+            !a.is_empty() && !b.is_empty() && a != b
+        };
+        let total = self.total.is_some() && other.total.is_some() && self.total != other.total;
+        self.read
+            && other.read
+            && u8::from(total) + u8::from(other_no("order_id")) + u8::from(other_no("invoice_no"))
+                >= 2
+    }
+
     fn says_all_of(&self, other: &Seen) -> bool {
         let time = |s: &Seen| s.details["time"].as_str().unwrap_or("").to_string();
         let (a, b) = (time(self), time(other));
@@ -210,10 +224,11 @@ pub fn find_with(
                 && !k.reading
                 && !back.contains(&(k.id.clone(), d.id.clone()))
                 && (d.txn.is_none() || d.txn == k.txn)
-                && (k.read || !d.read)
+                // One whose reading failed does not take the place of one that can still be read.
+                && (k.read || !(d.read || d.reading))
                 && !said(&k.id, &d.id)
                 && !said(&d.id, &k.id)
-                && (alike.contains(&pair_key(&k.id, &d.id))
+                && ((alike.contains(&pair_key(&k.id, &d.id)) && !k.says_another_than(d))
                     || (!d.reading && ((d.blob.is_some() && d.blob == k.blob) || k.says_all_of(d))))
         });
         if let Some((_, k)) = keep {

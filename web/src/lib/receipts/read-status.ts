@@ -41,7 +41,7 @@ export function readWords(l: ReadLive): ReadWords {
 	const here = (l.model && !l.home && NOT_HOME[l.why ?? '']) || '';
 	switch (l.step) {
 		case 'home':
-			return { at: 1, head: 'Waits for the home server', why: 'Another job uses it now. After 3 minutes this computer reads the photo.', facts };
+			return { at: 1, head: 'Waits for the home server', why: 'Another job uses it now. How long to wait: Settings, Advanced.', facts };
 		case 'load':
 			return { at: 1, head: 'The model is loading', why: [here, 'The model goes into the memory first. This takes a minute or two the first time.'].filter(Boolean).join(' '), facts };
 		case 'prompt':

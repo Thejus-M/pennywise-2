@@ -33,16 +33,18 @@
 	onMount(load);
 	const groups = $derived([...new Set(all?.settings.map((s) => s.group))].map((g) => ({ name: g, rows: all!.settings.filter((s) => s.group === g) })));
 
-	async function put(s: One, value: Value) {
-		if (value === s.value && s.kind !== 'secret') return;
+	/** False: the server refused it. */
+	async function put(s: One, value: Value): Promise<boolean> {
+		if (value === s.value && s.kind !== 'secret') return true;
 		saving = s.key;
 		try {
 			all = await p2<All>('/tune', { body: { key: s.key, value } });
 			store.toast('Saved. It counts from the next job on.', 'credit');
 			if (s.key.startsWith('home_') || s.key === 'ai_photo_models') look();
+			return true;
 		} catch (e) {
 			store.toast((e as Error).message, 'debit');
-			all = all && { ...all };
+			return false;
 		} finally {
 			saving = '';
 		}
@@ -55,7 +57,7 @@
 			return;
 		}
 		if (s.kind === 'number' && !text) el.value = String(s.value);
-		else void put(s, s.kind === 'number' ? Number(text) : text).then(() => (el.value = String(all?.settings.find((x) => x.key === s.key)?.value ?? '')));
+		else void put(s, s.kind === 'number' ? Number(text) : text).then((ok) => ok && (el.value = String(all?.settings.find((x) => x.key === s.key)?.value ?? '')));
 	}
 	const words = (s: One) => (s.kind === 'switch' ? (s.default ? 'On' : 'Off') : `${s.default === '' ? 'empty' : s.default}${s.unit ? ' ' + s.unit : ''}`);
 	const changed = (s: One) => s.default !== null && s.value !== s.default;
@@ -81,6 +83,7 @@
 			{#each g.rows as s (s.key)}
 				<SettingRow id={s.key} name={s.name} help={s.help}>
 					{#if changed(s)}<IconBtn icon="undo" label="Back to {words(s)}" tip="left" disabled={store.offline} onclick={() => put(s, null)} />{/if}
+					{#if s.kind === 'secret' && s.value}<IconBtn icon="close" label="Remove the key" tip="left" disabled={store.offline} onclick={() => put(s, null)} />{/if}
 					{#if s.kind === 'switch'}
 						<Switch bare checked={s.value === true} label={s.name} disabled={store.offline || saving === s.key} onchange={(on: boolean) => put(s, on)} />
 					{:else}

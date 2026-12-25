@@ -82,7 +82,8 @@ pub async fn account_audit(db: UserDb, Path(id): Path<String>) -> ApiResult<Json
 /// `GET /api/v1/views/duplicates`: the old copies the next import would hide. Writes nothing.
 pub async fn duplicates(db: UserDb) -> ApiResult<Json<Value>> {
     let v = db
-        .read(|v| {
+        // `read` has a transaction open already.
+        .with(|v| {
             let tx = v
                 .main
                 .unchecked_transaction()
@@ -466,7 +467,7 @@ pub async fn bank_log(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Valu
 pub async fn banks(State(st): State<AppState>, who: Authed, db: UserDb) -> ApiResult<Json<Value>> {
     let clipboard = is_admin(&who)
         && !st.cfg().clipboard.is_empty()
-        && crate::tune::mine(&db).await.on("otp_clipboard");
+        && crate::tune::mine(&db).await?.on("otp_clipboard");
     let job = crate::jobs::current(&st, &db);
     let mut banks =
         serde_json::to_value(db.banks().await?).map_err(|_| crate::error::ApiError::internal())?;
