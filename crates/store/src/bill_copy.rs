@@ -154,18 +154,8 @@ impl Seen {
     }
 }
 
-/// The copies: (the bill that stays, the copy that goes).
-pub fn find(conn: &Connection) -> crate::Result<Vec<(String, String)>> {
-    find_with(conn, &HashSet::new())
-}
-
-/// [`find`], when the pixels said that these pairs (by `pair_key`) show the same
-/// picture. Their readings may differ then: the reader read one of them wrong.
-pub fn find_with(
-    conn: &Connection,
-    alike: &HashSet<(String, String)>,
-) -> crate::Result<Vec<(String, String)>> {
-    let mut seen: Vec<Seen> = conn
+fn all(conn: &Connection) -> crate::Result<Vec<Seen>> {
+    Ok(conn
         .prepare(
             "SELECT b.id, b.blob_id, b.state = 'read', CASE WHEN b.link_state = 'linked' THEN b.txn_id END, \
              b.bill_on, b.total_minor, coalesce(b.merchant, ''), coalesce(b.details, '{}'), \
@@ -196,7 +186,28 @@ pub fn find_with(
                 details,
             })
         })?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Do the readings of two bills name two orders? Then the user says whether their photos are one bill.
+pub fn read_apart(conn: &Connection, a: &str, b: &str) -> crate::Result<bool> {
+    let seen = all(conn)?;
+    let of = |id: &str| seen.iter().find(|s| s.id == id);
+    Ok(matches!((of(a), of(b)), (Some(a), Some(b)) if a.says_another_than(b)))
+}
+
+/// The copies: (the bill that stays, the copy that goes).
+pub fn find(conn: &Connection) -> crate::Result<Vec<(String, String)>> {
+    find_with(conn, &HashSet::new())
+}
+
+/// [`find`], when the pixels said that these pairs (by `pair_key`) show the same
+/// picture. Their readings may differ then: the reader read one of them wrong.
+pub fn find_with(
+    conn: &Connection,
+    alike: &HashSet<(String, String)>,
+) -> crate::Result<Vec<(String, String)>> {
+    let mut seen = all(conn)?;
     // The best one of a group comes first; `sort_by_key` keeps the oldest first.
     seen.sort_by_key(|s| (!s.touched, s.txn.is_none(), !s.read));
     let ids = |sql: &str| -> crate::Result<HashSet<(String, String)>> {
@@ -302,6 +313,17 @@ fn near(a: &str, b: &str) -> bool {
         .map(|(x, y)| u32::from(x.abs_diff(*y)))
         .collect();
     far.iter().sum::<u32>() <= 4 * far.len() as u32 && far.iter().all(|d| *d <= 24)
+}
+
+/// Does a bill whose reading failed look like this one?
+pub fn like_a_failed_one(main: &Connection, blobs: &Connection, id: &str) -> crate::Result<bool> {
+    let mut failed = main.prepare("SELECT state = 'failed' FROM bill WHERE id = ?1")?;
+    for (_, drop) in may_be_same(main, blobs, id)? {
+        if failed.query_row([&drop], |r| r.get(0))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Pairs worth a full comparison: the photo of `id` with every other one that looks like it, when one

@@ -20,6 +20,10 @@
 	const fy = $derived(isFy(ym));
 	const range = $derived(isRange(ym));
 	const isNow = $derived(periodIsNow(ym, store.today));
+	// Before the first payment there is nothing to see. While only the newest payments are loaded, nobody knows it.
+	const first = $derived(store.partial ? '' : store.transactions.reduce((m: string, t: any) => (!m || t.date < m ? t.date : m), ''));
+	const start = $derived(!!first && periodRange(ym)[0] <= first);
+	const thisOne = $derived(fy ? fyOf(store.today) : store.today.slice(0, 7));
 	// Month ⇄ FY: the FY that holds the month; back to this month, or the
 	// FY's last month when it is a past year.
 	function toFy() {
@@ -54,7 +58,7 @@
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && calOpen) calOpen = false; }} />
 
 <div class="period">
-	<button class="nav hit" aria-label={'Previous ' + navWord} use:press onclick={() => (store.homeMonth = shiftPeriod(ym, -1))}><Icon name="left" /></button>
+	<button class="nav hit" aria-label={'Previous ' + navWord} title={start ? 'No earlier payments' : undefined} disabled={start} use:press onclick={() => (store.homeMonth = shiftPeriod(ym, -1))}><Icon name="left" /></button>
 	<div class="mname">
 		<span class="seg" role="group" aria-label="Period" use:glide={{ active: 'button.on', radius: '8px' }}>
 			<button class="hit" class:on={isMonth(ym)} aria-pressed={isMonth(ym)} onclick={toMonth}>Month</button>
@@ -62,6 +66,7 @@
 			<button class="hit" class:on={range} aria-pressed={range} aria-expanded={calOpen} title="Any first and last day" bind:this={rangeBtn} onclick={openRange}>Range</button>
 		</span>
 		<span class="title-wrap">{#key ym}<span class="title" in:rise={{ x: dir * 18, y: 0, duration: 300 }}>{periodName(ym)}</span>{/key}</span>
+		{#if !isNow}<button class="now hit" onclick={() => { calOpen = false; store.homeMonth = thisOne; }}>Back to this {fy ? 'year' : 'month'}</button>{/if}
 	</div>
 	<button class="nav hit" aria-label={'Next ' + navWord} disabled={isNow} use:press onclick={() => (store.homeMonth = shiftPeriod(ym, 1))}><Icon name="right" /></button>
 </div>
@@ -103,6 +108,7 @@
 		font-size: 15px;
 		font-weight: 700;
 	}
+	.now { justify-self: center; padding: 2px 8px; color: var(--accent-text); font-size: 12.5px; font-weight: 600; }
 	.seg {
 		display: inline-flex;
 		justify-content: center;

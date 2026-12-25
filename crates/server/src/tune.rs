@@ -279,7 +279,17 @@ impl Tune {
 
 /// What this person set.
 pub(crate) async fn mine(db: &UserDb) -> ApiResult<Set> {
-    db.with(|v| Ok(own(v)?)).await
+    let mut set = db.with(|v| Ok(own(v)?)).await?;
+    // Saved when a longer time was allowed.
+    for s in SPECS {
+        if let (Number(_, _, most, _), Some(v)) = (&s.4, set.0.get_mut(s.0)) {
+            let most = Set::most(s.0, *most, db.admin);
+            if v.as_i64().is_some_and(|n| n > most) {
+                *v = json!(most);
+            }
+        }
+    }
+    Ok(set)
 }
 
 fn own(v: &Vault) -> pennywise_store::Result<Set> {
@@ -292,6 +302,15 @@ fn own(v: &Vault) -> pennywise_store::Result<Set> {
         .into_iter()
         .filter_map(|(k, v)| Some((k, serde_json::from_str(&v).ok()?)))
         .collect()))
+}
+
+/// The address of this person's home server.
+async fn home_now(db: &UserDb) -> ApiResult<String> {
+    if db.admin {
+        let now = home_file("url").and_then(|f| std::fs::read_to_string(f).ok());
+        return Ok(now.unwrap_or_default().trim().to_string());
+    }
+    Ok(mine(db).await?.text("home_url"))
 }
 
 async fn put_own(db: &UserDb, s: &'static Spec, value: Value) -> ApiResult<()> {
@@ -391,7 +410,10 @@ pub async fn put(
         st.inner.tune.put(s, p.value)?;
     } else {
         // The key of one server is not for another one.
+        let same = p.value.as_str().map(|t| t.trim().trim_end_matches('/'))
+            == Some(home_now(&db).await?.trim_end_matches('/'));
         if s.0 == "home_url"
+            && !same
             && let Some(key) = spec("home_key")
         {
             put_own(&db, key, Value::Null).await?;

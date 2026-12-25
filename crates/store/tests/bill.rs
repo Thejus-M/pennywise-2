@@ -4952,6 +4952,9 @@ fn two_orders_that_look_alike_both_stay() {
         let alike = [pennywise_core::bill_join::pair_key(x, y)].into();
         assert!(find_with(&v.v.main, &alike).unwrap().is_empty());
     }
+    use pennywise_store::bill_copy::read_apart;
+    assert!(read_apart(&v.v.main, &a, &b).unwrap(), "the user is asked");
+    assert!(!read_apart(&v.v.main, &a, &new).unwrap());
 }
 
 /// The same photo on two payments is the user's choice; an unlinked copy of a linked one is not.
