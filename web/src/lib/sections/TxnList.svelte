@@ -19,7 +19,7 @@
 	let { rows: real, scroller }: { rows: any[]; scroller?: HTMLElement } = $props();
 	// Payments Cashew has but the bank data does not yet, on their day (only in the unfiltered list).
 	const rows = $derived(
-		withPending(real, store.filterCount === 0 && store.picks.length === 0 && !store.filter?.q ? (store.snap?.bankPending ?? []) : [], (d: string) => M.dateGroupLabel(d, store.today))
+		withPending(real, store.filterCount === 0 && store.picks.length === 0 && !store.filter?.q ? (store.snap?.bankPending ?? []).filter((p: any) => !store.filter.month || String(p.date).startsWith(store.filter.month)) : [], (d: string) => M.dateGroupLabel(d, store.today))
 	);
 
 	let listEl = $state<HTMLDivElement>();
@@ -178,7 +178,7 @@
 		display: flex;
 		justify-content: space-between;
 		gap: 12px;
-		padding: 14px 10px 4px;
+		padding: 14px 9px 4px;
 		font-size: 12px;
 		font-weight: 650;
 		color: var(--dim-2);

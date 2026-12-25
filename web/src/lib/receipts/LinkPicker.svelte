@@ -3,8 +3,7 @@
 	// other days (up to 3 away) behind one button. Search reaches any payment.
 	import { store, M } from '#lib/store.svelte.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
-	import BankMark from '#lib/ui/BankMark.svelte';
-	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import AccountMark from '#lib/ui/AccountMark.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import IconBtn from '#lib/ui/IconBtn.svelte';
 	import { kindOf } from './kinds.ts';
@@ -52,7 +51,7 @@
 					<CatAvatar category={c.t.category} sub={c.t.subcategory} amount={c.t.amount} size={32} />
 					<span class="info">
 						<span class="name">{name(c.t)}</span>
-						<span class="sub">{#if network}<NetworkMark {network} size={10} />{/if}<BankMark bank={c.t.bank} size={10} />••{c.t.last4} · {M.formatDate(c.t.date)}</span>
+						<span class="sub"><AccountMark bank={c.t.bank} last4={c.t.last4} {network} /> · {M.formatDate(c.t.date)}</span>
 						{#if c.taken}<span class="tag">Has a bill already</span>
 						{:else if fits(c) && !note}<span class="tag good"><Icon name="check" size={12} />Same amount and day</span>
 						{:else if fits(c) || note}<span class="tag" class:day={!!note}>{[fits(c) ? 'Same amount' : '', note].filter(Boolean).join(', ')}</span>{/if}

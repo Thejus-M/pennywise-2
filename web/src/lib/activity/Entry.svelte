@@ -69,6 +69,9 @@
 	{:else if short}<span class="w">{c.label === 'Note' || c.label === 'Review' ? '' : `${c.label}: `}{c.text}</span>
 	{:else}{#if c.label !== 'Review'}<span class="lab">{c.label}</span>{/if}<span class="w">{c.text}</span>{/if}
 {/snippet}
+{#snippet undo(r: Entry)}
+	{#if undoable(r) && !store.offline}<Button small kind="quiet" busy={working === r.cmd_id} disabled={!!working && working !== r.cmd_id} label="Undo: {r.title}, {time(r.at)}" onclick={() => { if (!working) onundo(r.cmd_id); }}>Undo</Button>{/if}
+{/snippet}
 {#snippet elements(it: Item)}
 	{#each byItem(it.changes) as g (g.item)}
 		{#if g.item}<p class="item">{g.item}</p>{/if}
@@ -99,22 +102,22 @@
 		{#if open}
 			<div class="more" transition:slide={{ duration: reduced() ? 0 : 200, easing: quintOut }}>
 				{#if one}
-					<p class="dim">{[single ? '' : line.title, e.source === 'You' ? '' : e.source].filter(Boolean).join(' · ')}</p>
+					<p class="dim">{[single ? '' : line.title, e.source === 'You' || (single && !gist) ? '' : e.source].filter(Boolean).join(' · ')}</p>
 					{@render elements(one)}
 				{:else}
 					<ul class="pays">
 						{#each line.run as r (r.cmd_id)}{@const full = whole[r.cmd_id] ?? r}
 						{#each full.items as it (it.txn_id)}{@const t = payOf(it)}
-							<li><button type="button" onclick={() => openTransaction(it.txn_id)}>
+							<li><div class="pay"><button type="button" onclick={() => openTransaction(it.txn_id)}>
 								<span class="txt"><b>{name(it, t)}</b><span class="sub">{[it.date && day(it.date), it.account].filter(Boolean).join(' · ')}</span></span>
 								<span class="num" class:debit={out(it.amount)} class:credit={!out(it.amount)}>{it.amount}</span>
-							</button>
+							</button>{#if several && full.items.length === 1 && !full.more}{@render undo(r)}{/if}</div>
 							{#if it.changes.length}<div class="el">{@render elements(it)}</div>{/if}</li>
 						{/each}
 						<!-- Each change of a run has its own undo. -->
-						{#if full.more || (several && undoable(r))}<li class="undo">
+						{#if full.more || (several && full.items.length > 1 && undoable(r))}<li class="undo">
 							{#if full.more}<Button small kind="quiet" busy={asking === r.cmd_id} onclick={() => void fill(r.cmd_id)}>Show {full.more} more</Button>{:else}<span class="dim w">{r.title} · {time(r.at)}</span>{/if}
-							{#if several && undoable(r) && !store.offline}<Button small kind="quiet" busy={working === r.cmd_id} disabled={!!working && working !== r.cmd_id} label="Undo: {r.title}, {time(r.at)}" onclick={() => { if (!working) onundo(r.cmd_id); }}>Undo</Button>{/if}
+							{#if several}{@render undo(r)}{/if}
 						</li>{/if}
 						{/each}
 					</ul>
@@ -171,7 +174,9 @@
 	.dim:empty { display: none; }
 	.acts { display: flex; flex-wrap: wrap; gap: 4px 6px; padding-top: 4px; }
 	.pays { margin: 0; padding: 0; }
-	.pays button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 4px 8px; border-radius: var(--r-md); text-align: left; color: var(--fg); }
+	.pay { display: flex; align-items: center; }
+	.pay > button:first-child { flex: 1; min-width: 0; }
+	.pays .pay > button:first-child { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 4px 8px; border-radius: var(--r-md); text-align: left; color: var(--fg); }
 	.pays b { font-size: 14px; }
 	.el { display: grid; gap: 2px; padding: 0 8px 6px; }
 	.undo { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 8px; }

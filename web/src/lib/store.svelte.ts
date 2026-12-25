@@ -193,6 +193,8 @@ class Store {
 		const i = this.banks.findIndex((b) => b.txdb === bank);
 		return i === -1 ? 99 : i;
 	}
+	/** One month of the month bar is on: the frame of the list, not a filter to clear. */
+	oneMonth: boolean = $derived(/^\d{4}-\d{2}$/.test(this.filter.month ?? ''));
 	accountOptions: Any[] = $derived(
 		[...M.accountOptions(this.transactions, this.cardOverviews, this.accountNames)].sort(
 			(a: Any, b: Any) => this.bankRank(String(a.bank ?? '').toUpperCase()) - this.bankRank(String(b.bank ?? '').toUpperCase())
@@ -216,11 +218,42 @@ class Store {
 	/** The filter chips, with the category (it lives outside the filter) as one more chip. */
 	filterChips: Any[] = $derived([
 		// The search field shows its own words.
-		...M.activeFilterChips(this.filter, this.accountOptions).filter((c: Any) => c.id !== 'q'),
+		...M.activeFilterChips(this.filter, this.accountOptions).filter((c: Any) => c.id !== 'q' && !(c.id === 'month' && this.oneMonth)),
 		...this.picks.map((p, i) => ({ id: 'cat:' + i, label: p.c + (p.s ? ' › ' + p.s : '') }))
 	]);
 	/** Active parts besides the search text (the Filter button's count). */
-	filterCount: number = $derived(M.countActive(this.filter) + this.picks.length);
+	filterCount: number = $derived(M.countActive(this.filter) - (this.oneMonth ? 1 : 0) + this.picks.length);
+	/** "All" was picked: the list does not go back to one month by itself. */
+	everyMonth = $state(false);
+	private monthBeforeSearch = '';
+	pickMonth(m: string) {
+		this.everyMonth = !m;
+		this.monthBeforeSearch = '';
+		this.filter = M.filterWithPart(M.filterWithPeriod(this.filter, '', ''), 'month', m);
+		this.saveFilter();
+	}
+	/** The list opens with one month: the one of the open payment, else the newest. */
+	frameMonth() {
+		const f = this.filter;
+		if (this.everyMonth || f.month || f.from || f.to || f.q || this.filterCount) return;
+		const at = this.openId ? this.rows.find((r: Any) => r.id === this.openId) : null;
+		const now = this.today.slice(0, 7);
+		const m = String(at?.date ?? '').slice(0, 7) || (this.filterBounds.lastMonth && this.filterBounds.lastMonth < now ? this.filterBounds.lastMonth : now);
+		this.filter = M.filterWithPart(f, 'month', m);
+	}
+	/** A search looks in every month; without the text the month is back. */
+	search(q: string) {
+		if (q && this.oneMonth) {
+			this.monthBeforeSearch = this.filter.month;
+			this.filter = M.filterWithPart(this.filter, 'month', '');
+		}
+		this.setFilterPart('q', q);
+		if (!q && this.monthBeforeSearch) {
+			const m = this.monthBeforeSearch;
+			this.monthBeforeSearch = '';
+			if (!this.filter.month && !this.filter.from && !this.filter.to) this.filter = M.filterWithPart(this.filter, 'month', m);
+		}
+	}
 	filterBounds: Any = $derived(M.filterBounds(this.transactions));
 
 	billText: Record<string, string> = $derived.by(() => {
@@ -1139,6 +1172,9 @@ class Store {
 			const [filter, picks] = [this.filter, this.picks];
 			const was = this.filterCount > 0 || !!filter.q;
 			this.clearFilters();
+			// Only its month, when the list goes by month.
+			const at = this.rows.find((r: Any) => r.id === row);
+			if (at?.date && !this.everyMonth) this.filter = M.filterWithPart(this.filter, 'month', String(at.date).slice(0, 7));
 			if (was) this.toast('The filters are cleared to show this payment.', '', undefined, 'filter', () => { this.filter = filter; this.picks = picks; this.saveFilter(); });
 		}
 		this.openId = row;
@@ -1695,6 +1731,12 @@ class Store {
 		this.subcategory = '';
 		this.filter = M.defaultFilter();
 		this.saveFilter();
+	}
+	/** Clear all in the list: the month stays, it has its own bar. */
+	resetFilters() {
+		const m = this.oneMonth ? this.filter.month : '';
+		this.clearFilters();
+		if (m) this.filter = M.filterWithPart(this.filter, 'month', m);
 	}
 	private saveFilter() {
 		device.setSaved(FILTER_KEY, M.serializeFilter(this.filter, ''));

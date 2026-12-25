@@ -25,7 +25,7 @@
 		clearTimeout(timer);
 		timer = setTimeout(() => {
 			timer = undefined;
-			store.setFilterPart('q', q);
+			store.search(q);
 		}, 150);
 	}
 	// The search text can change from outside (a link with ?q=, Clear all).
@@ -52,7 +52,7 @@
 	/** A dot on a tab whose group has a value. */
 	function tabSet(t: Tab): boolean {
 		const f = store.filter;
-		if (t === 'date') return !!(f.month || f.from || f.to);
+		if (t === 'date') return !!((f.month && !store.oneMonth) || f.from || f.to);
 		if (t === 'show') return SHOW_PARTS.some((p) => (f[p] || 'any') !== 'any');
 		if (t === 'accounts') return f.accounts.length > 0;
 		if (t === 'amount') return f.min != null || f.max != null;
@@ -81,7 +81,7 @@
 		if (e.key === 'Escape') {
 			if (q) {
 				q = '';
-				store.setFilterPart('q', '');
+				store.search('');
 			} else if (panelOpen) panelOpen = false;
 		}
 	}
@@ -107,7 +107,7 @@
 			onkeydown={(e) => {
 				if (e.key === 'Enter') {
 					clearTimeout(timer);
-					store.setFilterPart('q', q);
+					store.search(q);
 					(document.querySelector('[data-row]') as HTMLElement | null)?.focus();
 				}
 			}}
@@ -130,7 +130,7 @@
 			</Chip></span>
 		{/each}
 		{#if showCount}<span class="cap dim1 count-line">{store.filtered.length} of {store.transactions.length} rows</span>{/if}
-		<button class="link cap clear" onclick={() => store.clearFilters()}>Clear all</button>
+		<button class="link cap clear" onclick={() => store.resetFilters()}>Clear all</button>
 	</div>
 {/if}
 
@@ -141,7 +141,7 @@
 		<div class="sheet-head">
 			<b>Filters</b>{#if active}<span class="cnt">{active}</span>{/if}
 			<span class="sp"></span>
-			{#if active}<button class="reset" onclick={() => store.clearFilters()}>Reset</button>{/if}
+			{#if active}<button class="reset" onclick={() => store.resetFilters()}>Reset</button>{/if}
 			<button class="done top" onclick={() => (panelOpen = false)}>Done</button>
 		</div>
 		<div class="tabs" role="tablist" aria-label="Filter groups">
