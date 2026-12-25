@@ -1,0 +1,3 @@
+-- pw:rebuild
+-- Vault main.db, migration 36: no new table. Money back on a purchase with no category follows the
+-- user's own rule for its payee (2026-12-25), so the stored lines are worked out once again.

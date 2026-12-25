@@ -1644,6 +1644,25 @@ async fn a_session_that_was_left_locks_alone() {
     let laptop = t.login("anu", "anu-long-password-1").await;
     let away = "/api/v1/auth/away";
     let view = "/api/v1/views/settings";
+    // The name of a browser error goes to the log; nothing else fits in.
+    let trouble = "/api/v1/auth/trouble";
+    for (body, want) in [
+        (
+            json!({"step": "upright", "name": "NotAllowedError"}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"step": "upright", "name": "card 1234"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"step": "other", "name": "NotAllowedError"}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let r = t.call("POST", trouble, &phone, Some(body)).await;
+        assert_eq!(r.status, want, "{}", r.raw);
+    }
     // Back in time: nothing locks.
     t.call("POST", away, &phone, Some(json!({"after": 60})))
         .await;

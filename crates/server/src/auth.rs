@@ -250,6 +250,29 @@ pub async fn away(
     Json(json!({ "locked": state.is_away(&a.token) }))
 }
 
+#[derive(Deserialize)]
+pub struct TroubleReq {
+    step: String,
+    name: String,
+}
+
+/// The name of a browser error (`NotAllowedError`), for the log: a phone has no console.
+/// Letters only, so nothing of the user can be in it.
+pub async fn trouble(
+    _a: Authed,
+    Json(req): Json<TroubleReq>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let ok = |s: &str| {
+        (1..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphabetic() || b == b' ')
+    };
+    let steps = ["finger check", "finger set up", "upright"];
+    if !steps.contains(&req.step.as_str()) || !ok(&req.name) {
+        return Err(ApiError::invalid("not a known step"));
+    }
+    tracing::info!(step = %req.step, error = %req.name, "browser trouble");
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// Log out every other device of this user: a lost phone, a borrowed PC. This one stays.
 pub async fn logout_others(
     State(state): State<AppState>,

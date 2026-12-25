@@ -813,6 +813,17 @@ fn rebuild_txn(
         // Then the bill, then the user's rule for the payee, then Pennywise's own list.
         // A split's own lines (my parts) fall back too; only the lent lines (other people's
         // parts, not my spending) never get a category from a rule, a bill or a guess.
+        if cat_id.is_none() && link.is_none() && refund_of.is_some() {
+            // Money back on a purchase with no category yet: the user's own rule still counts,
+            // else a pick of "all from this payee" falls off the row again.
+            if let Some(c) = &rule_cat {
+                cat_id = Some(c.clone());
+                source = "custom";
+            } else if let Some(c) = &payee_rule {
+                cat_id = Some(c.clone());
+                source = "payee";
+            }
+        }
         if cat_id.is_none()
             && (!split || l.flow != Some(Flow::Lent))
             && link.is_none()

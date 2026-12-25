@@ -2003,55 +2003,73 @@ fn a_card_payment_saved_twice_can_be_hidden_or_called_real() {
     );
 }
 
+/// The page worded or dated it another way in its two lists: the user says which one is the copy.
 #[test]
-fn a_read_that_lists_a_card_payment_once_hides_the_second_copy() {
-    let mut v = saved_twice();
-    let ids = v.live("DESK");
-    v.run("txn.note", json!({ "id": ids[1], "note": "for the desk" }))
+fn the_user_pairs_a_copy_that_pennywise_did_not_see() {
+    let mut v = vault("icici");
+    let moved = ("2026-12-12", -100_00, "The Desk Shop");
+    let far = ("2026-12-20", -100_00, "DESK");
+    v.fetch(
+        "2026-12-21",
+        &[ic(
+            &[CUPPA, DESK, moved, far],
+            350_00,
+            icp(350_00, 0, None, None),
+        )],
+    );
+    let (a, b) = (v.live("DESK"), v.live("The Desk Shop"));
+    assert!(v.run("txn.hide_duplicate", json!({ "id": b[0] })).is_err());
+    assert!(
+        v.run("txn.hide_duplicate", json!({ "id": a[1], "of": a[0] }))
+            .is_err(),
+        "too far apart"
+    );
+    assert!(
+        v.run("txn.hide_duplicate", json!({ "id": b[0], "of": b[0] }))
+            .is_err()
+    );
+    let (cmd, _) = v
+        .run("txn.hide_duplicate", json!({ "id": b[0], "of": a[0] }))
         .unwrap();
-    let p = || icp(150_00, 0, None, None);
-    let (_, r) = v.fetch("2026-12-12", &[ic(&[CUPPA, DESK], 150_00, p())]);
-    assert_eq!(r["copies"], 1);
-    assert_eq!(v.live("DESK"), ids[1..], "the one with the note stays");
-    assert_eq!(v.first("2026-12-12"), (150_00, None));
-    v.fetch("2026-12-13", &[ic(&[CUPPA, DESK], 150_00, p())]);
-    assert_eq!(v.live("DESK"), ids[1..]);
-    // The user brings it back: it stays.
-    v.run("txn.restore", json!({ "id": ids[0] })).unwrap();
-    v.fetch("2026-12-14", &[ic(&[CUPPA, DESK], 150_00, p())]);
-    assert_eq!(v.live("DESK"), ids);
+    assert!(v.live("The Desk Shop").is_empty());
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(v.live("The Desk Shop"), b);
 }
 
 #[test]
-fn two_real_equal_card_payments_stay() {
-    let p = || icp(250_00, 0, None, None);
-    let check = |v: &mut V, lines: Lines, why: &str| {
-        v.fetch("2026-12-12", &[ic(lines, 250_00, p())]);
-        assert_eq!(v.live("DESK").len(), 2, "{why}");
-    };
-    check(
-        &mut saved_twice(),
-        &[CUPPA, DESK, DESK],
-        "the page lists both",
-    );
-    check(
-        &mut saved_twice(),
-        &[DESK],
-        "the first day of a read may be cut",
-    );
+fn a_fetch_never_hides_an_equal_card_payment_by_itself() {
     let mut v = saved_twice();
+    v.fetch(
+        "2026-12-12",
+        &[ic(&[CUPPA, DESK], 150_00, icp(150_00, 0, None, None))],
+    );
+    assert_eq!(v.live("DESK").len(), 2, "two real ones look the same");
+    let rows = views::txns(&v.v.main, &views::TxnFilter::default()).unwrap();
     let ids = v.live("DESK");
-    v.run("txn.not_duplicate", json!({ "id": ids[0] })).unwrap();
-    check(&mut v, &[CUPPA, DESK], "the user said both are real");
-    let mut v = saved_twice();
-    for id in v.live("DESK") {
-        v.run("txn.note", json!({ "id": id, "note": "mine" }))
-            .unwrap();
-    }
-    check(&mut v, &[CUPPA, DESK], "both have the user's work");
-    // A page that misses another payment of that day is no proof.
-    let mut v = vault("icici");
-    let cup = ("2026-12-10", -20_00, "CUP");
-    v.fetch("2026-12-11", &[ic(&[CUPPA, DESK, DESK, cup], 270_00, p())]);
-    check(&mut v, &[CUPPA, DESK], "a page that is not complete");
+    let of = |id: &str| rows.iter().find(|r| r.id == id).unwrap().dup_of.clone();
+    assert_eq!(of(&ids[0]).as_ref(), Some(&ids[1]), "each names the other");
+    assert_eq!(of(&ids[1]).as_ref(), Some(&ids[0]));
+}
+
+/// Each row of the payment list asks for its copies. Without the day range this
+/// read every payment of the account each time: 3 seconds for 2300 payments.
+#[test]
+fn the_copy_check_reads_only_the_days_near_a_payment() {
+    let v = saved_twice();
+    let sql = format!(
+        "EXPLAIN QUERY PLAN SELECT count(*) FROM txn t WHERE EXISTS ({})",
+        pennywise_store::refund::copies_of_t_sql()
+    );
+    let mut st = v.v.main.prepare(&sql).unwrap();
+    let plan: Vec<String> = st
+        .query_map([], |r| r.get(3))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        plan.iter().any(|p| p.contains(
+            "t2 USING INDEX txn_by_account (account_id=? AND booked_on>? AND booked_on<?)"
+        )),
+        "{plan:#?}"
+    );
 }

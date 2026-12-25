@@ -662,9 +662,9 @@ pub fn my_category(tx: &Transaction, a: &MyCategory) -> R<Value> {
 
 fn my_item_categories(tx: &Transaction, a: &MyCategory, bill: &str) -> R<Value> {
     let old = my_parts(tx, &a.txn_id)?;
-    let Some((current, _)) = old.first().cloned() else {
+    if old.is_empty() {
         return Err(rejected("no part of this payment is yours"));
-    };
+    }
     let details: Option<String> = tx
         .query_row(
             "SELECT details FROM bill WHERE id = ?1 AND txn_id = ?2 AND link_state = 'linked' AND deleted_at IS NULL",
@@ -685,7 +685,7 @@ fn my_item_categories(tx: &Transaction, a: &MyCategory, bill: &str) -> R<Value> 
             return Err(rejected(format!("the bill has no item {}", i.line + 1)));
         }
         check_category(tx, &i.category_id)?;
-        let c = i.category_id.clone().or_else(|| current.clone());
+        let c = i.category_id.clone(); // none stays none: nobody picked another item's
         match picks.iter_mut().find(|p| p.line == i.line) {
             Some(p) => p.category_id = c.clone(),
             None => picks.push(ItemPick {

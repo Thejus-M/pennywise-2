@@ -499,69 +499,20 @@ pub fn expect(tx: &Transaction, a: &Purchase) -> R<Value> {
 // ------------------------------------------------------------------ duplicates
 
 /// The live payments `id` is likely a copy of (or that are copies of it).
+// The days as a range: the index on (account, day) finds the few rows near it.
+// A sum over the days read every payment of the account for each row of a list.
 const COPIES_SQL: &str = "SELECT t2.id FROM txn t1 \
      JOIN txn t2 ON t2.account_id = t1.account_id AND t2.amount_minor = t1.amount_minor \
-          AND t2.text = t1.text AND t2.id <> t1.id \
-          AND abs(julianday(t2.booked_on) - julianday(t1.booked_on)) <= 2 \
+          AND t2.id <> t1.id \
+          AND t2.booked_on BETWEEN date(t1.booked_on, '-2 days') AND date(t1.booked_on, '+2 days') \
      WHERE t1.id = ?1 AND t2.deleted_at IS NULL AND t2.merged_into IS NULL AND t2.status <> 'void' \
-     AND (EXISTS (SELECT 1 FROM observation o1 JOIN observation o2 ON o2.balance_minor = o1.balance_minor \
+     AND ((t2.text = t1.text AND EXISTS (SELECT 1 FROM observation o1 JOIN observation o2 ON o2.balance_minor = o1.balance_minor \
           WHERE o1.txn_id = t1.id AND o2.txn_id = t2.id AND o1.balance_minor IS NOT NULL \
-          AND o1.deleted_at IS NULL AND o2.deleted_at IS NULL) \
+          AND o1.deleted_at IS NULL AND o2.deleted_at IS NULL)) \
       OR (t2.booked_on = t1.booked_on AND t1.origin = 'import' AND t2.origin = 'import' \
-          AND EXISTS (SELECT 1 FROM connector_account c WHERE c.account_id = t1.account_id AND c.deleted_at IS NULL AND c.ext_ref LIKE 'icici:card:%') \
-          AND EXISTS (SELECT 1 FROM observation o1 JOIN observation o2 ON o2.run_id = o1.run_id \
-          WHERE o1.txn_id = t1.id AND o2.txn_id = t2.id AND o1.deleted_at IS NULL AND o2.deleted_at IS NULL)))";
-
-/// What one read listed for an ICICI card: how often each day, amount and text.
-pub type Listed = std::collections::BTreeMap<(String, i64, String), usize>;
-
-/// An older reader took one ICICI card payment from two places on the page and
-/// saved it twice. A read that lists it less often than it is saved is the
-/// proof: the rest is hidden (void, can be restored). Left alone: the first day
-/// of the read (it may be cut), a day of which the read misses another payment,
-/// payments the user called real, and copies that both have the user's work.
-pub fn hide_unlisted(tx: &Transaction, account_id: &str, listed: &Listed) -> R<i64> {
-    let Some(first) = listed.keys().map(|k| k.0.clone()).min() else {
-        return Ok(0);
-    };
-    let mut saved: std::collections::BTreeMap<(String, i64, String), Vec<(String, bool)>> =
-        Default::default();
-    {
-        let mut st = tx.prepare(
-            "SELECT t.booked_on, t.amount_minor, t.text, t.id, coalesce(u.dup_ok, 0) FROM txn t \
-             LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
-             WHERE t.account_id = ?1 AND t.origin = 'import' AND t.status <> 'void' \
-             AND t.deleted_at IS NULL AND t.merged_into IS NULL AND t.booked_on > ?2 ORDER BY t.id",
-        )?;
-        let mut q = st.query(params![account_id, first])?;
-        while let Some(r) = q.next()? {
-            saved
-                .entry((r.get(0)?, r.get(1)?, r.get(2)?))
-                .or_default()
-                .push((r.get(3)?, r.get(4)?));
-        }
-    }
-    let mut hidden = 0;
-    for (key, rows) in &saved {
-        let Some(&n) = listed.get(key) else { continue };
-        let whole_day = saved.keys().all(|k| k.0 != key.0 || listed.contains_key(k));
-        if rows.len() <= n || !whole_day || rows.iter().any(|r| r.1) {
-            continue;
-        }
-        let mut spare = Vec::new();
-        for (id, _) in rows.iter().rev() {
-            // Newest first: the older one stays when neither has work.
-            if !has_work(tx, id)? && !is_move(tx, id)? && !copies(tx, id)?.is_empty() {
-                spare.push(id);
-            }
-        }
-        for id in spare.into_iter().take(rows.len() - n) {
-            hide(tx, id)?;
-            hidden += 1;
-        }
-    }
-    Ok(hidden)
-}
+          AND lower(substr(t2.text, 1, 6)) = lower(substr(t1.text, 1, 6)) \
+          AND EXISTS (SELECT 1 FROM connector_account c WHERE c.account_id = t1.account_id \
+              AND c.deleted_at IS NULL AND c.ext_ref LIKE 'icici:card:%')))";
 
 /// `COPIES_SQL` for the row `t` of an outer query.
 pub fn copies_of_t_sql() -> String {
@@ -591,9 +542,33 @@ pub fn not_duplicate(tx: &Transaction, a: &TxnId) -> R<Value> {
     Ok(json!({ "id": a.id }))
 }
 
-/// `txn.hide_duplicate`: hide this copy (status void). Only a flagged copy.
-pub fn hide_duplicate(tx: &Transaction, a: &TxnId) -> R<Value> {
-    if copies(tx, &a.id)?.is_empty() {
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HideCopy {
+    pub id: String,
+    /// The payment the user says it is a copy of, when Pennywise did not see it itself.
+    #[serde(default)]
+    pub of: Option<String>,
+}
+
+/// `txn.hide_duplicate`: hide this copy (status void). A flagged copy, or one that the
+/// user paired: the same account and amount, at most `NEAR_DAYS` apart.
+pub fn hide_duplicate(tx: &Transaction, a: &HideCopy) -> R<Value> {
+    const NEAR_DAYS: i64 = 5;
+    let ok = match &a.of {
+        None => !copies(tx, &a.id)?.is_empty(),
+        Some(of) => tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM txn a JOIN txn b ON b.account_id = a.account_id \
+                 AND b.amount_minor = a.amount_minor AND b.id <> a.id \
+                 AND abs(julianday(b.booked_on) - julianday(a.booked_on)) <= ?3 \
+             WHERE a.id = ?1 AND b.id = ?2 AND a.origin = 'import' \
+             AND a.deleted_at IS NULL AND a.merged_into IS NULL AND a.status <> 'void' \
+             AND b.deleted_at IS NULL AND b.merged_into IS NULL AND b.status <> 'void')",
+            params![a.id, of, NEAR_DAYS],
+            |r| r.get(0),
+        )?,
+    };
+    if !ok {
         return Err(rejected("only a possible copy can be hidden"));
     }
     hide(tx, &a.id)?;
