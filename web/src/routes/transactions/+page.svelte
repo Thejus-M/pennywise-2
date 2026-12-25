@@ -364,9 +364,7 @@
 	.copies { position: relative; padding-right: 52px; }
 	.copies > :global(:last-child) { position: absolute; top: 8px; right: 8px; }
 	.feed {
-		width: min(100%, 560px);
-		margin: 0 auto;
-		padding: 12px 12px 48px;
+		padding: 8px var(--page-pad) 48px;
 		display: grid;
 		gap: 12px;
 	}

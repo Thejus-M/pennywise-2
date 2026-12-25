@@ -35,6 +35,7 @@
 		})
 	);
 	// Fields already shown in the State, Bill and New spend rows.
+	let allRows = $state(false);
 	const SAME = new Set(['Status', 'New spend this cycle', 'Left to pay']);
 	const noted = $derived(store.cardList.filter((c: any) => c.p2?.difference || c.p2?.unreadBillOn || (!c.billingDay && !c.dueDate)));
 	const fields = $derived.by(() => {
@@ -98,6 +99,7 @@
 							<td>Summary</td>
 							{#each cols as col (col.c.last4)}<td class="r wrap" class:debit={col.v.rightUrgent}><Money text={tidy(col.v.line2)} /></td>{/each}
 						</tr>
+						{#if allRows}
 						{#each fields as k (k)}
 							<tr>
 								<td>{k}</td>
@@ -108,6 +110,7 @@
 							<td>Bill days</td>
 							{#each cols as col (col.c.last4)}<td class="r"><CardDays card={col.c} label={col.c.billingDay ? 'Change' : 'Set'} /></td>{/each}
 						</tr>
+						{/if}
 						<tr>
 							<td></td>
 							{#each cols as col (col.c.last4)}
@@ -122,6 +125,7 @@
 						</tr>
 					</tbody>
 				</table>
+				<button class="more" aria-expanded={allRows} onclick={() => (allRows = !allRows)}>{allRows ? 'Hide details' : 'Details'}</button>
 			</section>
 			{#if total.limit > 0}
 				<section class="card pools">
@@ -165,18 +169,12 @@
 				</div>
 				<p class="line2" class:debit={v.rightUrgent}><Money text={tidy(v.line2)} /></p>
 				<CardNotes card={c} />
-				<dl class="days">
-					{#each billDays(c) as r (r.k)}
-						<dt>{r.k}</dt>
-						<dd>{r.v}</dd>
-					{/each}
-				</dl>
 				<button class="more" aria-expanded={!!openDetails[c.last4]} onclick={() => (openDetails[c.last4] = !openDetails[c.last4])}>
 					{openDetails[c.last4] ? 'Hide details' : 'Details'}
 				</button>
 				{#if openDetails[c.last4]}
 					<dl transition:slide={{ duration: 220 }}>
-						{#each billDetails(c, store.creditPools) as r (r.k)}
+						{#each [...billDays(c), ...billDetails(c, store.creditPools)].filter((r) => !SAME.has(r.k)) as r (r.k)}
 							<dt>{r.k}</dt>
 							<dd><Money text={r.v} /></dd>
 						{/each}
@@ -224,9 +222,6 @@
 		margin-bottom: 14px;
 		font-size: 13px;
 	}
-	dl.days {
-		margin: 12px 0 4px;
-	}
 	.more {
 		background: none;
 		border: 0;
@@ -238,9 +233,6 @@
 		cursor: pointer;
 		text-decoration: underline dotted;
 		text-underline-offset: 3px;
-	}
-	.page:not(.wide) {
-		max-width: 560px;
 	}
 	.top {
 		display: flex;

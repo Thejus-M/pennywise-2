@@ -2,7 +2,7 @@
 // the page and Ctrl+K read this one list.
 import type { IconName } from '#lib/ui/Icon.svelte';
 
-export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'calendar' | 'app' | 'security' | 'people' | 'about' | 'records' | 'developer';
+export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'calendar' | 'app' | 'security' | 'people' | 'about' | 'pages' | 'records' | 'developer';
 export type Section = { id: SectionId; name: string; icon: IconName; only?: 'admin' | 'developer'; /** Not in the list: only a search or a link leads to it. */ quiet?: boolean };
 export const SECTIONS: Section[] = [
 	{ id: 'look', name: 'Look', icon: 'eye' },
@@ -15,12 +15,22 @@ export const SECTIONS: Section[] = [
 	{ id: 'security', name: 'Security', icon: 'lock' },
 	{ id: 'people', name: 'People', icon: 'users', only: 'admin' },
 	{ id: 'about', name: 'Privacy and about', icon: 'info' },
+	{ id: 'pages', name: 'More pages', icon: 'layers' },
 	{ id: 'records', name: 'Fetch records', icon: 'clock', quiet: true },
 	{ id: 'developer', name: 'Developer', icon: 'hash', only: 'developer' }
 ];
 
+/** Pages that are used now and then: they are here and in Ctrl+K, not in the side bar. */
+export const PAGES: { href: string; name: string; icon: IconName; help: string; words: string }[] = [
+	{ href: '/items', name: 'Items', icon: 'tag', help: 'Prices of what you buy, shop by shop', words: 'goods products price compare cheaper grocery' },
+	{ href: '/people', name: 'People', icon: 'users', help: 'Who owes you, and every split', words: 'friends owe owed split settle contacts names' },
+	{ href: '/vehicles', name: 'Vehicles', icon: 'car', help: 'Petrol and costs of each vehicle', words: 'petrol fuel bike car scooter km mileage' },
+	{ href: '/activity', name: 'Activity', icon: 'undo', help: 'Every change, with Undo', words: 'history undo changes log mistake' }
+];
+export const onMorePage = (path: string): boolean => PAGES.some((p) => path.startsWith(p.href));
+
 /** `at`: the id of the row on the page of the section. */
-export type Setting = { name: string; section: SectionId; words: string; at?: string; /** Only on a touch screen. */ touch?: boolean };
+export type Setting = { name: string; section: SectionId; words: string; at?: string; /** Only on a touch screen. */ touch?: boolean; /** A page of the app, not a setting. */ href?: string };
 export const SETTINGS: Setting[] = [
 	{ name: 'Theme', section: 'look', at: 'theme', words: 'dark light night day colour color black white mode' },
 	{ name: 'Text size', section: 'look', at: 'size', words: 'font big small large zoom letters' },
@@ -49,7 +59,8 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Turn off a login', section: 'people', words: 'disable block user' },
 	{ name: "Erase a person's data", section: 'people', words: 'delete clear wipe' },
 	{ name: 'What leaves this PC', section: 'about', words: 'privacy telemetry internet data sent' },
-	{ name: 'Version', section: 'about', words: 'about update schema number' }
+	{ name: 'Version', section: 'about', words: 'about update schema number' },
+	...PAGES.map(({ name, href, words }) => ({ name, href, words, section: 'pages' as const }))
 ];
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]/g, '');
@@ -70,4 +81,4 @@ export function findSettings(q: string, sections: Section[] = SECTIONS): Setting
 		.sort((a, b) => a.at - b.at)
 		.map((x) => x.s);
 }
-export const settingHref = (s: Setting) => `/settings/${s.section}${s.at ? '#' + s.at : ''}`;
+export const settingHref = (s: Setting) => s.href ?? `/settings/${s.section}${s.at ? '#' + s.at : ''}`;

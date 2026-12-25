@@ -4,6 +4,7 @@
 	import Menu from '#lib/ui/Menu.svelte';
 	import { springOut } from '#lib/motion.ts';
 	import { flip } from 'svelte/animate';
+	import { goto } from '$app/navigation';
 	// Accounts: every bank, its accounts and cards, when it was last
 	// fetched and how that went, with Fetch and Cancel.
 	import { store, M } from '#lib/store.svelte.ts';
@@ -68,10 +69,9 @@
 <main class="pw-page page" class:wide={store.wide}>
 	<PageHeader title="Accounts">
 		{#snippet actions()}
-			<Button pressed={arranging} onclick={() => (arranging = !arranging)}>{arranging ? 'Done' : 'Arrange'}</Button>
-			<Button href="/settings/banks">Set up banks</Button>
+			{#if arranging}<Button pressed onclick={() => (arranging = false)}>Done</Button>{/if}
 			<Button kind="tonal" disabled={store.offline} onclick={() => store.fetchOrShow()}>{store.anyFetching ? 'Show the fetch' : 'Fetch all'}</Button>
-			{#if !store.anyFetching}<Menu label="More ways to fetch" items={[{ icon: 'calendar', label: 'Fetch all history', ask: 'Read everything the banks keep? It is slow. You need it only once.', run: () => store.fetchAll(true) }]} />{/if}
+			<Menu label="More for your banks" items={[{ icon: 'bank', label: 'Set up banks', run: () => void goto('/settings/banks') }, { icon: 'up', label: 'Arrange the banks', run: () => (arranging = true) }, ...(store.anyFetching ? [] : [{ icon: 'calendar' as const, label: 'Fetch all history', ask: 'Read everything the banks keep? It is slow. You need it only once.', run: () => store.fetchAll(true) }])]} />
 		{/snippet}
 	</PageHeader>
 
@@ -145,7 +145,7 @@
 				{#if !b.configured}
 					<p class="muted">Not set up. <a href="/settings/banks">Add it in Settings</a>.</p>
 				{:else if b.manual}
-					<p class="muted">No bank sign-in: payments come from statement imports or are added by hand.</p>
+					<p class="muted">Statement imports only.</p>
 				{:else if !b.installed}
 					<p class="muted">Not installed yet. <a href="/settings/banks">Install it in Settings</a>.</p>
 				{:else}
@@ -200,7 +200,7 @@
 		margin-right: 6px;
 	}
 	.page:not(.wide) {
-		max-width: 560px;
+		max-width: none;
 	}
 	.grid {
 		display: grid;

@@ -17,6 +17,7 @@
 	let plate = $state(v?.plate ?? '');
 	let fuel = $state(v?.fuel ?? '');
 	let tank = $state(v?.tank_ml ? String(v.tank_ml / 1000) : '');
+	let details = $state(!!(v?.plate || v?.fuel || v?.tank_ml || v?.year));
 	let year = $state(v?.year ? String(v.year) : '');
 	let shown = $state(v ? photoOf(v) : '');
 	/** A new picture to save; `null` = no picture; undefined = as it was. */
@@ -92,17 +93,19 @@
 			{#if shown}<Button small kind="quiet" icon="trash" onclick={() => { picture = null; shown = ''; }}>No picture</Button>{/if}
 			<input bind:this={fileEl} type="file" accept="image/*" hidden onchange={own} />
 		</div>
-		<p class="hint">“Find a picture” asks Wikipedia. It sends the model and nothing else.</p>
+		{#if model.trim() && !shown}<p class="hint">“Find a picture” asks Wikipedia. It sends the model and nothing else.</p>{/if}
 		{#if found}
 			{#if !found.length}<p class="hint" role="status">No picture for this model. Try the maker and the model, like “Honda Activa”.</p>{/if}
 			<ul class="found">{#each found as x (x.source_url)}<li><button type="button" onclick={() => take(x)}><img src="data:{x.mime};base64,{x.image_b64}" alt="" /><b>{x.title}</b>{#if x.what}<small>{x.what}</small>{/if}</button></li>{/each}</ul>
 		{/if}
+		{#if !details}<div class="acts"><Button small kind="quiet" icon="plus" onclick={() => (details = true)}>Plate, year, fuel, tank</Button></div>{:else}
 		<div class="two">
 			<label>Number plate<input bind:value={plate} maxlength="20" autocomplete="off" autocapitalize="characters" /></label>
 			<label>Year<input bind:value={year} inputmode="numeric" maxlength="4" autocomplete="off" /></label>
 			<label>Fuel<select bind:value={fuel}><option value="">Not set</option>{#each FUELS as [id, word] (id)}<option value={id}>{word}</option>{/each}</select></label>
 			<label>Tank in litres<input bind:value={tank} inputmode="decimal" autocomplete="off" /></label>
 		</div>
+		{/if}
 		{#if v}<div class="acts"><Button small kind="quiet" icon="trash" disabled={store.offline} onclick={() => { onclose(); void store.removeVehicle(v); }}>Remove {v.name}</Button></div>{/if}
 		{#if error}<p class="err" role="alert">{error}</p>{/if}
 	</form>

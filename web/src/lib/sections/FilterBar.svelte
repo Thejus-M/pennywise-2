@@ -196,7 +196,7 @@
 		</div>
 		{/if}
 		<div class="foot">
-			<button class="results" onclick={() => (panelOpen = false)}>Show {store.filtered.length} {store.filtered.length === 1 ? 'result' : 'results'}</button>
+			<button class="results" onclick={() => (panelOpen = false)}>Show {store.rows.length} {store.rows.length === 1 ? 'payment' : 'payments'}</button>
 		</div>
 	</div>
 	</div>
@@ -350,6 +350,10 @@
 		height: 100%;
 		border-radius: var(--r-pill);
 	}
+	@media (pointer: coarse) {
+		.stepper button { position: relative; }
+		.stepper button::after { content: ''; position: absolute; inset: -5px -7px; }
+	}
 	@media (hover: hover) { .stepper button:hover {
 		background: var(--chip-hover);
 	} }
@@ -376,6 +380,7 @@
 		font-weight: 600;
 		color: var(--dim-1);
 	}
+	@media (max-width: 379px) { .tabs { justify-content: space-between; gap: 0; } .tab { padding: 0 5px; font-size: 13px; } }
 	.tab.on {
 		color: var(--accent-text);
 		box-shadow: inset 0 -2px 0 var(--accent);

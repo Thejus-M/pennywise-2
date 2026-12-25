@@ -24,7 +24,7 @@
 </script>
 
 <main class="pw-page page" class:wide={store.wide}>
-	<PageHeader title="Trips" lead="Payments in a trip's dates join it by themselves. Trips stay out of everyday spending.">
+	<PageHeader title="Trips" lead={all.length ? '' : "Payments in a trip's dates join it by themselves. Trips stay out of everyday spending."}>
 		{#snippet actions()}{#if all.length}<Button kind="main" onclick={() => (planning = true)}>Plan a trip</Button>{/if}{/snippet}
 	</PageHeader>
 
@@ -136,7 +136,8 @@
 		.spent b { font-size: 28px; }
 		.row { min-height: 64px; padding: 8px 12px; }
 		.nm { overflow: hidden; }
-		.nm, .nm .sub { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+		.nm { white-space: nowrap; text-overflow: ellipsis; }
+		.nm .sub { white-space: normal; }
 		.fig { white-space: nowrap; }
 	}
 </style>
