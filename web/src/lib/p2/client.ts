@@ -29,7 +29,7 @@ export function setTransport(t: typeof transport) {
 /** A PC out of reach often hangs and does not fail: no read waits longer than this. */
 export const READ_WAIT = 20_000;
 
-export async function p2<T = any>(path: string, opts: { method?: string; body?: unknown; raw?: Blob; timeout?: number } = {}): Promise<T> {
+export async function p2<T = any>(path: string, opts: { method?: string; body?: unknown; raw?: Blob; timeout?: number; /** Also when the page closes now. */ keepalive?: boolean } = {}): Promise<T> {
 	const method = opts.method ?? (opts.body !== undefined || opts.raw ? 'POST' : 'GET');
 	const headers: Record<string, string> = {};
 	if (opts.body !== undefined) headers['content-type'] = 'application/json';
@@ -40,6 +40,7 @@ export async function p2<T = any>(path: string, opts: { method?: string; body?: 
 		method,
 		headers,
 		credentials: 'same-origin',
+		...(opts.keepalive ? { keepalive: true } : {}),
 		...(wait ? { signal: AbortSignal.timeout(wait) } : {}),
 		body: opts.raw ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined)
 	});

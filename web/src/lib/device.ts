@@ -10,7 +10,7 @@
 // The service worker uses this file too: no window and no localStorage in here.
 
 type Wrap = { salt: Uint8Array<ArrayBuffer>; iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer; rounds: number };
-type User = { name: string; key?: CryptoKey; wrap?: Wrap };
+type User = { name: string; key?: CryptoKey; wrap?: Wrap; /** The same key, opened by the fingerprint's secret. */ finger?: Wrap };
 type Box = { iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer };
 type Meta = { size: number; at: number; type: string };
 
@@ -140,6 +140,29 @@ export async function enter(name: string, password: string): Promise<void> {
 	}
 }
 
+/** The fingerprint is on: its secret opens the saved data too. */
+export async function addFinger(name: string, password: string, secret: string): Promise<void> {
+	if (!safePlace()) return;
+	try {
+		const u = await getUser(name);
+		const raw = await unwrapKey(u?.wrap, password, name);
+		if (raw) await use({ ...u!, key: await usable(raw), finger: await wrapKey(raw, secret, name) });
+	} catch {
+		/* storage is blocked */
+	}
+}
+/** The finger opened the vault: open the data saved here as well. */
+export async function enterFinger(name: string, secret: string): Promise<void> {
+	if (!safePlace()) return;
+	try {
+		const u = await getUser(name);
+		const raw = await unwrapKey(u?.finger, secret, name);
+		if (raw) await use({ ...u!, key: await usable(raw) });
+	} catch {
+		/* storage is blocked */
+	}
+}
+
 /** The server knows the user, but there was no password here (a session from before this file, or
  *  the demo). The key has no wrapped copy, so a log out removes the data. */
 export async function claim(name: string): Promise<void> {
@@ -214,7 +237,7 @@ export async function lock(): Promise<void> {
 		const now = await tx<string | undefined>(['now'], 'readonly', (t) => t.objectStore('now').get('user'));
 		if (now === name) await tx(['now'], 'readwrite', (t) => void t.objectStore('now').delete('user'));
 		const u = await getUser(name);
-		if (u?.wrap) await tx(['users'], 'readwrite', (t) => void t.objectStore('users').put({ name, wrap: u.wrap }, name)).catch(drop);
+		if (u?.wrap) await tx(['users'], 'readwrite', (t) => void t.objectStore('users').put({ name, wrap: u.wrap, ...(u.finger ? { finger: u.finger } : {}) }, name)).catch(drop);
 		else {
 			await drop();
 			await dropData(name);

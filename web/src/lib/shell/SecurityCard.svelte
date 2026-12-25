@@ -10,6 +10,8 @@
 	import { p2, setCsrf } from '#lib/p2/client.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import * as device from '#lib/device.ts';
+	import Segment from '#lib/ui/Segment.svelte';
+	import * as autolock from '#lib/autolock.ts';
 	import * as finger from '#lib/auth/fingerprint.ts';
 
 	const me = $derived(settings.me);
@@ -76,6 +78,13 @@
 		} catch (e) {
 			fail(e);
 		}
+	}
+
+	// ---- after the app is left ----
+	const auto = $state(autolock.choice());
+	function setAuto() {
+		autolock.choose(auto.after, auto.how);
+		store.toast('Saved for this device.', 'credit');
 	}
 
 	// ---- two-step codes ----
@@ -173,6 +182,17 @@
 		{/if}
 	{/if}
 
+	<SettingRow id="auto-lock" name="Lock after leaving the app" help="Closed, or another app or tab in front. Only for this device. While you take a photo or a bank fetch runs, it waits at least 5 minutes.">
+		<select class="pick" bind:value={auto.after} onchange={setAuto} aria-label="Lock after leaving the app">
+			{#each autolock.AFTER as [n, word] (n)}<option value={n}>{word}</option>{/each}
+		</select>
+	</SettingRow>
+	{#if auto.after >= 0}
+		<SettingRow id="auto-how" name="What happens then" help={auto.how === 'out' ? 'The next open needs your username and password.' : fingerOn ? 'The next open needs your fingerprint or your password.' : 'The next open needs your password.'}>
+			<Segment label="What happens then" value={auto.how} onpick={(v) => { auto.how = v; setAuto(); }} options={[{ id: 'lock', label: 'Lock' }, { id: 'out', label: 'Log out' }]} />
+		</SettingRow>
+	{/if}
+
 	<SettingRow id="two-step" name="Two-step codes" help={me?.totp ? 'On. A login also needs a code from your phone.' : 'Off. With it, a login also needs a code from your phone.'}>
 		{#if me?.totp}
 			<Button onclick={() => (offOpen = !offOpen)}>{offOpen ? 'Cancel' : 'Turn off'}</Button>
@@ -211,6 +231,7 @@
 </section>
 
 <style>
+	.pick { height: 44px; max-width: 100%; padding: 0 12px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border-normal); color: var(--fg); font-size: 16px; }
 	.stack { display: grid; gap: 12px; padding-bottom: 12px; }
 	.stack p { margin: 0; font-size: 14px; }
 	.bad { color: var(--debit); }
