@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { billCategory, dateNote, inFilter, itemDiscount, linkCandidates, joinCandidates, matches, notFetchedSince, savedOn, stateMark, taxTotal } from './bill-list.ts';
+import { billCategory, countedCategory, dateNote, inFilter, itemDiscount, linkCandidates, joinCandidates, matches, notFetchedSince, savedOn, stateMark, taxTotal } from './bill-list.ts';
 
 const bill = (x: object = {}) => ({ id: 'b', state: 'unmatched', readState: 'read', merchant: 'Demo Mart', date: '2026-12-09', total: 100, items: [{ line: 1, description: 'Filter Coffee', amount: 100 }], ...x });
 
@@ -77,4 +77,14 @@ describe('linking', () => {
 	it('names the banks not fetched since the bill', () => {
 		expect(notFetchedSince('2026-12-09', { SBI: '2026-12-08T10:00:00Z', HDFC: '2026-12-09T01:00:00Z' })).toEqual(['SBI']);
 	});
+});
+
+it('an item of a split payment shows the category that is saved, not an old pick', () => {
+	const c = (category: string, subcategory = '') => ({ category, subcategory });
+	const two = { ...c('Food', 'Dinner'), categoryParts: [c('Food', 'Others'), c('Food', 'Dinner')] };
+	// The second item was picked; the first counts in what is left.
+	const r = { assign: { 2: c('Food', 'Others') } };
+	expect([1, 2].map((l) => countedCategory(r, two, l).subcategory)).toEqual(['Dinner', 'Others']);
+	// The payment got one category later: the old pick is history.
+	expect(countedCategory(r, c('Fun'), 2)).toEqual({ category: 'Fun', subcategory: '', own: false });
 });
