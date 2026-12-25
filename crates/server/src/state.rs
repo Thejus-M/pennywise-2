@@ -68,6 +68,8 @@ pub(crate) struct Inner {
     pub demo_ready: std::sync::atomic::AtomicBool,
     pub limiter: Limiter,
     changes: Mutex<HashMap<String, broadcast::Sender<i64>>>,
+    /// Sessions whose browser was left, by token: they are locked from this time on.
+    away: Mutex<HashMap<String, std::time::Instant>>,
     pub jobs: crate::jobs::Jobs,
     /// One bill read at a time (a local vision model).
     pub readers: Semaphore,
@@ -90,6 +92,7 @@ impl AppState {
                 demo_ready: std::sync::atomic::AtomicBool::new(false),
                 limiter: Limiter::default(),
                 changes: Mutex::new(HashMap::new()),
+                away: Mutex::new(HashMap::new()),
                 jobs: Default::default(),
                 readers: Semaphore::new(1),
                 bill_live: Default::default(),
@@ -153,6 +156,43 @@ impl AppState {
     ) -> ApiResult<T> {
         let s = self.clone();
         tokio::task::spawn_blocking(move || f(&s)).await?
+    }
+
+    /// This session's browser was left: it is locked in `after`. The vault stays
+    /// open for the user's other devices and for the work that runs.
+    /// `None`: it is back. That never opens a session that is locked already.
+    pub(crate) fn away(&self, token: &str, after: Option<Duration>) {
+        let mut m = self
+            .inner
+            .away
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        if m.get(token).is_some_and(|t| *t <= now) {
+            return;
+        }
+        match after {
+            Some(d) => m.insert(token.to_string(), now + d),
+            None => m.remove(token),
+        };
+    }
+
+    pub(crate) fn is_away(&self, token: &str) -> bool {
+        self.inner
+            .away
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(token)
+            .is_some_and(|t| *t <= std::time::Instant::now())
+    }
+
+    /// The password, the code or the finger opened it again, or the session ended.
+    pub(crate) fn not_away(&self, token: &str) {
+        self.inner
+            .away
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(token);
     }
 
     /// Lock vaults idle longer than the configured time. Returns how many.

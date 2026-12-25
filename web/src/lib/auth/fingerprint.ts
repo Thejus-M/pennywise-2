@@ -5,6 +5,7 @@
 // secret that comes out only after the finger check (WebAuthn, the PRF extension). The server
 // keeps the vault's key wrapped by that secret, and not the secret.
 import { p2 } from '#lib/p2/client.ts';
+import * as device from '#lib/device.ts';
 
 type Saved = { user: string; id: string; salt: string };
 const KEY = 'pw2.fingerprint';
@@ -68,8 +69,13 @@ async function ask(id: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>): 
 	}
 }
 
+/** Set by autolock.ts: the finger check is not leaving the app. */
+let hold: () => unknown = () => undefined;
+export const onAsk = (f: () => unknown) => (hold = f);
+
 /** Turn it on for this device. False: the user stopped it. */
 export async function turnOn(user: string, password: string): Promise<boolean> {
+	hold();
 	const salt = rnd(32);
 	let made: PublicKeyCredential | null;
 	try {
@@ -97,6 +103,7 @@ export async function turnOn(user: string, password: string): Promise<boolean> {
 	const id = url(made.rawId);
 	await p2('/auth/fingerprint', { body: { password, id, prf: secret } });
 	keep({ user, id, salt: b64(salt) });
+	await device.addFinger(user, password, secret);
 	return true;
 }
 
@@ -107,7 +114,10 @@ export async function unlock(user: string): Promise<'open' | 'stopped' | 'gone'>
 	const prf = await ask(raw(s.id), raw(s.salt));
 	if (!prf) return 'stopped';
 	const r = await p2('/auth/fingerprint/unlock', { body: { id: s.id, prf } });
-	if (r.unlocked) return 'open';
+	if (r.unlocked) {
+		await device.enterFinger(user, prf);
+		return 'open';
+	}
 	keep(null);
 	return 'gone';
 }

@@ -210,6 +210,7 @@ pub async fn unlock(
             st.system(|s| Ok(s.login_succeeded(&who)?))
         })
         .await?;
+    state.not_away(&a.token);
     crate::widget_import::after_unlock(&state, &a.session.username, &a.token, &a.session.csrf);
     Ok(Json(json!({ "unlocked": true })))
 }
@@ -219,6 +220,7 @@ pub async fn logout(State(state): State<AppState>, a: Authed) -> ApiResult<Respo
     state
         .blocking(move |st| {
             st.system(|s| s.revoke_session(&a.token))?;
+            st.not_away(&a.token);
             st.inner.registry.lock_vault(&vault_id);
             Ok(())
         })
@@ -226,6 +228,26 @@ pub async fn logout(State(state): State<AppState>, a: Authed) -> ApiResult<Respo
     let mut headers = HeaderMap::new();
     headers.insert(header::SET_COOKIE, clear_cookie(&state));
     Ok((headers, Json(json!({ "ok": true }))).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct AwayReq {
+    /// Seconds until this session is locked; none: the user is back in time.
+    #[serde(default)]
+    after: Option<u64>,
+}
+
+/// The user left the page (or came back). Only this browser's session locks.
+pub async fn away(
+    State(state): State<AppState>,
+    a: Authed,
+    Json(req): Json<AwayReq>,
+) -> Json<serde_json::Value> {
+    let after = req
+        .after
+        .map(|s| std::time::Duration::from_secs(s.min(86_400)));
+    state.away(&a.token, after);
+    Json(json!({ "locked": state.is_away(&a.token) }))
 }
 
 /// Log out every other device of this user: a lost phone, a borrowed PC. This one stays.
@@ -252,7 +274,7 @@ pub async fn session(
     Ok(Json(json!({
         "username": a.session.username,
         "role": a.session.role.as_str(),
-        "unlocked": state.inner.registry.is_open(&a.session.vault_id),
+        "unlocked": !state.is_away(&a.token) && state.inner.registry.is_open(&a.session.vault_id),
         "csrf": a.session.csrf,
         "totp": totp,
         "version": env!("CARGO_PKG_VERSION"),
@@ -604,6 +626,7 @@ async fn open_with(
         .await?;
     match opened {
         Ok(()) => {
+            state.not_away(&a.token);
             crate::widget_import::after_unlock(
                 state,
                 &a.session.username,

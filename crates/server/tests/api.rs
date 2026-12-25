@@ -1634,6 +1634,45 @@ async fn admin_clears_a_users_data_and_keeps_the_login() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
 }
 
+/// A phone that was left locks by itself; the user's other device goes on.
+#[tokio::test]
+async fn a_session_that_was_left_locks_alone() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let phone = t.login("anu", "anu-long-password-1").await;
+    let laptop = t.login("anu", "anu-long-password-1").await;
+    let away = "/api/v1/auth/away";
+    let view = "/api/v1/views/settings";
+    // Back in time: nothing locks.
+    t.call("POST", away, &phone, Some(json!({"after": 60})))
+        .await;
+    t.call("POST", away, &phone, Some(json!({}))).await;
+    let r = t.call("GET", view, &phone, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = t
+        .call("POST", away, &phone, Some(json!({"after": 0})))
+        .await;
+    assert_eq!(r.body["locked"], json!(true), "{}", r.raw);
+    // To say "I am back", or to ask for a later time, never opens it.
+    t.call("POST", away, &phone, Some(json!({}))).await;
+    t.call("POST", away, &phone, Some(json!({"after": 600})))
+        .await;
+    let r = t.call("GET", view, &phone, None).await;
+    assert_eq!(r.status, StatusCode::LOCKED);
+    let r = t.call("GET", "/api/v1/auth/session", &phone, None).await;
+    assert_eq!(r.body["unlocked"], json!(false));
+    let r = t.call("GET", view, &laptop, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let pw = json!({"password": "anu-long-password-1"});
+    let r = t
+        .call("POST", "/api/v1/auth/unlock", &phone, Some(pw))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t.call("GET", view, &phone, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
 /// The fingerprint opens a locked vault of a session that is logged in; it never logs in.
 #[tokio::test]
 async fn a_fingerprint_unlocks_the_vault_and_never_logs_in() {

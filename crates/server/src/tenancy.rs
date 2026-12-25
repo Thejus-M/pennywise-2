@@ -358,6 +358,9 @@ impl FromRequestParts<AppState> for UserDb {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
         let a = Authed::from_request_parts(parts, state).await?;
+        if state.is_away(&a.token) {
+            return Err(ApiError::locked());
+        }
         let entry = state
             .inner
             .registry

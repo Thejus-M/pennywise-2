@@ -54,6 +54,7 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Install the app', section: 'app', words: 'home screen icon pwa phone window' },
 	{ name: 'Saved for offline use', section: 'app', words: 'no internet photos cache storage' },
 	{ name: 'Change the password', section: 'security', at: 'password', words: 'login pin secret' },
+	{ name: 'Lock after leaving the app', section: 'security', at: 'auto-lock', words: 'log out logout auto lock timeout close closing seconds minutes screen' },
 	{ name: 'Fingerprint', section: 'security', at: 'fingerprint', words: 'finger face biometric passkey unlock vault screen lock' },
 	{ name: 'Two-step codes', section: 'security', at: 'two-step', words: '2fa totp otp authenticator backup codes' },
 	{ name: 'Sign out other devices', section: 'security', at: 'devices', words: 'lost phone sessions log out logout everywhere' },
