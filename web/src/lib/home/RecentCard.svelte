@@ -11,7 +11,7 @@
 
 	let { count = 12 }: { count?: number } = $props();
 	let tab = $state<'all' | 'review'>(store.toReview > 0 ? 'review' : 'all');
-	const all = $derived(tab === 'review' ? store.transactions.filter((t: any) => !t.tracked && !t.accountClosed) : store.transactions);
+	const all = $derived(tab === 'review' ? store.transactions.filter((t: any) => !t.tracked && !t.accountClosed && !t.fuelReturn) : store.transactions);
 	const rows = $derived(all.slice(0, count));
 	/** A column with nothing in it takes no room. */
 	const cats = $derived(rows.some((t: any) => t.transferId || t.transferSelf || t.category));

@@ -36,7 +36,7 @@
 	});
 </script>
 
-<button bind:this={el} class="tile" class:small class:on={active} aria-pressed={active} title={title || label} {onclick} {oncontextmenu} use:press>
+<button type="button" bind:this={el} class="tile" class:small class:on={active} aria-pressed={active} title={title || label} {onclick} {oncontextmenu} use:press>
 	<span class="ic">
 		{@render icon()}
 		{#if count != null}<span class="n">{count}</span>{/if}

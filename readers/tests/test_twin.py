@@ -86,3 +86,10 @@ def test_any_photo_of_the_bill_counts():
     a, b = file(bill(number="ORDER 200000")), file(bill())
     e = lambda x: base64.b64encode(x).decode()  # noqa: E731
     assert twin.run({"a": [e(a), e(b)], "b": e(file(bill(), quality=60))}) == {"same": True}
+
+
+@pytest.mark.parametrize("small", [590, 480, 400, 365])
+def test_a_small_copy_of_a_wide_page_is_no_proof(small):
+    page = lambda number: bill(number=number).resize((2480, 4593))  # noqa: E731
+    other = page("ORDER 100237")
+    assert not same(file(page("ORDER 100231")), file(other.resize((small, round(4593 * small / 2480))), quality=75))
