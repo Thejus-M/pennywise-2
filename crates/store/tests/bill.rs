@@ -4356,3 +4356,48 @@ fn a_petrol_payment_has_a_vehicle_and_fills_compare_within_it() {
     );
     v.healthy();
 }
+
+/// A ticket's poster has its own picture number: it never touches the bill or an item's picture.
+#[test]
+fn the_poster_of_a_movie_ticket_is_kept_beside_the_bill() {
+    let mut v = bill_vault();
+    let id = add_bill(&mut v, None);
+    v.run("bill.read", json!({ "id": id, "merchant": "Demo Cinemas", "date": "2026-12-09", "total": 402.0, "details": { "kind": "movie", "items": two_items() } })).unwrap();
+    assert_eq!(
+        pennywise_store::bill::uncropped(&v.v.main).unwrap(),
+        std::slice::from_ref(&id)
+    );
+    let row = |v: &V| -> String {
+        v.v.main
+            .query_row(
+                "SELECT quote(details) || updated_at FROM bill WHERE id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let before = row(&v);
+    let png = b"\x89PNG\r\n\x1a\nposter";
+    let blob = pennywise_store::bill::put_photo(&v.v.blobs, png, "image/png").unwrap();
+    v.run("bill.item_photos", json!({ "id": id, "photos": [{ "line": 0, "poster": true, "blob_id": blob, "w": 10, "h": 15 }] })).unwrap();
+    assert_eq!(row(&v), before);
+    let b = pennywise_store::bill::list(&v.v.main).unwrap();
+    let b = b.iter().find(|b| b.id == id).unwrap();
+    assert_eq!(b.poster.as_deref(), Some(id.as_str()));
+    assert!(b.items.iter().all(|i| i["photo"] == false));
+    let got = pennywise_store::bill::item_photo(
+        &v.v.main,
+        &v.v.blobs,
+        &id,
+        pennywise_store::bill::POSTER,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(got.1, png);
+    // Looked at once: not again.
+    assert!(
+        pennywise_store::bill::uncropped(&v.v.main)
+            .unwrap()
+            .is_empty()
+    );
+}

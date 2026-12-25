@@ -410,13 +410,17 @@ fn crop_old(st: &AppState, db: &UserDb) {
 
 async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
     let id2 = id.clone();
-    let (photo, items) = db
+    let (photo, items, kind) = db
         .with(move |v| {
             let p = bill::photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found)?;
-            Ok((p, bill::items_for_crop(&v.main, &id2)?))
+            Ok((
+                p,
+                bill::items_for_crop(&v.main, &id2)?,
+                bill::cut_kind(&v.main, &id2)?,
+            ))
         })
         .await?;
-    if items.is_empty() {
+    if items.is_empty() && kind != "movie" {
         return Err(ApiError::invalid("this bill has no items"));
     }
     let Some((prog, args)) = st.cfg().cropper.split_first() else {
@@ -441,6 +445,7 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
         .map_err(|_| ApiError::invalid("the cropper could not start"))?;
     let req = json!({
         "name": "bill",
+        "kind": kind,
         "image_b64": data_encoding::BASE64.encode(&photo.1),
         "mime": photo.0,
         "items": items.iter().map(|(_, d, q, a)| json!({ "description": d, "qty": q, "amount": a })).collect::<Vec<_>>(),
@@ -470,6 +475,12 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
     if let Some(e) = out.get("error").and_then(Value::as_str) {
         return Err(ApiError::invalid(e.chars().take(120).collect::<String>()));
     }
+    let poster: Option<(Vec<u8>, Value)> = out.get("poster").and_then(|p| {
+        let png = data_encoding::BASE64
+            .decode(p.get("png_b64")?.as_str()?.as_bytes())
+            .ok()?;
+        (png.starts_with(b"\x89PNG") && png.len() < 4_000_000).then(|| (png, p.clone()))
+    });
     let crops: Vec<(usize, Vec<u8>, Value)> = out
         .get("items")
         .and_then(Value::as_array)
@@ -491,6 +502,12 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
     let photos = db
         .with(move |v| {
             let mut out = Vec::new();
+            if let Some((png, p)) = poster {
+                let blob = bill::put_photo(&v.blobs, &png, "image/png")?;
+                let c = p.get("crop").cloned().unwrap_or(Value::Null);
+                out.push(json!({ "line": 0, "poster": true, "blob_id": blob,
+                    "x": c.get("x"), "y": c.get("y"), "w": c.get("w"), "h": c.get("h") }));
+            }
             for (i, png, c) in crops {
                 let blob = bill::put_photo(&v.blobs, &png, "image/png")?;
                 let crop = c.get("crop").cloned().unwrap_or(Value::Null);
@@ -589,12 +606,12 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
         if r.is_err() {
             tracing::warn!("a bill read could not be saved");
         }
-        // Only a shop bill has pictures of its items.
+        // A shop bill has pictures of its items, a movie ticket its poster.
         let id2 = id.clone();
         let shop = db
-            .with(move |v| Ok(bill::is_shop_bill(&v.main, &id2)?))
+            .with(move |v| Ok(bill::cut_kind(&v.main, &id2)?))
             .await
-            .unwrap_or(false);
+            .is_ok_and(|k| k == "bill" || k == "movie");
         let cut = shop && r.is_ok() && name == "bill.read" && !st.cfg().cropper.is_empty();
         // Only now: while the result is unsaved the bill still says
         // "reading", and a poll without this entry would start a second read.
