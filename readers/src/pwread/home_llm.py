@@ -7,7 +7,8 @@ busy with another job, the request too long, a photo for a model that cannot see
 - Only a private address of the home network is accepted, no proxy is used and no redirect is followed:
   bank text must not leave the house.
 - The server has one slot. A call between two calls of another job would throw away what the server
-  keeps of that job, so the slot must be idle for QUIET seconds first.
+  keeps of that job, so the slot must be idle for QUIET seconds first. A busy server is waited for
+  (WAIT), because it is faster than this computer; after one wait for nothing, not again for a while.
 """
 from __future__ import annotations
 
@@ -25,6 +26,9 @@ _GONE = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, h
 
 QUIET = 20.0          # seconds that the slot must stay idle, unless the last job on it was ours
 LOOK_EVERY = 2.0
+WAIT = 180.0          # the longest wait for a busy server; the local model needs minutes too
+NOT_AGAIN = 900.0
+READS_PHOTOS = "qwen3.5"  # Gemma E4B had 9 of 12 totals right, both Qwen3.5 all 12 (2026-12-25)
 TIMEOUT = 600         # seconds without one word
 CHARS_A_TOKEN = 3
 
@@ -37,6 +41,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _open = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect).open
+
+
+why = ""              # why the last `answer` was None: away, busy, blind (its model sees no photo), long, failed
+_gave_up = None       # when a wait was for nothing
 
 
 def _setup() -> tuple[str, str] | None:
@@ -79,6 +87,23 @@ def _free(setup) -> dict | None:
     return slot
 
 
+def _wait_free(setup, on_wait) -> dict | None:
+    global _gave_up
+    now = time.monotonic()
+    end = now + (0 if _gave_up is not None and now - _gave_up < NOT_AGAIN else WAIT)
+    said = False
+    while (slot := _free(setup)) is None:
+        if time.monotonic() >= end:
+            _gave_up = time.monotonic()
+            return None
+        if on_wait and not said:
+            on_wait()
+            said = True
+        time.sleep(LOOK_EVERY)
+    _gave_up = None
+    return slot
+
+
 def up() -> bool:
     """It answers; it may still be busy with another job."""
     setup = _setup()
@@ -89,25 +114,31 @@ def up() -> bool:
 
 
 def answer(prompt: str, images: list[str] | None = None, num_predict: int = 2000, think: bool = False,
-           on_text=None, on_start=None) -> dict | None:
+           on_text=None, on_start=None, on_wait=None) -> dict | None:
     """{"text", "model", "stats", "capped"} (stats named as Ollama names them), or None. `images`: base64 JPEG.
     `think` is off: the 9B model was as good without it as the local one with it (6 of 8 on made-up
     payments, 2026-12-25), and it writes only about 6 words a second.
-    `on_start(model)`: the server took the question.
+    `on_wait()`: another job uses it, and we wait. `on_start(model)`: the server took the question.
     `on_text(kind, piece)`: each piece as it comes, kind "thinking" or "answer"."""
-    global _last_task
+    global _last_task, why
+    why = "away"
     setup = _setup()
     if not setup:
         return None
     try:
         props = _get(setup, "/props")
-        if images and not (props.get("modalities") or {}).get("vision"):
+        sees = (props.get("modalities") or {}).get("vision") and Path(str(props.get("model_path") or "")).name.lower().startswith(READS_PHOTOS)
+        if images and not sees:
+            why = "blind"
             return None
-        slot = _free(setup)
+        slot = _wait_free(setup, on_wait)
         if slot is None:
+            why = "busy"
             return None
         if len(prompt) // CHARS_A_TOKEN + num_predict + 1500 * len(images or []) > int(slot.get("n_ctx") or 0):
+            why = "long"
             return None
+        why = "failed"
         content = prompt if not images else [{"type": "text", "text": prompt}] + [
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b}} for b in images]
         body = {"messages": [{"role": "user", "content": content}], "temperature": 0, "max_tokens": num_predict,
@@ -147,4 +178,5 @@ def answer(prompt: str, images: list[str] | None = None, num_predict: int = 2000
         _last_task = _slot(setup).get("id_task")
     except _GONE:
         _last_task = None
+    why = ""
     return {"text": "".join(text), "model": model + " (home server)", "stats": stats, "capped": reason == "length"}

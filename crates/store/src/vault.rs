@@ -220,6 +220,16 @@ impl Vault {
         })
     }
 
+    /// One more connection to a vault that is open (and migrated) already, for reading only:
+    /// SQLite refuses every write on it. It is dropped, not `close`d: the writer folds the WAL.
+    pub fn open_reader(root: &Path, vault_id: &str, dek: &Dek) -> Result<Vault> {
+        let v = Self::open_unmigrated(root, vault_id, dek)?;
+        for db in [&v.main, &v.blobs] {
+            db.pragma_update(None, "query_only", "ON")?;
+        }
+        Ok(v)
+    }
+
     pub fn versions(&self) -> Result<Versions> {
         Ok(Versions {
             main: (migrate::version(&self.main)?, migrate::latest(Kind::Main)),

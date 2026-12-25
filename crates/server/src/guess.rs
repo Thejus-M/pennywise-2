@@ -56,7 +56,7 @@ fn set(st: &AppState, vault: &str, f: impl FnOnce(&mut Run)) {
 /// to the user, how many payments could still be asked about, and the run.
 pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
     let (list, open, seen_at, reasons) = db
-        .with(|v| {
+        .read(|v| {
             Ok((
                 guess::list(&v.main)?,
                 guess::n_open(&v.main)?,

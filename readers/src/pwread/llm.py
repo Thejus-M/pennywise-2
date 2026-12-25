@@ -441,7 +441,7 @@ class watch_load:
     def __enter__(self):
         if ON_STATE is not None:
             ready = loaded(self.model)
-            tell_state("prompt" if ready else "load", model=self.model, home=False, **self.more)
+            tell_state("prompt" if ready else "load", model=self.model, home=False, why=home_llm.why, **self.more)
             if not ready:
                 threading.Thread(target=self._wait, daemon=True).start()
         return self
@@ -450,7 +450,7 @@ class watch_load:
         while not self.done.wait(2):
             if loaded(self.model):
                 if not self.done.is_set():
-                    tell_state("prompt", model=self.model, home=False, **self.more)
+                    tell_state("prompt", model=self.model, home=False, why=home_llm.why, **self.more)
                 return
 
     def __exit__(self, *exc) -> None:
@@ -710,7 +710,7 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
         elif on_chunk:
             on_chunk(piece)
 
-    home = home_llm.answer(prompt, payload.get("images"), num_predict, on_text=heard,
+    home = home_llm.answer(prompt, payload.get("images"), num_predict, on_text=heard, on_wait=lambda: tell_state("home"),
                            on_start=lambda m: tell_state("prompt", model=m, home=True, **asked))
     if home is not None:
         out = _wrap(home["text"])
