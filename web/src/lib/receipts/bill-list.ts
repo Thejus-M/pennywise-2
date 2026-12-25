@@ -77,7 +77,7 @@ export function countedCategory(r: Any, txn: Any, line: number): { category: str
 	const counted = new Set(parts.map(key));
 	const pick = r.assign?.[line];
 	if (pick?.category && counted.has(key(pick))) return { category: pick.category, subcategory: pick.subcategory ?? '', own: true };
-	const picked = new Set(Object.values(r.assign ?? {}).map(key));
+	const picked = new Set(Object.values(r.assign ?? {}).filter((a: Any) => a?.category).map(key));
 	const c = parts.find((p) => !picked.has(key(p))) ?? parts[0];
 	return { category: c.category ?? '', subcategory: c.subcategory ?? '', own: false };
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/Icon.svelte';
-	import { quintOut, swipeRow } from '#lib/motion.ts';
+	import { quintOut } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
 	// One transaction: category circle, name, account line, amount and
 	// balance. A dot marks rows not reviewed yet. Click opens it: in place on
@@ -125,13 +125,7 @@
 	}
 </script>
 
-<div
-	class="wrap"
-	use:swipeRow={{
-		right: store.cashewTracks || isLeg ? undefined : { label: t.tracked ? 'Mark new' : 'Reviewed', tone: 'ok', run: () => void store.toggleReviewed(t) },
-		left: isLeg ? undefined : { label: 'Category', tone: 'warn', run: () => store.edit(t.id, 'category') }
-	}}
->
+<div class="wrap">
 	<div
 		class="row"
 		class:arrive={store.fresh.has(t.id)}
