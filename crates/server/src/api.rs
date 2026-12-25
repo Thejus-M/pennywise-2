@@ -464,7 +464,9 @@ pub async fn bank_log(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Valu
 }
 
 pub async fn banks(State(st): State<AppState>, who: Authed, db: UserDb) -> ApiResult<Json<Value>> {
-    let clipboard = is_admin(&who) && !st.cfg().clipboard.is_empty();
+    let clipboard = is_admin(&who)
+        && !st.cfg().clipboard.is_empty()
+        && crate::tune::mine(&db).await.on("otp_clipboard");
     let job = crate::jobs::current(&st, &db);
     let mut banks =
         serde_json::to_value(db.banks().await?).map_err(|_| crate::error::ApiError::internal())?;

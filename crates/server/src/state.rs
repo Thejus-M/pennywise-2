@@ -78,11 +78,13 @@ pub(crate) struct Inner {
     pub guess_live: crate::guess::GuessMap,
     /// Built calendar feeds (memory only).
     pub feeds: crate::feed::Feeds,
+    pub tune: crate::tune::Tune,
 }
 
 impl AppState {
     pub fn open(cfg: Config) -> pennywise_store::Result<AppState> {
         let sys = System::open(&cfg.data, cfg.kdf)?;
+        let tune = crate::tune::Tune::open(&cfg.data);
         Ok(AppState {
             inner: Arc::new(Inner {
                 cfg,
@@ -98,6 +100,7 @@ impl AppState {
                 bill_live: Default::default(),
                 guess_live: Default::default(),
                 feeds: Default::default(),
+                tune,
             }),
         })
     }
@@ -208,9 +211,19 @@ impl AppState {
             .remove(token);
     }
 
+    pub(crate) fn tune(&self) -> crate::tune::Set {
+        self.inner.tune.now()
+    }
+
     /// Lock vaults idle longer than the configured time. Returns how many.
     pub fn sweep_idle(&self) -> usize {
-        self.sweep_idle_after(self.inner.cfg.idle_lock)
+        self.sweep_idle_after(
+            // PW_IDLE_LOCK_MINUTES still counts while the page does not say otherwise.
+            match self.tune().minutes("lock_minutes") {
+                d if d == Duration::from_secs(1800) => self.inner.cfg.idle_lock,
+                d => d,
+            },
+        )
     }
 
     /// Lock vaults idle for at least `idle` (the sweeper uses the configured time).

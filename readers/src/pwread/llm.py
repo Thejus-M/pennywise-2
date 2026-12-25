@@ -43,6 +43,8 @@ from .meta import meal_period, prompt_context
 # Deliberately not "localhost" (which can resolve over the network on a
 # misconfigured system) and deliberately not read from the environment.
 OLLAMA_URL = "http://127.0.0.1:11434"
+LOCAL = True  # may this computer do the work (tune.py)
+THINK = True
 CONNECT_TIMEOUT = 5
 
 TEXT_MODEL = "qwen2.5:3b"
@@ -303,6 +305,8 @@ Read it directly from the image.
 
 
 def available() -> bool:
+    if not LOCAL:
+        return False
     try:
         urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=CONNECT_TIMEOUT)
         return True
@@ -698,7 +702,7 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
               # default (5 minutes) unloads it, so the next scan pays a full load.
               "keep_alive": KEEP_ALIVE}
     if thinks(model):
-        payload["think"] = think
+        payload["think"] = think and THINK
     if images:
         payload["images"] = [base64.b64encode(b).decode("ascii") for b in images]
     started = time.monotonic()
@@ -721,6 +725,8 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
                           image_sizes[0] if image_sizes else None)
             return out
         log(f"{home['model']} gave no usable answer; asking {model}", on_chunk)
+    if not LOCAL:
+        return {}
     attempts = 1 + max(retries, 0)
     resized = False
     waited = False

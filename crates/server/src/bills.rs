@@ -23,10 +23,6 @@ use tokio::process::Command;
 
 /// The largest photo accepted (a phone camera JPEG is 2-6 MB).
 pub const MAX_PHOTO: usize = 12 * 1024 * 1024;
-/// The longest one read may take (the vision model on a CPU). One model call
-/// may run 30 minutes (pwread's READ_TIMEOUT), and a read is the bill, at most
-/// one re-read and the category calls, so 15 minutes stopped slow reads.
-const READ_LIMIT: Duration = Duration::from_secs(45 * 60);
 
 /// Bills waiting or being read, by bill id. The model's text is kept in
 /// memory only while the bill is read, for the bill's own vault, and dropped
@@ -531,7 +527,7 @@ fn crop_old(st: &AppState, db: &UserDb) {
         if let Ok(_turn) = st.inner.readers.acquire().await {
             same_photos(&st, &db, None).await;
         }
-        if st.cfg().cropper.is_empty() {
+        if st.cfg().cropper.is_empty() || !crate::tune::mine(&db).await.on("item_cut") {
             return;
         }
         let mut ids = db.with(move |v| Ok(bill::uncropped(&v.main, cut)?)).await;
@@ -806,9 +802,16 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
             .with(move |v| Ok(bill::cut_kind(&v.main, &id2)?))
             .await
             .unwrap_or_default();
-        let poster = kind == "movie" && crate::poster::by_itself(&st, &db, &id).await;
+        let set = crate::tune::mine(&db).await;
+        let poster = kind == "movie"
+            && set.on("poster_auto")
+            && crate::poster::by_itself(&st, &db, &id).await;
         let shop = (kind == "bill" || kind == "movie") && !poster;
-        let cut = shop && r.is_ok() && name == "bill.read" && !st.cfg().cropper.is_empty();
+        let cut = shop
+            && set.on("item_cut")
+            && r.is_ok()
+            && name == "bill.read"
+            && !st.cfg().cropper.is_empty();
         // No items (another kind of photo) is not a fault.
         if cut && let Ok(_turn) = st.inner.readers.acquire().await {
             let _ = crop(&st, &db, id).await;
@@ -1216,7 +1219,7 @@ async fn with_adds(st: &AppState, db: &UserDb, pairs: Vec<Value>) -> ApiResult<V
 }
 
 /// Run the reader on one request line. Its answer is the line of kind `want`.
-async fn run_reader(
+pub(crate) async fn run_reader(
     st: &AppState,
     db: &UserDb,
     id: &str,
@@ -1250,6 +1253,8 @@ async fn run_reader(
         tracing::error!("could not start the bill reader");
         "the bill reader could not start".to_string()
     })?;
+    let set = crate::tune::mine(db).await;
+    let req = set.with_models(&req, db.admin);
     let mut stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     let mut stderr = child.stderr.take().expect("piped");
@@ -1298,7 +1303,7 @@ async fn run_reader(
         }
         Err("the bill reader stopped without an answer".to_string())
     };
-    let out = tokio::time::timeout(READ_LIMIT, lines).await;
+    let out = tokio::time::timeout(set.read_limit(), lines).await;
     let _ = child.start_kill();
     let _ = child.wait().await;
     out.unwrap_or_else(|_| Err("reading the bill took too long".into()))

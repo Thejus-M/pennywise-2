@@ -2753,3 +2753,54 @@ async fn the_same_picture_in_another_file_goes_away() {
     t.upload(&boss, "/api/v1/bills", other).await;
     bills(2).await;
 }
+
+/// Each person has settings of their own; those of the whole server are for an admin.
+#[tokio::test]
+async fn each_person_sets_their_own_models() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let tune = "/api/v1/tune";
+    let value = |r: &Value, k: &str| {
+        let all = r["settings"].as_array().unwrap();
+        all.iter().find(|s| s["key"] == json!(k)).unwrap()["value"].clone()
+    };
+    let r = t.call("GET", tune, &boss, None).await;
+    assert_eq!(value(&r.body, "ai_home"), json!(true));
+    let set = |k: &str, v: Value| Some(json!({"key": k, "value": v}));
+    let r = t.call("POST", tune, &boss, set("ai_wait", json!(12))).await;
+    assert_eq!(value(&r.body, "ai_wait"), json!(12), "{}", r.raw);
+    let r = t
+        .call("POST", tune, &boss, set("ai_wait", json!(1000)))
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // Anu has her own, and none of the server.
+    let r = t.call("GET", tune, &anu, None).await;
+    assert_eq!(value(&r.body, "ai_wait"), json!(3));
+    assert!(!r.raw.contains("fetch_minutes"));
+    let r = t
+        .call("POST", tune, &anu, set("fetch_minutes", json!(60)))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    t.call(
+        "POST",
+        tune,
+        &anu,
+        set("home_url", json!("http://10.0.0.4:8080")),
+    )
+    .await;
+    let r = t
+        .call("POST", tune, &anu, set("home_key", json!("a-secret-key")))
+        .await;
+    assert_eq!(value(&r.body, "home_url"), json!("http://10.0.0.4:8080"));
+    assert_eq!(value(&r.body, "home_key"), json!(true));
+    let all = t.call("GET", "/api/v1/views/settings", &anu, None).await;
+    assert!(!r.raw.contains("a-secret-key") && !all.raw.contains("a-secret-key"));
+    let r = t
+        .call("POST", tune, &boss, set("fetch_minutes", json!(60)))
+        .await;
+    assert_eq!(value(&r.body, "fetch_minutes"), json!(60), "{}", r.raw);
+    let r = t.call("GET", tune, &boss, None).await;
+    assert_eq!(value(&r.body, "ai_wait"), json!(12));
+}

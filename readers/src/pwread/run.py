@@ -118,6 +118,13 @@ def main() -> int:
     line = sys.stdin.readline()
     try:
         req = json.loads(line)
+        if isinstance(req, dict):
+            from . import tune
+
+            tune.use(req.get("set"))
+            if req.get("t") == "models":
+                out(t="models", **tune.models())
+                return 0
         if isinstance(req, dict) and req.get("t") == "guess":
             from .guess import run as guess
 

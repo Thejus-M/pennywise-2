@@ -24,6 +24,8 @@ from urllib.parse import urlsplit
 # What a server that is away, or that dies halfway, can raise.
 _GONE = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, http.client.HTTPException)
 
+HOME: dict | None = None  # {"url", "key"} from the request; None: the files of this computer
+ON = True             # these five can be set (tune.py)
 QUIET = 20.0          # seconds that the slot must stay idle, unless the last job on it was ours
 LOOK_EVERY = 2.0
 WAIT = 180.0          # the longest wait for a busy server; the local model needs minutes too
@@ -50,8 +52,11 @@ _gave_up = None       # when a wait was for nothing
 def _setup() -> tuple[str, str] | None:
     folder = Path(os.environ.get("PW_LLM_DIR") or Path.home() / ".config" / "home-llm")
     try:
-        url = (folder / "url").read_text().strip().rstrip("/")
-        key = (folder / "key").read_text().strip()
+        if HOME is not None:
+            url, key = str(HOME.get("url") or "").strip().rstrip("/"), str(HOME.get("key") or "").strip()
+        else:
+            url = (folder / "url").read_text().strip().rstrip("/")
+            key = (folder / "key").read_text().strip()
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not ipaddress.ip_address(parts.hostname or "").is_private:
             return None
@@ -64,6 +69,12 @@ def _get(setup: tuple[str, str], path: str):
     req = urllib.request.Request(setup[0] + path, headers={"Authorization": "Bearer " + setup[1]})
     with _open(req, timeout=4) as r:
         return json.loads(r.read())
+
+
+def sees(props: dict) -> bool:
+    """Its model takes photos, and is one that reads bills well."""
+    name = Path(str(props.get("model_path") or "")).name.lower()
+    return bool((props.get("modalities") or {}).get("vision")) and name.startswith(READS_PHOTOS)
 
 
 def _slot(setup) -> dict:
@@ -87,19 +98,20 @@ def _free(setup) -> dict | None:
     return slot
 
 
-def _wait_free(setup, on_wait) -> dict | None:
+def _wait_free(setup, on_wait, photo: bool = False) -> dict | None:
     global _gave_up
     now = time.monotonic()
     end = now + (0 if _gave_up is not None and now - _gave_up < NOT_AGAIN else WAIT)
     said = False
-    while (slot := _free(setup)) is None:
+    # With a long wait, the server may get a model that sees photos meanwhile.
+    while (slot := _free(setup) if not photo or sees(_get(setup, "/props")) else None) is None:
         if time.monotonic() >= end:
             _gave_up = time.monotonic()
             return None
         if on_wait and not said:
             on_wait()
             said = True
-        time.sleep(LOOK_EVERY)
+        time.sleep(LOOK_EVERY if WAIT < 600 else 20)
     _gave_up = None
     return slot
 
@@ -123,18 +135,18 @@ def answer(prompt: str, images: list[str] | None = None, num_predict: int = 2000
     global _last_task, why
     why = "away"
     setup = _setup()
-    if not setup:
+    if not setup or not ON:
         return None
     try:
         props = _get(setup, "/props")
-        sees = (props.get("modalities") or {}).get("vision") and Path(str(props.get("model_path") or "")).name.lower().startswith(READS_PHOTOS)
-        if images and not sees:
+        if images and not sees(props) and WAIT < 600:
             why = "blind"
             return None
-        slot = _wait_free(setup, on_wait)
+        slot = _wait_free(setup, on_wait, bool(images))
         if slot is None:
             why = "busy"
             return None
+        props = _get(setup, "/props")
         if len(prompt) // CHARS_A_TOKEN + num_predict + 1500 * len(images or []) > int(slot.get("n_ctx") or 0):
             why = "long"
             return None

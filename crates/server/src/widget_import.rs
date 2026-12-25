@@ -40,7 +40,10 @@ fn stamp() -> Option<String> {
 /// default `admin`). Returns at once.
 pub(crate) fn after_unlock(st: &AppState, username: &str, token: &str, csrf: &str) {
     let owner = std::env::var("PW_IMPORT_USER").unwrap_or_else(|_| "admin".into());
-    if std::env::var("PW_IMPORT_OFF").is_ok() || !username.eq_ignore_ascii_case(&owner) {
+    if !st.tune().on("widget_import")
+        || std::env::var("PW_IMPORT_OFF").is_ok()
+        || !username.eq_ignore_ascii_case(&owner)
+    {
         return;
     }
     let Some(now) = stamp() else { return };
