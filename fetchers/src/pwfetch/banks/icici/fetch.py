@@ -285,6 +285,7 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                 except FetchError as exc:
                     if n <= 1:
                         raise
+                    screen.trouble(page, f"Card {i + 1} was not read")
                     warnings.append(f"ICICI card {i + 1}: {exc.message}")
             if not seen:
                 raise FetchError("No ICICI card could be read.")
@@ -294,8 +295,8 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                 # older ones come from the past statements.
                 counts["cards"] += _older_statements(ch, page, sorted(seen), first_day, warnings, history, bills)
         finally:
+            screen.last(page)
             if logged_in:
-                screen.last(page)
                 ch.send("progress", stage="logout", msg="Logging out of ICICI…")
                 _log_out(page)
             with suppress(Exception):
