@@ -3,6 +3,7 @@
 	// one shows its options in a row under the buttons (not a floating list), so
 	// it never covers the other buttons. A picked option closes the row.
 	import { store } from '#lib/store.svelte.ts';
+	import { MORE_PARTS } from '#lib/more-filters.ts';
 	import { press, glide, popIn } from '#lib/motion.ts';
 	import { slide } from 'svelte/transition';
 	import { quintOut } from '#lib/motion.ts';
@@ -35,6 +36,7 @@
 			hint: 'Needs link: credits that still need a link to their purchase',
 			options: [{ value: 'linked', label: 'Refunds' }, { value: 'needs', label: 'Needs link' }]
 		},
+		...MORE_PARTS,
 		...(store.aiWaiting.length > 0 || (f.ai ?? 'any') !== 'any' ? [{ part: 'ai', title: 'AI', hint: 'Payments whose category the AI picked or wants to change', options: [{ value: 'only', label: 'AI suggested' }] }] : [])
 	]);
 	const val = (p: string) => (f[p] || 'any') as string;

@@ -11,10 +11,12 @@
 	import ShowFilters from './ShowFilters.svelte';
 	import AccountStrip from './AccountStrip.svelte';
 	import AmountFilter from './AmountFilter.svelte';
+	import KindFilter from './KindFilter.svelte';
+	import { FILTER_KINDS, kindList, MORE_PARTS } from '#lib/more-filters.ts';
 	import CategoryList from './CategoryList.svelte';
 
 	const f = $derived(store.filter);
-	const SHOW_PARTS = ['dir', 'tracked', 'transfers', 'pending', 'bill', 'refund', 'ai'];
+	const SHOW_PARTS = ['dir', 'tracked', 'transfers', 'pending', 'bill', 'refund', 'ai', ...MORE_PARTS.map((p) => p.part)];
 
 	const dateText = $derived(
 		f.month === '30d'
@@ -26,6 +28,8 @@
 					: ''
 	);
 	const showN = $derived(SHOW_PARTS.filter((p) => (f[p] || 'any') !== 'any').length);
+	const kinds = $derived(kindList(f.kinds));
+	const kindText = $derived(kinds.length ? FILTER_KINDS.find((k) => k.id === kinds[0])!.label + (kinds.length > 1 ? ` +${kinds.length - 1}` : '') : '');
 	const acctN = $derived(f.accounts.length);
 	const amountText = $derived(
 		f.min != null && f.max != null
@@ -45,10 +49,11 @@
 	let open = $state('');
 	const groups = $derived([
 		{ id: 'date', name: 'Date', text: dateText },
+		{ id: 'kind', name: 'Type', text: kindText },
+		{ id: 'category', name: 'Category', text: catText },
 		{ id: 'show', name: 'Show', text: showN ? `Show · ${showN}` : '' },
 		{ id: 'accounts', name: 'Accounts', text: acctN ? (acctN === 1 ? '1 account' : `${acctN} accounts`) : '' },
-		{ id: 'amount', name: 'Amount', text: amountText },
-		{ id: 'category', name: 'Category', text: catText }
+		{ id: 'amount', name: 'Amount', text: amountText }
 	]);
 </script>
 
@@ -62,6 +67,7 @@
 			<Popover.Portal>
 				<Popover.Content class="fpop {g.id}" sideOffset={6} align="start" collisionPadding={12} trapFocus={false}>
 					{#if g.id === 'date'}<DateFilter />
+					{:else if g.id === 'kind'}<KindFilter />
 					{:else if g.id === 'show'}<ShowFilters />
 					{:else if g.id === 'accounts'}<AccountStrip />
 					{:else if g.id === 'amount'}<AmountFilter />
@@ -129,6 +135,6 @@
 		box-shadow: 0 12px 40px rgb(0 0 0 / 0.35);
 	}
 	:global(.fpop.category) {
-		width: 320px;
+		width: 380px;
 	}
 </style>

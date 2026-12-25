@@ -5,6 +5,7 @@ import { buzz, buzzResult } from './motion.ts';
 import { money } from './format.ts';
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
+import { moreChips, moreFilter, removeMore } from '#lib/more-filters.ts';
 import { type Fetching, BridgeEvents, invalidate, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { answered, answerText, type Answer, type Delivery, type Target } from './receipts/delivery.ts';
 import { kindOf, mainBill, needsLink, type KindId } from './receipts/kinds.ts';
@@ -219,10 +220,11 @@ class Store {
 	filterChips: Any[] = $derived([
 		// The search field shows its own words.
 		...M.activeFilterChips(this.filter, this.accountOptions).filter((c: Any) => c.id !== 'q' && !(c.id === 'month' && this.oneMonth)),
+		...moreChips(this.filter),
 		...this.picks.map((p, i) => ({ id: 'cat:' + i, label: p.c + (p.s ? ' › ' + p.s : '') }))
 	]);
 	/** Active parts besides the search text (the Filter button's count). */
-	filterCount: number = $derived(M.countActive(this.filter) - (this.oneMonth ? 1 : 0) + this.picks.length);
+	filterCount: number = $derived(M.countActive(this.filter) + moreChips(this.filter).length - (this.oneMonth ? 1 : 0) + this.picks.length);
 	/** "All" was picked: the list does not go back to one month by itself. */
 	everyMonth = $state(false);
 	private monthBeforeSearch = '';
@@ -317,15 +319,19 @@ class Store {
 
 	/** The rows after every filter part except the category: what the
 	 *  category counts are taken from. */
-	beforeCategory: Any[] = $derived(
-		M.filterTransactions(this.transactions, this.filter, {
+	beforeCategory: Any[] = $derived(this.rowsWith({}));
+	/** The rows that the filter would show with some parts changed: for the counts beside a choice. */
+	rowsWith(change: Any): Any[] {
+		const f = { ...this.filter, ...change };
+		const rows = M.filterTransactions(this.transactions, f, {
 			nameOverrides: this.merchantNames,
 			linkedIds: this.linkedIds,
 			today: this.today,
 			notes: this.txnNotes,
 			bills: this.billText
-		})
-	);
+		});
+		return moreFilter(rows, f, { receipts: this.receiptsByTxn, notes: this.txnNotes });
+	}
 	filtered: Any[] = $derived(filterByPicks(this.beforeCategory, this.picks));
 	/** The list without the petrol returns: each is in its petrol payment. A search or a filter shows them. */
 	private joined: Any[] = $derived(this.filterCount || this.filter.q ? this.filtered : this.filtered.filter((t: Any) => !t.fuelReturn));
@@ -1773,7 +1779,7 @@ class Store {
 			this.picks = this.picks.filter((_, i) => i !== at);
 			return;
 		}
-		this.filter = M.removeFilterPart(this.filter, id);
+		this.filter = id.startsWith('more:') ? removeMore(this.filter, id) : M.removeFilterPart(this.filter, id);
 		this.saveFilter();
 	}
 	clearFilters() {
