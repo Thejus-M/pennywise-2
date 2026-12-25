@@ -215,6 +215,9 @@ const KIND_JPG: [&[u8]; 6] = [
     include_bytes!("../demo/demo-poster.jpg"),
 ];
 
+/// How far back the demo goes.
+const DAYS: i64 = 395;
+
 /// Fill a new, seeded vault with demo data ending on `today`.
 pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
     let photos = [
@@ -236,7 +239,9 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         card: String::new(),
     };
     let day = |n: i64| today.add_days(-n).unwrap_or(today);
-    let start = day(95);
+    // Over a year, as a real user has: a strip of many months must fit on a phone.
+    // 300 days more is a whole number of rounds of the shops below, so the last months stay the same.
+    let start = day(DAYS);
     let bank = Filler::id(&f.run(
         "account.create",
         json!({"name": "SBI savings", "kind": "savings", "last4": "4321", "institution": "SBI",
@@ -278,7 +283,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         ("UPI/HP petrol pump", 1_200, "transport.fuel"),
     ];
     let mut i = 0usize;
-    let mut n = 95i64;
+    let mut n = DAYS;
     while n >= 0 {
         let d = day(n);
         let dom = d.day();
@@ -895,7 +900,7 @@ fn kinds(
                 "gross": 7_950_000, "total_deductions": 750_000, "net": 7_200_000, "days_paid": 30}}}),
         )?;
     }
-    // Two vehicles; the scooter's three fills, each with the pump's slip. Other petrol has no vehicle yet.
+    // Two vehicles; the scooter's four fills, each with the pump's slip. Other petrol has no vehicle yet.
     let scooter = Filler::id(&f.run(
         "vehicle.add",
         json!({"name": "Scooter", "kind": "scooter", "model": "Honda Activa", "fuel": "petrol", "tank_ml": 5_300}),
@@ -905,9 +910,10 @@ fn kinds(
         json!({"name": "Car", "kind": "car", "model": "Maruti Suzuki Swift", "fuel": "petrol", "tank_ml": 37_000}),
     )?;
     for (n, trip, sure, bars) in [
+        (47, 3_905, true, 2),
         (33, 4_480, true, 1),
-        (19, 9_120, true, 5),
-        (4, 1_177, true, 5),
+        (19, 9_120, true, 4),
+        (4, 1_177, true, 4),
     ] {
         let on = day(n).to_string();
         let fill = f.pay(
@@ -915,7 +921,7 @@ fn kinds(
             day(n),
             true,
             // The card takes 1% more than the pump's slip says.
-            if n == 33 { 300 } else { 303 },
+            if n >= 33 { 300 } else { 303 },
             "UPI/HP petrol pump",
             Some("transport.fuel"),
             "card_online",

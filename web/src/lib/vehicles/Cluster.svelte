@@ -8,13 +8,15 @@
 	import Icon from '#lib/ui/Icon.svelte';
 	import { openTransaction } from '#lib/open.ts';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { factsOf, fillsOf, iconOf, lineOf, photoOf, type Costs, type Vehicle } from './vehicles.ts';
+	import { factsOf, fillsOf, leftOf, iconOf, lineOf, photoOf, type Costs, type Vehicle } from './vehicles.ts';
 
 	let { v, rows, c, bills, onedit }: { v: Vehicle; rows: any[]; c: Costs; bills: (id: string) => any[]; onedit: () => void } = $props();
 	const fills = $derived(fillsOf(rows, bills, store.today));
 	const others = $derived(rows.filter((t) => !fills.some((f) => f.t === t)));
 	const month = $derived(fills.filter((f) => f.t.date.slice(0, 7) === store.today.slice(0, 7)).reduce((n, f) => n + f.net, 0));
-	const gauge = $derived(fills.find((f) => f.most) ?? null);
+	/** The petrol bar of each dashboard photo: what was left in the tank at that moment. */
+	const left = $derived(leftOf(fills, v.tank_ml));
+	const gauge = $derived(left[0] ?? null);
 	/** The road runs from the oldest of the last fills to the newest. */
 	const road = $derived(fills.slice(0, 14).reverse());
 	const top = $derived(Math.max(1, ...road.map((f) => f.net)));
@@ -34,7 +36,6 @@
 		<header>
 			{#if !photoOf(v)}<Icon name={iconOf(v.kind)} size={26} />{/if}
 			<div class="nm"><h2>{v.name}</h2>{#if lineOf(v)}<p>{lineOf(v)}</p>{/if}</div>
-			{#if gauge}<span class="bars" role="img" aria-label="{gauge.bars} of {gauge.most} fuel blocks at the last fill"><Icon name="fuel" size={15} />{#each { length: gauge.most ?? 0 } as _, i (i)}<i class:on={i < (gauge.bars ?? 0)}></i>{/each}</span>{/if}
 			<button type="button" class="edit" aria-label="Change {v.name}" title="Change {v.name}" disabled={store.offline} onclick={onedit}><Icon name="pencil" size={16} /></button>
 		</header>
 
@@ -51,6 +52,19 @@
 				{#if c.odometer !== null}<div><dt>Driven in all</dt><dd class="num">{grouped(c.odometer, 0)} km</dd></div>{/if}
 				{#if c.other}<div><dt>Other costs</dt><dd class="num">{rs(c.other)}</dd></div>{/if}
 			</dl>
+		{/if}
+
+		{#if gauge}
+			<section class="tank" aria-label="Petrol left in the tank">
+				<p><Icon name="fuel" size={16} /><b class="num">{gauge.bars} of {gauge.most}</b> bars left{#if gauge.litres !== null}<span class="num">about {one(gauge.litres)} L</span>{/if}<small>{M.formatDate(gauge.t.date)}</small></p>
+				{#if left.length > 1}
+					<ul {@attach toEnd}>
+						{#each left.slice(0, 14).reverse() as f (f.t.id)}<li><button type="button" onclick={() => openTransaction(f.t.id)} aria-label="{M.formatFullDate(f.t.date)}: {f.bars} of {f.most} bars left">
+							<span class="cells">{#each { length: f.most } as _, i (i)}<i class:on={f.most - i <= f.bars} class:low={f.bars <= 1}></i>{/each}</span><small>{M.formatDate(f.t.date).split('-').slice(0, 2).join(' ')}</small>
+						</button></li>{/each}
+					</ul>
+				{/if}
+			</section>
 		{/if}
 
 		{#if due.length || noDash}
@@ -79,7 +93,7 @@
 			<div class="list" transition:slide={{ duration: reduced() ? 0 : 220, easing: quintOut }}>
 				<ul>
 					{#each fills.slice(0, 40) as f (f.t.id)}<li><button type="button" class="pay" onclick={() => openTransaction(f.t.id)}>
-						<span>{M.formatFullDate(f.t.date)}<small class="num">{[f.litres && `${one(f.litres)} L`, f.km && `${one(f.km)} km`, f.perKm && `₹${f.perKm.toFixed(2)} a km`, f.t.fuelBack && `${rupees(f.t.fuelBack)} came back`].filter(Boolean).join(' · ')}</small></span><b class="num">{rs(f.net)}</b>
+						<span>{M.formatFullDate(f.t.date)}<small class="num">{[f.litres && `${one(f.litres)} L`, f.km && `${one(f.km)} km`, f.perKm && `₹${f.perKm.toFixed(2)} a km`, f.most && f.bars !== null && `${f.bars} of ${f.most} bars left`, f.t.fuelBack && `${rupees(f.t.fuelBack)} came back`].filter(Boolean).join(' · ')}</small></span><b class="num">{rs(f.net)}</b>
 					</button></li>{/each}
 					{#each others.slice(0, 30) as t (t.id)}<li><button type="button" class="pay" onclick={() => openTransaction(t.id)}><span>{M.transactionDisplayName(t, store.merchantNames)}<small>{M.formatFullDate(t.date)}</small></span><b class="num">{rs(Math.abs(t.amount))}</b></button></li>{/each}
 				</ul>
@@ -102,10 +116,20 @@
 	.nm p, dt, small, .hero span, .none { color: var(--soft); font-size: 12.5px; }
 	.nm p { overflow-wrap: anywhere; }
 	.edit { flex: none; display: grid; place-items: center; width: 40px; height: 40px; margin-right: -8px; border-radius: var(--r-md); color: var(--soft); }
-	.bars { display: flex; align-items: center; gap: 3px; }
-	.bars i { width: 7px; height: 15px; border-radius: 2px; background: var(--unlit); }
-	.bars i.on { background: var(--lit); }
-	.bars i:first-of-type { margin-left: 4px; }
+	.tank { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+	.tank p { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 14px; }
+	.tank p b { font-size: 16px; }
+	.tank p span { color: var(--soft); }
+	.tank p small { margin-left: auto; }
+	.tank ul { display: flex; gap: 4px; margin: 0 -6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+	.tank li { flex: none; }
+	.tank button { display: grid; justify-items: center; gap: 4px; min-width: 52px; padding: 6px 4px 2px; border-radius: var(--r-sm); color: var(--lit); }
+	.tank button:active { background: var(--unlit); }
+	/* The gauge as a tank: it fills from the bottom. */
+	.cells { display: grid; gap: 2px; width: 24px; height: 44px; }
+	.cells i { border-radius: 2px; background: var(--unlit); }
+	.cells i.on { background: var(--lit); }
+	.cells i.on.low { background: var(--amber); }
 	.hero { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 0 12px; }
 	.hero b { font-size: clamp(44px, 16cqi, 72px); line-height: 1.05; font-weight: 600; letter-spacing: -0.02em; }
 	.hero span { font-size: 14px; }
@@ -134,6 +158,6 @@
 	.pay:active { background: var(--fill-pressed); }
 	.about { padding: 8px 6px 0; color: var(--dim-2); font-size: 13px; line-height: 1.45; }
 	.about a { color: var(--accent-text); font-weight: 600; }
-	@media (hover: hover) { .pay:hover { background: var(--fill-hover); } .post:hover, .edit:hover { background: var(--unlit); } }
+	@media (hover: hover) { .pay:hover { background: var(--fill-hover); } .tank button:hover { background: var(--unlit); } .post:hover, .edit:hover { background: var(--unlit); } }
 	@media (pointer: coarse) { .edit { width: 44px; height: 44px; } }
 </style>

@@ -58,6 +58,11 @@ export function fillsOf(rows: any[], receiptsOf: (id: string) => any[], today: s
 	});
 }
 
+/** What the petrol bar on each dashboard photo says was left in the tank, newest first.
+ *  `litres` here is what was left, about: the bar is coarse. */
+export const leftOf = (fills: Fill[], tankMl: number | null): (Fill & { bars: number; most: number; litres: number | null })[] =>
+	fills.flatMap((f) => (f.bars === null || !f.most || f.bars > f.most ? [] : [{ ...f, bars: f.bars, most: f.most, litres: tankMl ? (tankMl / 1000) * (f.bars / f.most) : null }]));
+
 export type Costs = { petrol: number; other: number; fills: number; litres: number; perKm: number | null; kmPerLitre: number | null; odometer: number | null };
 const mid = (a: (number | null)[]): number | null => {
 	const s = a.filter((x): x is number => x !== null).sort((x, y) => x - y);

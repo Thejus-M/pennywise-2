@@ -769,7 +769,7 @@ fn demo_data_fills_every_screen() {
     let n = |sql: &str| -> i64 { v.v.main.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(
         n("SELECT count(*) FROM bill WHERE deleted_at IS NULL AND state = 'read'"),
-        19
+        21
     );
     assert_eq!(
         n("SELECT count(*) FROM bill WHERE deleted_at IS NULL AND filed_as = 'cash'"),
@@ -1128,7 +1128,7 @@ fn wealth_tax_and_tips_from_demo() {
     assert!(nw.projection[3].value_minor > nw.net_minor);
     assert_eq!(w.tax.fy, 2026);
     assert!(
-        (3..=4).contains(&w.tax.months_seen),
+        (8..=9).contains(&w.tax.months_seen),
         "{}",
         w.tax.months_seen
     );
