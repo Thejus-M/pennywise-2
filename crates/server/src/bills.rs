@@ -465,7 +465,7 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
         let _ = stdin.shutdown().await;
     });
     let mut buf = Vec::new();
-    let read = tokio::time::timeout(Duration::from_secs(180), async {
+    let read = tokio::time::timeout(Duration::from_secs(200), async {
         (&mut stdout)
             .take(40 * 1024 * 1024)
             .read_to_end(&mut buf)
@@ -481,6 +481,12 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
     if let Some(e) = out.get("error").and_then(Value::as_str) {
         return Err(ApiError::invalid(e.chars().take(120).collect::<String>()));
     }
+    // The look counts for what really ran. A poster needs no Mirage.
+    let cut = if kind == "movie" || out["mirage"] == json!(true) {
+        cutter(st)
+    } else {
+        1
+    };
     let poster: Option<(Vec<u8>, Value)> = out.get("poster").and_then(|p| {
         let png = data_encoding::BASE64
             .decode(p.get("png_b64")?.as_str()?.as_bytes())
@@ -526,11 +532,14 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
             Ok(out)
         })
         .await?;
-    let args = json!({ "id": id3, "photos": photos, "cut": cutter(st) });
+    let args = json!({ "id": id3, "photos": photos, "cut": cut });
     let saved = db
         .with(move |v| UserDb::server_cmd(v, "bill.item_photos", &args))
         .await?;
-    db.changed().await;
+    // Nothing new to show: an open tab does not have to ask again (that would count as use).
+    if saved["n"] != json!(0) {
+        db.changed().await;
+    }
     Ok(json!({ "id": id, "found": saved["n"], "lines": items.len() }))
 }
 

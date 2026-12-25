@@ -83,6 +83,12 @@ fn check(tx: &Transaction, f: &Fields, me: Option<&str>) -> R<String> {
     {
         return Err(rejected("fuel: petrol, diesel, cng or electric"));
     }
+    if text(&f.model).is_some_and(|m| m.chars().count() > 80) {
+        return Err(rejected("the model has up to 80 letters"));
+    }
+    if text(&f.plate).is_some_and(|p| p.chars().count() > 20) {
+        return Err(rejected("the number plate has up to 20 letters"));
+    }
     if f.tank_ml.is_some_and(|t| !(500..=500_000).contains(&t)) {
         return Err(rejected("the tank holds 0.5 to 500 litres"));
     }
@@ -98,6 +104,16 @@ fn check(tx: &Transaction, f: &Fields, me: Option<&str>) -> R<String> {
         return Err(rejected("you have a vehicle with this name"));
     }
     Ok(name)
+}
+
+/// Another live vehicle with the same name (an undo can bring one back). The key is as history has it.
+pub(crate) fn has_twin(tx: &Transaction, row_key: &str) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT count(*) > 0 FROM vehicle a JOIN vehicle b ON lower(b.name) = lower(a.name) AND b.id <> a.id \
+         WHERE a.id = json_extract(?1, '$[0]') AND a.deleted_at IS NULL AND b.deleted_at IS NULL",
+        [row_key],
+        |r| r.get(0),
+    )
 }
 
 /// `vehicle.add`.
