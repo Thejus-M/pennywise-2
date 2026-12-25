@@ -4,7 +4,7 @@
 // password and the two-step code still guard the account. The phone's authenticator holds a
 // secret that comes out only after the finger check (WebAuthn, the PRF extension). The server
 // keeps the vault's key wrapped by that secret, and not the secret.
-import { p2 } from '#lib/p2/client.ts';
+import { p2, setCsrf } from '#lib/p2/client.ts';
 import * as device from '#lib/device.ts';
 
 type Saved = { user: string; id: string; salt: string };
@@ -48,16 +48,23 @@ const NO_SECRET = 'This browser cannot use the fingerprint for the vault. On And
 const stopped = (e: unknown) => (e as Error)?.name === 'NotAllowedError' || (e as Error)?.name === 'AbortError';
 
 /** The name of a browser error goes to the server's own log: a phone has no other place to look. */
-export function trouble(step: string, e: unknown) {
+export async function trouble(step: string, e: unknown): Promise<boolean> {
 	const name = String((e as Error)?.name ?? 'Error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'Error';
-	void p2('/auth/trouble', { body: { step, name } }).catch(() => undefined);
+	try {
+		// A page that just started has no token yet.
+		setCsrf((await p2('/auth/session')).csrf);
+		await p2('/auth/trouble', { body: { step, name } });
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 const NOT_NOW = 'pw2.fingerprint.no';
-/** Ask after a login with the password? Not when it is on, not possible here, or refused before. */
+/** Ask after a login with the password? Not when it is on (also for another user of this device), not possible here, or refused before. */
 export async function offerTo(user: string): Promise<boolean> {
 	try {
-		return !saved(user) && localStorage.getItem(NOT_NOW) !== user && (await possible());
+		return !saved() && localStorage.getItem(NOT_NOW) !== user && (await possible());
 	} catch {
 		return false;
 	}
@@ -87,7 +94,7 @@ async function ask(id: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>): 
 		if (!first) throw new Error(NO_SECRET);
 		return b64(first as ArrayBuffer);
 	} catch (e) {
-		trouble('finger check', e);
+		void trouble('finger check', e);
 		if (stopped(e)) return null;
 		throw e;
 	}
@@ -115,7 +122,7 @@ export async function turnOn(user: string, password: string): Promise<boolean> {
 			}
 		})) as PublicKeyCredential | null;
 	} catch (e) {
-		trouble('finger set up', e);
+		void trouble('finger set up', e);
 		if (stopped(e)) return false;
 		throw e;
 	}
