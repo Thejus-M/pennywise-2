@@ -6,7 +6,7 @@
 	const days = $derived(receipt.scanning ? null : receipt.days);
 	const two = $derived([
 		['printed', 'On the bill', days?.printed],
-		['photo', 'Photo taken', days?.photo]
+		['photo', days?.file ? 'Date of the file' : 'Photo taken', days?.photo]
 	] as const);
 </script>
 

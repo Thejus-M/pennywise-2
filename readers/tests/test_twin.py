@@ -65,6 +65,17 @@ def test_small_print_on_a_wide_page_counts(paper):
     assert not same(file(a, "PNG"), small[1])
 
 
+def test_a_tall_page_made_tiny_is_no_proof():
+    a, b = bill(h=8000), bill(number="ORDER 100237", h=8000)
+    tiny = file(b.resize((216, 1600)), quality=80)
+    assert not same(file(a, "PNG"), tiny)
+
+
+def test_a_lying_camera_photo_from_a_chat_app_is_the_same():
+    im = bill(w=4032, h=3024)
+    assert same(file(im), file(im.resize((1600, 1200)), quality=75))
+
+
 def test_another_shape_is_another_picture():
     im = bill()
     assert not same(file(im), file(im.crop((0, 0, 1080, 1700))))

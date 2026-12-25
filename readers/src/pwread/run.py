@@ -70,7 +70,7 @@ def printed_on(parse) -> str | None:
 
 def use_printed(parse) -> None:
     """No camera date, or a file's date only: take the date (and time) printed on the bill."""
-    if parse.meta.get("printed_date") and (not parse.date or parse.meta.get("date_source") == "modified"):
+    if parse.meta.get("printed_date") and (not parse.date or (parse.meta.get("date_source") == "modified" and parse.kind != "movie")):
         parse.date = parse.meta["printed_date"]
         # A file's time belongs to the file's day.
         parse.time = parse.meta.get("printed_time") or (None if parse.meta.get("date_source") == "modified" else parse.time)

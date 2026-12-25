@@ -67,9 +67,10 @@ def picks(detail: dict, line_nos: list[int]) -> list[dict]:
     return sorted(out, key=lambda p: p["line"])
 
 
-def same_day_and_total(live, rc):
+def same_day_and_total(live, rc, brought):
     """The one bill here with the day and the total of this receipt, or None when that is not sure."""
-    hit = [b for b in live.values() if b.get("bill_on") == rc["date"] and rc["total_paise"] and b.get("total_minor") == rc["total_paise"]]
+    other = lambda b: b["id"] in brought or (b.get("details") or {}).get("import_key")  # noqa: E731 - of another receipt
+    hit = [b for b in live.values() if not other(b) and b.get("bill_on") == rc["date"] and rc["total_paise"] and b.get("total_minor") == rc["total_paise"]]
     return hit[0] if len(hit) == 1 else None
 
 
@@ -209,8 +210,9 @@ def main() -> int:
                     now = next((x for x in bills() if x["id"] == bid), None)
                     if not now:  # the same picture was here already: that bill has this receipt now
                         now = next((x for x in live.values() if (x.get("details") or {}).get("import_key") == rid), None) or \
-                            same_day_and_total(live, rc)
+                            same_day_and_total(live, rc, set(done["bills"].values()))
                         if not now:
+                            check.append(f"{label}  (its picture was here already; look at its split)")
                             continue
                         done["bills"][rid] = bid = now["id"]
                         save()

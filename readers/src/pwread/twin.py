@@ -12,6 +12,7 @@ import io
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
+READABLE = (360, 1400)  # a narrower copy (upright, lying) of a larger picture lost its letters
 MOST = 2600  # as wide as a scanned page; a camera's photo is wider, its letters too
 CELL = 6
 SHAPE = 0.015  # width to height may differ by this part
@@ -40,8 +41,9 @@ def alike(a: Image.Image, b: Image.Image) -> bool:
     small = a if a.width <= b.width else b
     w = min(small.width, MOST)
     size = (w, max(CELL, round(small.height * w / small.width)))
-    # The letters of a computer's screen cannot be told apart any more once it was made much smaller.
-    if w < CELL or (small.width > small.height and small.width < 0.75 * max(a.width, b.width)):
+    # A tall page from a chat app, or a computer's screen made much smaller: other letters look the same.
+    least = READABLE[small.width > small.height]
+    if w < CELL or (small.width < least and small.width < 0.75 * max(a.width, b.width)):
         return False
     x, y = _greys(a, size), _greys(b, size)
     # One of the two may be a little lighter as a whole.
