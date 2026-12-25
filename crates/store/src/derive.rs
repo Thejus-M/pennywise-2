@@ -477,6 +477,82 @@ struct Line {
     note: Option<String>,
 }
 
+/// The bank's facts of a payment that a rule looks at.
+struct Bank<'a> {
+    account: &'a str,
+    amount: i64,
+    text: &'a str,
+    rail: &'a str,
+    booked: &'a str,
+    note: &'a str,
+}
+
+/// The first of the user's rules that fits this payment.
+fn rule_for(
+    tx: &Transaction,
+    ctx: &Ctx,
+    id: &str,
+    b: &Bank,
+) -> Result<Option<(String, pennywise_core::rule::Act)>> {
+    if ctx.rules.is_empty() {
+        return Ok(None);
+    }
+    let parsed = pennywise_core::payee::parse(b.text);
+    let shown = parsed.map(|p| match ctx.payees.get(&p.key) {
+        Some((_, _, name)) => name.clone(),
+        None => p.name,
+    });
+    // When the payment was first saved, read only when a rule cares ("from now on").
+    let added_at: String = if ctx.rules.iter().any(|(_, r)| r.cond.added_after.is_some()) {
+        tx.query_row("SELECT created_at FROM txn WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })?
+    } else {
+        String::new()
+    };
+    let facts = pennywise_core::rule::Facts {
+        account_id: b.account,
+        amount_minor: b.amount,
+        text: b.text,
+        payee: shown.as_deref().unwrap_or(""),
+        rail: b.rail,
+        date: b.booked,
+        added_at: &added_at,
+        note: b.note,
+    };
+    Ok(ctx
+        .rules
+        .iter()
+        .find(|(_, r)| r.matches(&facts))
+        .map(|(id, r)| (id.clone(), r.act.clone())))
+}
+
+/// The category that the user's own rule gives to a purchase, for the money back on it.
+fn purchase_rule(tx: &Transaction, ctx: &Ctx, id: &str) -> Result<Option<String>> {
+    type Row = (String, i64, String, String, String, Option<String>);
+    let row: Option<Row> = tx
+        .prepare_cached(
+            "SELECT t.account_id, t.amount_minor, t.text, t.rail, t.booked_on, u.note \
+             FROM txn t LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL WHERE t.id = ?1",
+        )?
+        .query_row([id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })
+        .optional()?;
+    let Some((account, amount, text, rail, booked, note)) = row else {
+        return Ok(None);
+    };
+    let b = Bank {
+        account: &account,
+        amount,
+        text: &text,
+        rail: &rail,
+        booked: &booked,
+        note: note.as_deref().unwrap_or(""),
+    };
+    Ok(rule_for(tx, ctx, id, &b)?.and_then(|(_, a)| a.category_id))
+}
+
 /// Recompute `d_txn` for one txn. Months and accounts it touched (before and
 /// after) are added to the sets.
 fn rebuild_txn(
@@ -632,8 +708,16 @@ fn rebuild_txn(
             }
             _ => None,
         };
+        // The user's own rule on the purchase, as the purchase itself takes it.
+        let rule = match &row {
+            Some((None, _, _, purchase, _)) if bill.is_none() => {
+                purchase_rule(tx, ctx, purchase)?.filter(|c| ctx.cats.contains_key(c))
+            }
+            _ => None,
+        };
         row.map(|(user, ptext, pamount, ..)| {
             user.or(bill)
+                .or(rule)
                 .or_else(|| {
                     pennywise_core::payee::parse(&ptext)
                         .and_then(|p| ctx.payees.get(&p.key))
@@ -709,33 +793,19 @@ fn rebuild_txn(
     let payee_rule = named.and_then(|(_, c, _)| c.clone());
 
     // The user's own rules: the first that fits decides (never over a pick on this payment).
-    let rule_hit = {
-        let shown = payee_name
-            .map(str::to_string)
-            .or_else(|| pennywise_core::payee::parse(&text).map(|p| p.name));
-        // When the payment was first saved, read only when a rule cares ("from now on").
-        let added_at: String = if ctx.rules.iter().any(|(_, r)| r.cond.added_after.is_some()) {
-            tx.query_row("SELECT created_at FROM txn WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })?
-        } else {
-            String::new()
-        };
-        let facts = pennywise_core::rule::Facts {
-            account_id: &account,
-            amount_minor: amount,
+    let rule_hit = rule_for(
+        tx,
+        ctx,
+        id,
+        &Bank {
+            account: &account,
+            amount,
             text: &text,
-            payee: shown.as_deref().unwrap_or(""),
             rail: &rail,
-            date: &booked,
-            added_at: &added_at,
+            booked: &booked,
             note: note.as_deref().unwrap_or(""),
-        };
-        ctx.rules
-            .iter()
-            .find(|(_, r)| r.matches(&facts))
-            .map(|(id, r)| (id.clone(), r.act.clone()))
-    };
+        },
+    )?;
     let rule_cat = rule_hit
         .as_ref()
         .and_then(|(_, a)| a.category_id.clone())
