@@ -434,5 +434,6 @@
 	.name > .mark { width: 24px; height: 22px; padding: 0; }
 	/* A small link inside a row is easy to hit by accident: on touch the tap opens the payment, which has the trip. */
 	@media (pointer: coarse) { .trip { pointer-events: none; } }
+	.trip :global(svg) { display: inline-block; vertical-align: -1px; }
 	.trip { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--accent-container); color: var(--accent-text); font-size: 11px; font-weight: 600; line-height: 1.6; text-decoration: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

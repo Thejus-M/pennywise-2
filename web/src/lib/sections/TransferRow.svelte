@@ -8,13 +8,15 @@
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
 	let { x }: { x: any } = $props();
-	const meta = $derived(M.transferMeta(M.transferKind(x)) ?? { tag: '', pips: 0, tone: 'accent', certainty: '' });
+	/** A paid card bill stays a card bill when the card itself is not fetched. */
+	const cardBill = $derived(!!x.oneSided && !!x.real?.transferCard);
+	const kind = $derived(cardBill ? 'card' : M.transferKind(x));
+	const meta = $derived(M.transferMeta(kind) ?? { tag: '', pips: 0, tone: 'accent', certainty: '' });
 	const open = $derived(store.openId === x.id);
 	const amount = $derived(Math.abs(x.out?.amount ?? x.in?.amount ?? 0));
 	const fee = $derived(x.out?.transferFee ?? 0);
-	const pill = (t: any) => (t.ghost ? (t.bank || 'Other bank') : M.accountChipText(t, store.cardOverviews, store.accountNames));
+	const pill = (t: any) => (t.ghost ? (cardBill ? 'Credit card' : t.bank || 'Other bank') : M.accountChipText(t, store.cardOverviews, store.accountNames));
 	const legs = $derived([x.out, x.in].filter((l: any) => l && !l.ghost));
-	const kind = $derived(M.transferKind(x));
 	const missing = $derived((x.out?.ghost ? x.out : x.in)?.bank);
 	/** How the two sides were matched, in the widget's few words. */
 	const tag = $derived(kind === 'missing' && missing ? `${missing} missing` : ({ ref: 'same ref', card: 'card bill', self: 'own name', user: 'by you', missing: 'one side', lone: 'one side' } as Record<string, string>)[kind] ?? '');
