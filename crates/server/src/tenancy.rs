@@ -349,6 +349,8 @@ pub struct UserDb {
     state: AppState,
     /// The shared demo login: it never runs the local model.
     pub(crate) demo: bool,
+    /// Background work: it does not count as use (`quiet`).
+    quiet: bool,
 }
 
 impl FromRequestParts<AppState> for UserDb {
@@ -366,6 +368,7 @@ impl FromRequestParts<AppState> for UserDb {
             demo: a.session.username == pennywise_store::system::DEMO_USER,
             vault_id: a.session.vault_id,
             state: state.clone(),
+            quiet: false,
         })
     }
 }
@@ -402,20 +405,30 @@ impl UserDb {
             vault_id: self.vault_id.clone(),
             state: self.state.clone(),
             demo: self.demo,
+            quiet: self.quiet,
         })
+    }
+
+    /// For work that nobody waits for: it does not count as use, so the vault
+    /// still locks when the user is away.
+    pub(crate) fn quiet(mut self) -> UserDb {
+        self.quiet = true;
+        self
     }
 
     pub(crate) async fn with<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Vault) -> ApiResult<T> + Send + 'static,
     ) -> ApiResult<T> {
-        let entry = self.entry.clone();
+        let (entry, quiet) = (self.entry.clone(), self.quiet);
         tokio::task::spawn_blocking(move || {
             let mut g = entry.vault.lock().unwrap_or_else(PoisonError::into_inner);
             let v = g.as_mut().ok_or_else(ApiError::locked)?;
             let r = f(v);
             drop(g);
-            entry.touch();
+            if !quiet {
+                entry.touch();
+            }
             r
         })
         .await?

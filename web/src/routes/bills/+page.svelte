@@ -101,7 +101,7 @@
 						{#each fields as k (k)}
 							<tr>
 								<td>{k}</td>
-								{#each cols as col (col.c.last4)}<td class="r wrap"><Money text={col.map.get(k) ?? '–'} /></td>{/each}
+								{#each cols as col (col.c.last4)}<td class="r wrap"><Money text={col.map.get(k) ?? ''} /></td>{/each}
 							</tr>
 						{/each}
 						<tr>

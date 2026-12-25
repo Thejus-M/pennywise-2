@@ -51,7 +51,7 @@
 				{#each shown as b (b.id)}
 					{@const f = store.freshOf(b)}
 					{@const rows = rowsOf(b)}
-					{#each rows.length ? rows : [{ id: b.id, kind: '–', last4: '', network: '', value: '–', tone: '' }] as a, i (a.id)}
+					{#each rows.length ? rows : [{ id: b.id, kind: '', last4: '', network: '', value: '', tone: '' }] as a, i (a.id)}
 						<tr>
 							<td>{#if i === 0}<span class="bank"><BankMark bank={b.txdb} size={12} />{b.label}</span>{/if}</td>
 							<td class="sub">
