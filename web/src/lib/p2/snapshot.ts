@@ -348,6 +348,7 @@ export function buildSnapshot(v: Views): Any {
 		else if (r.transfer?.state === 'linked' && !r.transfer.peer_account_id) {
 			t.transferSelf = true;
 			t.transferOther = otherBank(r.text);
+			if (r.transfer.kind === 'card_bill') t.transferCard = true;
 		}
 		if (r.refund === 'linked' || r.refund === 'suggested') {
 			t.refundOf = null;
