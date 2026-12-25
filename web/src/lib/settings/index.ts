@@ -2,7 +2,7 @@
 // the page and Ctrl+K read this one list.
 import type { IconName } from '#lib/ui/Icon.svelte';
 
-export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'calendar' | 'app' | 'security' | 'people' | 'about' | 'pages' | 'records' | 'developer';
+export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'calendar' | 'app' | 'security' | 'people' | 'about' | 'pages' | 'records' | 'advanced' | 'developer';
 export type Section = { id: SectionId; name: string; icon: IconName; only?: 'admin' | 'developer'; /** Not in the list: only a search or a link leads to it. */ quiet?: boolean; /** The section that leads to it. */ under?: SectionId };
 export const SECTIONS: Section[] = [
 	{ id: 'look', name: 'Look', icon: 'eye' },
@@ -14,6 +14,7 @@ export const SECTIONS: Section[] = [
 	{ id: 'app', name: 'App and offline', icon: 'phone' },
 	{ id: 'security', name: 'Security', icon: 'lock' },
 	{ id: 'people', name: 'People', icon: 'users', only: 'admin' },
+	{ id: 'advanced', name: 'Advanced', icon: 'grid' },
 	{ id: 'about', name: 'Privacy and about', icon: 'info' },
 	{ id: 'pages', name: 'More pages', icon: 'layers' },
 	{ id: 'records', name: 'Fetch records', icon: 'clock', quiet: true, under: 'about' },
@@ -71,6 +72,14 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Fingerprint', section: 'security', at: 'fingerprint', words: 'finger face biometric passkey unlock vault screen lock' },
 	{ name: 'Two-step codes', section: 'security', at: 'two-step', words: '2fa totp otp authenticator backup codes' },
 	{ name: 'Sign out other devices', section: 'security', at: 'devices', words: 'lost phone sessions log out logout everywhere' },
+	{ name: 'Home server for the AI', section: 'advanced', at: 'ai_home', words: 'llm model llama qwen address key url server wait busy' },
+	{ name: 'Model on this computer', section: 'advanced', at: 'ai_model', words: 'llm ollama gemma think local ai width time' },
+	{ name: 'Film posters', section: 'advanced', at: 'poster_auto', words: 'movie poster media server wikipedia picture' },
+	{ name: 'Cut product photos', section: 'advanced', at: 'item_cut', words: 'item pictures crop bill' },
+	{ name: 'Longest bank fetch', section: 'advanced', at: 'fetch_minutes', words: 'time limit timeout' },
+	{ name: 'Bills from the old Pennywise', section: 'advanced', at: 'widget_import', words: 'widget import receipts' },
+	{ name: 'Lock an unused vault', section: 'advanced', at: 'lock_minutes', words: 'idle timeout server minutes' },
+	{ name: 'Fixed limits', section: 'advanced', at: 'fixed', words: 'limit maximum days refund transfer photo size attempts' },
 	{ name: 'Invite someone', section: 'people', at: 'invite', words: 'new user family link person add' },
 	{ name: 'Turn off a login', section: 'people', words: 'disable block user' },
 	{ name: "Erase a person's data", section: 'people', words: 'delete clear wipe' },

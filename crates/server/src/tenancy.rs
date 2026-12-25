@@ -407,6 +407,8 @@ pub struct UserDb {
     state: AppState,
     /// The shared demo login: it never runs the local model.
     pub(crate) demo: bool,
+    /// An admin of this server: starts with its home server for the models.
+    pub(crate) admin: bool,
     /// Background work: it does not count as use (`quiet`).
     quiet: bool,
 }
@@ -426,6 +428,7 @@ impl FromRequestParts<AppState> for UserDb {
             .ok_or_else(ApiError::locked)?;
         Ok(UserDb {
             entry,
+            admin: a.session.role == Role::Admin,
             demo: a.session.username == pennywise_store::system::DEMO_USER,
             vault_id: a.session.vault_id,
             state: state.clone(),
@@ -476,6 +479,7 @@ impl UserDb {
             vault_id: self.vault_id.clone(),
             state: self.state.clone(),
             demo: self.demo,
+            admin: self.admin,
             quiet: self.quiet,
         })
     }

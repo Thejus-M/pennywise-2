@@ -14,6 +14,7 @@ pub mod security;
 pub mod state;
 pub mod tenancy;
 mod totp;
+pub mod tune;
 pub mod vehicles;
 mod web;
 mod widget_import;
@@ -145,6 +146,9 @@ routes! {
     POST "/api/v1/calendar" Vault feed::set;
     GET "/api/v1/calendar.ics" Public feed::ics;
     GET "/api/v1/admin/users" Admin admin::users;
+    GET "/api/v1/tune" Vault tune::get;
+    POST "/api/v1/tune" Vault tune::put;
+    GET "/api/v1/models" Vault tune::models;
     POST "/api/v1/admin/invites" Admin admin::invite;
     POST "/api/v1/admin/users/{username}/disable" Admin admin::disable;
     POST "/api/v1/admin/users/{username}/enable" Admin admin::enable;

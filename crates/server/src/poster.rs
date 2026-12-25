@@ -72,7 +72,7 @@ async fn look(st: &AppState, db: &UserDb, id: String, a: Ask, only_sure: bool) -
         return Err(ApiError::invalid("type the name of the film first"));
     }
     let away = || ApiError::invalid("No poster source answered. Try again later.");
-    let mut films = from_media(name).await;
+    let mut films = from_media(&st.tune().text("poster_media"), name).await;
     if films.is_empty() {
         let raw = get(&search_url(name), 512 * 1024).await.ok_or_else(away)?;
         let answer: Value = serde_json::from_slice(&raw).map_err(|_| away())?;
@@ -127,10 +127,10 @@ fn search_url(name: &str) -> String {
 }
 
 /// The films the media server on this computer knows by this name. None when it is off.
-async fn from_media(name: &str) -> Vec<Film> {
-    let Ok(base) = std::env::var("PW_MEDIA") else {
+async fn from_media(base: &str, name: &str) -> Vec<Film> {
+    if base.is_empty() {
         return Vec::new();
-    };
+    }
     let name = name.split(['(', '[']).next().unwrap_or(name).trim();
     let url = format!(
         "{}/api/tmdb/search-movies?query={}",

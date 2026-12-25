@@ -213,11 +213,13 @@ def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
             return text
     if not reachable():
         raise RuntimeError(NO_MODEL)
+    if not llm.LOCAL:
+        raise RuntimeError(NO_MODEL)
     _answered_by = MODEL
     payload = {"model": MODEL, "prompt": prompt, "format": "json", "stream": True,
                "options": {"temperature": 0, "num_predict": num_predict}}
     if llm.thinks(MODEL):
-        payload["think"] = True
+        payload["think"] = llm.THINK
     req = urllib.request.Request(f"{llm.OLLAMA_URL}/api/generate", data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"})
     answer, reason, stats = [], "", {}

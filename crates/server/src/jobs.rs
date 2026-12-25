@@ -31,9 +31,6 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
-/// The longest a fetch may run, OTP wait included. A full read walks every
-/// past card statement month by month, so it is long.
-const JOB_LIMIT: Duration = Duration::from_secs(45 * 60);
 /// Browsers that run at the same time on this PC (each takes about 1 GB).
 const SEATS: usize = 3;
 /// How long a stopped fetcher may take to leave the bank by itself.
@@ -468,8 +465,9 @@ pub async fn start(
         .and_then(|s| s.remove(bank::OTP_CLIPBOARD))
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
+    let from_clipboard = crate::tune::mine(&db).await.on("otp_clipboard");
     let clipboard_cmd = Some(state.cfg().clipboard.clone())
-        .filter(|c| admin && wanted && !c.is_empty() && bank::needs_login(&bank));
+        .filter(|c| from_clipboard && admin && wanted && !c.is_empty() && bank::needs_login(&bank));
     let hello = json!({
         "t": "hello", "protocol": 1, "connector": bank, "credentials": secret,
         "window": { "from": window },
@@ -497,7 +495,7 @@ fn launch(
     hello: Value,
     clipboard_cmd: Option<Vec<String>>,
 ) -> ApiResult<JobView> {
-    let limit = JOB_LIMIT;
+    let limit = state.tune().minutes("fetch_minutes");
     let Some((prog, args)) = argv.split_first() else {
         return Err(ApiError::invalid("bank fetch is not set up on this server"));
     };
@@ -1077,7 +1075,7 @@ async fn commit(state: &AppState, db: &UserDb, job: &Job, read: Read, profile: O
                 v.result = Some(o.result);
             });
             // New payments: let the local model categorise what rules left open.
-            crate::guess::kick(state.clone(), db.clone(), Vec::new());
+            crate::guess::by_itself(state, &db);
         }
         Err(e) => job.set(|v| {
             v.status = "failed";
@@ -1369,6 +1367,6 @@ pub async fn save_legacy_lines(
     if o.seq.is_some() {
         state.notify(db.vault_id(), seq);
     }
-    crate::guess::kick(state.clone(), db, Vec::new());
+    crate::guess::by_itself(state, &db);
     Ok(o.result)
 }
