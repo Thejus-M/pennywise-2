@@ -98,6 +98,12 @@
 		return c?.parent_id ? { category: nameOf(c.parent_id), sub: c.name as string } : { category: (c?.name as string) ?? '', sub: '' };
 	};
 	const gist = (rule: Rule) => (rule.act.category_id ? catOf(rule).sub || catOf(rule).category : doText(rule.act, names));
+	/** The closed row: what the rule does and the words it looks for; the whole condition shows on a tap. */
+	const short = (rule: Rule) => {
+		const c = rule.cond;
+		const look = [...c.payee_contains, ...c.text_contains].join(', ') || upper(whenText({ ...c, no_note: false }, names)) || 'Any payment';
+		return [upper(gist(rule)), look].join(' · ');
+	};
 	const upper = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 	const dur = () => ({ duration: reduced() ? 0 : 200, easing: quintOut });
 	const dirty = $derived(editing !== null && JSON.stringify([name, current, scope]) !== opened);
@@ -191,14 +197,16 @@
 			{@const isOpen = shown === r.id}
 			<li>
 				<button type="button" class="main" class:off={!r.enabled} class:open={isOpen} aria-expanded={isOpen} onclick={() => (shown = isOpen ? '' : r.id)}>
-					{#if c.category}<CatAvatar category={c.category} sub={c.sub} amount={r.rule.cond.direction === 'in' ? 1 : -1} size={36} badge={false} />
+					{#if c.category}<CatAvatar category={c.category} sub={c.sub} amount={r.rule.cond.direction === 'in' ? 1 : -1} size={44} badge={false} />
 					{:else}<span class="ic"><Icon name={r.rule.act.trip_id ? 'plane' : 'check'} size={18} /></span>{/if}
-					<span class="txt"><b>{r.name}</b><span class="sub">{upper(whenText(r.rule.cond, names) || 'any payment')}</span></span>
-					<span class="right"><b class="num">{r.enabled ? r.matches : 'Off'}</b>{#if r.enabled}{' '}<span class="sub">{r.matches === 1 ? 'payment' : 'payments'}</span>{/if}</span>
+					<span class="txt"><b>{r.name}</b><span class="sub">{isOpen ? upper(whenText(r.rule.cond, names) || 'any payment') : short(r.rule)}</span></span>
+					<span class="count num" class:none={!r.matches || !r.enabled} aria-label={r.enabled ? `${r.matches} ${r.matches === 1 ? 'payment' : 'payments'}` : 'Off'}>{r.enabled ? r.matches : 'Off'}</span>
+					<span class="chev" class:up={isOpen}><Icon name="down" size={16} /></span>
 				</button>
 				{#if isOpen}
 					<div class="more" transition:slide={dur()}>
 						<p><span class="lab">Then</span> <span>{doText(r.rule.act, names)}</span></p>
+						<p><span class="lab">Fits</span> <span>{r.matches} {r.matches === 1 ? 'payment' : 'payments'}</span></p>
 						{#if r.rule.cond.added_after}<p class="lab">New payments only.</p>{/if}
 						{#if rules.length > 1}<p class="lab">Rule {i + 1} of {rules.length}. A rule above it goes first.</p>{/if}
 						<Switch label="This rule is on" checked={r.enabled} onchange={(on) => act('rule.enable', { id: r.id, enabled: on })} />
@@ -275,32 +283,34 @@
 {/snippet}
 
 <style>
-	.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+	.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 	.help { margin: 0; color: var(--dim-2); font-size: 13px; line-height: 1.5; }
-	ol { list-style: none; margin: 0; padding: 4px; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-xl); background: var(--surface); }
+	ol { list-style: none; margin: 4px 0 0; padding: 6px; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-xl); background: var(--surface); }
 	li { min-width: 0; }
 	.none { padding: 12px; }
-	.main { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 6px 10px; border-radius: var(--r-lg); color: var(--fg); text-align: left; transition: background-color 120ms var(--ease); }
+	.main { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 12px 10px; border-radius: var(--r-lg); color: var(--fg); text-align: left; transition: background-color 120ms var(--ease); }
 	.main:active { background: var(--fill-pressed); }
 	@media (hover: hover) { .main:hover { background: var(--fill-hover); } }
-	.ic { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--chip); color: var(--dim-1); }
-	.txt { flex: 1; min-width: 0; display: grid; gap: 1px; }
+	.ic { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--chip); color: var(--dim-1); }
+	.txt { flex: 1; min-width: 0; display: grid; gap: 3px; }
 	.txt b, .txt .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	/* Open: the whole condition shows. */
 	.open .txt b, .open .txt .sub { white-space: normal; overflow-wrap: anywhere; }
-	.txt b { font-size: 14.5px; font-weight: 600; line-height: 20px; }
-	.sub { color: var(--dim-1); font-size: 13px; line-height: 18px; }
-	.right { flex: none; display: grid; justify-items: end; gap: 1px; }
-	.right b { font-size: 14px; line-height: 20px; }
-	.right .sub { color: var(--dim-2); font-size: 12px; }
+	.txt b { font-size: 16px; font-weight: 600; line-height: 22px; }
+	.sub { color: var(--dim-1); font-size: 14px; line-height: 20px; }
+	.count { flex: none; min-width: 34px; padding: 3px 10px; border-radius: 999px; background: var(--chip); font-size: 13px; font-weight: 700; line-height: 20px; text-align: center; }
+	.count.none { color: var(--dim-2); }
+	.chev { flex: none; display: grid; color: var(--dim-2); transition: rotate 200ms var(--ease-out); }
+	.chev.up { rotate: 180deg; }
 	.off b, .off .sub { color: var(--dim-2); }
-	.more { display: grid; gap: 6px; padding: 2px 10px 10px 56px; font-size: 13.5px; line-height: 20px; }
+	.more { display: grid; gap: 8px; padding: 2px 10px 14px 68px; font-size: 14px; line-height: 20px; }
 	.more p { display: flex; gap: 10px; margin: 0; overflow-wrap: anywhere; }
 	.more p > :last-child { min-width: 0; }
 	.lab { flex: none; color: var(--dim-2); font-size: 13px; }
 	p.lab { display: block; }
 	.acts { display: flex; flex-wrap: wrap; gap: 4px 6px; }
-	@media (max-width: 599px) { .more { padding-left: 10px; } }
+	/* A phone: the list takes the room of the page's edges too. */
+	@media (max-width: 599px) { .more { padding-left: 10px; } ol { margin-inline: -8px; } }
 
 	/* The sheet lies outside the settings page, so the form brings its own fields. */
 	.edit { display: grid; gap: 12px; }

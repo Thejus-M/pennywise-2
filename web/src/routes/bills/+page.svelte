@@ -18,7 +18,7 @@
 <main class="pw-page page" class:wide={store.wide}>
 	<PageHeader title="Bills" back="" />
 	{#if known}
-		<div class="figs">
+		<div class="box figs">
 			<div><span class="lbl">To pay now</span><span class="num big" class:debit={store.billsDue > 0} class:credit={store.billsDue <= 0}>{store.billsDue > 0 ? rupees(store.billsDue) : 'All paid'}</span></div>
 			<div><span class="lbl">In the next bills</span><span class="num big" class:next={store.billsNext > 0}>{rupees(store.billsNext)}</span></div>
 		</div>
@@ -32,13 +32,17 @@
 		<EmptyState title="No credit cards yet" text="A card shows here after a bank fetch that reads it."><Button href="/accounts">Go to Accounts</Button></EmptyState>
 	{:else}
 		<div class="cols" class:lone={!(total.limit > 0)}>
-			<section class="card list" aria-label="Credit cards">
+			<section aria-labelledby="b-cards">
+				<h2 id="b-cards">Credit cards</h2>
+				<div class="box">
 				{#if store.wide}<div class="heads" aria-hidden="true"><span>Card</span><span class="n">Next bill</span><span class="p">To pay now</span></div>{/if}
 				<ul>{#each store.cardList as c (c.last4)}<BillRow card={c} wide={store.wide} />{/each}</ul>
+				</div>
 			</section>
 			{#if total.limit > 0}
-				<section class="card pools">
-					<h2>Credit limits <span class="num" style="color: {limitTone(total.percent)}">{Math.round(total.percent)}% used</span></h2>
+				<section aria-labelledby="b-limits">
+					<h2 id="b-limits">Credit limits <span class="num" style="color: {limitTone(total.percent)}">{Math.round(total.percent)}% used</span></h2>
+					<div class="box pools">
 					{#each total.pools ?? [] as p (p.label)}
 						<div class="pool">
 							<div class="pl">
@@ -54,6 +58,7 @@
 							{#if p.cards > 1}<p class="shared">One limit shared by {p.cards} cards</p>{/if}
 						</div>
 					{/each}
+					</div>
 				</section>
 			{/if}
 		</div>
@@ -62,22 +67,25 @@
 </main>
 
 <style>
-	.figs { display: flex; flex-wrap: wrap; gap: 8px clamp(24px, 8vw, 48px); }
-	.figs > div { display: grid; }
+	/* One standard for the whole page: a title on the page, then one box. Every box has the same
+	   width, corners and inner edge; Recurring below follows it. */
+	.box { padding: 4px; border-radius: var(--r-xl); background: var(--surface); }
+	h2 { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin: 0; padding: 0 14px 0 2px; font-size: 15px; font-weight: 700; }
+	.figs { display: grid; grid-template-columns: 1fr 1fr; }
+	.figs > div { display: grid; gap: 2px; min-width: 0; padding: 10px; }
+	.figs > div + div { box-shadow: -1px 0 0 var(--sep); padding-left: 14px; }
 	.lbl { color: var(--dim-2); font-size: 13px; font-weight: 600; }
-	.big { font-size: clamp(20px, 6vw, 28px); font-weight: 700; }
+	.big { font-size: clamp(17px, 5vw, 26px); font-weight: 700; line-height: 1.25; }
 	.next { color: var(--pending); }
 	.cols { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 1fr); }
 	@media (min-width: 1100px) { .cols:not(.lone) { grid-template-columns: minmax(0, 1fr) 320px; } }
-	.list { padding: 4px; border-radius: var(--r-xl); }
-	.list ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
-	.heads { display: flex; gap: 10px; padding: 8px 36px 4px 56px; color: var(--dim-2); font-size: 12px; font-weight: 600; }
+	ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+	.heads { display: flex; gap: 10px; padding: 8px 38px 4px 64px; color: var(--dim-2); font-size: 12px; font-weight: 600; }
 	.heads > :first-child { flex: 1; }
 	.heads .n, .heads .p { text-align: right; }
 	.heads .n { flex: 0 0 168px; }
 	.heads .p { flex: 0 0 150px; }
-	.pools { padding: 14px 16px; }
-	.pools h2 { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 6px; font-size: 14px; font-weight: 700; }
+	.pools { padding: 8px 14px; }
 	.pool { display: grid; gap: 6px; padding: 7px 0; }
 	.pl { display: flex; align-items: baseline; gap: 10px; font-size: 13.5px; }
 	.pl > :nth-child(2) { flex: 1; color: var(--dim-1); }
