@@ -195,6 +195,7 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                 else:
                     login.qr_login(page, qr, ch.poll, status)
             except BaseException:
+                screen.last(page)  # before the login page loads again
                 login.abandon_session(page)
                 raise
             logged_in = True
@@ -227,6 +228,7 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                     raise
                 except (FetchError, RuntimeError, PlaywrightError) as exc:
                     msg = exc.message if isinstance(exc, FetchError) else "the card page changed"
+                    screen.trouble(page, f"Card ••{tile['last4']} was not read")
                     warnings.append(f"Card ••{tile['last4']}: {msg}")
                 if i < len(tiles) - 1:
                     try:

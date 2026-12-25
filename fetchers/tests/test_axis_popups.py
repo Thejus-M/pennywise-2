@@ -142,3 +142,27 @@ def test_a_lock_is_seen_during_the_login_also_without_its_fields(page, words, mo
     monkeypatch.setattr(popups, "logging_in", False)
     page.set_content(html)
     popups.dismiss(page)
+
+
+@pytest.mark.parametrize("html", [
+    # Over the page, but not fixed to the window.
+    '<div style="position:absolute;z-index:9;inset:40px;background:#fff">{}</div>',
+    # A plain part of the page.
+    '<section>{}</section>',
+])
+def test_a_terms_box_never_takes_the_page_beside_it(page, html):
+    page.set_content(f"<html><body><app-root><main><div class='routed'><p>Balance and rows</p>{html.format(GUIDE.format('button'))}</div></main></app-root></body></html>")
+    popups.dismiss(page)
+    text = page.locator("body").inner_text()
+    assert "Balance and rows" in text and "I Agree" not in text and page.title() == ""
+
+
+def test_advice_on_the_login_page_is_no_lock_and_a_consent_is_never_answered(page, monkeypatch):
+    monkeypatch.setattr(popups, "logging_in", True)
+    advice = "Beware of calls that say your NetBanking access will be blocked. Never share the code."
+    page.set_content(
+        "<html><body><p>Welcome</p><div role='dialog' aria-modal='true' style='position:fixed;inset:60px;background:#fff'>"
+        f"<p>{advice}</p><button onclick=\"document.title='pressed'\">Cancel</button>"
+        "<button onclick=\"document.title='pressed'\">I Accept</button></div></body></html>")
+    popups.dismiss(page)
+    assert page.title() == "" and advice not in page.locator("body").inner_text()

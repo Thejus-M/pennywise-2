@@ -28,11 +28,11 @@ def test_nothing_is_kept_before_the_login(view):
     assert base64.b64decode(sent[1]["jpeg_b64"]).startswith(b"\xff\xd8")
 
 
-def test_a_failed_fetch_keeps_its_last_page_but_not_a_question_or_a_stop(view):
+def test_a_failed_fetch_keeps_its_last_page_but_not_a_stop(view):
     page, sent = view
     screen.logged_in(page, "Demo")
     sent.clear()
-    for exc, asked, kept in ((RuntimeError("x"), False, 1), (Cancelled("stop"), False, 0), (RuntimeError("x"), True, 0)):
+    for exc, asked, kept in ((RuntimeError("x"), False, 1), (Cancelled("stop"), False, 0), (RuntimeError("x"), True, 1)):
         sent.clear()
         screen._ASKED = asked
         with pytest.raises(type(exc)):
@@ -83,3 +83,26 @@ def test_a_login_address_is_never_kept_and_a_field_is_covered(view):
     page.goto("https://login.bank.example/app/accounts")  # only the path counts, not the host
     screen.last(page)
     assert len(sent) == 1
+
+
+def test_a_failed_login_shows_the_page_but_never_what_was_typed_or_a_code(view):
+    page, sent = view
+    red = "background:#f00;color:#f00;border:0;width:300px;height:60px;display:block"
+    page.set_content(
+        f"<body style='margin:0;background:#fff'><h1>Your login is locked</h1><input type=password value=secret style='{red}'>"
+        f"<input name=otp value=123456 style='{red}'><canvas style='{red}'></canvas><img id=captchaImg alt=x style='{red}'>"
+        f"<div contenteditable style='{red}'>typed</div>")
+    with pytest.raises(RuntimeError):
+        try:
+            raise RuntimeError("locked")
+        finally:
+            screen.last(page)
+    assert [(m["t"], m["keep"], m["failed"]) for m in sent] == [("screen", "Where it stopped", True)]
+    reds = page.evaluate("""async (b64) => {
+        const im = new Image(); im.src = 'data:image/jpeg;base64,' + b64; await im.decode();
+        const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+        const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+        const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) n++;
+        return n; }""", sent[0]["jpeg_b64"])
+    assert reds == 0

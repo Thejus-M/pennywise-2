@@ -379,6 +379,55 @@ fn hiding_a_copy_survives_a_new_read() {
     assert_eq!(v.month().expense_minor, 10_00);
 }
 
+/// The user brings a hidden copy back: it is a payment of its own from then on, also for the next read.
+#[test]
+fn a_copy_brought_back_is_not_hidden_again() {
+    let (mut v, conn, _, copy) = dup_vault();
+    v.run("txn.hide_duplicate", json!({ "id": copy })).unwrap();
+    v.run("txn.restore", json!({ "id": copy })).unwrap();
+    v.import(
+        &conn,
+        &read(
+            vec![line("2026-12-02", -10_00, "TEA", 990_00, 0)],
+            990_00,
+            "2026-12-02",
+        ),
+    )
+    .unwrap();
+    let status: String =
+        v.v.main
+            .query_row("SELECT status FROM txn WHERE id = ?1", [&copy], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    assert_eq!(status, "settled");
+}
+
+/// Money back goes to the category that the user's rule gave the purchase, not to one of its own.
+#[test]
+fn money_back_follows_the_rule_of_its_purchase() {
+    let (mut v, _) = refund_vault();
+    let (groceries, shopping) = (cat(&v, "groceries"), cat(&v, "shopping"));
+    for (name, way, c) in [("out", "out", &groceries), ("in", "in", &shopping)] {
+        v.run(
+            "rule.add",
+            json!({ "name": name, "cond": { "direction": way }, "act": { "category_id": c } }),
+        )
+        .unwrap();
+    }
+    let (id, _) = refund_of(&v, "UPI REFUND AMAZON PAY").unwrap();
+    v.run("refund.confirm", json!({ "id": id })).unwrap();
+    for t in ["UPI/AMAZON PAY/x", "UPI REFUND AMAZON PAY"] {
+        let r = views::txn(&v.v.main, &v.txn_id(t)).unwrap().unwrap();
+        assert_eq!(
+            r.lines[0].category_id.as_deref(),
+            Some(groceries.as_str()),
+            "{t}"
+        );
+    }
+    v.healthy();
+}
+
 fn petrol_vault(lines: Vec<ReadLine>) -> (V, String) {
     let mut v = vault();
     let (_, r) = v

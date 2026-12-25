@@ -136,6 +136,28 @@ export function billView(c: any, markedPaid: boolean, today = M.todayIso()) {
 	};
 }
 
+/** What the next bill has so far: this cycle's spend, as the widget counts it. Null when there is none. */
+export function nextBill(c: any): { text: string; closes: string } | null {
+	const n = M.billParts(c).nextBill;
+	if (n < 0.005) return null;
+	const cc = M.cycleClose(c);
+	const on = c?.p2?.cycleTo || (cc.known ? cc.closesOn : '');
+	return { text: money(n), closes: on ? 'closes ' + noYear(on) : '' };
+}
+/** A day within 60 days needs no year. */
+export const noYear = (iso: string) => (Math.abs(M.daysUntil(iso)) < 60 ? M.formatDate(iso).replace(/^(\d\d-[A-Z][a-z]{2})-\d\d$/, '$1') : M.formatDate(iso));
+
+/** The short facts under a card's name. The next bill has a line of its own, so its day is not said twice;
+ *  the rest of a part-paid bill is the big figure, and the minimum is in the details. */
+export function payLine(c: any, v: { line2: string }): string[] {
+	const parts = tidy(v.line2).replace(/(\d\d-[A-Z][a-z]{2})-\d\d(?= \((\d+)d\))/, (m, d, n) => (Number(n) < 60 ? d : m)).split(' · ').filter(Boolean);
+	const p = M.billParts(c);
+	const owing = p.payNow > 0 && !p.awaiting;
+	const out = parts.filter((x) => !/^min /.test(x) && !/ left$/.test(x) && !(nextBill(c) && x.startsWith('next bill ')) && !(owing && x.startsWith('closes ')));
+	if (owing && !c.dueDate && !v.line2.startsWith('marked paid')) out.push('due day not known');
+	return out;
+}
+
 /** The bank still asks for money on this card, so "Mark as paid" makes
  *  sense. A bill marked paid by hand can always be unmarked. */
 export function canMarkPaid(c: any, override: any): boolean {

@@ -751,6 +751,14 @@ fn merge(tx: &Transaction, a: &MergeCopies, mut o: Opts) -> R<Value> {
         .prepare("SELECT txn_id FROM txn_user WHERE dup_ok = 1 AND deleted_at IS NULL")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    // A copy that the user brought back is wanted: no later read hides it again.
+    let brought_back: std::collections::HashSet<String> = tx
+        .prepare(
+            "SELECT json_extract(args, '$.id') FROM command_log \
+             WHERE name = 'txn.restore' AND outcome = 'ok' AND json_extract(args, '$.id') IS NOT NULL",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     let one_line = |a: &Row, b: &Row| -> bool {
         let (oa, ob) = (seen.get(&a.0), seen.get(&b.0));
         let pairs = || {
@@ -761,6 +769,8 @@ fn merge(tx: &Transaction, a: &MergeCopies, mut o: Opts) -> R<Value> {
         if (!o.same_read && pairs().any(|(x, y)| x.0 == y.0))
             || pennywise_core::matcher::other_ref(&a.4, &b.4)
             || (both_real.contains(&a.0) && both_real.contains(&b.0))
+            || brought_back.contains(&a.0)
+            || brought_back.contains(&b.0)
         {
             return false;
         }

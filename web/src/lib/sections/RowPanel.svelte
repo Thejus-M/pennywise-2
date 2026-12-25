@@ -435,6 +435,7 @@
 	.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
 	h3 { margin: 0; color: var(--dim-1); font-size: 13px; font-weight: 700; }
 	.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+	@media (pointer: coarse) { .acts { row-gap: 12px; } }
 	.dim { color: var(--dim-2); }
 	.small { font-size: 13px; }
 	p { margin: 0; overflow-wrap: anywhere; }
