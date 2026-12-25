@@ -605,6 +605,16 @@ export function buildSnapshot(v: Views): Any {
 			name: s.name,
 			account: acc ? `${bareName(acc.name, acc.last4)}${acc.last4 ? ' ••' + acc.last4 : ''}` : '',
 			amount: Math.abs(rupees(s.amount_minor)),
+			/** Money that goes out (a bill), or money that comes in (a salary). */
+			out: s.amount_minor < 0,
+			perMonth: Math.abs(rupees(s.monthly_minor ?? 0)),
+			/** The last payment, when it is not near the usual amount. */
+			lastAmount: s.changed_minor ? Math.abs(rupees(s.amount_minor + s.changed_minor)) : null,
+			missedOn: s.missed_on ?? null,
+			hits: (s.hits ?? []).map((h: Any) => ({ id: h.txn_id, date: h.booked_on, amount: Math.abs(rupees(h.amount_minor)) })),
+			...catNames(L, s.category_id),
+			/** What recurring.update sends back whole. */
+			p2: { kind: s.kind, payee_id: s.payee_id, account_id: s.account_id, category_id: s.category_id, amount_minor: s.amount_minor, tolerance_pct: s.tolerance_pct, cadence: s.cadence, start_on: s.start_on, note: s.note },
 			cadence: s.cadence,
 			every,
 			unit,
@@ -619,6 +629,11 @@ export function buildSnapshot(v: Views): Any {
 			dueOn: s.due_on
 		};
 	});
+
+	/** Payees that come back by themselves and are not in the list yet: monthly and longer first. */
+	const recurringFound = (v.recurring.suggestions ?? [])
+		.map((g: Any) => ({ payeeId: g.payee_id, name: g.name, amount: Math.abs(rupees(g.amount_minor)), out: g.amount_minor < 0, cadence: g.cadence, count: g.count, last: g.last_on, next: g.next_on, ...catNames(L, g.category_id), p2: { payee_id: g.payee_id, account_id: g.account_id, category_id: g.category_id, amount_minor: g.amount_minor, cadence: g.cadence, start_on: g.last_on } }))
+		.sort((a: Any, b: Any) => Number(a.cadence === 'weekly') - Number(b.cadence === 'weekly') || b.amount - a.amount);
 
 	return {
 		source: 'pennywise-2',
@@ -659,6 +674,7 @@ export function buildSnapshot(v: Views): Any {
 		failed: failedParts,
 		tripCountsRecurring,
 		recurring,
+		recurringFound,
 		dupes
 	};
 }
