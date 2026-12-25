@@ -537,7 +537,9 @@ pub async fn passcode_set(
     let material = passcode_material(&secret_b64, &req.passcode)?;
     let dev = device_id.clone();
     state
-        .blocking(move |st| Ok(st.system(|s| s.passcode_set(&who, &dev, &material))?))
+        .blocking(move |st| {
+            Ok(st.system(|s| s.device_slot_set(&who, SlotKind::Device, &dev, &material))?)
+        })
         .await?;
     Ok(Json(
         json!({ "device_id": device_id, "secret": secret_b64 }),
@@ -562,11 +564,26 @@ pub async fn passcode_unlock(
         return Err(ApiError::auth_failed());
     }
     let material = passcode_material(&req.secret, &req.passcode)?;
+    match open_with(&state, &a, SlotKind::Device, req.device_id, material).await? {
+        true => Ok(Json(json!({ "unlocked": true }))),
+        false => Ok(Json(json!({ "unlocked": false, "passcode_gone": true }))),
+    }
+}
+
+/// Unlock the vault with a device slot. `false`: this device has no such slot
+/// (any more), so the password is needed. An error: it is there, but it did not open.
+async fn open_with(
+    state: &AppState,
+    a: &Authed,
+    kind: SlotKind,
+    device_id: String,
+    material: Zeroizing<Vec<u8>>,
+) -> ApiResult<bool> {
     let user_id = a.session.user_id.clone();
     let _permit = state.kdf_permit().await?;
-    let r = state
+    let opened = state
         .blocking(move |st| {
-            let who = st.system(|s| s.passcode_unlock(&user_id, &req.device_id, &material));
+            let who = st.system(|s| s.device_slot_unlock(&user_id, kind, &device_id, &material));
             let out: ApiResult<Result<(), bool>> = match who {
                 Ok(who) => {
                     let vault = crate::tenancy::open_vault(st, &who)?;
@@ -578,17 +595,25 @@ pub async fn passcode_unlock(
                     Ok(Ok(()))
                 }
                 Err(_) => {
-                    let left = st.system(|s| s.passcode_exists(&user_id, &req.device_id))?;
+                    let left = st.system(|s| s.device_slot_exists(&user_id, kind, &device_id))?;
                     Ok(Err(left))
                 }
             };
             out
         })
         .await?;
-    match r {
-        Ok(()) => Ok(Json(json!({ "unlocked": true }))),
+    match opened {
+        Ok(()) => {
+            crate::widget_import::after_unlock(
+                state,
+                &a.session.username,
+                &a.token,
+                &a.session.csrf,
+            );
+            Ok(true)
+        }
         Err(true) => Err(ApiError::auth_failed()),
-        Err(false) => Ok(Json(json!({ "unlocked": false, "passcode_gone": true }))),
+        Err(false) => Ok(false),
     }
 }
 
@@ -604,7 +629,103 @@ pub async fn passcode_remove(
 ) -> ApiResult<Json<serde_json::Value>> {
     let user_id = a.session.user_id.clone();
     state
-        .blocking(move |st| Ok(st.system(|s| s.passcode_remove(&user_id, &req.device_id))?))
+        .blocking(move |st| {
+            Ok(st.system(|s| s.device_slot_remove(&user_id, SlotKind::Device, &req.device_id))?)
+        })
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ------------------------------------------------------------ fingerprint
+
+/// The 32 bytes that the device's authenticator gives out after a finger or
+/// face check (WebAuthn PRF). It is the key itself, so there is no signature to
+/// check: nobody without that device can make it.
+fn prf_material(prf_b64: &str) -> ApiResult<Zeroizing<Vec<u8>>> {
+    data_encoding::BASE64
+        .decode(prf_b64.as_bytes())
+        .ok()
+        .filter(|s| s.len() == 32 && s.iter().any(|b| *b != s[0]))
+        .map(Zeroizing::new)
+        .ok_or_else(ApiError::auth_failed)
+}
+
+fn credential(id: &str) -> ApiResult<&str> {
+    let ok = (8..=1400).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    ok.then_some(id).ok_or_else(ApiError::auth_failed)
+}
+
+#[derive(Deserialize)]
+pub struct FingerprintSetReq {
+    password: Zeroizing<String>,
+    id: String,
+    prf: Zeroizing<String>,
+}
+
+/// Turn on the fingerprint of this device. It unlocks the vault of a session
+/// that is logged in already; it never logs in. The password is asked once.
+pub async fn fingerprint_set(
+    State(state): State<AppState>,
+    a: Authed,
+    Json(req): Json<FingerprintSetReq>,
+) -> ApiResult<Json<serde_json::Value>> {
+    credential(&req.id)?;
+    let material = prf_material(&req.prf)?;
+    let who = verify(
+        &state,
+        a.session.username.clone(),
+        SlotKind::Password,
+        Zeroizing::new(req.password.as_bytes().to_vec()),
+    )
+    .await?;
+    if who.user_id != a.session.user_id {
+        return Err(ApiError::auth_failed());
+    }
+    state
+        .blocking(move |st| {
+            Ok(st.system(|s| s.device_slot_set(&who, SlotKind::PasskeyPrf, &req.id, &material))?)
+        })
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct FingerprintUnlockReq {
+    id: String,
+    prf: Zeroizing<String>,
+}
+
+pub async fn fingerprint_unlock(
+    State(state): State<AppState>,
+    a: Authed,
+    Json(req): Json<FingerprintUnlockReq>,
+) -> ApiResult<Json<serde_json::Value>> {
+    credential(&req.id)?;
+    let material = prf_material(&req.prf)?;
+    match open_with(&state, &a, SlotKind::PasskeyPrf, req.id, material).await? {
+        true => Ok(Json(json!({ "unlocked": true }))),
+        false => Ok(Json(json!({ "unlocked": false, "gone": true }))),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct FingerprintRemoveReq {
+    id: String,
+}
+
+pub async fn fingerprint_remove(
+    State(state): State<AppState>,
+    a: Authed,
+    Json(req): Json<FingerprintRemoveReq>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user_id = a.session.user_id.clone();
+    state
+        .blocking(move |st| {
+            Ok(st.system(|s| s.device_slot_remove(&user_id, SlotKind::PasskeyPrf, &req.id))?)
+        })
         .await?;
     Ok(Json(json!({ "ok": true })))
 }

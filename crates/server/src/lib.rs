@@ -67,6 +67,9 @@ routes! {
     POST "/api/v1/auth/passcode" Session auth::passcode_set;
     POST "/api/v1/auth/passcode/unlock" Session auth::passcode_unlock;
     POST "/api/v1/auth/passcode/remove" Session auth::passcode_remove;
+    POST "/api/v1/auth/fingerprint" Session auth::fingerprint_set;
+    POST "/api/v1/auth/fingerprint/unlock" Session auth::fingerprint_unlock;
+    POST "/api/v1/auth/fingerprint/remove" Session auth::fingerprint_remove;
     POST "/api/v1/auth/logout" Session auth::logout;
     POST "/api/v1/auth/logout-others" Session auth::logout_others;
     POST "/api/v1/auth/password" Session auth::change_password;

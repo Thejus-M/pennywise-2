@@ -161,7 +161,7 @@ against it) · **Later** · **Next**.
 | 12 | Fetch only when the user presses it; logins in the vault | Done |
 | 13 | A separate browser profile per user | Done (needs a restart) |
 | 14 | SBI security questions (pick 3 of SBI's list) | Waits for the owner's list |
-| 15 | 2FA optional; **passkeys** | 2FA Done; passkeys Missing |
+| 15 | 2FA optional; **passkeys** | 2FA Done; fingerprint unlock Done (it does not log in) |
 | 16 | HTTPS on `<name>.duckdns.org` | Missing |
 | 17 | Phone-first, touch, gestures, vibration, great UI, rebuilt with the UI skills | Next |
 | 18 | Unclear bank lines held until the owner decides | Done: "Needs a look" screen (step 4) |
