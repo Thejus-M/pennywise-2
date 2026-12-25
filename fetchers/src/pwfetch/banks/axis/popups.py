@@ -86,9 +86,40 @@ _COVER_JS = """(remove) => {
 }"""
 
 
+# The same consent box, however the page builds it: found by its two answers, not
+# by its class. It goes up to where the page itself begins, with its grey shade.
+_CONSENT_JS = """() => {
+  const page = 'app-root, router-outlet, #navList1, .submenu-container, .logoutButtonDesktop, .cdk-overlay-container, #custid, #pass, input.designotp';
+  const up = e => e.parentElement || (e.getRootNode() instanceof ShadowRoot ? e.getRootNode().host : null);
+  const said = [];
+  const go = r => { for (const e of r.children || []) {
+    if (/^I (do not |don'?t )?agree\\b/i.test((e.textContent || e.value || '').trim()) && (e.textContent || '').length < 40) said.push(e);
+    go(e); if (e.shadowRoot) go(e.shadowRoot); } };
+  go(document.body);
+  const no = said.find(e => /^I (do not|don'?t)/i.test((e.textContent || '').trim()));
+  const yes = said.find(e => /^I agree/i.test((e.textContent || '').trim()));
+  if (!no || !yes || !no.getClientRects().length) return false;
+  let box = no;
+  for (let p = up(box); p && p !== document.body && p !== document.documentElement; p = up(p)) {
+    if (p.matches(page) || p.querySelector(page)) break;
+    box = p;
+  }
+  if (!box.contains(yes) && !(box.shadowRoot && box.shadowRoot.contains(yes))) return false;
+  box.remove();
+  document.querySelectorAll('.cdk-overlay-backdrop, .modal-backdrop, .overlay-backdrop, .mat-dialog-backdrop').forEach(b => b.remove());
+  document.body.classList.remove('modal-open'); document.documentElement.classList.remove('cdk-global-scrollblock');
+  document.body.style.overflow = '';
+  return true;
+}"""
+
+
 def at_login(page: Page) -> bool:
-    """The login form or the code boxes are on the page."""
+    """The login form or the code boxes are on the page. Once the bank's menu
+    shows, the login is done, also while the code box is still closing."""
     try:
+        menu = page.locator("#navList1")
+        if menu.count() and menu.first.is_visible():
+            return False
         return page.locator("#custid, #pass, input.designotp").count() > 0
     except PlaywrightError:
         return True
@@ -129,7 +160,13 @@ def _consents(page: Page) -> list[str]:
 
 def dismiss(page: Page) -> list[str]:
     rules = (LOGIN_RULES if at_login(page) else []) + STOP_RULES
-    notes = _covers(page, rules)
+    notes = []
+    with suppress(PlaywrightError):
+        # First: its safety advice ("account blocked") is no lock of this login.
+        if page.evaluate(_CONSENT_JS):
+            notes.append("a consent box")
+            print("popup handled (taken off the page): a consent box; its question stays open for you", flush=True)
+    notes += _covers(page, rules)
     if at_login(page):
         # A lock can be told in a box of any kind: the rules see it before it goes.
         return notes + handle_popups(page, DIALOGS, rules, keepalive_re=KEEPALIVE, ignore_selector=NOT_POPUPS)
@@ -148,3 +185,15 @@ def click(page: Page, locator, timeout: int = 15000) -> None:
         except PlaywrightError:
             if not left:
                 raise
+
+
+def wait_for(page: Page, locator, timeout: int = 30000) -> None:
+    """Wait until it shows; a box that comes late goes in the meantime."""
+    for left in range(max(1, timeout // 2000), 0, -1):
+        try:
+            locator.wait_for(state="visible", timeout=2000)
+            return
+        except PlaywrightError:
+            if left == 1:
+                raise
+            dismiss(page)
