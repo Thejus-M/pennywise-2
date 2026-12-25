@@ -2611,3 +2611,28 @@ async fn the_log_keeps_pictures_after_the_login_only_and_only_for_the_owner() {
     let r = t.call("GET", &photo(11, 0), &nobody, None).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
+
+/// The speed of the app goes to the log as names of its parts; a value of the user is refused.
+#[tokio::test]
+async fn the_times_of_the_app_hold_names_only() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let url = "/api/v1/auth/uitime";
+    let part = |page: &str, doing: &str, what: &str| json!({"parts": [{"page": page, "doing": doing, "what": what, "ms": 40}]});
+    let good = part(
+        "/trips/[id]",
+        "tap button.row",
+        "wait for bills/:id/item-photos",
+    );
+    let r = t.call("POST", url, &boss, Some(good)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    for bad in [
+        part("/trips/42", "tap", "script"),
+        part("/", "tap Demo Shop", "script"),
+        part("/", "tap", "a\nb"),
+        part("/", "", "script"),
+    ] {
+        let r = t.call("POST", url, &boss, Some(bad)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    }
+}
