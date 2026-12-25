@@ -13,7 +13,8 @@
 	let sel = $state(0);
 	let input = $state<HTMLInputElement>();
 	const found = $derived(findSettings(q, settings.sections));
-	const nameOf = (id: string) => SECTIONS.find((s) => s.id === id)?.name ?? '';
+	/** Where a result is: a section that is not in the list has the one that leads to it. */
+	const nameOf = (id: string) => { const s = SECTIONS.find((x) => x.id === id); return SECTIONS.find((x) => x.id === (s?.under ?? id))?.name ?? ''; };
 	function go(s: (typeof found)[number] | undefined) {
 		if (!s) return;
 		q = '';

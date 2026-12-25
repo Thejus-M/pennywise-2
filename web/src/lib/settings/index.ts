@@ -3,7 +3,7 @@
 import type { IconName } from '#lib/ui/Icon.svelte';
 
 export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'calendar' | 'app' | 'security' | 'people' | 'about' | 'pages' | 'records' | 'developer';
-export type Section = { id: SectionId; name: string; icon: IconName; only?: 'admin' | 'developer'; /** Not in the list: only a search or a link leads to it. */ quiet?: boolean };
+export type Section = { id: SectionId; name: string; icon: IconName; only?: 'admin' | 'developer'; /** Not in the list: only a search or a link leads to it. */ quiet?: boolean; /** The section that leads to it. */ under?: SectionId };
 export const SECTIONS: Section[] = [
 	{ id: 'look', name: 'Look', icon: 'eye' },
 	{ id: 'banks', name: 'Banks', icon: 'bank' },
@@ -16,7 +16,7 @@ export const SECTIONS: Section[] = [
 	{ id: 'people', name: 'People', icon: 'users', only: 'admin' },
 	{ id: 'about', name: 'Privacy and about', icon: 'info' },
 	{ id: 'pages', name: 'More pages', icon: 'layers' },
-	{ id: 'records', name: 'Fetch records', icon: 'clock', quiet: true },
+	{ id: 'records', name: 'Fetch records', icon: 'clock', quiet: true, under: 'about' },
 	{ id: 'developer', name: 'Developer', icon: 'hash', only: 'developer' }
 ];
 
@@ -27,6 +27,19 @@ export const PAGES: { href: string; name: string; icon: IconName; help: string; 
 	{ href: '/vehicles', name: 'Vehicles', icon: 'car', help: 'Petrol and costs of each vehicle', words: 'petrol fuel bike car scooter km mileage' },
 	{ href: '/activity', name: 'Activity', icon: 'undo', help: 'Every change, with Undo', words: 'history undo changes log mistake' }
 ];
+export type Step = { name: string; href: string };
+/** The way to a page from the menu, without the page itself: it stands over the title. */
+export function wayTo(path: string): Step[] {
+	const [, top, part] = path.split('/');
+	const set: Step = { name: 'Settings', href: '/settings' };
+	const sec = (id?: SectionId): Step[] => SECTIONS.filter((s) => s.id === id).map((s) => ({ name: s.name, href: `/settings/${s.id}` }));
+	if (top === 'settings') return part ? [set, ...sec(SECTIONS.find((s) => s.id === part)?.under)] : [];
+	const more = PAGES.find((p) => p.href === '/' + top);
+	if (more) return [set, ...sec('pages'), ...(part ? [{ name: more.name, href: more.href }] : [])];
+	if (part && top === 'trips') return [{ name: 'Trips', href: '/trips' }];
+	if (part && top === 'split') return [{ name: 'Transactions', href: '/transactions' }];
+	return [];
+}
 export const onMorePage = (path: string): boolean => PAGES.some((p) => path.startsWith(p.href));
 
 /** `at`: the id of the row on the page of the section. */

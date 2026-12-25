@@ -4,6 +4,7 @@
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import Way from '#lib/ui/Way.svelte';
 	import SettingsNav from '#lib/settings/SettingsNav.svelte';
 	import { SECTIONS } from '#lib/settings/index.ts';
 	import { settings } from '#lib/settings/state.svelte.ts';
@@ -49,11 +50,11 @@
 
 <main class="pw-page page" class:wide={store.wide}>
 	{#if store.wide}
-		<PageHeader title="Settings" />
+		<PageHeader title="Settings" way={false} />
 		<div class="two">
-			<div class="nav"><SettingsNav current={id} onlogout={logout} /></div>
+			<div class="nav"><SettingsNav current={section?.under ?? id} onlogout={logout} /></div>
 			<div class="part">
-				{#if section}<h2>{section.name}</h2>{/if}
+				{#if section}<div><Way /><h2>{section.name}</h2></div>{/if}
 				{@render children()}
 			</div>
 		</div>
