@@ -381,11 +381,15 @@
 	.tools { display: flex; align-items: center; gap: 4px; }
 	.tools .count { margin-right: auto; padding: 0 8px 0 4px; white-space: nowrap; }
 	.sums { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 0 4px; color: var(--dim-1); font-size: 13px; }
+	/* Phone: the count and the sums are one group, close to the list. */
+	.feed .sums { margin-top: -14px; }
 	.copies { position: relative; padding-right: 52px; }
 	.copies > :global(:last-child) { position: absolute; top: 8px; right: 8px; }
 	.feed {
 		padding: 8px var(--page-pad) 48px;
 		display: grid;
+		/* Never wider than the screen: a long month bar scrolls inside itself. */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 12px;
 	}
 	.copies {
