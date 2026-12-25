@@ -11,9 +11,10 @@
 
 	let { count = 12 }: { count?: number } = $props();
 	let tab = $state<'all' | 'review'>(store.toReview > 0 ? 'review' : 'all');
-	const rows = $derived(
-		(tab === 'review' ? store.transactions.filter((t: any) => !t.tracked && !t.accountClosed) : store.transactions).slice(0, count)
-	);
+	const all = $derived(tab === 'review' ? store.transactions.filter((t: any) => !t.tracked && !t.accountClosed) : store.transactions);
+	const rows = $derived(all.slice(0, count));
+	/** A column with nothing in it takes no room. */
+	const cats = $derived(rows.some((t: any) => t.transferId || t.transferSelf || t.category));
 	function open(id: string) {
 		if (tab === 'review') store.showReview();
 		else store.clearFilters();
@@ -40,7 +41,7 @@
 		<p class="empty">{tab === 'review' ? 'Nothing to review. Every payment is checked.' : 'No payments yet.'}</p>
 	{:else}
 		<table class="tbl">
-			<thead><tr><th>Date</th><th>Name</th><th>Category</th><th>Account</th><th class="r">Amount</th><th></th></tr></thead>
+			<thead><tr><th>Date</th><th>Name</th>{#if cats}<th>Category</th>{/if}<th>Account</th><th class="r">Amount</th><th></th></tr></thead>
 			<tbody>
 				{#each rows as t (t.id)}
 					{@const leg = !!(t.transferId || t.transferSelf)}
@@ -48,7 +49,7 @@
 					<tr class="click" class:arrive={store.fresh.has(t.id)} onclick={() => open(t.id)}>
 						<td class="sub">{M.formatDate(t.date)}</td>
 						<td class="grow"><span class="nm"><CatAvatar category={leg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={leg} size={22} /><button class="text" onclick={(e) => { e.stopPropagation(); open(t.id); }}>{M.transactionDisplayName(t, store.merchantNames)}</button></span></td>
-						<td class="sub cat">{leg ? 'Transfer' : t.category || ''}</td>
+						{#if cats}<td class="sub cat">{leg ? 'Transfer' : t.category || ''}</td>{/if}
 						<td class="sub"><span class="acct"><AccountMark bank={t.bank} last4={t.last4} {network} /></span></td>
 						<td class="r num b" class:debit={!leg && t.amount < 0} class:credit={!leg && t.amount > 0}>{M.formatAmount(t)}</td>
 						<td class="r">
@@ -60,6 +61,7 @@
 				{/each}
 			</tbody>
 		</table>
+		{#if tab === 'review' && all.length > rows.length}<a class="more" href="/transactions" onclick={() => store.showReview()}>See all {all.length}</a>{/if}
 	{/if}
 </section>
 
@@ -115,6 +117,7 @@
 	@media (hover: hover) { .tick.on:hover {
 		color: var(--dim-2);
 	} }
+	.more { display: block; padding: 12px 0 2px; font-size: 13px; font-weight: 600; }
 	.empty {
 		margin: 4px 0;
 		font-size: 13px;

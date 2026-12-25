@@ -13,8 +13,9 @@
 		to = '',
 		today,
 		onchange,
-		ondone
-	}: { from?: string; to?: string; today: string; onchange: (from: string, to: string) => void; ondone?: () => void } = $props();
+		ondone,
+		quick = []
+	}: { from?: string; to?: string; today: string; /** The quick periods: name, first day, last day. */ quick?: [string, string, string][]; onchange: (from: string, to: string) => void; ondone?: () => void } = $props();
 
 	let cursor = $state(untrack(() => from || to || today));
 	let month = $state(untrack(() => (from || to || today).slice(0, 7)));
@@ -100,6 +101,11 @@
 </script>
 
 <div class="rc" onwheel={wheel}>
+	{#if quick.length}
+		<div class="quick" role="group" aria-label="Quick periods">
+			{#each quick as [name, a, b] (name)}<button type="button" class="act" class:on={from === a && to === b} aria-pressed={from === a && to === b} onclick={() => { onchange(a, b); ondone?.(); }}>{name}</button>{/each}
+		</div>
+	{/if}
 	<div class="typed">
 		<label><span>From</span><input
 			bind:value={fromText}
@@ -191,9 +197,11 @@
 	.day.edge { background: var(--accent-container); color: var(--accent-text); font-weight: 700; }
 	.day:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 	.foot { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim-2); }
+	.quick { display: flex; flex-wrap: wrap; gap: 8px; }
 	.sp { flex: 1; }
 	.act { height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 	.act.on { background: var(--accent-container); color: var(--accent-text); }
+	@media (pointer: coarse) { .act { min-height: 44px; } }
 	@media (max-width: 899px) {
 		.rc { max-width: none; }
 		.day { height: 44px; font-size: 14px; }

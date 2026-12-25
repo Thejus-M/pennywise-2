@@ -338,3 +338,8 @@ describe('chart amounts and month bars', () => {
 		expect(['2026-12', '2026-11', 'FY-2026', 'R:2026-12-01:2026-12-24', 'R:2026-12-01:2026-12-25'].map((p) => periodIsNow(p, '2026-12-25'))).toEqual([true, false, fyOf('2026-12-25') === 'FY-2026', false, true]);
 	});
 });
+
+it('the quick periods end today, and the last financial year is whole', async () => {
+	const { quickPeriods } = await import('./insights.ts');
+	expect(quickPeriods('2026-03-01')).toEqual([['Last 30 days', '2026-01-31', '2026-03-01'], ['Last 90 days', '2025-12-02', '2026-03-01'], ['Last FY', '2024-04-01', '2025-03-31']]);
+});

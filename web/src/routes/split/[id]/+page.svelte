@@ -5,6 +5,7 @@
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Segment from '#lib/ui/Segment.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
 	import Menu, { type MenuItem } from '#lib/ui/Menu.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	// The bill splitter for one payment, laid out like Cashew's Bill Splitter: a row of the people in the
@@ -336,8 +337,8 @@
 						{#if tk && !(onlyFocus && focusP && !draft.whole && !tk.people.includes(focusP))}
 							{@const mine = focusP ? lineShare(tk, l, focusP) : 0}
 							<li class:off={focusP && !draft.whole && !tk.people.includes(focusP)} class:bad={st?.lines[l.line]}>
-								<button class="line" class:picked={clubbing && clubPick.includes(l.line as number)} disabled={solo} onclick={() => (clubbing ? pickLine(l) : openLine(i))}>
-									<span class="ln">{#if clubbing && !l.members}{clubPick.includes(l.line as number) ? '☑ ' : '☐ '}{/if}{#if l.members}<span class="club">club</span> {/if}{l.description}{#if S.qtyText(l)}<span class="q">&nbsp;{S.qtyText(l).trim()}</span>{/if}</span>
+								<button class="line" class:picked={clubbing && clubPick.includes(l.line as number)} aria-pressed={clubbing && !l.members ? clubPick.includes(l.line as number) : undefined} disabled={solo} onclick={() => (clubbing ? pickLine(l) : openLine(i))}>
+									<span class="ln">{#if clubbing && !l.members}<span class="tk" class:on={clubPick.includes(l.line as number)} aria-hidden="true">{#if clubPick.includes(l.line as number)}<Icon name="check" size={12} />{/if}</span>{/if}{#if l.members}<span class="club">club</span> {/if}{l.description}{#if S.qtyText(l)}<span class="q">&nbsp;{S.qtyText(l).trim()}</span>{/if}</span>
 									<span class="la">{#if focusP && mine > 0 && !draft.whole && !solo}<b>{r(mine)}</b><span class="of">&nbsp;of&nbsp;</span>{/if}{r(l.amount)}</span>
 									<span class="lw">
 										{#if draft.whole || solo}<!-- the split is above -->
@@ -525,6 +526,8 @@
 </main>
 
 <style>
+	.tk { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 8px; border: 1.5px solid var(--border-normal); border-radius: var(--r-xs, 5px); vertical-align: -4px; }
+	.tk.on { border-color: transparent; background: var(--accent); color: var(--on-accent, #1a1204); }
 	.page { display: block; }
 	.page.wide { max-width: 1240px; }
 	.page:not(.wide) { max-width: 560px; padding-bottom: 110px; }

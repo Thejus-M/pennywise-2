@@ -82,6 +82,13 @@ export function fyOf(dateIso: string): string {
 	return `FY-${Number(dateIso.slice(5, 7)) >= 4 ? y : y - 1}`;
 }
 
+/** The quick periods above the calendar: the name, the first day, the last day. */
+export function quickPeriods(today: string): [string, string, string][] {
+	const back = (n: number) => new Date(Date.parse(today + 'T00:00:00Z') - n * 864e5).toISOString().slice(0, 10);
+	const [a, b] = periodRange(`FY-${Number(fyOf(today).slice(3)) - 1}`);
+	return [['Last 30 days', back(29), today], ['Last 90 days', back(89), today], ['Last FY', a, b]];
+}
+
 /** "FY 26-27". */
 export function fyLabel(p: string): string {
 	const y = Number(p.slice(3));

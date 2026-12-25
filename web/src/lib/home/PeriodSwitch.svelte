@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The period every card goes by: a month, a financial year, or any first and last day.
 	import { store } from '#lib/store.svelte.ts';
-	import { fyOf, inPeriod, isFy, isMonth, isRange, periodIsNow, periodName, periodRange, rangeOf, shiftPeriod } from '#lib/insights.ts';
+	import { fyOf, inPeriod, isFy, isMonth, isRange, periodIsNow, periodName, periodRange, quickPeriods, rangeOf, shiftPeriod } from '#lib/insights.ts';
 	import { press, glide, rise, popIn } from '#lib/motion.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 	import RangeCalendar from '#lib/ui/RangeCalendar.svelte';
@@ -43,8 +43,9 @@
 	let popAt = $state({ x: 0, y: 0 });
 	function openRange() {
 		[dFrom, dTo] = range ? periodRange(ym) : ['', ''];
-		const b = rangeBtn?.getBoundingClientRect();
-		if (b) popAt = { x: Math.max(8, Math.min(b.left - 120, innerWidth - 340)), y: b.bottom + 8 };
+		// Below the whole switch: the name of the period stays in view.
+		const b = rangeBtn?.closest('.mname')?.getBoundingClientRect();
+		if (b) popAt = { x: Math.max(8, Math.min(b.left, innerWidth - 340)), y: b.bottom + 8 };
 		calOpen = !calOpen;
 	}
 	function setRange(f: string, t: string) {
@@ -55,7 +56,7 @@
 	const navWord = $derived(fy ? 'year' : range ? 'period' : 'month');
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && calOpen) calOpen = false; }} />
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && calOpen) { calOpen = false; rangeBtn?.focus(); } }} />
 
 <div class="period">
 	<button class="nav hit" aria-label={'Previous ' + navWord} title={start ? 'No earlier payments' : undefined} disabled={start} use:press onclick={() => (store.homeMonth = shiftPeriod(ym, -1))}><Icon name="left" /></button>
@@ -74,11 +75,11 @@
 	{#if store.wide}
 		<button class="calscrim" aria-label="Close" use:portal={true} onclick={() => (calOpen = false)}></button>
 		<div class="calpop" role="dialog" aria-label="Pick a period" use:portal={true} transition:popIn={{ duration: 180, scale: 0.96 }} style="left:{popAt.x}px; top:{popAt.y}px">
-			<RangeCalendar from={dFrom} to={dTo} today={store.today} onchange={setRange} ondone={() => (calOpen = false)} />
+			<RangeCalendar from={dFrom} to={dTo} today={store.today} quick={quickPeriods(store.today)} onchange={setRange} ondone={() => (calOpen = false)} />
 		</div>
 	{:else}
 		<Sheet title="Pick a period" sub="The first day, then the last" onclose={() => (calOpen = false)}>
-			<RangeCalendar from={dFrom} to={dTo} today={store.today} onchange={setRange} ondone={() => (calOpen = false)} />
+			<RangeCalendar from={dFrom} to={dTo} today={store.today} quick={quickPeriods(store.today)} onchange={setRange} ondone={() => (calOpen = false)} />
 		</Sheet>
 	{/if}
 {/if}
