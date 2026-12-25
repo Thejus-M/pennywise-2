@@ -4688,3 +4688,110 @@ fn the_history_of_one_payment_shows_each_element() {
         assert_eq!(first.total, all.len());
     }
 }
+
+/// A photo that is here twice goes by itself only when nothing is lost, one undo brings it back,
+/// and then it stays.
+#[test]
+fn a_photo_that_is_here_twice_goes_once() {
+    use pennywise_store::bill_copy::find;
+    let mut v = bill_vault();
+    let shot = |v: &mut V, bytes: &[u8]| {
+        let blob = pennywise_store::bill::put_photo(&v.v.blobs, bytes, "image/jpeg").unwrap();
+        let (_, r) = v
+            .run("bill.add", json!({ "blob_id": blob, "mime": "image/jpeg" }))
+            .unwrap();
+        r["id"].as_str().unwrap().to_string()
+    };
+    let read = |v: &mut V, id: &str, order: &str, more: Value| {
+        let mut d = json!({ "order_id": order, "items": [it("Rice", 200.0), it("Soap", 577.0)] });
+        for (k, x) in more.as_object().unwrap() {
+            d[k] = x.clone();
+        }
+        v.run("bill.read", json!({ "id": id, "merchant": "Demo Mart", "date": "2026-12-09", "total": 777.0, "details": d })).unwrap();
+    };
+    let drop = |v: &mut V| {
+        let pairs: Vec<Value> = find(&v.v.main)
+            .unwrap()
+            .iter()
+            .map(|(k, d)| json!({ "keep": k, "drop": d }))
+            .collect();
+        v.run("bill.drop_copies", json!({ "pairs": pairs }))
+            .unwrap()
+    };
+    let live = |v: &V, id: &str| {
+        v.v.main
+            .query_row(
+                "SELECT deleted_at IS NULL FROM bill WHERE id = ?1",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap()
+    };
+    let first = shot(&mut v, b"one");
+    // Not read yet: nothing is known.
+    let same = shot(&mut v, b"one");
+    assert!(find(&v.v.main).unwrap().is_empty());
+    read(&mut v, &first, "ORDER-1001", json!({}));
+    read(&mut v, &same, "ORDER-1001", json!({}));
+    // Another photo of it, one of another order, one that knows more, and one the user changed.
+    let again = shot(&mut v, b"two");
+    read(&mut v, &again, "order 1001", json!({}));
+    let other = shot(&mut v, b"three");
+    read(&mut v, &other, "ORDER-1002", json!({}));
+    let more = shot(&mut v, b"four");
+    read(&mut v, &more, "ORDER-1001", json!({ "saved": 20.0 }));
+    let mine = shot(&mut v, b"five");
+    read(&mut v, &mine, "ORDER-1003", json!({}));
+    v.run("bill.plan", json!({ "id": mine, "note": "for the trip" }))
+        .unwrap();
+    let mine_too = shot(&mut v, b"five");
+    read(&mut v, &mine_too, "ORDER-1003", json!({}));
+    let (c, r) = drop(&mut v);
+    assert_eq!(r["n"], json!(3), "{r}");
+    let left =
+        |v: &V| [&first, &same, &again, &other, &more, &mine, &mine_too].map(|id| live(v, id));
+    let once = [true, false, false, true, true, true, false];
+    assert_eq!(left(&v), once);
+    assert!(find(&v.v.main).unwrap().is_empty());
+    v.run("undo", json!({ "target": c })).unwrap();
+    assert_eq!(left(&v), [true; 7]);
+    assert!(find(&v.v.main).unwrap().is_empty(), "taken back: it stays");
+    assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
+}
+
+/// The same photo on two payments is the user's choice; an unlinked copy of a linked one is not.
+#[test]
+fn a_copy_never_takes_a_payment_with_it() {
+    use pennywise_store::bill_copy::find;
+    let mut v = bill_vault();
+    let (kirana, other) = (v.txn_id(KIRANA), other_txn(&v, KIRANA));
+    let a = add_bill(&mut v, Some(&kirana));
+    let b = add_bill(&mut v, Some(&other));
+    let c = add_bill(&mut v, None);
+    for id in [&a, &b, &c] {
+        v.run("bill.failed", json!({ "id": id, "error": "no" }))
+            .unwrap();
+    }
+    let found = find(&v.v.main).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1, c);
+    // A pair that is no copy (any more) is left alone.
+    let (_, r) = v
+        .run(
+            "bill.drop_copies",
+            json!({ "pairs": [{ "keep": a, "drop": b }] }),
+        )
+        .unwrap();
+    assert_eq!(r["n"], json!(0));
+}
+
+fn other_txn(v: &V, not: &str) -> String {
+    let not = v.txn_id(not);
+    v.v.main
+        .query_row(
+            "SELECT id FROM txn WHERE id <> ?1 AND deleted_at IS NULL ORDER BY id LIMIT 1",
+            [not],
+            |r| r.get(0),
+        )
+        .unwrap()
+}

@@ -159,6 +159,7 @@ fn words(name: &str) -> Option<&'static str> {
         "bill.link" | "bill.confirm" => "Linked a bill",
         "bill.kind" => "Said what a photo is",
         "bill.unlink" => "Unlinked a bill",
+        "bill.drop_copies" => "Removed photos that were here twice",
         "bill.remove" => "Removed a bill",
         "bill.join" => "Joined two photos of one bill",
         "bill.separate" => "Made a photo a bill of its own",

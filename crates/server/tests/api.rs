@@ -1332,6 +1332,13 @@ async fn bills_upload_read_and_stay_private() {
     let (st, r) = t.upload(&anu, "/api/v1/bills", jpeg.clone()).await;
     assert_eq!(st, StatusCode::OK, "{r}");
     let id = r["id"].as_str().unwrap().to_string();
+    assert_eq!(r["here"], json!(false));
+    // The very same photo again is the same bill, for its owner only.
+    let (_, r) = t.upload(&anu, "/api/v1/bills", jpeg.clone()).await;
+    assert_eq!(
+        (r["id"].as_str(), &r["here"]),
+        (Some(id.as_str()), &json!(true))
+    );
 
     let mut bill = Value::Null;
     for _ in 0..200 {
