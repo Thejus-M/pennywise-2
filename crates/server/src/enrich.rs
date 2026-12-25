@@ -6,8 +6,10 @@
 //! - Each user changes only their own vault (the session's vault).
 
 use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
 use crate::tenancy::{CommandReq, UserDb};
 use axum::Json;
+use axum::extract::State;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -57,7 +59,11 @@ const MAX_CMD: usize = 8 * 1024 * 1024;
 /// `POST /api/v1/enrich/command`: one update command from the allowed list.
 /// The body is read here (not by `Json`), so it may pass the app's 64 KB
 /// limit: a bill's items can carry small photos.
-pub async fn command(db: UserDb, body: axum::body::Body) -> ApiResult<Json<Value>> {
+pub async fn command(
+    State(st): State<AppState>,
+    db: UserDb,
+    body: axum::body::Body,
+) -> ApiResult<Json<Value>> {
     let bytes = axum::body::to_bytes(body, MAX_CMD)
         .await
         .map_err(|_| ApiError::invalid("the command is larger than 8 MB"))?;
@@ -69,8 +75,14 @@ pub async fn command(db: UserDb, body: axum::body::Body) -> ApiResult<Json<Value
             "an import may only change details of payments that exist",
         ));
     }
-    Ok(Json(
-        db.command_as(req, pennywise_store::cmd::Command::parse_enrich)
-            .await?,
-    ))
+    let brought = (req.name == "bill.read")
+        .then(|| req.args["id"].as_str().map(str::to_string))
+        .flatten();
+    let out = db
+        .command_as(req, pennywise_store::cmd::Command::parse_enrich)
+        .await?;
+    if let Some(id) = brought {
+        crate::bills::brought(st, db, id);
+    }
+    Ok(Json(out))
 }

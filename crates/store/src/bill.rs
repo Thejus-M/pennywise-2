@@ -1008,7 +1008,7 @@ pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
 // ------------------------------------------------- set before the payment
 
 /// What the user set on a bill, and what the photo file said, that a new read keeps.
-const KEPT: [&str; 8] = [
+const KEPT: [&str; 9] = [
     "assign",
     "assign_whole",
     "assign_pending",
@@ -1017,6 +1017,7 @@ const KEPT: [&str; 8] = [
     "edited",
     "kind_set",
     "taken",
+    "date_from",
 ];
 /// Equal as the browser sees them: 5 and 5.0 are one number.
 fn same(a: &Value, b: &Value) -> bool {
@@ -1712,7 +1713,12 @@ pub fn edit(tx: &Transaction, a: &Read) -> R<Value> {
         [&a.id],
     )?;
     // A typed UPI number, net pay or day can be what its payment is found by.
-    if Kind::of(merged["kind"].as_str()) != Kind::Bill
+    // So can the day of any bill, when the user says which of its two days is right.
+    let said = a
+        .details
+        .as_ref()
+        .is_some_and(|d| d["date_from"].is_string());
+    if (said || Kind::of(merged["kind"].as_str()) != Kind::Bill)
         && crate::bill_page::main_of(tx, &a.id)?.is_none()
         && tx.query_row(
             "SELECT link_state IN ('none', 'suggested') FROM bill WHERE id = ?1",

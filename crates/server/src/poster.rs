@@ -26,6 +26,17 @@ pub struct Ask {
     take: Option<String>,
 }
 
+/// A ticket that was read just now: save its film's poster when one film surely has this name.
+pub(crate) async fn by_itself(st: &AppState, db: &UserDb, id: &str) -> bool {
+    let ask = Ask {
+        film: None,
+        list: false,
+        take: None,
+    };
+    let r = look(st, db, id.to_string(), ask, true).await;
+    r.is_ok_and(|r| r["saved"] == json!(true))
+}
+
 /// `POST /api/v1/bills/{id}/poster`: `{saved}` when one film has this name, else
 /// `{found}`: up to four pages with their pictures, for the user to pick from.
 pub async fn find(
@@ -34,6 +45,11 @@ pub async fn find(
     Path(id): Path<String>,
     Json(a): Json<Ask>,
 ) -> ApiResult<Json<Value>> {
+    Ok(Json(look(&st, &db, id, a, false).await?))
+}
+
+/// `only_sure`: nobody is there to pick from a list.
+async fn look(st: &AppState, db: &UserDb, id: String, a: Ask, only_sure: bool) -> ApiResult<Value> {
     let id2 = id.clone();
     let (kind, film, year) = db
         .with(move |v| {
@@ -68,6 +84,9 @@ pub async fn find(
         None => sure(&films, name, year),
     };
     let Some(f) = one else {
+        if only_sure {
+            return Ok(json!({ "saved": false }));
+        }
         let mut out = Vec::new();
         for f in &films {
             if let Some(b) = get(&f.picture, 2 * 1024 * 1024).await
@@ -77,12 +96,12 @@ pub async fn find(
                     "image_b64": data_encoding::BASE64.encode(&b) }));
             }
         }
-        return Ok(Json(json!({ "saved": false, "found": out })));
+        return Ok(json!({ "saved": false, "found": out }));
     };
     let bytes = get(&f.picture, 2 * 1024 * 1024).await.ok_or_else(away)?;
     let mime = crate::bills::sniff(&bytes).ok_or_else(away)?;
     // The cutter does not have to look for a poster on the photo any more.
-    let cut = crate::bills::cutter(&st);
+    let cut = crate::bills::cutter(st);
     db.with(move |v| {
         let blob = bill::put_photo(&v.blobs, &bytes, mime)?;
         let args = json!({ "id": id, "photos": [{ "line": 0, "poster": true, "blob_id": blob }], "cut": cut });
@@ -90,7 +109,7 @@ pub async fn find(
     })
     .await?;
     db.changed().await;
-    Ok(Json(json!({ "saved": true, "title": f.title })))
+    Ok(json!({ "saved": true, "title": f.title }))
 }
 
 struct Film {

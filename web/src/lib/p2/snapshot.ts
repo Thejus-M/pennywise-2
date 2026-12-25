@@ -50,6 +50,14 @@ let lastUser = '';
 let turn = 0;
 /** The session belongs to somebody else now (a login in another tab). */
 export class OtherUser extends Error {}
+/** A ticket has no question: its photo's day is the day it was paid, and it shows the day of the show. */
+export function twoDays(d: Any): { printed: string; photo: string; from: 'printed' | 'photo' | '' } | null {
+	const printed = String(d?.printed_on ?? '').slice(0, 10);
+	const photo = String(d?.taken ?? '').slice(0, 10);
+	if (!printed || !photo || printed === photo || d.kind === 'movie' || d.kind === 'train') return null;
+	return { printed, photo, from: d.date_from ?? ((d.edited ?? []).includes('date') ? 'printed' : '') };
+}
+
 /** At a log out: the next user must not see a part of this one. */
 export function forgetViews() {
 	lastGood = {};
@@ -485,6 +493,8 @@ export function buildSnapshot(v: Views): Any {
 						: b.filed_as === 'ignored'
 							? 'ignored'
 							: 'unmatched';
+		// A bill typed by hand in the old Pennywise came with a blank picture.
+		const hasPhoto = b.source !== 'manual' && !(d.manual === true && d.source === 'widget');
 		return {
 			id: b.id,
 			date: b.bill_on ?? (b.created_at ?? '').slice(0, 10),
@@ -535,9 +545,11 @@ export function buildSnapshot(v: Views): Any {
 			...kindBlocks(d),
 			kindSure: d.kind_sure !== false || !!d.kind_set,
 			facts: b.facts ?? null,
-			imageSaved: b.source !== 'manual',
-			storedPath: b.source !== 'manual' ? b.id : '',
-			thumbPath: b.source !== 'manual' ? b.id : ''
+			/** The day printed on it and the day of the photo, when they are not the same day. */
+			days: twoDays(d),
+			imageSaved: hasPhoto,
+			storedPath: hasPhoto ? b.id : '',
+			thumbPath: hasPhoto ? b.id : ''
 		};
 	});
 

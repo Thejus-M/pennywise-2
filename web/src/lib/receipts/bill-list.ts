@@ -88,8 +88,11 @@ export function billPeople(r: Any, txn: Any = null): string[] {
 	return [...new Set(Object.values(r.assign ?? {}).flatMap((a: Any) => a.people ?? []))] as string[];
 }
 
-export type Filter = 'arriving' | 'link' | 'owed' | 'nocat' | 'all' | 'linked' | 'cash' | 'ignored';
+export type Filter = 'arriving' | 'link' | 'owed' | 'nocat' | 'date' | 'all' | 'linked' | 'cash' | 'ignored';
 export type Row = { r: Any; txn: Any; d?: Delivery | null };
+
+/** The bill and its photo have two days, and nobody said which one counts. */
+export const asksDate = (r: Any): boolean => !!r.days && !r.days.from && !r.scanning && r.state !== 'ignored';
 
 export function inFilter({ r, txn, d }: Row, f: Filter): boolean {
 	if (f === 'all') return true;
@@ -97,6 +100,7 @@ export function inFilter({ r, txn, d }: Row, f: Filter): boolean {
 	if (f === 'link') return needsLink(r);
 	if (f === 'owed') return (Number(txn?.split?.owed) || 0) > 0;
 	if (f === 'nocat') return !!kindOf(r).category && r.state !== 'ignored' && !r.scanning && !billCategory(r, txn).category;
+	if (f === 'date') return asksDate(r);
 	return r.state === f;
 }
 

@@ -21,6 +21,8 @@ struct Seen {
     id: String,
     blob: Option<String>,
     read: bool,
+    /// Waits for the reader, or is with it: only the pixels can say that it is a copy.
+    reading: bool,
     txn: Option<String>,
     /// The user changed it, or it is more than one photo.
     touched: bool,
@@ -156,8 +158,8 @@ pub fn find_with(
              b.filed_as IS NOT NULL \
                OR EXISTS (SELECT 1 FROM bill_page p WHERE p.deleted_at IS NULL AND b.id IN (p.main_id, p.page_id)) \
                OR EXISTS (SELECT 1 FROM delivery d WHERE d.bill_id = b.id AND d.deleted_at IS NULL), \
-             b.filed_as IS NOT NULL \
-             FROM bill b WHERE b.deleted_at IS NULL AND b.state IN ('read', 'failed') ORDER BY b.created_at, b.id",
+             b.filed_as IS NOT NULL, b.state NOT IN ('read', 'failed') \
+             FROM bill b WHERE b.deleted_at IS NULL ORDER BY b.created_at, b.id",
         )?
         .query_map([], |r| {
             let details: Value =
@@ -176,6 +178,7 @@ pub fn find_with(
                         .iter()
                         .any(|k| !empty(&details[*k]) && details[*k] != json!(false)),
                 filed: r.get(9)?,
+                reading: r.get(10)?,
                 details,
             })
         })?
@@ -204,19 +207,116 @@ pub fn find_with(
             let said = |a: &str, b: &str| not.contains(&(a.to_string(), b.to_string()));
             !gone.contains(j)
                 && !k.filed
+                && !k.reading
                 && !back.contains(&(k.id.clone(), d.id.clone()))
                 && (d.txn.is_none() || d.txn == k.txn)
                 && (k.read || !d.read)
                 && !said(&k.id, &d.id)
                 && !said(&d.id, &k.id)
-                && ((d.blob.is_some() && d.blob == k.blob)
-                    || alike.contains(&pair_key(&k.id, &d.id))
-                    || k.says_all_of(d))
+                && (alike.contains(&pair_key(&k.id, &d.id))
+                    || (!d.reading && ((d.blob.is_some() && d.blob == k.blob) || k.says_all_of(d))))
         });
         if let Some((_, k)) = keep {
             gone.insert(i);
             out.push((k.id.clone(), d.id.clone()));
         }
+    }
+    Ok(out)
+}
+
+/// The bills whose photo has no small look yet (or only this one): (bill, photo). A bill that was
+/// typed by hand has a blank picture, which is like every other blank one.
+pub fn no_look(
+    main: &Connection,
+    blobs: &Connection,
+    only: Option<&str>,
+) -> crate::Result<Vec<(String, String)>> {
+    let mut has = blobs.prepare("SELECT EXISTS (SELECT 1 FROM blob_look WHERE blob_id = ?1)")?;
+    let mut out = Vec::new();
+    for (id, blob) in photos_of(main)? {
+        if only.is_none_or(|o| o == id)
+            && (only.is_some() || !has.query_row([&blob], |r| r.get(0))?)
+        {
+            out.push((id, blob));
+        }
+    }
+    Ok(out)
+}
+
+fn photos_of(main: &Connection) -> crate::Result<Vec<(String, String)>> {
+    Ok(main
+        .prepare(
+            "SELECT id, blob_id FROM bill WHERE deleted_at IS NULL AND blob_id IS NOT NULL \
+             AND NOT (coalesce(json_extract(details, '$.manual'), 0) = 1 \
+                      AND coalesce(json_extract(details, '$.source'), '') = 'widget') ORDER BY created_at, id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn keep_look(blobs: &Connection, blob: &str, look: &str) -> crate::Result<()> {
+    blobs.execute(
+        "INSERT INTO blob_look (blob_id, look) VALUES (?1, ?2) ON CONFLICT (blob_id) DO UPDATE SET look = excluded.look",
+        [blob, look],
+    )?;
+    Ok(())
+}
+
+/// Two small looks that can be one picture: the same shape, and greys that are near on the whole
+/// and everywhere. Generous: the pictures themselves are compared next.
+fn near(a: &str, b: &str) -> bool {
+    let part = |s: &str| {
+        let (tall, grey) = s.split_once(':')?;
+        Some((
+            tall.parse::<f64>().ok()?,
+            grey.as_bytes()
+                .chunks(2)
+                .map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
+                .collect::<Option<Vec<u8>>>()?,
+        ))
+    };
+    let (Some((ha, a)), Some((hb, b))) = (part(a), part(b)) else {
+        return false;
+    };
+    if a.len() != b.len() || a.is_empty() || (ha - hb).abs() > 0.02 * ha.max(hb) {
+        return false;
+    }
+    let far: Vec<u32> = a
+        .iter()
+        .zip(&b)
+        .map(|(x, y)| u32::from(x.abs_diff(*y)))
+        .collect();
+    far.iter().sum::<u32>() <= 4 * far.len() as u32 && far.iter().all(|d| *d <= 24)
+}
+
+/// Pairs worth a full comparison: the photo of `id` with every other one that looks like it, when one
+/// of the two may go (`find_with`).
+pub fn may_be_same(
+    main: &Connection,
+    blobs: &Connection,
+    id: &str,
+) -> crate::Result<Vec<(String, String)>> {
+    use rusqlite::OptionalExtension;
+    let mut of = blobs.prepare("SELECT look FROM blob_look WHERE blob_id = ?1")?;
+    let mut look = |blob: &str| of.query_row([blob], |r| r.get::<_, String>(0)).optional();
+    let all = photos_of(main)?;
+    let Some((_, blob)) = all.iter().find(|(i, _)| i == id) else {
+        return Ok(Vec::new());
+    };
+    let Some(mine) = look(blob)? else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (other, b) in &all {
+        if other == id || !look(b)?.is_some_and(|l| near(&mine, &l)) {
+            continue;
+        }
+        let alike = [pair_key(id, other)].into();
+        out.extend(
+            find_with(main, &alike)?
+                .into_iter()
+                .filter(|(k, d)| [k, d].iter().all(|x| *x == id || *x == other)),
+        );
     }
     Ok(out)
 }

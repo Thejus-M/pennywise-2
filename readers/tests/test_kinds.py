@@ -171,3 +171,26 @@ def test_only_what_two_looks_agree_on():
     assert kinds.agreed([a, dict(a)]) == a
     assert kinds.agreed([a, {**a, "time": "12:13", "fuel_bars": 3}]) == {**a, "time": None, "fuel_bars": None}
     assert kinds.agreed([a, {**a, "trip": "1321"}]) == {**a, "trip_point": False}
+
+
+def test_a_ticket_has_a_short_question_and_needs_no_category_call(monkeypatch, tmp_path):
+    from PIL import Image
+
+    from pwread import llm, parse
+    llm.CATEGORY_KINDS = {"Entertainment": ("expense", ["Movies"])}
+    llm.CATEGORIES = {"Entertainment": ["Movies"]}
+    asked = []
+
+    def model(_m, prompt, **_kw):
+        asked.append(prompt)
+        return {"ticket": {"film": "The Paper Lighthouse", "date": "2026-12-04", "seats": "G7, G8", "tickets": 2},
+                "merchant": "Galaxy Cinemas", "items": [{"description": "The Paper Lighthouse - 2 tickets", "qty": 2, "amount": 600}],
+                "charges": [{"label": "Convenience fee", "amount": 48}], "total": 648}
+    monkeypatch.setattr(llm, "generate_json", model)
+    path = tmp_path / "t.png"
+    Image.new("RGB", (300, 500), "white").save(path)
+    got, _ = parse.read_photo(path, "H-vision-llm-gemma", kind="movie", meta={"taken": "2026-12-01 10:00:00"})
+    assert len(asked) == 1 and "cinema ticket" in asked[0] and "GST" not in asked[0]
+    assert got.total == 648 and got.date == "2026-12-01" and got.ticket["date"] == "2026-12-04"
+    assert got.category["category"] == "Entertainment" and got.category["subcategory"] == "Movies"
+    assert got.warnings == []
