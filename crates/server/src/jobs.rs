@@ -2,13 +2,16 @@
 //! for one user, relays its OTP and CAPTCHA questions and its login QR codes,
 //! and commits what it read as one `import.commit` command.
 //!
-//! - One job per vault at a time. The web app polls the job's state.
+//! - One job per bank at a time; several banks of one user run together. The
+//!   logins go one after the other (one person, one phone, and codes expire):
+//!   the next bank starts when the one before says `logged_in`, or ends. At
+//!   most `SEATS` browsers run on this PC. The web app polls the jobs' state.
 //! - The bank login goes only in the `hello` line on the fetcher's stdin; the
 //!   fetcher runs with a cleared environment and no secret in argv.
 //! - The fetcher's stderr (its own log) is read and dropped: it can hold bank
 //!   page text, which must not reach the system log.
-//! - Nothing a fetch read is kept outside the vault: lines are held in memory
-//!   until the commit.
+//! - Nothing a fetch read is kept outside the vault: lines, and the pictures for
+//!   the fetch log, are held in memory until they are saved in it.
 
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -26,11 +29,15 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 /// The longest a fetch may run, OTP wait included. A full read walks every
 /// past card statement month by month, so it is long.
 const JOB_LIMIT: Duration = Duration::from_secs(45 * 60);
+/// Browsers that run at the same time on this PC (each takes about 1 GB).
+const SEATS: usize = 3;
+/// How long a stopped fetcher may take to leave the bank by itself.
+const STOP_WAIT: Duration = Duration::from_secs(10);
 /// How long a finished fetch waits for a locked vault, so a logout during the
 /// fetch does not cost the user a new sign-in at the bank.
 const SAVE_WAIT: Duration = Duration::from_secs(2 * 3600);
@@ -56,7 +63,8 @@ pub struct JobView {
     /// What the job is: "fetch".
     pub kind: &'static str,
     pub connector_id: String,
-    /// running, need_otp, need_input, qr, saving, done, failed, cancelled.
+    /// waiting, running, need_otp, need_input, qr, saving, done, failed, cancelled.
+    /// `waiting`: another bank logs in first, or no browser is free.
     /// `qr`: the fetcher shows a login QR code (`need.png_b64`, `need.expires_at`)
     /// and waits for the user to scan it with the bank's app. Nothing is sent
     /// back; the status returns to `running` with the fetcher's next message.
@@ -69,8 +77,10 @@ pub struct JobView {
     pub result: Option<Value>,
     pub error: Option<String>,
     /// How many live pictures of the bank's page came so far (0: none). The
-    /// latest one is at `GET /api/v1/jobs/current/screen`.
+    /// latest one is at `GET /api/v1/jobs/{id}/screen`.
     pub screen_seq: u64,
+    /// The login is behind it: the bank's data is read now.
+    pub logged_in: bool,
     /// What the fetcher could not read (one account failing never stops the rest).
     pub warnings: Vec<String>,
 }
@@ -84,7 +94,7 @@ impl JobView {
 pub struct Job {
     view: Mutex<JobView>,
     /// The latest picture of the bank's page, in memory only (never on disk
-    /// or in a log), dropped with the job.
+    /// or in a log), dropped at the end of the job.
     screen: Mutex<Option<Vec<u8>>>,
     input: mpsc::Sender<String>,
     /// The user was disabled: do not save what the fetch read.
@@ -93,8 +103,14 @@ pub struct Job {
     /// OTP from it, and what the clipboard held before the fetch began.
     clipboard: Option<Vec<String>>,
     clip_before: OnceLock<String>,
-    /// The one-time codes sent in this fetch (in memory only).
-    sent: Mutex<HashSet<String>>,
+    /// The one-time codes sent to any bank of this vault (in memory only): a
+    /// code for one bank never goes to another.
+    sent: Arc<Mutex<HashSet<String>>>,
+    /// Pictures the fetcher marked for the fetch log (after the login only).
+    photos: Mutex<Vec<bank::FetchPhoto>>,
+    /// The user stopped this fetch.
+    stop: tokio::sync::Notify,
+    stopping: AtomicBool,
     /// The steps of this fetch with their time, kept in the fetch log at the
     /// end (the fetcher's own words for the user: never a secret).
     log: Mutex<Vec<String>>,
@@ -118,6 +134,24 @@ impl Job {
                 at.get(11..19).unwrap_or_default(),
                 msg.chars().take(LOG_STEP_CHARS).collect::<String>()
             ));
+        }
+    }
+    /// A picture for the fetch log. Only after the login, and not while the bank asks something:
+    /// the fetcher marks no such page, and this side does not trust it alone.
+    fn keep_photo(&self, step: &str, jpeg: &[u8]) {
+        let v = self.view();
+        if !v.logged_in || v.status != "running" || jpeg.len() > bank::MAX_PHOTO {
+            return;
+        }
+        let mut g = self.photos.lock().unwrap_or_else(PoisonError::into_inner);
+        g.push(bank::FetchPhoto {
+            taken_at: chrono_like_now(),
+            step: step.chars().take(80).collect(),
+            jpeg: jpeg.to_vec(),
+        });
+        // A long read: the first ones and the last ones say the most.
+        if g.len() > bank::PHOTOS_KEPT {
+            g.remove(bank::PHOTOS_KEPT / 2);
         }
     }
     fn set(&self, f: impl FnOnce(&mut JobView)) {
@@ -167,18 +201,69 @@ impl Job {
     }
 }
 
-#[derive(Default)]
+/// The jobs of one vault: the last one of each bank, in the order they started.
+struct VaultJobs {
+    jobs: Vec<Arc<Job>>,
+    /// One login at a time.
+    login: Arc<Semaphore>,
+    sent: Arc<Mutex<HashSet<String>>>,
+}
+
+impl Default for VaultJobs {
+    fn default() -> Self {
+        VaultJobs {
+            jobs: Vec::new(),
+            login: Arc::new(Semaphore::new(1)),
+            sent: Default::default(),
+        }
+    }
+}
+
 pub struct Jobs {
-    by_vault: Mutex<HashMap<String, Arc<Job>>>,
+    by_vault: Mutex<HashMap<String, VaultJobs>>,
+    seats: Arc<Semaphore>,
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        Jobs {
+            by_vault: Default::default(),
+            seats: Arc::new(Semaphore::new(SEATS)),
+        }
+    }
 }
 
 impl Jobs {
-    pub fn get(&self, vault_id: &str) -> Option<Arc<Job>> {
+    fn gate(&self, vault_id: &str) -> Arc<Semaphore> {
+        let mut g = self.by_vault.lock().unwrap_or_else(PoisonError::into_inner);
+        g.entry(vault_id.to_string()).or_default().login.clone()
+    }
+    /// How many banks of this vault wait for a one-time code now.
+    fn want_code(&self, vault_id: &str) -> usize {
+        let all = self.of(vault_id);
+        all.iter().filter(|j| j.view().status == "need_otp").count()
+    }
+    fn of(&self, vault_id: &str) -> Vec<Arc<Job>> {
         self.by_vault
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(vault_id)
-            .cloned()
+            .map(|v| v.jobs.clone())
+            .unwrap_or_default()
+    }
+    /// The job with this id. `current`: the only one that runs, else the last one;
+    /// None when several run, for then nobody can say which is meant.
+    fn find(&self, vault_id: &str, id: &str) -> Option<Arc<Job>> {
+        let all = self.of(vault_id);
+        if id != "current" {
+            return all.into_iter().find(|j| j.view().id == id);
+        }
+        let open: Vec<_> = all.iter().filter(|j| !j.view().finished()).collect();
+        match open.len() {
+            0 => all.last().cloned(),
+            1 => Some(open[0].clone()),
+            _ => None,
+        }
     }
 }
 
@@ -187,20 +272,21 @@ pub fn running(state: &AppState, vault_id: &str) -> bool {
     state
         .inner
         .jobs
-        .get(vault_id)
-        .is_some_and(|j| !matches!(j.view().status, "done" | "failed" | "cancelled"))
+        .of(vault_id)
+        .iter()
+        .any(|j| !j.view().finished())
 }
 
 /// Never save this vault's fetch (its user was disabled).
 pub(crate) fn abandon(state: &AppState, vault_id: &str) {
-    if let Some(j) = state.inner.jobs.get(vault_id) {
+    for j in state.inner.jobs.of(vault_id) {
         j.abandoned.store(true, Ordering::Relaxed);
     }
 }
 
 /// The latest live picture of the bank's page for this user's fetch.
-pub fn screen(state: &AppState, db: &UserDb) -> Option<Vec<u8>> {
-    state.inner.jobs.get(db.vault_id()).and_then(|j| {
+pub fn screen(state: &AppState, db: &UserDb, id: &str) -> Option<Vec<u8>> {
+    state.inner.jobs.find(db.vault_id(), id).and_then(|j| {
         j.screen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -208,22 +294,42 @@ pub fn screen(state: &AppState, db: &UserDb) -> Option<Vec<u8>> {
     })
 }
 
-fn job_of(state: &AppState, db: &UserDb) -> ApiResult<Arc<Job>> {
+fn job_of(state: &AppState, db: &UserDb, id: &str) -> ApiResult<Arc<Job>> {
     state
         .inner
         .jobs
-        .get(db.vault_id())
+        .find(db.vault_id(), id)
         .ok_or_else(ApiError::not_found)
 }
 
 pub fn current(state: &AppState, db: &UserDb) -> Option<JobView> {
-    state.inner.jobs.get(db.vault_id()).map(|j| j.view())
+    let all = all(state, db);
+    all.iter()
+        .find(|v| !v.finished())
+        .or_else(|| all.last())
+        .cloned()
+}
+
+/// The last fetch of each bank, in the order they started.
+pub fn all(state: &AppState, db: &UserDb) -> Vec<JobView> {
+    let jobs = state.inner.jobs.of(db.vault_id());
+    jobs.iter().map(|j| j.view()).collect()
 }
 
 /// Send the user's answer (an OTP or a CAPTCHA) to the waiting fetcher.
-pub async fn answer(state: &AppState, db: &UserDb, value: String) -> ApiResult<JobView> {
-    let job = job_of(state, db)?;
+/// `asks`: the question it is for; an answer to an older one is refused.
+pub async fn answer(
+    state: &AppState,
+    db: &UserDb,
+    id: &str,
+    value: String,
+    asks: Option<u64>,
+) -> ApiResult<JobView> {
+    let job = job_of(state, db, id)?;
     let view = job.view();
+    if asks.is_some_and(|n| n != view.asks) {
+        return Err(ApiError::invalid("the bank asks something else now"));
+    }
     let kind = match view.status {
         "need_otp" => "otp",
         "need_input" => "input",
@@ -254,12 +360,32 @@ pub async fn answer(state: &AppState, db: &UserDb, value: String) -> ApiResult<J
     Ok(job.view())
 }
 
-pub async fn cancel(state: &AppState, db: &UserDb) -> ApiResult<JobView> {
-    let job = job_of(state, db)?;
-    if !job.view().finished() {
-        let _ = job.input.send(json!({ "t": "cancel" }).to_string()).await;
+/// Stop one fetch, or `all` of them.
+pub async fn cancel(state: &AppState, db: &UserDb, id: &str) -> ApiResult<()> {
+    let jobs = if id == "all" {
+        state.inner.jobs.of(db.vault_id())
+    } else {
+        vec![job_of(state, db, id)?]
+    };
+    for job in jobs {
+        if !matches!(
+            job.view().status,
+            "saving" | "done" | "failed" | "cancelled"
+        ) {
+            job.stopping.store(true, Ordering::Relaxed);
+            job.set(|v| {
+                if matches!(v.status, "need_otp" | "need_input" | "qr") {
+                    v.status = "running";
+                    v.need = None;
+                }
+                v.progress.push("Stopping…".into());
+            });
+            job.stop.notify_one();
+            // Never wait for a fetcher that does not read: it must not hold the others.
+            let _ = job.input.try_send(json!({ "t": "cancel" }).to_string());
+        }
     }
-    Ok(job.view())
+    Ok(())
 }
 
 /// Start a fetch for one of the user's banks.
@@ -273,13 +399,15 @@ pub async fn start(
     full: bool,
     admin: bool,
 ) -> ApiResult<JobView> {
-    if let Some(j) = state.inner.jobs.get(db.vault_id())
-        && !j.view().finished()
-    {
+    let busy = |j: &Arc<Job>| {
+        let v = j.view();
+        v.connector_id == connector_id && !v.finished()
+    };
+    if state.inner.jobs.of(db.vault_id()).iter().any(busy) {
         return Err(ApiError::new(
             axum::http::StatusCode::CONFLICT,
             "busy",
-            "a fetch is already running",
+            "this bank is being fetched already",
         ));
     }
     let cid = connector_id.clone();
@@ -378,25 +506,22 @@ fn launch(
             cmd.env(k, v);
         }
     }
-    let mut child = cmd.spawn().map_err(|_| {
-        tracing::error!("could not start the bank fetcher");
-        ApiError::internal()
-    })?;
-    let (tx, mut rx) = mpsc::channel::<String>(8);
+    let (tx, rx) = mpsc::channel::<String>(8);
     // No window: the first fetch, or "Fetch all".
     let full = hello["window"]["from"].is_null();
-    let job = Arc::new(Job {
+    let mut job = Job {
         view: Mutex::new(JobView {
             id: uuid::Uuid::now_v7().to_string(),
             kind,
             connector_id,
-            status: "running",
-            progress: vec!["Starting…".into()],
+            status: "waiting",
+            progress: vec!["Waits for its turn…".into()],
             need: None,
             asks: 0,
             result: None,
             error: None,
             screen_seq: 0,
+            logged_in: false,
             warnings: Vec::new(),
         }),
         screen: Mutex::new(None),
@@ -404,7 +529,10 @@ fn launch(
         abandoned: AtomicBool::new(false),
         clipboard: clipboard_cmd,
         clip_before: OnceLock::new(),
-        sent: Mutex::new(HashSet::new()),
+        sent: Default::default(),
+        photos: Mutex::new(Vec::new()),
+        stop: tokio::sync::Notify::new(),
+        stopping: AtomicBool::new(false),
         log: Mutex::new(vec![format!(
             "{} Starting the {}…",
             chrono_like_now().get(11..19).unwrap_or_default(),
@@ -416,65 +544,167 @@ fn launch(
         )]),
         started: chrono_like_now(),
         full,
-    });
-    if let Some(argv) = job.clipboard.clone() {
-        let job = job.clone();
-        tokio::spawn(async move {
-            let before = clipboard(&argv).await;
-            let _ = job.clip_before.set(before);
-        });
-    }
-    state
-        .inner
-        .jobs
-        .by_vault
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(db.vault_id().to_string(), job.clone());
-
-    let mut stdin = child.stdin.take().expect("piped");
-    let stdout = child.stdout.take().expect("piped");
-    let mut stderr = child.stderr.take().expect("piped");
-    tokio::spawn(async move {
-        let mut line = hello.to_string();
-        line.push('\n');
-        if stdin.write_all(line.as_bytes()).await.is_err() {
-            return;
+    };
+    let vault = db.vault_id().to_string();
+    let job = {
+        let mut g = state
+            .inner
+            .jobs
+            .by_vault
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let v = g.entry(vault).or_default();
+        let cid = &job.view().connector_id;
+        let open = |j: &Arc<Job>| !j.view().finished();
+        // Two presses at the same moment: one fetch.
+        if v.jobs
+            .iter()
+            .any(|j| open(j) && j.view().connector_id == *cid)
+        {
+            return Err(ApiError::new(
+                axum::http::StatusCode::CONFLICT,
+                "busy",
+                "this bank is being fetched already",
+            ));
         }
-        drop(hello);
-        while let Some(mut m) = rx.recv().await {
-            m.push('\n');
-            if stdin.write_all(m.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+        if !v.jobs.iter().any(open) {
+            // A new round: what ended before is not a part of it.
+            v.jobs.clear();
+            v.sent = Default::default();
+        }
+        v.jobs.retain(|j| j.view().connector_id != *cid);
+        job.sent = v.sent.clone();
+        let job = Arc::new(job);
+        v.jobs.push(job.clone());
+        job
+    };
+    Ok(follow(state, db, job, cmd, hello, rx, limit))
+}
+
+/// Run the fetcher of `job` when it is its turn, and save what it read.
+fn follow(
+    state: &AppState,
+    db: UserDb,
+    job: Arc<Job>,
+    mut cmd: Command,
+    hello: Value,
+    mut rx: mpsc::Receiver<String>,
+    limit: Duration,
+) -> JobView {
+    let view = job.view();
+    let state = state.clone();
+    // In the queue now, not when the task first runs: the banks log in in the order asked for.
+    let mut queue = Box::pin(state.inner.jobs.gate(db.vault_id()).acquire_owned());
+    let mut first = std::future::Future::poll(
+        queue.as_mut(),
+        &mut std::task::Context::from_waker(std::task::Waker::noop()),
+    );
+    tokio::spawn(async move {
+        let turn = async {
+            let login = match std::mem::replace(&mut first, std::task::Poll::Pending) {
+                std::task::Poll::Ready(p) => p,
+                std::task::Poll::Pending => queue.await,
+            }
+            .ok()?;
+            let seat = state.inner.jobs.seats.clone().acquire_owned().await.ok()?;
+            Some((login, seat))
+        };
+        let turn = tokio::select! {
+            biased;
+            _ = job.stop.notified() => None,
+            t = turn => t,
+        };
+        let Some((login, _seat)) = turn.filter(|_| !job.abandoned.load(Ordering::Relaxed)) else {
+            job.set(|v| {
+                v.status = "cancelled";
+                v.error = Some("Fetch cancelled.".into());
+            });
+            return; // it never started: the log keeps only real fetches
+        };
+        // The clipboard as it is now: a code copied for the bank before this one is old.
+        if let Some(argv) = &job.clipboard {
+            let _ = job.clip_before.set(clipboard(argv).await);
+        }
+        let Ok(mut child) = cmd.spawn() else {
+            tracing::error!("could not start the bank fetcher");
+            job.set(|v| {
+                v.status = "failed";
+                v.error = Some("The bank fetcher did not start on this server.".into());
+            });
+            return save_log(&db, &job).await;
+        };
+        job.set(|v| {
+            v.status = "running";
+            v.progress = vec!["Starting…".into()];
+        });
+        let mut stdin = child.stdin.take().expect("piped");
+        let stdout = child.stdout.take().expect("piped");
+        let mut stderr = child.stderr.take().expect("piped");
+        tokio::spawn(async move {
+            let mut line = hello.to_string();
+            line.push('\n');
+            if stdin.write_all(line.as_bytes()).await.is_err() {
                 return;
             }
-        }
-    });
-    tokio::spawn(async move {
-        let mut sink = [0u8; 8192];
-        while matches!(stderr.read(&mut sink).await, Ok(n) if n > 0) {}
-    });
-    let state2 = state.clone();
-    let job2 = job.clone();
-    tokio::spawn(async move {
-        let outcome = tokio::time::timeout(limit, read_lines(&job2, stdout)).await;
+            drop(hello);
+            while let Some(mut m) = rx.recv().await {
+                m.push('\n');
+                if stdin.write_all(m.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                    return;
+                }
+            }
+        });
+        tokio::spawn(async move {
+            let mut sink = [0u8; 8192];
+            while matches!(stderr.read(&mut sink).await, Ok(n) if n > 0) {}
+        });
+        let ctx = Reading {
+            others: (state.clone(), db.vault_id().to_string()),
+            login: Mutex::new(Some(login)),
+        };
+        let stopped = async {
+            job.stop.notified().await;
+            tokio::time::sleep(STOP_WAIT).await;
+        };
+        let outcome = tokio::select! {
+            o = tokio::time::timeout(limit, read_lines(&job, stdout, &ctx)) => o,
+            () = stopped => {
+                job.set(|v| {
+                    v.status = "cancelled";
+                    v.need = None;
+                    v.error = Some("Fetch cancelled.".into());
+                });
+                Ok(Err(String::new())) // it has its end already
+            }
+        };
         let _ = child.start_kill();
         let _ = child.wait().await;
+        // The next bank may log in while this one is saved.
+        drop(ctx);
+        drop(_seat);
         match outcome {
-            Err(_) => job2.set(|v| {
+            Err(_) => job.set(|v| {
                 v.status = "failed";
                 v.error = Some("The fetch took too long and was stopped.".into());
             }),
-            Ok(Err(msg)) => job2.set(|v| {
+            Ok(Err(msg)) => job.set(|v| {
                 if !v.finished() {
                     v.status = "failed";
                     v.error = Some(msg);
                 }
             }),
-            Ok(Ok((read, profile))) => commit(&state2, &db, &job2, read, profile).await,
+            Ok(Ok((read, profile))) => commit(&state, &db, &job, read, profile).await,
         }
-        save_log(&db, &job2).await;
+        *job.screen.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        save_log(&db, &job).await;
     });
-    Ok(job.view())
+    view
+}
+
+/// What the reading of one fetcher holds: the login turn, until it is logged in.
+struct Reading {
+    others: (AppState, String),
+    login: Mutex<Option<OwnedSemaphorePermit>>,
 }
 
 fn get_str(m: &Value, k: &str) -> Result<String, String> {
@@ -510,6 +740,7 @@ fn read_card<'a>(read: &'a mut Read, m: &Value) -> Result<&'a mut ReadCard, Stri
 async fn read_lines(
     job: &Arc<Job>,
     stdout: tokio::process::ChildStdout,
+    ctx: &Reading,
 ) -> Result<(Read, Option<Vec<u8>>), String> {
     let mut reader = BufReader::new(stdout);
     let mut read = Read::default();
@@ -545,6 +776,11 @@ async fn read_lines(
                     v.need = None;
                 }
             });
+        }
+        if matches!(t, "progress" | "need_otp" | "need_input" | "qr")
+            && job.stopping.load(Ordering::Relaxed)
+        {
+            continue; // the user asked it to stop: no new step, no new question
         }
         match t {
             "hello" | "window" => {}
@@ -585,6 +821,9 @@ async fn read_lines(
                 if let Ok(jpeg) = data_encoding::BASE64.decode(b64.as_bytes())
                     && jpeg.starts_with(&[0xFF, 0xD8])
                 {
+                    if let Some(step) = m.get("keep").and_then(Value::as_str) {
+                        job.keep_photo(step, &jpeg);
+                    }
                     *job.screen.lock().unwrap_or_else(PoisonError::into_inner) = Some(jpeg);
                     job.set(|v| v.screen_seq += 1);
                 }
@@ -620,6 +859,13 @@ async fn read_lines(
             "progress" => {
                 let msg = get_str(&m, "msg")?;
                 job.note(&msg);
+                if m.get("logged_in").and_then(Value::as_bool) == Some(true) {
+                    job.set(|v| v.logged_in = true);
+                    ctx.login
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take();
+                }
                 job.set(|v| {
                     v.progress.push(msg.chars().take(200).collect());
                     let n = v.progress.len();
@@ -641,7 +887,13 @@ async fn read_lines(
                 });
                 if let Some(argv) = job.clipboard.clone() {
                     let digits = m.get("digits").and_then(Value::as_u64).unwrap_or(6) as usize;
-                    tokio::spawn(otp_from_clipboard(job.clone(), argv, asks, digits));
+                    tokio::spawn(otp_from_clipboard(
+                        ctx.others.clone(),
+                        job.clone(),
+                        argv,
+                        asks,
+                        digits,
+                    ));
                 }
             }
             "need_input" => {
@@ -839,10 +1091,16 @@ async fn save_log(db: &UserDb, job: &Arc<Job>) {
     let (full, cid) = (job.full, v.connector_id.clone());
     let (outcome, error) = (v.status, v.error.clone());
     let (warnings, result) = (v.warnings.clone(), v.result.clone());
+    let photos = std::mem::take(&mut *job.photos.lock().unwrap_or_else(PoisonError::into_inner));
+    let photos = if job.abandoned.load(Ordering::Relaxed) {
+        Vec::new()
+    } else {
+        photos
+    };
     let open = db.reopened().unwrap_or_else(|| db.clone());
     let r = open
         .with(move |x| {
-            Ok(bank::log_fetch(
+            bank::log_fetch(
                 &x.blobs,
                 &cid,
                 &bank::FetchLog {
@@ -855,7 +1113,8 @@ async fn save_log(db: &UserDb, job: &Arc<Job>) {
                     warnings: &warnings,
                     result: result.as_ref(),
                 },
-            )?)
+            )?;
+            Ok(bank::save_photos(&x.blobs, &cid, &photos)?)
         })
         .await;
     if r.is_err() {
@@ -903,15 +1162,30 @@ async fn clipboard(argv: &[String]) -> String {
 
 /// While the bank waits for an OTP, a code of exactly `digits` digits copied
 /// on this PC after the fetch began (by hand or by an SMS-to-clipboard tool) is
-/// sent as the answer. A code that was sent before is not sent again. The code
-/// is never logged.
-async fn otp_from_clipboard(job: Arc<Job>, argv: Vec<String>, asks: u64, digits: usize) {
+/// sent as the answer. A code that was sent before is not sent again. While two
+/// banks wait for a code nobody knows whose it is: the user types it, and what
+/// was copied in that time is never taken by itself. The code is never logged.
+async fn otp_from_clipboard(
+    (state, vault): (AppState, String),
+    job: Arc<Job>,
+    argv: Vec<String>,
+    asks: u64,
+    digits: usize,
+) {
     for _ in 0..600 {
         let v = job.view();
         if v.status != "need_otp" || v.asks != asks {
             return;
         }
         let clip = clipboard(&argv).await;
+        if state.inner.jobs.want_code(&vault) > 1 {
+            job.sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(clip);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        }
         let copied_after = job.clip_before.get().is_some_and(|before| *before != clip);
         if copied_after
             && clip.len() == digits

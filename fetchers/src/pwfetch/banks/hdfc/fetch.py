@@ -67,6 +67,7 @@ def _savings(ch: Channel, page, window_from: str | None) -> tuple[int, list[str]
     balance = fetch_savings.fetch_savings_balance(page)
     raws = fetch_savings.fetch_savings_rows(page, last4=last4, cutoff_date=window_from)
     probe.snap(page, "hdfc", "savings-list")
+    screen.keep(page, "Savings")
     rows = _rows(raws, "checking", last4)
     warnings: list[str] = []
     if not window_from:
@@ -99,11 +100,13 @@ def _card(ch: Channel, page, tile: dict, index: int, total: int, window_from: st
     navigate.open_creditcard_tile(page, index)
     navigate.open_overview_tab(page)
     overview = fetch_creditcard.fetch_creditcard_overview(page, debug_suffix=str(index))
+    screen.keep(page, f"Card ••{last4}, overview")
     navigate.open_unbilled_tab(page)
     navigate.open_settled_tab(page)
     # The whole unbilled list (one cycle), not only the new days: see LATE_DAYS.
     raws = fetch_creditcard.fetch_creditcard_rows(page, last4=last4)
     probe.snap(page, "hdfc", f"card-{index}-list")
+    screen.keep(page, f"Card ••{last4}, payments")
     rows = _rows(raws, "credit", last4)
     if not window_from:
         # First fetch (or "read all history again"): every past statement too.
@@ -195,6 +198,7 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                 login.abandon_session(page)
                 raise
             logged_in = True
+            screen.logged_in(page, "HDFC")
             counts["savings"], notes = _savings(ch, page, window_from)
             warnings.extend(notes)
 
@@ -239,6 +243,7 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
             logged_in = False
         finally:
             if logged_in:
+                screen.last(page)
                 status("logout", "Logging out of HDFC…")
                 with suppress(Exception):
                     navigate.logout(page)

@@ -33,6 +33,7 @@
 		...(store.cashewTracks ? [] : [{ id: 'review', label: `Start a review run (${store.toReview} rows)`, hint: 'R on Home', run: () => { store.startReview(); goto('/transactions'); } }]),
 		{ id: 'review-list', label: `Show the ${store.toReview} rows ${store.cashewTracks ? 'not in Cashew yet' : 'to review'}`, hint: 'transactions', run: () => { store.showReview(); goto('/transactions'); } },
 		{ id: 'all', label: 'Fetch all banks', hint: 'fetch', run: () => store.fetchAll() },
+		{ id: 'all-old', label: 'Fetch all history of every bank', hint: 'slow, needed once', run: () => store.fetchAll(true) },
 		...store.banks
 			.filter((b: any) => b.configured && b.installed)
 			.map((b: any) => ({ id: 'f-' + b.id, label: `Fetch ${b.label}`, hint: 'fetch', run: () => store.startFetch(b.id) })),

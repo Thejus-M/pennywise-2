@@ -36,6 +36,7 @@ def _ask(ch: Channel, workdir: Path, bank: str = "SBI"):
     """The guard's prompt hook: an OTP, a CAPTCHA or a typed answer goes out
     as a protocol message and the answer comes back on stdin."""
     def ask(kind: str, prompt: str, digits: int, timeout: float) -> str | None:
+        screen.asked()
         if kind == "otp":
             ch.send("need_otp", digits=digits or 6, channel="sms", hint=f"Type the OTP {bank} sent to your phone.")
             value = ch.wait_for("otp", timeout)
@@ -61,6 +62,7 @@ def _savings(ch: Channel, page, window_from: str | None) -> int:
     transactions.wait_for_rows(page, expect_rows=bool(window_from))
     transactions.show_max_rows(page)
     transactions.wait_for_rows(page, expect_rows=bool(window_from))
+    screen.keep(page, "Savings")
     rows = transactions.collect_all(page, stop_before=window_from,
                                    max_pages=500 if window_from else 2000)
     transactions.reconcile(rows)
@@ -89,6 +91,7 @@ def _card(ch: Channel, context, page, full: bool = False) -> int:
     try:
         # First fetch (or "read all history again"): every older statement too.
         read = card.read_card(card_page, lambda s, m: ch.send("progress", stage="card", msg=m), full=full)
+        screen.keep(card_page, "Card")
     finally:
         if card_page is not page:
             with suppress(Exception):
@@ -163,6 +166,7 @@ def sbi(ch: Channel, hello: dict, workdir: Path) -> dict:
                 logged_in = True
                 login.login(page)
                 page.locator(login.DASHBOARD_READY).wait_for(state="visible", timeout=45000)
+                screen.logged_in(page, "SBI")
                 counts["savings"] = _savings(ch, page, window_from)
                 try:
                     counts["card"] = _card(ch, context, page, full=not window_from)
@@ -174,6 +178,7 @@ def sbi(ch: Channel, hello: dict, workdir: Path) -> dict:
                     warnings.append(f"Card: {detail}")
             finally:
                 if logged_in:
+                    screen.last(page)
                     from .logout import log_out
                     log_out(page, ("button.logout",), lambda m: ch.send("progress", stage="logout", msg=m), "SBI")
         finally:

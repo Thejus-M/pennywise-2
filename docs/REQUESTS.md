@@ -48,7 +48,7 @@ in conversation and the bugs found on the way.
 | R38 | Split names from all non-card payments, and new names | Done: suggestions filter as you type |
 | R39 | Card shows network logo, bank, card name, last 4 | Done |
 | R40 | Bills link to their payment by themselves | Done: each bank import links waiting bills; receipt mark with count on the row |
-| R41 | A log of every fetch (Fetch all too): steps with times, and per account what was read, new, already saved or held | Done: the last 10 fetches of each bank are kept in the vault (`blobs.db`, `fetch_log`, a ring of 10); steps and counts only, no login, OTP or bank page. Settings → Banks → Fetch log, `GET /api/v1/banks/{id}/log`. Page pictures are not kept |
+| R41 | A log of every fetch (Fetch all too): steps with times, and per account what was read, new, already saved or held | Done: the last 10 fetches of each bank are kept in the vault (`blobs.db`, `fetch_log`, a ring of 10); no login or OTP. Pictures of the pages after the login are kept with them (`fetch_photo`). Settings → Fetch records: not in the settings list, found by search or from "Privacy and about". `GET /api/v1/banks/{id}/log` and `/log/{seq}/photos/{n}` |
 
 ## Bugs
 

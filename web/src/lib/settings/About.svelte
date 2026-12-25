@@ -36,6 +36,7 @@
 	</ul>
 	<h3>Version</h3>
 	<button class="version hit" onclick={tap}>pennywise {about?.version ?? ''}{about?.schema ? ` · schema v${about.schema}` : ''}</button>
+	<p class="help">Something is wrong with a fetch? <a href="/settings/records">Fetch records</a> show what it did.</p>
 	{#if about?.dataFolder}<p class="help">Data folder: <code>{about.dataFolder}</code></p>{/if}
 </section>
 

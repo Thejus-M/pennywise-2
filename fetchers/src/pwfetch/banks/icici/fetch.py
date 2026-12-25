@@ -125,6 +125,7 @@ def _pills(page) -> int:
 def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
               first_day: dict[str, str] | None = None, bills: dict[str, dict] | None = None) -> tuple[int, list[str]]:
     card = reader.card_details(reader._text(page))
+    screen.keep(page, f"Card ••{card.get('last4') or '?'}")
     last4 = card.get("last4")
     if not last4:
         raise FetchError("ICICI's card page did not show a card number.")
@@ -255,6 +256,7 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
             user_id, password = creds.get("username", ""), creds.get("password", "")
             if not (user_id and password and login.credentials_login(page, user_id, password, status)):
                 login.qr_login(page, qr, ch.poll, status)
+            screen.logged_in(page, "ICICI")
             _open_card_page(ch, page)
             seen: set[str] = set()
             first_day: dict[str, str] = {}
@@ -280,6 +282,7 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                 counts["cards"] += _older_statements(ch, page, sorted(seen), first_day, warnings, history, bills)
         finally:
             if logged_in:
+                screen.last(page)
                 ch.send("progress", stage="logout", msg="Logging out of ICICI…")
                 _log_out(page)
             with suppress(Exception):

@@ -44,12 +44,12 @@
 		</a>
 		<button
 			class="fetch-all"
-			class:spin={!!store.running}
+			class:spin={store.anyFetching}
 			class:ok={store.fetchOutcome?.ok === true}
-			title={store.running ? 'Fetching…' : 'Fetch all banks'}
-			aria-label="Fetch all banks"
-			disabled={!!store.running || store.offline}
-			onclick={() => store.fetchAll()}
+			title={store.anyFetching ? 'Show the fetch' : 'Fetch all banks'}
+			aria-label={store.anyFetching ? 'Show the fetch' : 'Fetch all banks'}
+			disabled={store.offline}
+			onclick={() => store.fetchOrShow()}
 		>
 			<FetchGlyph />
 		</button>
@@ -60,15 +60,15 @@
 			{#each shown as b (b.id)}
 				<button
 					class="bank"
-					class:loading={store.running === b.id}
+					class:loading={store.fetching(b.id)}
 					title={tip(b)}
 					aria-label="Fetch {b.label}, {chipText(b)}"
-					disabled={!!store.running || !b.installed || store.offline}
+					disabled={store.fetching(b.id) || !b.installed || store.offline}
 					onclick={() => store.startFetch(b.id)}
 				>
 					<BankMark bank={b.txdb} size={13} />
 					<span>{#if chipText(b).startsWith('₹')}<span class="num">{chipText(b).split(' ')[0]}</span> {chipText(b).split(' ').slice(1).join(' ')}{:else}{chipText(b)}{/if}</span>
-					{#if b.installed}<span class="go" class:spin={store.running === b.id}><FetchGlyph /></span>{/if}
+					{#if b.installed}<span class="go" class:spin={store.fetching(b.id)}><FetchGlyph /></span>{/if}
 				</button>
 			{/each}
 		</div>

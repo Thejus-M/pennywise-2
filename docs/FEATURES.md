@@ -31,7 +31,7 @@ against it) · **Later** · **Next**.
 | Old feature | 2.0 |
 |---|---|
 | Fetch per bank: HDFC, Axis, SBI, ICICI, INDmoney; "Fetch all" chain | Part: SBI only |
-| Bank chips with balance / "₹X due"; only one fetch at a time | Part: Banks page, one job per user |
+| Bank chips with balance / "₹X due"; only one fetch at a time | Done: all banks fetch together; logins one after another, one panel shows them all |
 | Live fetch status line, red on error, Cancel (kills the process group) | Done |
 | OTP entry: 6 boxes, paste fills all, auto-send, Android SMS autofill (`one-time-code`) | Part: one box; no 6-box input |
 | QR login (HDFC, ICICI), QR redrawn live, "open on PC to scan" note on the phone | Missing (protocol has `qr`) |

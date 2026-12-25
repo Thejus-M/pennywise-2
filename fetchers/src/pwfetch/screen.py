@@ -6,9 +6,17 @@ page changes; at most one a second goes on, small and at modest quality.
 Frames arrive while Playwright is working (a click, a wait), which is when
 the page changes. They are never written to disk or printed: the server keeps
 only the latest one in memory, for the owner, until the fetch ends.
+
+A few pictures are for the owner's fetch log too (`keep`, the last 10 fetches,
+in the encrypted vault). They are never taken from the live stream: the bank
+code asks for each one at a named place where only the account's own data is on
+the page. Before `logged_in`, and after a question the owner has not passed yet,
+none is taken: no login, code, security question or QR code is ever kept.
 """
 from __future__ import annotations
 
+import base64
+import sys
 import time
 from typing import Any, Callable
 
@@ -17,6 +25,13 @@ MIN_GAP_S = 0.9
 
 # One live view for each browser context: the page it shows now and the way to send frames.
 _VIEWS: dict[int, dict] = {}
+# The bank asked for a code or an answer, and no data page was reached since.
+_ASKED = False
+SHOT_MS = 4000
+
+
+def _view(page: Any) -> dict | None:
+    return _VIEWS.get(id(getattr(page, "context", None)))
 
 
 def _start(page: Any, send: Callable[..., None]) -> Any | None:
@@ -55,7 +70,7 @@ def attach(page: Any, send: Callable[..., None]) -> None:
 def show(page: Any) -> None:
     """Move the live view to `page`: call it when the fetch opens another tab (the card page) or
     goes back to the first one, so the owner watches the tab that is being worked on."""
-    view = _VIEWS.get(id(page.context))
+    view = _view(page)
     if view is None or view["page"] is page:
         return
     try:
@@ -65,3 +80,49 @@ def show(page: Any) -> None:
     cdp = _start(page, view["send"])
     if cdp is not None:
         view.update(page=page, cdp=cdp)
+
+
+def asked() -> None:
+    """The bank asks the owner something now: its page is not to be kept."""
+    global _ASKED
+    _ASKED = True
+
+
+def logged_in(page: Any, bank: str) -> None:
+    """The login is done. The server lets the next bank log in, and pictures may be kept."""
+    global _ASKED
+    _ASKED = False
+    view = _view(page)
+    if view is not None:
+        view["in"] = True
+        view["send"]("progress", stage="login", msg=f"Logged in to {bank}.", logged_in=True)
+
+
+def keep(page: Any, step: str) -> None:
+    """One picture for the fetch log: call it where the account's own data is on the page.
+    Never fails a fetch, and never sends one from before the login."""
+    global _ASKED
+    view = _view(page)
+    if view is None or not view.get("in"):
+        return
+    _ASKED = False
+    _shot(view, page, step)
+
+
+def last(page: Any, step: str = "The last page") -> None:
+    """The page a fetch ended on, before the logout (`finally`): what a failed fetch saw last.
+    Not when the owner stopped it (that ends at once), nor when the bank's question is still open."""
+    view = _view(page)
+    why = sys.exc_info()[1]
+    if view is None or not view.get("in") or _ASKED or type(why).__name__ in ("Cancelled", "KeyboardInterrupt"):
+        return
+    _shot(view, view["page"], step)
+
+
+def _shot(view: dict, page: Any, step: str) -> None:
+    try:
+        jpeg = page.screenshot(type="jpeg", quality=55, scale="css", timeout=SHOT_MS,
+                               mask=[page.locator("input[type=password]")])
+        view["send"]("screen", jpeg_b64=base64.b64encode(jpeg).decode(), keep=step[:80])
+    except Exception:  # noqa: BLE001 - a picture is never worth a fetch
+        return

@@ -156,11 +156,9 @@ async function bankList(): Promise<Any> {
 		return i === -1 ? 999 : i;
 	};
 	out.sort((a, b) => rank(a.id) - rank(b.id));
-	const job = v.job;
-	const running = job && !finished(job.status) ? job.connector_id : null;
+	takeJobs(v.jobs ?? []);
 	startWatcher();
-	if (running) setTimeout(() => joinJob(running), 0);
-	return { banks: out, running };
+	return { banks: out };
 }
 
 const finished = (s: string) => s === 'done' || s === 'failed' || s === 'cancelled';
@@ -183,6 +181,9 @@ function stageOf(job: Any): Any {
 			return { stage: 'otp-needed', message: msg || 'Waiting for the code', ask: askOf(job), updated };
 		case 'qr':
 			return { stage: 'qr-ready', message: msg, updated: String(job.need?.expires_at ?? updated), expires: job.need?.expires_at ?? '', qr: job.need?.png_b64 ? `data:image/png;base64,${job.need.png_b64}` : '' };
+		case 'waiting':
+		case 'saving':
+			return { stage: job.status, message: msg, updated };
 		case 'done':
 			return { stage: 'done', message: msg, updated };
 		case 'failed':
@@ -194,69 +195,74 @@ function stageOf(job: Any): Any {
 	}
 }
 
+/** One bank's fetch, as the pages show it. */
+export interface Fetching {
+	/** The bank (connector) and the server's job. */
+	bank: string;
+	job: string;
+	/** waiting, running, otp-needed, qr-ready, saving, done, error, cancelled. */
+	stage: string;
+	message: string;
+	loggedIn: boolean;
+	/** The number of the live picture (0: none). */
+	screen: number;
+	[more: string]: Any;
+}
 let polling: ReturnType<typeof setTimeout> | undefined;
-/** The bank whose job this page follows now (none: the watcher looks). */
-let following: string | null = null;
+/** The jobs this page saw running: only their end is news here. */
+const live = new Set<string>();
+/** The jobs of the round on the screen. A fetch that ended before the page opened is not one. */
+const shown = new Set<string>();
+let lastRows = '';
 
-/** Follow a fetch that is already running (started here, on another tab or device). */
-function joinJob(bank: string) {
-	if (following === bank) return;
-	emit('fetch-start', { bank });
-	pollJob(bank);
+/** What the server says about every bank's fetch now. */
+function takeJobs(jobs: Any[]) {
+	const open = jobs.some((j) => !finished(j.status));
+	if (open && !live.size) shown.clear();
+	const ended: Any[] = [];
+	for (const j of jobs) {
+		if (!finished(j.status)) live.add(j.id), shown.add(j.id);
+		// It ended between two looks, in a round that this page follows.
+		else if (open && !shown.has(j.id)) live.add(j.id), shown.add(j.id);
+		if (finished(j.status) && live.delete(j.id)) ended.push(j);
+		status[j.connector_id] = toStatus(j);
+	}
+	// Gone from the server (it was started again): the fetch stopped.
+	const known = new Set(jobs.map((j) => j.id));
+	const lost = [...live].filter((id) => !known.has(id));
+	for (const id of lost) live.delete(id);
+	const rows: Fetching[] = jobs.filter((j) => shown.has(j.id)).map((j) => ({ ...toStatus(j), bank: j.connector_id, job: j.id, loggedIn: !!j.logged_in, result: j.result ?? null, warnings: j.warnings ?? [] }));
+	const key = JSON.stringify(rows.map(({ updated: _, ...r }) => r)) + lost.length;
+	if (key !== lastRows) emit('fetches', { rows, lost: lost.length });
+	lastRows = key;
+	if (ended.length || lost.length) {
+		invalidate();
+		for (const j of ended) emit('fetch-done', { bank: j.connector_id });
+		emit('snapshot', {});
+	}
+	clearTimeout(polling);
+	if (live.size) polling = setTimeout(look, 1200);
+}
+async function look() {
+	try {
+		takeJobs((await p2('/jobs/current')).jobs ?? []);
+	} catch {
+		if (live.size) polling = setTimeout(look, 3000);
+	}
 }
 
 // Every open page looks for a running fetch, so the QR and Watch show on all
 // of them, not only on the page that pressed Fetch.
 let watcher: ReturnType<typeof setInterval> | undefined;
-async function lookForJob() {
-	if (following || (typeof document !== 'undefined' && document.hidden)) return;
-	try {
-		const job = (await p2('/jobs/current')).job;
-		if (job && !finished(job.status) && job.connector_id) joinJob(job.connector_id);
-	} catch {
-		/* logged out or offline: try again later */
-	}
+function lookForJob() {
+	if (live.size || (typeof document !== 'undefined' && document.hidden)) return;
+	void look();
 }
 function startWatcher() {
 	if (watcher || typeof window === 'undefined') return;
 	watcher = setInterval(lookForJob, 4000);
-	document.addEventListener('visibilitychange', () => void lookForJob());
-	void lookForJob();
-}
-
-function pollJob(bank: string) {
-	clearTimeout(polling);
-	following = bank;
-	let last = '';
-	const tick = async () => {
-		let job: Any = null;
-		try {
-			job = (await p2('/jobs/current')).job;
-		} catch {
-			polling = setTimeout(tick, 3000);
-			return;
-		}
-		if (!job) {
-			following = null;
-			emit('fetch-done', { bank, status: { stage: 'error', message: 'the fetch stopped' } });
-			return;
-		}
-		const st = toStatus(job);
-		status[bank] = st;
-		const key = `${st.stage}|${st.message}|${JSON.stringify(st.ask ?? null)}|${st.qr ?? ''}|${st.screen}`;
-		if (finished(job.status)) {
-			following = null;
-			invalidate();
-			const added = job.result?.added ?? job.result?.new ?? null;
-			emit('fetch-done', { bank, kind: job.kind ?? 'fetch', status: st, warnings: job.warnings ?? [], lastRun: { outcome: job.status === 'done' ? 'done' : job.status, added, total: job.result?.total, read: job.result?.lines, matched: job.result?.matched, held: job.result?.held } });
-			emit('snapshot', {});
-			return;
-		}
-		if (key !== last) emit('fetch-status', { bank, status: st });
-		last = key;
-		polling = setTimeout(tick, 1500);
-	};
-	polling = setTimeout(tick, 600);
+	document.addEventListener('visibilitychange', lookForJob);
+	lookForJob();
 }
 
 // ---- the local model's run --------------------------------------------------
@@ -486,18 +492,21 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 		invalidate();
 		return { ok: true };
 	}
-	if ((x = m(/^\/fetch\/(otp|cancel)$/))) {
-		if (x[1] === 'otp') return p2('/jobs/current/answer', { body: { value: String(body?.code ?? '') } });
-		return p2('/jobs/current/cancel', { body: {} });
+	if (path === '/fetch/answer') {
+		const r = await p2(`/jobs/${encodeURIComponent(body.job)}/answer`, { body: { value: String(body.value ?? ''), asks: body.asks } });
+		void look();
+		return r;
 	}
-	if ((x = m(/^\/fetch\/([^/]+?)(\/full)?$/))) {
-		const id = decodeURIComponent(x[1]);
-		if (id.startsWith('inst:')) throw new BridgeError(400, 'This bank has no login in Pennywise 2 yet, so it cannot fetch.');
-		await p2(`/banks/${encodeURIComponent(id)}/fetch${x[2] ? '?full=true' : ''}`, { body: {} });
-		status[id] = { stage: 'running', message: 'Starting', updated: new Date().toISOString() };
-		emit('fetch-start', { bank: id });
-		pollJob(id);
+	if (path === '/fetch/cancel') {
+		takeJobs((await p2(`/jobs/${encodeURIComponent(body?.job || 'all')}/cancel`, { body: {} })).jobs ?? []);
 		return { ok: true };
+	}
+	if (path === '/fetch') {
+		const ids: string[] = (body?.ids ?? []).filter((id: string) => !id.startsWith('inst:'));
+		if (!ids.length) throw new BridgeError(400, 'This bank has no login in Pennywise 2 yet, so it cannot fetch.');
+		const r = await p2('/banks/fetch-many', { body: { ids, full: !!body.full } });
+		takeJobs(r.jobs ?? []);
+		return { not_started: r.not_started ?? [] };
 	}
 	if ((x = m(/^\/banks\/([^/]+)$/)) && method === 'DELETE') {
 		const id = decodeURIComponent(x[1]);

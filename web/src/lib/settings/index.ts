@@ -2,8 +2,8 @@
 // the page and Ctrl+K read this one list.
 import type { IconName } from '#lib/ui/Icon.svelte';
 
-export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'calendar' | 'app' | 'security' | 'people' | 'about' | 'developer';
-export type Section = { id: SectionId; name: string; icon: IconName; only?: 'admin' | 'developer' };
+export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'calendar' | 'app' | 'security' | 'people' | 'about' | 'records' | 'developer';
+export type Section = { id: SectionId; name: string; icon: IconName; only?: 'admin' | 'developer'; /** Not in the list: only a search or a link leads to it. */ quiet?: boolean };
 export const SECTIONS: Section[] = [
 	{ id: 'look', name: 'Look', icon: 'eye' },
 	{ id: 'banks', name: 'Banks', icon: 'bank' },
@@ -15,6 +15,7 @@ export const SECTIONS: Section[] = [
 	{ id: 'security', name: 'Security', icon: 'lock' },
 	{ id: 'people', name: 'People', icon: 'users', only: 'admin' },
 	{ id: 'about', name: 'Privacy and about', icon: 'info' },
+	{ id: 'records', name: 'Fetch records', icon: 'clock', quiet: true },
 	{ id: 'developer', name: 'Developer', icon: 'hash', only: 'developer' }
 ];
 
@@ -28,7 +29,7 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Add a bank', section: 'banks', at: 'add-bank', words: 'sbi hdfc icici axis indmoney new account connect' },
 	{ name: 'Bank login', section: 'banks', words: 'user id customer password otp qr captcha security question answers sbi hdfc icici axis' },
 	{ name: 'Fetch all history', section: 'banks', words: 'old payments statements full past sync' },
-	{ name: 'Fetch log', section: 'banks', words: 'error failed what happened steps' },
+	{ name: 'Fetch records', section: 'records', words: 'fetch log error failed what happened steps pictures photos bank page history' },
 	{ name: 'Remove a bank', section: 'banks', words: 'delete disconnect forget login' },
 	{ name: 'Read the credit card too', section: 'banks', words: 'axis card' },
 	{ name: "Paste the code from this PC's clipboard", section: 'banks', words: 'otp sms copy' },

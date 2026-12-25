@@ -52,7 +52,7 @@
 		animation: in var(--t-slow) var(--ease-settle);
 	}
 	/* Over the tab bar of the phone, never on it. */
-	@media (max-width: 899px) { .toasts { --toast-base: 60px; } }
+	@media (max-width: 899px) { .toasts { --toast-base: calc(60px + var(--dock-h, 0px)); } }
 	.toast.back { opacity: calc(1 - var(--i) * 0.22); }
 	.toasts:focus-within .toast {
 		transform: translateY(calc(var(--i) * -50px));

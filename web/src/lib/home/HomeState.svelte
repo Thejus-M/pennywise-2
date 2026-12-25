@@ -15,7 +15,7 @@
 	{:else if !store.snap}
 		<EmptyState error title="Your payments did not load" text={store.refreshError}><Button kind="main" busy={store.refreshing} onclick={again}>Try again</Button></EmptyState>
 	{:else if ready.length}
-		<EmptyState title="No payments yet" text="A fetch reads your payments from the bank. You type nothing."><Button kind="main" busy={!!store.running} disabled={store.offline} onclick={() => store.startFetch(ready[0].id)}>Fetch {ready[0].label}</Button><Button href="/settings/banks">Add another bank</Button></EmptyState>
+		<EmptyState title="No payments yet" text="A fetch reads your payments from the bank. You type nothing."><Button kind="main" busy={store.anyFetching} disabled={store.offline} onclick={() => store.fetchAll()}>Fetch {ready.length > 1 ? 'all banks' : ready[0].label}</Button><Button href="/settings/banks">Add another bank</Button></EmptyState>
 	{:else}
 		<EmptyState title="Add your first bank" text="Pennywise reads your payments from the bank. You type nothing."><Button kind="main" href="/settings/banks">Add a bank</Button></EmptyState>
 	{/if}

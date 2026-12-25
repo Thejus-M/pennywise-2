@@ -61,6 +61,26 @@ case "$hello" in *'"connector":"hdfc"'*)
   echo '{"t":"end","ok":true,"counts":{}}'
   exit 0;;
 esac
+# Axis: a code of its own, a picture before and after the login, then it reads until the test says so.
+case "$hello" in *'"connector":"axis"'*)
+  wait_for() { n=0; until [ -f "SEEN/$1" ] || [ $n -gt 600 ]; do sleep 0.05; n=$((n+1)); done; }
+  echo '{"t":"progress","stage":"login","msg":"Logging in to Axis"}'
+  echo '{"t":"screen","jpeg_b64":"/9jAAA==","keep":"The login page"}'
+  echo '{"t":"need_otp","digits":6}'; read -r otp
+  case "$otp" in *222222*) ;; *) echo '{"t":"error","code":"fetch","msg":"wrong otp"}'; exit 1;; esac
+  echo '{"t":"progress","stage":"login","msg":"Logged in","logged_in":true}'
+  echo '{"t":"screen","jpeg_b64":"/9jBBA==","keep":"Savings"}'
+  echo '{"t":"screen","jpeg_b64":"/9jCCA=="}'
+  if [ ! -f "SEEN/axis-one-photo" ]; then echo '{"t":"screen","jpeg_b64":"/9jDDA==","keep":"Card"}'; fi
+  wait_for axis-ask
+  if [ -f "SEEN/axis-fail" ]; then echo '{"t":"error","code":"fetch","msg":"The page changed."}'; exit 1; fi
+  echo '{"t":"need_otp","digits":6}'; read -r otp
+  case "$otp" in *333333*) ;; *) echo '{"t":"error","code":"fetch","msg":"wrong otp"}'; exit 1;; esac
+  echo '{"t":"account","ext_ref":"axis:savings:7777","kind":"savings","last4":"7777","name":"Axis savings","currency":"INR"}'
+  echo '{"t":"line","ext_ref":"axis:savings:7777","posted_on":"2026-04-03","text":"AXIS-LINE","amount_minor":-10000,"balance_minor":90000,"ordinal":0}'
+  echo '{"t":"end","ok":true,"counts":{}}'
+  exit 0;;
+esac
 echo '{"t":"hello","protocol":1,"connector":"sbi","version":"test"}'
 echo '{"t":"progress","stage":"login","msg":"Logging in"}'
 echo '{"t":"need_otp","digits":6,"channel":"sms","hint":"otp"}'
@@ -593,7 +613,9 @@ async fn tenancy_and_leak_scan() {
         let path = path
             .replace("{username}", "anu")
             .replace("{id}", &anu_txn)
-            .replace("{month}", "2026-04");
+            .replace("{month}", "2026-04")
+            .replace("{seq}", "1")
+            .replace("{n}", "1");
         let body = (method == "POST").then(|| json!({}));
         let anon = t.call(method, &path, &Who::default(), body.clone()).await;
         let as_ravi = t.call(method, &path, &ravi, body).await;
@@ -2037,4 +2059,233 @@ async fn the_fetch_log_is_private_to_the_owner_of_the_bank() {
         .call("GET", &format!("/api/v1/banks/{bank}/log"), &ravi, None)
         .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+}
+
+impl T {
+    fn put(&self, file: &str, text: &str) {
+        std::fs::write(self.dir.path().join(file), text).unwrap();
+    }
+    async fn add_bank(&self, who: &Who, bank: &str) -> String {
+        let body = json!({"bank": bank, "username": "anu", "password": "anu-bank-pass"});
+        let r = self.call("POST", "/api/v1/banks", who, Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        r.body["id"].as_str().unwrap().to_string()
+    }
+    async fn fetch_many(&self, who: &Who, ids: &[&str]) -> Value {
+        let body = json!({ "ids": ids });
+        let r = self
+            .call("POST", "/api/v1/banks/fetch-many", who, Some(body))
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        r.body
+    }
+    /// The bank's job, as it is now.
+    async fn job_now(&self, who: &Who, bank: &str) -> Value {
+        let r = self.call("GET", "/api/v1/jobs/current", who, None).await;
+        let all = r.body["jobs"].as_array().unwrap().clone();
+        all.into_iter()
+            .find(|j| j["connector_id"] == json!(bank))
+            .unwrap_or(Value::Null)
+    }
+    /// Until the bank's job has this status and asked this many questions.
+    async fn job_at(&self, who: &Who, bank: &str, status: &str, asks: u64) -> Value {
+        for _ in 0..600 {
+            let j = self.job_now(who, bank).await;
+            if j["status"] == json!(status) && j["asks"].as_u64() == Some(asks) {
+                return j;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never {status}: {}", self.job_now(who, bank).await);
+    }
+    async fn answer(&self, who: &Who, job: &str, code: &str, asks: u64) -> StatusCode {
+        let body = json!({"value": code, "asks": asks});
+        self.call(
+            "POST",
+            &format!("/api/v1/jobs/{job}/answer"),
+            who,
+            Some(body),
+        )
+        .await
+        .status
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_banks_fetch_together_and_a_code_reaches_only_its_own_bank() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let axis = t.add_bank(&boss, "axis").await;
+    let sbi = t.add_bank(&boss, "sbi").await;
+    t.fetch_many(&boss, &[&axis, &sbi]).await;
+    // One login at a time: SBI sends no code before Axis is logged in.
+    t.job_at(&boss, &axis, "need_otp", 1).await;
+    assert_eq!(t.job_now(&boss, &sbi).await["status"], json!("waiting"));
+    t.put("clip", "222222");
+    // Axis took the copied code; it reads on while SBI asks. The same code does not go to SBI.
+    let a = t.job_at(&boss, &axis, "running", 1).await;
+    let s = t.job_at(&boss, &sbi, "need_otp", 1).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(t.job_now(&boss, &sbi).await["status"], json!("need_otp"));
+    let (a, s) = (a["id"].as_str().unwrap(), s["id"].as_str().unwrap());
+    // A second question from Axis: now two banks wait, and a copied code goes to nobody.
+    t.put("axis-ask", "");
+    t.job_at(&boss, &axis, "need_otp", 2).await;
+    t.put("clip", "123456");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(t.job_now(&boss, &axis).await["status"], json!("need_otp"));
+    assert_eq!(t.job_now(&boss, &sbi).await["status"], json!("need_otp"));
+    // Which one is meant must be said, and for which question.
+    assert_eq!(
+        t.answer(&boss, "current", "333333", 2).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        t.answer(&boss, a, "333333", 1).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(t.answer(&boss, a, "333333", 2).await, StatusCode::OK);
+    t.job_at(&boss, &axis, "done", 2).await;
+    // Alone again, SBI still does not take what was copied while two waited.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(t.job_now(&boss, &sbi).await["status"], json!("need_otp"));
+    assert_eq!(t.answer(&boss, s, "123456", 1).await, StatusCode::OK);
+    let j = t.job_at(&boss, &sbi, "done", 1).await;
+    assert_eq!(j["result"]["added"], json!(1), "{j}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_bank_fails_the_other_saves_and_stop_all_ends_every_fetch() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let axis = t.add_bank(&boss, "axis").await;
+    let sbi = t.add_bank(&boss, "sbi").await;
+    let r = t.fetch_many(&boss, &[&axis, "no-such-bank", &sbi]).await;
+    assert_eq!(r["not_started"][0]["id"], json!("no-such-bank"), "{r}");
+    let j = t.job_at(&boss, &axis, "need_otp", 1).await;
+    t.answer(&boss, j["id"].as_str().unwrap(), "222222", 1)
+        .await;
+    let j = t.job_at(&boss, &sbi, "need_otp", 1).await;
+    t.put("axis-fail", "");
+    t.put("axis-ask", "");
+    t.job_at(&boss, &axis, "failed", 1).await;
+    t.answer(&boss, j["id"].as_str().unwrap(), "123456", 1)
+        .await;
+    t.job_at(&boss, &sbi, "done", 1).await;
+    // Both again; "stop all" ends the one that logs in and the one that waits for its turn.
+    t.fetch_many(&boss, &[&sbi, &axis]).await;
+    t.job_at(&boss, &sbi, "need_otp", 1).await;
+    // The same bank twice: one fetch.
+    let r = t.fetch_many(&boss, &[&sbi]).await;
+    assert_eq!(r["not_started"][0]["code"], json!("busy"), "{r}");
+    let r = t
+        .call("POST", "/api/v1/jobs/all/cancel", &boss, Some(json!({})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    t.job_at(&boss, &axis, "cancelled", 0).await;
+    for _ in 0..200 {
+        let s = t.job_now(&boss, &sbi).await["status"].clone();
+        if s == json!("cancelled") || s == json!("failed") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the running fetch did not stop");
+}
+
+/// The fetcher reads a page and does not hear the stop: it shows at once, and the server ends it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fetcher_that_does_not_listen_is_stopped() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let axis = t.add_bank(&boss, "axis").await;
+    t.fetch_many(&boss, &[&axis]).await;
+    let j = t.job_at(&boss, &axis, "need_otp", 1).await;
+    let id = j["id"].as_str().unwrap().to_string();
+    t.answer(&boss, &id, "222222", 1).await;
+    for _ in 0..200 {
+        if t.job_now(&boss, &axis).await["logged_in"] == json!(true) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let url = format!("/api/v1/jobs/{id}/cancel");
+    let r = t.call("POST", &url, &boss, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let j = t.job_now(&boss, &axis).await;
+    let last = j["progress"].as_array().unwrap().last().unwrap();
+    assert_eq!(last, &json!("Stopping…"));
+    let began = std::time::Instant::now();
+    while t.job_now(&boss, &axis).await["status"] != json!("cancelled") {
+        assert!(began.elapsed() < Duration::from_secs(20), "still running");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // The bank can be fetched again.
+    let r = t.fetch_many(&boss, &[&axis]).await;
+    assert_eq!(r["jobs"].as_array().map(Vec::len), Some(1), "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_log_keeps_pictures_after_the_login_only_and_only_for_the_owner() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let axis = t.add_bank(&boss, "axis").await;
+    t.put("axis-fail", "");
+    t.put("axis-ask", "");
+    for round in 1..=11u32 {
+        // The last fetch has one picture: it empties the second one of the fetch it overwrites.
+        if round == 11 {
+            t.put("axis-one-photo", "");
+        }
+        t.fetch_many(&boss, &[&axis]).await;
+        let j = t.job_at(&boss, &axis, "need_otp", 1).await;
+        t.answer(&boss, j["id"].as_str().unwrap(), "222222", 1)
+            .await;
+        t.job_at(&boss, &axis, "failed", 1).await;
+        // The log is written just after the end.
+        for _ in 0..200 {
+            let r = t
+                .call("GET", &format!("/api/v1/banks/{axis}/log"), &boss, None)
+                .await;
+            if r.body["logs"][0]["seq"] == json!(round) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    let r = t
+        .call("GET", &format!("/api/v1/banks/{axis}/log"), &boss, None)
+        .await;
+    assert!(r.body["logs"].is_array(), "{} {}", r.status, r.raw);
+    let logs = r.body["logs"].as_array().unwrap();
+    assert_eq!(logs.len(), 10, "{}", r.raw);
+    let steps = |l: &Value| -> Vec<String> {
+        l["photos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["step"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(steps(&logs[0]), ["Savings"]);
+    assert_eq!(steps(&logs[1]), ["Savings", "Card"]);
+    assert!(!r.raw.contains("The login page") && !r.raw.contains("jpeg"));
+    let photo = |seq: u32, n: u32| format!("/api/v1/banks/{axis}/log/{seq}/photos/{n}");
+    assert_eq!(
+        t.call("GET", &photo(11, 0), &boss, None).await.status,
+        StatusCode::OK
+    );
+    // The overwritten fetch, an empty place and "no fetch" have nothing.
+    for (seq, n) in [(1, 0), (11, 1), (0, 0)] {
+        let r = t.call("GET", &photo(seq, n), &boss, None).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{seq}/{n}");
+    }
+    // Another user of this server, logged in, gets nothing either.
+    t.signup(&boss, "ravi", "ravi-long-password-1").await;
+    let ravi = t.login("ravi", "ravi-long-password-1").await;
+    let r = t.call("GET", &photo(11, 0), &ravi, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+    let nobody = Who::default();
+    let r = t.call("GET", &photo(11, 0), &nobody, None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }

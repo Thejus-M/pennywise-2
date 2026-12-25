@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { dayWords } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Menu from '#lib/ui/Menu.svelte';
 	import { springOut } from '#lib/motion.ts';
 	import { flip } from 'svelte/animate';
 	// Accounts: every bank, its accounts and cards, when it was last
@@ -69,7 +70,8 @@
 		{#snippet actions()}
 			<Button pressed={arranging} onclick={() => (arranging = !arranging)}>{arranging ? 'Done' : 'Arrange'}</Button>
 			<Button href="/settings/banks">Set up banks</Button>
-			<Button kind="tonal" disabled={!!store.running} onclick={() => store.fetchAll()}>{store.running ? 'Fetching…' : 'Fetch all'}</Button>
+			<Button kind="tonal" disabled={store.offline} onclick={() => store.fetchOrShow()}>{store.anyFetching ? 'Show the fetch' : 'Fetch all'}</Button>
+			{#if !store.anyFetching}<Menu label="More ways to fetch" items={[{ icon: 'calendar', label: 'Fetch all history', ask: 'Read everything the banks keep? It is slow. You need it only once.', run: () => store.fetchAll(true) }]} />{/if}
 		{/snippet}
 	</PageHeader>
 
@@ -97,16 +99,15 @@
 								<td class="sub">{#if l.network}<span class="net"><NetworkMark network={l.network} size={12} /></span>{/if}{l.label}{#if l.lockable}<AccountLock accountId={l.id} />{@render since(b, l.id)}{/if}</td>
 								<td class="r" class:debit={l.tone === 'debit'} class:credit={l.tone === 'credit'}>{#if l.amount}<span class="num">{l.amount}</span>{/if}{#if l.word}<span class="sub gap">{l.word}</span>{/if}</td>
 								<td>{#if l.lockable}<Sparkline accountId={l.id} />{/if}</td>
-								<td>{#if i === 0}<span class="st {f}"><span class="dot"></span>{store.running === b.id ? 'fetching now' : ago(store.lastFetched[b.txdb], store.now)}</span>{/if}</td>
+								<td>{#if i === 0}<span class="st {f}"><span class="dot"></span>{store.fetching(b.id) ? 'fetching now' : ago(store.lastFetched[b.txdb], store.now)}</span>{/if}</td>
 								<td class="r act">
 									{#if i === 0}
-										{#if st?.message}<details class="log inline"><summary>Log <Icon name="down" size={12} /></summary><pre>{st.message}</pre></details>{/if}
 										{#if !b.configured || !b.installed}
 											<Button small href="/settings/banks">Set up</Button>
-										{:else if store.running === b.id}
-											<Button kind="tonal" small onclick={() => store.cancelFetch()}>Cancel</Button>
+										{:else if store.fetching(b.id)}
+											<Button kind="tonal" small onclick={() => store.cancelFetch(b.id)}>Cancel</Button>
 										{:else}
-											<Button kind="tonal" small disabled={!!store.running || store.offline} onclick={() => store.startFetch(b.id)}>Fetch</Button>
+											<Button kind="tonal" small disabled={store.offline} onclick={() => store.startFetch(b.id)}>Fetch</Button>
 										{/if}
 									{/if}
 								</td>
@@ -114,7 +115,7 @@
 						{/each}
 						{#if st?.message || f === 'mismatch' || b.notes?.length}
 							<tr class="says"><td></td><td colspan="5">
-								{#if st?.message}<span class="sub">{summary(st.message)}</span>{/if}
+								{#if st?.message && !store.fetching(b.id)}<span class="sub">{summary(st.message)}</span>{/if}
 								{#if f === 'mismatch'}{#each checksOf(b.txdb) as c (c.key)}<span class="note">{checkText(c)}</span>{/each}<a class="mm" href={checkHref(b.txdb)}>Check the rows in Transactions</a>{/if}
 								{#each b.notes ?? [] as n (n)}<span class="note">{n}</span>{/each}
 							</td></tr>
@@ -134,10 +135,10 @@
 					<span class="logo"><BankMark bank={b.txdb} size={20} /></span>
 					<span class="name"><b>{b.label}</b><span class="sub">{b.login === 'qr' ? 'QR login' : 'OTP login'}</span></span>
 					{#if b.configured && b.installed}
-						{#if store.running === b.id}
-							<Button kind="tonal" onclick={() => store.cancelFetch()}>Cancel</Button>
+						{#if store.fetching(b.id)}
+							<Button kind="tonal" onclick={() => store.cancelFetch(b.id)}>Cancel</Button>
 						{:else}
-							<Button kind="tonal" disabled={!!store.running || store.offline} onclick={() => store.startFetch(b.id)}>Fetch</Button>
+							<Button kind="tonal" disabled={store.offline} onclick={() => store.startFetch(b.id)}>Fetch</Button>
 						{/if}
 					{/if}
 				</header>
@@ -152,10 +153,9 @@
 					<!-- The link follows the mismatch state, not the last fetch message (QA R2-11). -->
 					{#if f === 'mismatch'}{#each checksOf(b.txdb) as c (c.key)}<p class="msg">{checkText(c)}</p>{/each}
 						<a class="mm hit" href={checkHref(b.txdb)}>Check the rows in Transactions</a>{/if}
-					{#if st?.message}
+					{#if st?.message && !store.fetching(b.id)}
 						<p class="msg">{summary(st.message)}</p>
 						{#if f !== 'mismatch' && /mismatch/i.test(st.message)}<a class="mm hit" href={checkHref(b.txdb)}>Check the rows in Transactions</a>{/if}
-						<details class="log"><summary class="hit">Fetch log <Icon name="down" size={14} /></summary><pre>{st.message}</pre></details>
 					{/if}
 				{/if}
 				{#each b.notes ?? [] as n (n)}<p class="note">{n}</p>{/each}
@@ -269,36 +269,6 @@
 		font-weight: 700;
 		color: var(--accent-text);
 	}
-	.log {
-		margin-top: 6px;
-		font-size: 12px;
-		color: var(--dim-2);
-	}
-	.log summary {
-		cursor: pointer;
-		font-weight: 600;
-		list-style: none;
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-	}
-	.log summary::-webkit-details-marker {
-		display: none;
-	}
-	.log[open] summary :global(svg) {
-		transform: rotate(180deg);
-	}
-	.log pre {
-		margin: 6px 0 0;
-		padding: 10px;
-		border-radius: var(--r-md);
-		background: var(--sunken);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-		font-family: var(--mono);
-		max-height: 200px;
-		overflow: auto;
-	}
 	.muted {
 		color: var(--dim-2);
 	}
@@ -322,21 +292,6 @@
 	.acc .says td { height: auto; white-space: normal; padding-top: 0; padding-bottom: 10px; }
 	.acc .act {
 		white-space: nowrap;
-	}
-	.log.inline {
-		display: inline-block;
-		margin: 0 8px 0 0;
-		vertical-align: middle;
-		position: relative;
-	}
-	.log.inline pre {
-		position: absolute;
-		right: 0;
-		top: 26px;
-		z-index: 5;
-		width: min(560px, 60vw);
-		box-shadow: var(--elev);
-		text-align: left;
 	}
 	.acc tr.first td {
 		border-top: 1px solid var(--sep);

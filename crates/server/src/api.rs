@@ -471,7 +471,7 @@ pub async fn banks(State(st): State<AppState>, who: Authed, db: UserDb) -> ApiRe
         }
     }
     Ok(Json(
-        json!({ "banks": banks, "job": job, "clipboard": clipboard }),
+        json!({ "banks": banks, "job": job, "jobs": crate::jobs::all(&st, &db), "clipboard": clipboard }),
     ))
 }
 
@@ -495,45 +495,105 @@ pub async fn bank_fetch(
     Ok(Json(json!({ "job": job })))
 }
 
-/// The latest picture of the bank's page during a fetch (JPEG, never cached).
-pub async fn job_screen(
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FetchMany {
+    ids: Vec<String>,
+    #[serde(default)]
+    full: bool,
+}
+
+/// Several banks at once. The logins go one after the other, the reading
+/// overlaps (crate::jobs). A bank that cannot start never stops the others.
+pub async fn banks_fetch(
     State(st): State<AppState>,
+    who: Authed,
     db: UserDb,
-) -> ApiResult<axum::response::Response> {
+    Json(b): Json<FetchMany>,
+) -> ApiResult<Json<Value>> {
+    if b.ids.is_empty() || b.ids.len() > 20 {
+        return Err(crate::error::ApiError::invalid("ids: 1-20 banks"));
+    }
+    let admin = is_admin(&who);
+    let mut not_started = Vec::new();
+    for id in b.ids {
+        if let Err(e) = crate::jobs::start(&st, db.clone(), id.clone(), b.full, admin).await {
+            not_started.push(json!({ "id": id, "code": e.code, "message": e.message }));
+        }
+    }
+    Ok(Json(
+        json!({ "jobs": crate::jobs::all(&st, &db), "not_started": not_started }),
+    ))
+}
+
+fn picture(jpeg: Vec<u8>) -> axum::response::Response {
     use axum::response::IntoResponse;
-    let jpeg = crate::jobs::screen(&st, &db).ok_or_else(crate::error::ApiError::not_found)?;
-    Ok((
+    (
         [
             (axum::http::header::CONTENT_TYPE, "image/jpeg"),
             (axum::http::header::CACHE_CONTROL, "no-store"),
         ],
         jpeg,
     )
-        .into_response())
+        .into_response()
 }
 
+/// A picture of the bank's page from a kept fetch (JPEG, never cached).
+pub async fn bank_photo(
+    db: UserDb,
+    Path((id, seq, n)): Path<(String, i64, i64)>,
+) -> ApiResult<axum::response::Response> {
+    Ok(picture(db.bank_photo(id, seq, n).await?))
+}
+
+/// The latest picture of the bank's page during a fetch (JPEG, never cached).
+/// `id`: a job, or `current` when there is only one.
+pub async fn job_screen(
+    State(st): State<AppState>,
+    db: UserDb,
+    Path(id): Path<String>,
+) -> ApiResult<axum::response::Response> {
+    let jpeg = crate::jobs::screen(&st, &db, &id).ok_or_else(crate::error::ApiError::not_found)?;
+    Ok(picture(jpeg))
+}
+
+/// `jobs`: the last fetch of each bank, in the order they started. `job`: the
+/// one that runs now, else the last one.
 pub async fn job(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({ "job": crate::jobs::current(&st, &db) })))
+    Ok(Json(json!({
+        "job": crate::jobs::current(&st, &db), "jobs": crate::jobs::all(&st, &db)
+    })))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answer {
     value: String,
+    /// The number of the question it answers (`asks` of the job).
+    asks: Option<u64>,
 }
 
 pub async fn job_answer(
     State(st): State<AppState>,
     db: UserDb,
+    Path(id): Path<String>,
     Json(a): Json<Answer>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(
-        json!({ "job": crate::jobs::answer(&st, &db, a.value).await? }),
+        json!({ "job": crate::jobs::answer(&st, &db, &id, a.value, a.asks).await? }),
     ))
 }
 
-pub async fn job_cancel(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({ "job": crate::jobs::cancel(&st, &db).await? })))
+/// `id`: a job, `current` when there is only one, or `all`.
+pub async fn job_cancel(
+    State(st): State<AppState>,
+    db: UserDb,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    crate::jobs::cancel(&st, &db, &id).await?;
+    Ok(Json(json!({
+        "job": crate::jobs::current(&st, &db), "jobs": crate::jobs::all(&st, &db)
+    })))
 }
 
 /// People I split with, what each owes, and their parts.

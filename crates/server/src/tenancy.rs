@@ -591,6 +591,7 @@ impl UserDb {
         self.with(move |v| {
             bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
             Self::server_cmd(v, "bank.remove", &json!({ "id": id }))?;
+            bank::empty_photos(&v.blobs, &id, None)?;
             Ok(bank::clear_secret(&v.blobs, &id)?)
         })
         .await?;
@@ -604,6 +605,15 @@ impl UserDb {
         self.with(move |v| {
             bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
             Ok(bank::fetch_logs(&v.blobs, &id)?)
+        })
+        .await
+    }
+
+    /// One picture of a kept fetch of this user's bank; 404 for any other id.
+    pub async fn bank_photo(&self, id: String, seq: i64, n: i64) -> ApiResult<Vec<u8>> {
+        self.with(move |v| {
+            bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
+            bank::fetch_photo(&v.blobs, &id, seq, n)?.ok_or_else(ApiError::not_found)
         })
         .await
     }
