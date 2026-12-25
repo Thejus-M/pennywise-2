@@ -69,7 +69,7 @@
 <style>
 	.two { display: grid; grid-template-columns: 264px minmax(0, 720px); gap: 32px; align-items: start; }
 	@media (max-width: 1099px) { .two { grid-template-columns: 200px minmax(0, 1fr); gap: 20px; } }
-	.nav { position: sticky; top: 16px; }
+	.nav { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; scrollbar-width: thin; }
 	h2 { margin: 0; font-size: var(--t-lg); font-weight: 700; }
 	.part { display: grid; gap: 16px; min-width: 0; }
 	/* The parts of a section share these; each one only adds what is its own. */

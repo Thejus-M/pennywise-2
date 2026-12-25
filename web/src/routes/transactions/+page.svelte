@@ -159,7 +159,7 @@
 <svelte:head><title>Transactions · pennywise</title></svelte:head>
 
 {#if store.wide}
-	<div class="page" class:alone={!current} style="--detail-w: {detailW}px">
+	<div class="page fills-window" class:alone={!current} style="--detail-w: {detailW}px">
 		<section class="center" aria-label="Transactions">
 			<div class="top">
 				<h1>Transactions</h1>
