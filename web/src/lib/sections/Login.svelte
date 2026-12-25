@@ -2,12 +2,13 @@
 	import Button from '#lib/ui/Button.svelte';
 	import { api } from '#lib/api.ts';
 	import { replay } from '#lib/motion.ts';
-	import { demoAvailable, demoLogin, openedOffline, recover } from '#lib/p2/bridge.ts';
+	import { demoAvailable, demoLogin, lockedUser, openedOffline, recover, unlockedHere } from '#lib/p2/bridge.ts';
 	import * as device from '#lib/device.ts';
 	import { p2 } from '#lib/p2/client.ts';
 	import { onMount } from 'svelte';
 	import RecoveryCode from '#lib/auth/RecoveryCode.svelte';
 	import { codeFrom } from '#lib/shell/ask.ts';
+	import * as finger from '#lib/auth/fingerprint.ts';
 	let formEl = $state<HTMLFormElement>();
 	let { onlogin, note = '' }: { onlogin: (offline?: boolean) => void; note?: string } = $props();
 	let username = $state('');
@@ -27,8 +28,37 @@
 			invite = location.hash.slice(1);
 			mode = 'signup';
 		}
+		if (mode === 'login' && finger.saved()) {
+			// Only for a session that is logged in: the finger opens the vault, not the account.
+			const user = await lockedUser();
+			if (user && finger.saved(user)) {
+				locked = username = user;
+				void byFinger(true);
+			}
+		}
 		demo = await demoAvailable();
 	});
+	let locked = $state('');
+	/** `alone`: asked when the page opened. Some browsers want a tap first; then the button is there. */
+	async function byFinger(alone = false) {
+		busy = true;
+		error = '';
+		try {
+			const r = await finger.unlock(locked);
+			if (r === 'open') {
+				unlockedHere();
+				return await signedIn('');
+			}
+			if (r === 'gone') {
+				locked = '';
+				error = 'The fingerprint does not work here any more. Log in with your password, then turn it on again in Settings, Security.';
+			}
+		} catch (err) {
+			if (!alone) error = (err as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
 
 	/** Open the data saved on this device for the user the server just accepted. */
 	async function signedIn(pw: string) {
@@ -124,12 +154,16 @@
 	<form onsubmit={submit} bind:this={formEl} class="col enter">
 
 			{#if note && mode === 'login'}<p class="cap dim2" role="status">{note}</p>{/if}
+			{#if locked && mode === 'login'}
+				<Button kind="main" icon="finger" {busy} onclick={() => byFinger()}>Unlock with your fingerprint</Button>
+				<p class="cap dim2 or">or type the password of {locked}</p>
+			{/if}
 			{#if mode === 'signup'}<p class="cap dim2">Make your account. Your payments stay in your own locked vault.</p>{/if}
 			{#if mode === 'recover'}<p class="cap dim2">You need the recovery code that you got when you made the account. Without it nobody can open this vault, also not the admin.</p>{/if}
 			<label>
 				<span class="label">Username</span>
 				<!-- svelte-ignore a11y_autofocus -->
-				<input bind:value={username} autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required />
+				<input bind:value={username} autocomplete="username" autocapitalize="none" spellcheck="false" autofocus={!finger.saved()} required />
 			</label>
 			{#if mode === 'recover'}
 				<label>
@@ -154,7 +188,7 @@
 				</label>
 			{/if}
 			{#if error}<p class="cap debit" role="alert">{error}</p>{/if}
-			<Button type="submit" kind="main" disabled={busy || !password || !username}>
+			<Button type="submit" kind={locked && mode === 'login' ? 'tonal' : 'main'} disabled={busy || !password || !username}>
 				{busy ? 'Checking…' : mode === 'signup' ? 'Make account' : mode === 'recover' ? 'Set new password' : 'Log in'}
 			</Button>
 			{#if mode === 'login'}
@@ -179,5 +213,6 @@
 	input:focus { outline: 2px solid var(--focus); border-color: transparent; }
 	p { margin: 0; line-height: 1.45; }
 	.cap { font-size: 13px; }
+	.or { text-align: center; }
 	.link { min-height: 44px; padding: 0 12px; background: none; border: 0; justify-self: center; text-decoration: underline; }
 </style>

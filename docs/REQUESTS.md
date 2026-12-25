@@ -30,7 +30,7 @@ in conversation and the bugs found on the way.
 | R20 | HDFC and ICICI QR in the widget's styled look | Done |
 | R21 | Admin can clear a user's data and keep the login | Done |
 | R22 | Passcode in place of the password on a trusted device | Done (6 digits, 5 tries) |
-| R23 | Passkeys and the fingerprint reader | Waiting for HTTPS (step 12): needs the DuckDNS name and token |
+| R23 | Passkeys and the fingerprint reader | Done as an unlock: the phone's finger, face or screen lock opens the vault of a session that is logged in (WebAuthn PRF). It never logs in |
 | R24 | See the bank's page live while a fetch runs (laptop and phone) | Done |
 | R25 | First fetch reads the whole history; later fetches only from the last saved day | Done: HDFC cards (past statements), HDFC savings (financial years), SBI savings (all pages), SBI card (View more, 180-day ranges back to the calendar's oldest bright day); "Read all history again" button |
 | R26 | Cancel always logs out of the bank, for every bank | Done (cancel stops at once; logout step shown) |
