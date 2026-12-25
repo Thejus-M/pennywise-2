@@ -30,9 +30,9 @@
 {#if shown}
 <Sheet title="Bill days" sub="{card.bank} ••{card.last4}" size={420} onclose={() => (shown = false)}>
 	<form id={id} onsubmit={save}>
-		<label><span>Bill closes on day</span><input inputmode="numeric" maxlength="2" placeholder="1–31" bind:value={closes} /></label>
-		<label><span>Pay by day</span><input inputmode="numeric" maxlength="2" placeholder="1–31" bind:value={due} /></label>
-		<p>Both are on the paper or email bill. A month with fewer days uses its last day.</p>
+		<label><span>Bill generation day</span><input inputmode="numeric" maxlength="2" placeholder="1–31" bind:value={closes} /></label>
+		<label><span>Payment due day</span><input inputmode="numeric" maxlength="2" placeholder="1–31" bind:value={due} /></label>
+		<p>The bill calls them “Statement date” and “Payment due date”. Type only the day of the month. A month with fewer days uses its last day.</p>
 		{#if !valid}<p class="debit" role="alert">{due && !closes ? 'Enter the closing day too.' : 'A day is from 1 to 31.'}</p>{/if}
 	</form>
 	{#snippet foot()}
