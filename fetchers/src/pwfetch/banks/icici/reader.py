@@ -260,6 +260,39 @@ def card_details(text: str) -> dict:
     return found
 
 
+_CYCLE = re.compile(r"Billing cycle\s*\(\s*(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s*-\s*\d{1,2}\s+[A-Za-z]{3}", re.I)
+_STATEMENT = re.compile(r"Total statement amount\s*₹\s?([\d,]+(?:\.\d{1,2})?)\s*Amount paid\s*₹\s?([\d,]+(?:\.\d{1,2})?)", re.I)
+
+
+def last_close(text: str, today: date | None = None) -> str | None:
+    """"Billing cycle(13 Nov - 14 Dec)" on the CURRENT tab: the cycle that runs
+    now. Its first day is the day the last bill closed."""
+    today = today or _today()
+    m = _CYCLE.search(text)
+    month = _MONTHS.get(m.group(2).title()) if m else None
+    if not month:
+        return None
+    for year in (today.year, today.year - 1):
+        try:
+            d = date(year, month, int(m.group(1)))
+        except ValueError:
+            continue
+        if d <= today:
+            return d.isoformat() if (today - d).days <= 62 else None
+    return None
+
+
+def bill_breakdown(page) -> dict:
+    """The page's own "Amount Due Breakdown": {statementAmount, amountPaid}. It
+    is in the page also while its small window is closed; nothing is clicked."""
+    try:
+        text = page.evaluate("() => document.body.textContent || ''")
+    except PlaywrightError:
+        return {}
+    m = _STATEMENT.search(re.sub(r"\s+", " ", text))
+    return {"statementAmount": f"₹{m.group(1)}", "amountPaid": f"₹{m.group(2)}"} if m else {}
+
+
 # No OTP step here, deliberately. Earlier runs kept hitting one, and it
 # turned out the probe summoned it itself by clicking the card page's eye
 # toggle, which unmasks the card number and expiry. Nothing this fetcher
@@ -370,6 +403,8 @@ _ROWS_JS = r"""() => {
       date: d.textContent.trim(),
       lines: (row.innerText || '').split('\n').map(s => s.trim()).filter(Boolean),
       color: a ? getComputedStyle(a).color : '',
+      // The bank's own number of the payment. It is on the page but not shown.
+      ref: ((row.querySelector('[class*=billNumber]') || {}).textContent || '').replace(/\D/g, ''),
     });
   }
   return out;
@@ -419,7 +454,8 @@ def parse_row(raw: dict) -> dict | None:
     else:                                             # the signals disagree: the status word decides
         direction, certain = ("credit" if status == "Received" else "debit"), False
     return {"merchant": name, "date_text": raw["date"], "amount": amount, "direction": direction,
-            "sign_certain": certain, "sign": sign, "status": status, "rewards": rewards, "color": raw.get("color", "")}
+            "sign_certain": certain, "sign": sign, "status": status, "rewards": rewards, "color": raw.get("color", ""),
+            "ref": raw.get("ref") or ""}
 
 
 def assign_years(date_texts: list[str], today: date | None = None) -> list[date | None]:
@@ -460,44 +496,83 @@ def _key(row: dict) -> tuple:
     return (row["date_text"], round(signed, 2), _letters(row["merchant"])[:8])
 
 
+def _jumps_back_up(text: str, before: str) -> bool:
+    """The list is newest first. True when this day is newer than the row above
+    it, so the page started to repeat itself. December below January is only
+    the year before."""
+    def at(t: str) -> tuple[int, int]:
+        day_s, mon = t.split()
+        return _MONTHS.get(mon) or 0, int(day_s)
+    (month, day_), (month0, day0) = at(text), at(before)
+    return (month, day_) > (month0, day0) and month - month0 <= 6
+
+
 def dedupe_passes(rows: list[dict]) -> list[dict]:
-    """The page can hold the list several times over (the loader appends it
-    again, or the button was pressed twice). Split the sequence into passes
-    (a new pass starts where the first row's key, and the second's, come
-    round again), then merge them as a multiset union: per key the largest
-    count seen in any one pass, the longest name seen, and the order of the
-    longest pass. Two genuine identical rows survive; a repeat adds nothing."""
+    """The page can hold the list several times over: the loader appends it
+    again, the button was pressed twice, or the next page begins with rows of
+    the last one. Split the sequence into passes. A new pass starts where the
+    first row's key, and the second's, come round again, or where a row that
+    was seen comes again out of the order of the days. Then merge the passes as
+    a multiset union, in the order of the days: per key the largest count seen
+    in any one pass, and the longest name seen. Two genuine identical rows
+    survive; a repeat adds nothing."""
     if not rows:
         return []
     keys = [_key(r) for r in rows]
     starts = [0]
     for i in range(1, len(rows)):
-        if keys[i] != keys[0]:
-            continue
-        if len(rows) - i >= 2 and len(rows) >= 2 and keys[i + 1] != keys[1]:
-            continue
-        starts.append(i)
-    passes = [rows[a:b] for a, b in zip(starts, starts[1:] + [len(rows)])]
-    longest = max(passes, key=len)
-    best_name: dict[tuple, str] = {}
-    count: Counter = Counter()
-    for p in passes:
+        whole = keys[i] == keys[0] and not (len(rows) - i >= 2 and keys[i + 1] != keys[1])
+        part = keys[i] in keys[starts[-1]:i] and _jumps_back_up(rows[i]["date_text"], rows[i - 1]["date_text"])
+        if whole or part:
+            starts.append(i)
+    out: list[dict] = []
+    for a, b in zip(starts, starts[1:] + [len(rows)]):
         seen: Counter = Counter()
-        for r in p:
+        at = -1                                    # where the row above stands in `out`
+        for r in rows[a:b]:
             k = _key(r)
             seen[k] += 1
-            if len(r["merchant"]) > len(best_name.get(k, "")):
-                best_name[k] = r["merchant"]
-        for k, n in seen.items():
-            count[k] = max(count[k], n)
-    out, used = [], Counter()
-    for pool in (longest, *passes):          # leftovers from shorter passes go after the longest pass
-        for r in pool:
-            k = _key(r)
-            if used[k] < count[k]:
-                used[k] += 1
-                out.append({**r, "merchant": best_name[k]})
-    return out
+            same = [n for n, o in enumerate(out) if _key(o) == k]
+            if len(same) >= seen[k]:
+                at = same[seen[k] - 1]
+            else:
+                at += 1
+                out.insert(at, dict(r))
+    best_name: dict[tuple, str] = {}
+    for r in rows:
+        k = _key(r)
+        if len(r["merchant"]) > len(best_name.get(k, "")):
+            best_name[k] = r["merchant"]
+    return [{**r, "merchant": best_name.get(_key(r), r["merchant"])} for r in out]
+
+
+def one_of_each(rows: list[dict]) -> list[dict]:
+    """After a bill closes, the page shows some payments in two places: under
+    "Unbilled" and under "Billed". Such a pair is one payment, and the billed
+    row stays. Rows with the bank's own number: the same number is the same
+    payment, another number is another one. Rows without it: the same day,
+    amount and name, one in each place. Two equal rows in one place are two
+    payments."""
+    drop: set[int] = set()
+    for i, r in enumerate(rows):
+        for j in range(i + 1, len(rows)):
+            o = rows[j]
+            if i in drop or j in drop:
+                continue
+            refs = r.get("ref") or "", o.get("ref") or ""
+            places = {r.get("status"), o.get("status")}
+            if _key(r) != _key(o):
+                continue
+            if all(refs):
+                if refs[0] != refs[1]:
+                    continue
+            elif places != {"Billed", "Unbilled"}:
+                continue
+            gone, stays = (i, j) if o.get("status") == "Billed" else (j, i)
+            drop.add(gone)
+            if len(rows[gone]["merchant"]) > len(rows[stays]["merchant"]):
+                rows[stays] = {**rows[stays], "merchant": rows[gone]["merchant"]}
+    return [r for i, r in enumerate(rows) if i not in drop]
 
 
 def _scrape(page) -> list[dict]:
@@ -518,7 +593,7 @@ def read_transactions(page, today: date | None = None, max_age_days: int = 400) 
     sign_certain, status and rewards. Repeated passes of the list are
     merged first (see dedupe_passes); years are assigned afterwards."""
     raw_rows = _scrape(page)
-    parsed = dedupe_passes(raw_rows)
+    parsed = one_of_each(dedupe_passes(raw_rows))
     if len(parsed) != len(raw_rows):
         print(f"  the page held {len(raw_rows)} rows in the DOM; {len(parsed)} are unique", flush=True)
     dates = assign_years([r["date_text"] for r in parsed], today)

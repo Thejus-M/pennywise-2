@@ -27,7 +27,7 @@ def test_card_figures_from_the_page_text():
     assert card["dueText"] == "Due on 30 Nov 2026"
     assert fetch.card_balance(card) == (125050, False)  # 50,000 less 48,749.50
     assert fetch.card_balance({"totalLimit": "₹50,000", "availableLimit": "₹50,040"}) == (-4000, False)
-    assert fetch.card_balance({"totalDue": "₹1,000", "spentThisCycle": "+₹250.50"}) == (125050, True)
+    assert fetch.card_balance({"totalDue": "₹1,000", "spentThisCycle": "+₹1,250.50"}) == (125050, True)  # "spent" holds the bill
     assert fetch.card_balance({}) == (None, True)
 
 
@@ -47,6 +47,54 @@ def test_a_repeated_list_counts_once_and_true_twins_stay():
     b = {"date_text": "5 Nov", "amount": 5.0, "direction": "debit", "merchant": "B"}
     assert len(reader.dedupe_passes([a, b, a, b])) == 2
     assert len(reader.dedupe_passes([a, dict(a), b])) == 3
+
+
+def test_a_page_that_overlaps_the_last_one_adds_nothing_twice():
+    def r(name, day, amount=10.0):
+        return {"date_text": day, "amount": amount, "direction": "debit", "merchant": name}
+
+    def names(rows):
+        return [x["merchant"] for x in reader.dedupe_passes(rows)]
+
+    a, b, c, d, e = r("Aa", "2 Jan"), r("Bb", "28 Dec"), r("Cc", "15 Dec"), r("Dd", "14 Dec"), r("Ee", "30 Nov")
+    # VIEW MORE appends a page that begins with the last rows of the one before.
+    assert names([a, b, c, d, c, d, e]) == ["Aa", "Bb", "Cc", "Dd", "Ee"]
+    # The longer page came second: the days stay in order, so the years do too.
+    days = [x["date_text"] for x in reader.dedupe_passes([a, b, c, b, c, d, e])]
+    assert days == ["2 Jan", "28 Dec", "15 Dec", "14 Dec", "30 Nov"]
+    # Two real ones on one day stay two, also in a page that overlaps.
+    assert names([a, c, dict(c), d, c, dict(c), d, e]) == ["Aa", "Cc", "Cc", "Dd", "Ee"]
+    # The same payment a year before is another one.
+    assert names([c, a, dict(c), e]) == ["Cc", "Aa", "Cc", "Ee"]
+
+
+def test_a_payment_in_the_billed_and_the_unbilled_list_is_one():
+    def r(name, status, ref="", amount=10.0):
+        return {"date_text": "13 Dec", "amount": amount, "direction": "debit", "merchant": name, "status": status, "ref": ref}
+
+    def got(*rows):
+        return [(x["merchant"], x["status"]) for x in reader.one_of_each(list(rows))]
+
+    # The two places word the shop in two ways; the longer name stays.
+    assert got(r("Corner Snacks", "Unbilled"), r("Corner Snacks -TOWN", "Billed")) == [("Corner Snacks -TOWN", "Billed")]
+    assert got(r("Corner Snacks -TOWN", "Unbilled", "71"), r("Corner Snacks", "Billed", "71")) == [("Corner Snacks -TOWN", "Billed")]
+    # Two payments: two numbers, or two rows in one place.
+    assert len(got(r("Corner Snacks", "Unbilled", "71"), r("Corner Snacks", "Billed", "72"))) == 2
+    assert len(got(r("Corner Snacks", "Unbilled"), r("Corner Snacks", "Unbilled"))) == 2
+    # Two in the one list and one in the other: two.
+    assert len(got(r("Corner Snacks", "Billed"), r("Corner Snacks", "Billed"), r("Corner Snacks", "Unbilled"))) == 2
+
+
+def test_the_cycle_line_tells_when_the_last_bill_closed():
+    day = date(2026, 12, 14)
+    assert reader.last_close("STATEMENTS Billing cycle(13 Nov - 14 Dec) HAVE A DISPUTE?", day) == "2026-11-13"
+    assert reader.last_close("Billing cycle (28 Dec - 5 Jan)", date(2027, 1, 5)) == "2026-12-28"
+    assert reader.last_close("You have no transactions in this billing cycle.", day) is None
+
+
+def test_the_breakdown_is_read_without_a_click(page):
+    page.set_content("<div style='display:none'>Total statement amount <b>₹1,500.50</b> Amount paid <b>₹500</b></div><p>x</p>")
+    assert reader.bill_breakdown(page) == {"statementAmount": "₹1,500.50", "amountPaid": "₹500"}
 
 
 def test_card_lines_drop_pending_and_old_rows_and_sign_by_direction():
@@ -180,6 +228,12 @@ def test_only_days_before_the_saved_ones_are_sent():
 def test_the_bill_the_page_asks_for():
     card = {"dueText": "Due on 30 Nov 2026", "totalDue": "₹1,000", "minimumDue": "₹100"}
     assert fetch.card_bill(card) == {"due_on": "2026-11-30", "statement_minor": 100000, "min_due_minor": 10000}
+    # The page's own breakdown has the whole bill, also after a part payment.
+    assert fetch.card_bill({**card, "statementAmount": "₹1,500"})["statement_minor"] == 150000
+    # What is not billed yet is never the whole of "Total spent".
+    assert fetch.not_billed({**card, "spentThisCycle": "₹1,000"}, 100000) == 0
+    assert fetch.not_billed({"totalDue": "₹0"}, 40000) == 40000
+    assert fetch.not_billed({}, 40000) is None
     # Nothing to pay: no bill is made up.
     assert fetch.card_bill({"totalDue": "₹0"}) == {"due_on": None, "statement_minor": None, "min_due_minor": None}
 

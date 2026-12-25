@@ -1590,6 +1590,27 @@ fn a_new_bill_is_due_when_the_page_does_not_say_when_it_closed() {
     }
 }
 
+/// ICICI's "Total spent" holds the bill too. The bill said "paid" while all of it was to pay.
+#[test]
+fn a_bill_is_not_paid_because_the_page_says_it_was_spent() {
+    let mut v = vault("icici");
+    let mut p = icp(700_00, 700_00, None, Some("2026-12-20")).unwrap();
+    p.figures.unbilled = Some(700_00);
+    v.fetch("2026-12-05", &[ic(&[SHOES], 700_00, Some(p))]);
+    let c = v.cards("2026-12-05").remove(0);
+    assert_eq!((c.parts.left_minor, c.parts.cycle_minor), (700_00, 0));
+    let bill = c.bill.unwrap();
+    assert_eq!(bill.amount_minor, Some(700_00));
+    assert_eq!(bill.due_on.as_deref(), Some("2026-12-20"));
+    // New spends after the bill stay with the next one.
+    let mut p = icp(900_00, 700_00, None, Some("2026-12-20")).unwrap();
+    p.figures.unbilled = Some(900_00);
+    let more = ("2026-12-08", -200_00, "MAT");
+    v.fetch("2026-12-09", &[ic(&[SHOES, more], 900_00, Some(p))]);
+    let c = v.cards("2026-12-09").remove(0);
+    assert_eq!((c.parts.left_minor, c.parts.cycle_minor), (700_00, 200_00));
+}
+
 #[test]
 fn bill_days_set_by_hand_can_be_undone_and_survive_february() {
     let mut v = vault("icici");
