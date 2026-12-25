@@ -2,7 +2,7 @@
 	// What the last 10 fetches of each bank did: the steps, the counts, and pictures of the bank's pages.
 	// For the day something looks wrong. It is not in the list of Settings: a search or "About" leads here.
 	/* eslint-disable @typescript-eslint/no-explicit-any */
-	import { afterNavigate } from '$app/navigation';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { p2 } from '#lib/p2/client.ts';
 	import { day, moment } from '#lib/format.ts';
@@ -14,6 +14,7 @@
 	import Segment from '#lib/ui/Segment.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
+	import FetchLines from './FetchLines.svelte';
 	import { logText, tookText } from './records.ts';
 
 	let banks = $state<any[] | null>(null);
@@ -25,6 +26,8 @@
 	const src = (l: any, p: any) => `/api/v1/banks/${encodeURIComponent(bank)}/log/${l.seq}/photos/${p.n}`;
 	/** The picture of the page where a failed fetch stopped: the last one. */
 	const stopped = (l: any) => (l.photos?.length ?? 0) - 1;
+	/** The counts of each account, when the payments themselves are not known (FetchLines says both). */
+	const plain = (l: any): any[] => (l.result?.run_id ? [] : (l.result?.accounts ?? []));
 	const OUT: Record<string, string> = { done: 'Done', failed: 'Failed', cancelled: 'Stopped' };
 
 	async function pick(id: string) {
@@ -48,8 +51,12 @@
 			failed = true;
 		}
 	}
-	// Also when "See the page" of another bank is tapped here.
-	afterNavigate(() => void load());
+	// At the start (a reload too: no navigation is told then), and when "See the page" of another bank is tapped here.
+	const wanted = $derived(page.url.searchParams.get('bank'));
+	$effect(() => {
+		void wanted;
+		untrack(() => void load());
+	});
 	async function copy(l: any) {
 		try {
 			await navigator.clipboard.writeText(logText(l));
@@ -82,7 +89,7 @@
 					<li>
 						<button type="button" class="rec" aria-expanded={open === l.seq} onclick={() => (open = open === l.seq ? 0 : l.seq)}>
 							<span class="dot {l.outcome}" aria-hidden="true"></span>
-							<span class="nm"><b>{moment(l.started_at)}</b><span class="sub">{OUT[l.outcome] ?? l.outcome} · {l.full ? 'all history' : 'new only'} · {tookText(l)}{l.result ? ` · ${l.result.added} new` : ''}</span></span>
+							<span class="nm"><b>{moment(l.started_at)}</b><span class="sub">{OUT[l.outcome] ?? l.outcome} · {l.full ? 'all history' : 'new only'} · {tookText(l)}{l.result ? ` · ${l.result.added} new, ${l.result.matched ?? 0} already saved` : ''}</span></span>
 							{#if l.photos?.length}<span class="sub ph"><Icon name="image" size={14} />{l.photos.length}</span>{/if}
 							<Icon name={open === l.seq ? 'up' : 'down'} size={16} />
 						</button>
@@ -94,7 +101,7 @@
 									{:else if !l.photos?.length}<p class="sub">No picture of the bank's page was kept for this one.</p>{/if}
 								{/if}
 								{#each l.warnings ?? [] as w, i (i)}<p class="warn">{w}</p>{/each}
-								{#each l.result?.accounts ?? [] as a (a.name)}
+								{#each plain(l) as a (a.name)}
 									<p class="sub"><b>{a.name}</b>: {a.read} read, {a.new} new, {a.already_saved} saved before, {a.held} to look at{a.from ? ` · ${day(a.from)} to ${day(a.to)}` : ''}{a.skipped ? ' · the page was empty' : ''}</p>
 								{/each}
 								{#if (l.photos?.length ?? 0) > (l.outcome === 'failed' ? 1 : 0)}
@@ -102,7 +109,8 @@
 										{#each l.photos as p, i (p.n)}<button type="button" onclick={() => (big = { log: l, at: i })}><img src={src(l, p)} alt="" loading="lazy" /><span>{p.step}</span></button>{/each}
 									</div>
 								{/if}
-								<pre>{(l.steps ?? []).join('\n')}</pre>
+								{#if l.result?.run_id}<FetchLines {bank} log={l} />{/if}
+								<details><summary>Steps</summary><pre>{(l.steps ?? []).join('\n')}</pre></details>
 								<span><Button kind="quiet" small icon="copy" onclick={() => copy(l)}>Copy the record</Button></span>
 							</div>
 						{/if}
@@ -132,7 +140,7 @@
 	.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--dim-4); }
 	.dot.done { background: var(--credit); }
 	.dot.failed { background: var(--debit); }
-	.in { display: grid; gap: 8px; padding: 0 4px 14px 26px; }
+	.in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 4px 14px 26px; }
 	.in p { margin: 0; font-size: 13px; }
 	.bad { color: var(--debit); }
 	.warn { color: var(--pending); }
@@ -142,6 +150,7 @@
 	.stopped { display: block; width: 100%; max-width: 560px; }
 	.stopped img { display: block; width: 100%; border: 1px solid var(--sep); border-radius: var(--r-md); background: #fff; }
 	pre { margin: 0; max-height: 260px; overflow: auto; padding: 10px 12px; border-radius: var(--r-md); background: var(--sunken); color: var(--dim-1); font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+	summary { min-height: 44px; display: flex; align-items: center; color: var(--dim-1); font-size: 13px; cursor: pointer; }
 	.big { display: block; width: 100%; border-radius: var(--r-md); border: 1px solid var(--sep); background: #fff; }
 	@media (max-width: 639px) { .in { padding-left: 4px; } }
 </style>

@@ -598,6 +598,80 @@ fn the_fetch_log_keeps_the_last_ten_fetches_of_each_bank() {
 }
 
 #[test]
+fn a_kept_fetch_lists_its_payments_as_new_or_saved_before() {
+    let mut v = vault();
+    let (_, r) = v.run("bank.add", json!({ "bank": "sbi" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let keep = |v: &V, result: Option<&Value>| {
+        let at = "2026-12-18T11:00:00Z";
+        let l = bank::FetchLog {
+            started_at: at,
+            finished_at: at,
+            full: false,
+            outcome: "done",
+            error: None,
+            steps: &[],
+            warnings: &[],
+            result,
+        };
+        bank::log_fetch(&v.v.blobs, &conn, &l).unwrap();
+    };
+    let a = line("2026-12-01", -100_00, "UPI/DEMO SHOP/1", 900_00, 0);
+    let b = line("2026-12-03", -50_00, "UPI/DEMO CAFE/2", 850_00, 1);
+    let one = v
+        .import(
+            &conn,
+            &read(vec![a.clone(), b.clone()], 850_00, "2026-12-03"),
+        )
+        .unwrap()
+        .1;
+    keep(&v, Some(&one));
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let c = line("2026-12-05", 20_00, "UPI/DEMO FRIEND/3", 870_00, 2);
+    let two = v
+        .import(&conn, &read(vec![a, b, c], 870_00, "2026-12-05"))
+        .unwrap()
+        .1;
+    keep(&v, Some(&two));
+    keep(&v, None);
+    let lines = |seq: i64| bank::fetch_lines(&v.v.main, &v.v.blobs, &conn, seq).unwrap();
+    let states = |seq: i64| -> Vec<(String, String)> {
+        let s = |x: &Value| x.as_str().unwrap().to_string();
+        lines(seq)
+            .unwrap()
+            .iter()
+            .map(|l| (s(&l["on"]), s(&l["state"])))
+            .collect()
+    };
+    let is = |d: &str, s: &str| (d.to_string(), s.to_string());
+    assert_eq!(
+        states(1),
+        [is("2026-12-03", "new"), is("2026-12-01", "new")]
+    );
+    assert_eq!(
+        states(2),
+        [
+            is("2026-12-05", "new"),
+            is("2026-12-03", "saved"),
+            is("2026-12-01", "saved")
+        ]
+    );
+    assert_eq!(lines(2).unwrap()[0]["amount_minor"], json!(20_00));
+    // A fetch that saved nothing, one that is not kept, and another bank's id.
+    assert!(lines(3).is_none() && lines(9).is_none());
+    assert!(
+        bank::fetch_lines(&v.v.main, &v.v.blobs, "other", 2)
+            .unwrap()
+            .is_none()
+    );
+    // The figures too, with the balance of the fetch before.
+    assert_eq!(
+        two["accounts"][0]["balance"],
+        json!({ "as_of": "2026-12-05", "amount_minor": 870_00, "was_minor": 850_00 })
+    );
+}
+
+#[test]
 fn a_no_note_rule_on_hdfc_savings_files_friend_split_paid() {
     let mut t = vault();
     let (_, r) = t.run("bank.add", json!({ "bank": "hdfc" })).unwrap();
