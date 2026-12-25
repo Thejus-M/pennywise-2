@@ -554,11 +554,11 @@ impl UserDb {
     }
 
     pub async fn settings(&self) -> ApiResult<Vec<(String, Value)>> {
-        self.with(|v| Ok(settings::all(&v.main)?)).await
+        self.read(|v| Ok(settings::all(&v.main)?)).await
     }
 
     pub async fn overview(&self, m: Month) -> ApiResult<views::Overview> {
-        self.with(move |v| Ok(views::overview(&v.main, m)?)).await
+        self.read(move |v| Ok(views::overview(&v.main, m)?)).await
     }
 
     pub async fn accounts(&self) -> ApiResult<Vec<views::AccountView>> {
@@ -570,32 +570,32 @@ impl UserDb {
     }
 
     pub async fn held(&self) -> ApiResult<Vec<held::HeldView>> {
-        self.with(|v| Ok(held::held(&v.main)?)).await
+        self.read(|v| Ok(held::held(&v.main)?)).await
     }
 
     pub async fn payees(&self) -> ApiResult<Vec<pennywise_store::payee::PayeeView>> {
-        self.with(|v| Ok(pennywise_store::payee::list(&v.main)?))
+        self.read(|v| Ok(pennywise_store::payee::list(&v.main)?))
             .await
     }
 
     pub async fn categories(&self) -> ApiResult<Vec<views::CategoryView>> {
-        self.with(|v| Ok(views::categories(&v.main)?)).await
+        self.read(|v| Ok(views::categories(&v.main)?)).await
     }
 
     pub async fn txns(&self, f: TxnFilter) -> ApiResult<Vec<views::TxnRow>> {
-        self.with(move |v| Ok(views::txns(&v.main, &f)?)).await
+        self.read(move |v| Ok(views::txns(&v.main, &f)?)).await
     }
 
     pub async fn txn(&self, id: String) -> ApiResult<Option<views::TxnDetail>> {
-        self.with(move |v| Ok(views::txn(&v.main, &id)?)).await
+        self.read(move |v| Ok(views::txn(&v.main, &id)?)).await
     }
 
     pub async fn month(&self, m: Month) -> ApiResult<views::MonthView> {
-        self.with(move |v| Ok(views::month(&v.main, m)?)).await
+        self.read(move |v| Ok(views::month(&v.main, m)?)).await
     }
 
     pub async fn last_seq(&self) -> ApiResult<i64> {
-        self.with(|v| Ok(settings::last_seq(&v.main)?)).await
+        self.read(|v| Ok(settings::last_seq(&v.main)?)).await
     }
 
     /// A command the server runs by itself (a scan): logged as `server`, so the
@@ -721,7 +721,7 @@ impl UserDb {
     /// The last fetches of one of this user's banks, newest first; 404 for
     /// any other id.
     pub async fn bank_log(&self, id: String) -> ApiResult<Vec<Value>> {
-        self.with(move |v| {
+        self.read(move |v| {
             bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
             Ok(bank::fetch_logs(&v.blobs, &id)?)
         })
@@ -730,7 +730,7 @@ impl UserDb {
 
     /// Every payment that a kept fetch of this user's bank brought; 404 for any other id.
     pub async fn bank_lines(&self, id: String, seq: i64) -> ApiResult<Vec<Value>> {
-        self.with(move |v| {
+        self.read(move |v| {
             bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
             bank::fetch_lines(&v.main, &v.blobs, &id, seq)?.ok_or_else(ApiError::not_found)
         })
@@ -739,7 +739,7 @@ impl UserDb {
 
     /// One picture of a kept fetch of this user's bank; 404 for any other id.
     pub async fn bank_photo(&self, id: String, seq: i64, n: i64) -> ApiResult<Vec<u8>> {
-        self.with(move |v| {
+        self.read(move |v| {
             bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
             bank::fetch_photo(&v.blobs, &id, seq, n)?.ok_or_else(ApiError::not_found)
         })

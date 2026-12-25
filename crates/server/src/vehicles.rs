@@ -39,7 +39,7 @@ pub async fn list(db: UserDb) -> ApiResult<Json<Value>> {
 /// `GET /api/v1/vehicles/{id}/photo`.
 pub async fn photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
     let (mime, bytes) = db
-        .with(move |v| vehicle::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
+        .read(move |v| vehicle::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
         .await?;
     let mut h = HeaderMap::new();
     h.insert(
