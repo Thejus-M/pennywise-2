@@ -1,11 +1,11 @@
 // App state: the snapshot, the values worked out from it (with the widget's
 // own Model.js), optimistic edits, the write queue and the live events.
 
-import { buzzResult } from './motion.ts';
+import { buzz, buzzResult } from './motion.ts';
 import { money } from './format.ts';
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
-import { BridgeEvents, invalidate, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
+import { type Fetching, BridgeEvents, invalidate, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { answered, answerText, type Answer, type Delivery, type Target } from './receipts/delivery.ts';
 import { kindOf, mainBill, needsLink, type KindId } from './receipts/kinds.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
@@ -33,6 +33,9 @@ const PART_KEYS: Record<string, string[]> = {
 	recurring: ['recurring', 'recurringFound'],
 	goods: ['goods']
 };
+
+/** The stages of a fetch that is over. */
+const ENDED = ['done', 'error', 'cancelled'];
 
 class Store {
 	snap = $state.raw<Any>(null);
@@ -111,8 +114,18 @@ class Store {
 	homeMonth = $state(M.todayIso().slice(0, 7));
 
 	banks = $state.raw<Any[]>([]);
+	/** The fetches of this round: one row for each bank, in the order they started. */
+	fetches = $state.raw<Fetching[]>([]);
+	/** The last word of each bank's fetch, also of an older one. */
 	fetchStatus = $state.raw<Record<string, Any>>({});
-	running = $state<string | null>(null);
+	readonly fetchingNow = $derived(this.fetches.filter((f) => !ENDED.includes(f.stage)));
+	readonly anyFetching = $derived(this.fetchingNow.length > 0);
+	/** The dock with the fetches: open to its rows, or one line. `dockShut`: the round that was closed. */
+	dockOpen = $state(true);
+	dockShut = $state('');
+	fetching(bank: string): boolean {
+		return this.fetchingNow.some((f) => f.bank === bank);
+	}
 	jobLines = $state.raw<Record<string, string[]>>({});
 
 	private pendingWrites = 0;
@@ -564,9 +577,8 @@ class Store {
 		on('snapshot-error', (d) => (this.refreshError = d.error || 'the data refresh failed'));
 		on('ai', (d) => this.aiProgress(d));
 		on('day-changed', () => (this.today = M.todayIso()));
-		on('fetch-start', (d) => (this.running = d.bank));
-		on('fetch-status', (d) => (this.fetchStatus = { ...this.fetchStatus, [d.bank]: d.status }));
-		on('fetch-done', (d) => this.fetchDone(d));
+		on('fetches', (d) => this.takeFetches(d));
+		on('fetch-done', () => void this.loadBanks());
 		on('job', (d) => {
 			// A scan streams the model's reply token by token: keep far more of it.
 			const lines = [...(this.jobLines[d.job] ?? []), d.line].slice(d.job === 'scan' ? -6000 : -200);
@@ -604,7 +616,6 @@ class Store {
 			const b = await api.get<Any>('/banks');
 			this.banks = b.banks;
 			device.setSaved('banks', JSON.stringify(b.banks));
-			this.running = b.running;
 			const st: Record<string, Any> = {};
 			for (const x of b.banks) st[x.id] = x.status;
 			this.fetchStatus = st;
@@ -615,36 +626,35 @@ class Store {
 
 	// ---- fetching --------------------------------------------------------
 
-	private fetchQueue: string[] = [];
-	/** "Fetch all" also reads each bank's older history (not only what is new). */
-	private fetchQueueFull = false;
-	private fetchedHere = new Set<string>();
-
-	/** `full`: read every statement the bank keeps, not only the new days. */
-	async startFetch(bank: string, full = false) {
+	/** Reads one bank, or several together. `full`: everything the banks keep, not only the new days. */
+	async startFetch(bank: string | string[], full = false) {
+		const ids = Array.isArray(bank) ? bank : [bank];
 		try {
-			await api.post(`/fetch/${bank}${full ? '/full' : ''}`);
-			this.running = bank;
-			this.fetchedHere.add(bank);
+			const r = await api.post<Any>('/fetch', { ids, full });
+			buzz('tap');
+			this.dockShut = '';
+			for (const n of r.not_started ?? []) if (n.code !== 'busy') this.toast(`${this.bankLabel(n.id)}: ${n.message}`, 'debit');
 		} catch (e) {
 			this.toast((e as Error).message, 'debit');
-			this.fetchQueue = [];
 		}
 	}
+	bankLabel = (id: string): string => this.banks.find((b) => b.id === id)?.label ?? 'Bank';
 
-	fetchAll() {
+	/** The fetch button: starts, or shows what runs. */
+	fetchOrShow() {
+		if (!this.anyFetching) return void this.fetchAll();
+		this.dockShut = '';
+		this.dockOpen = true;
+	}
+
+	/** Every bank that is set up, together: the logins one after the other, the reading at the same time. */
+	fetchAll(full = false) {
 		const ids = this.banks.filter((b) => b.configured && b.installed).map((b) => b.id);
 		if (ids.length === 0) {
 			this.toast('No bank is set up yet. Open Settings → Banks.');
 			return;
 		}
-		this.fetchQueue = ids.slice(1);
-		this.fetchQueueFull = true;
-		this.startFetch(ids[0], true);
-	}
-
-	get fetchingAll() {
-		return this.fetchQueue.length > 0;
+		return this.startFetch(ids, full);
 	}
 
 	/** How the last fetch ended, for a moment (the fetch button's tick or cross). */
@@ -656,61 +666,36 @@ class Store {
 		this.outcomeTimer = setTimeout(() => (this.fetchOutcome = null), 1600);
 	}
 
-	private fetchDone(d: Any) {
-		this.running = null;
-		this.fetchStatus = { ...this.fetchStatus, [d.bank]: d.status };
-		const b = this.banks.find((x) => x.id === d.bank);
-		const label = b?.label ?? 'Bank';
-		const run = d.lastRun;
-		const stage = d.status?.stage;
-		if (stage === 'cancelled') {
-			this.fetchQueue = [];
-		} else if (run?.outcome === 'done' || stage === 'done') {
-			if (this.fetchQueue.length === 0) this.showOutcome(true);
-			const n = typeof run?.added === 'number' ? run.added : null;
-			const total = typeof run?.total === 'number' ? ` · ${run.total} saved in total` : '';
-			const held = typeof run?.held === 'number' ? run.held : 0;
-			const matched = typeof run?.matched === 'number' ? run.matched : 0;
-			const read = typeof run?.read === 'number' ? run.read : null;
-			// Say what happened to every line: a line held for review is never saved as new.
-			const detail =
-				read === null
-					? ''
-					: ` (${read} read${matched ? ` · ${matched} already saved` : ''}${held ? ` · ${held} need review` : ''})`;
-			this.toast(
-				(n === null ? `${label} fetch finished` : n > 0 ? `${label}: ${n} new transactions` : `${label}: no new transactions`) + detail + total,
-				held > 0 ? 'debit' : 'credit'
-			);
-			if (held > 0 || n === 0) this.toast(`${label}: see Settings → Banks → Fetch log for what happened to each line.`);
-			// Something the bank did not show (a card that did not open): say it, never hide it.
-			for (const w of d.warnings ?? []) this.toast(w, 'debit');
-		} else {
-			this.showOutcome(false);
-			this.toast(`${label} fetch failed${d.status?.message ? ': ' + d.status.message : ''}`, 'debit');
+	private takeFetches(d: { rows: Fetching[]; lost: number }) {
+		const before = this.fetchingNow.length;
+		this.fetches = d.rows;
+		this.fetchStatus = { ...this.fetchStatus, ...Object.fromEntries(d.rows.map((f) => [f.bank, f])) };
+		if (d.lost) this.toast('The fetch stopped: the server was started again.', 'debit');
+		// The whole round ended: the button says how, and the dock keeps the words.
+		if (before && !this.fetchingNow.length && d.rows.some((f) => f.stage !== 'cancelled')) {
+			const ok = !d.rows.some((f) => f.stage === 'error');
+			this.showOutcome(ok);
+			buzzResult(ok ? 'success' : 'warn');
 		}
-		this.fetchedHere.delete(d.bank);
-		this.loadBanks();
-		if (stage === 'cancelled') return;
-		const next = this.fetchQueue.shift();
-		if (next) this.startFetch(next, this.fetchQueueFull);
-		else this.fetchQueueFull = false;
 	}
 
 	/** Sends the answer to the bank's question. Gives back what went wrong, for the dialog
 	 *  to show: a toast would lie under it. The answer itself is kept nowhere. */
-	async answerBank(code: string): Promise<string> {
+	async answerBank(value: string, f: { job: string; asks: number }): Promise<string> {
 		try {
-			await api.post('/fetch/otp', { code });
+			await api.post('/fetch/answer', { job: f.job, asks: f.asks, value });
 			return '';
 		} catch (e) {
 			return (e as Error).message;
 		}
 	}
 
-	async cancelFetch() {
-		this.fetchQueue = [];
+	/** Stops one bank's fetch, or all of them. */
+	async cancelFetch(bank = '') {
+		const job = bank ? this.fetchingNow.find((f) => f.bank === bank)?.job : '';
+		if (bank && !job) return;
 		try {
-			await api.post('/fetch/cancel');
+			await api.post('/fetch/cancel', { job });
 		} catch (e) {
 			this.toast((e as Error).message, 'debit');
 		}

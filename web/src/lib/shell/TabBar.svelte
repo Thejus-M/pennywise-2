@@ -85,9 +85,9 @@
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" /></svg>
 			<span>Theme: {theme}</span>
 		</button>
-		<button class="stagger-in" style="--i: 5" onclick={() => { open = false; store.fetchAll(); }} disabled={!!store.running || store.offline} use:press>
+		<button class="stagger-in" style="--i: 5" onclick={() => { open = false; store.fetchOrShow(); }} disabled={store.offline} use:press>
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" /></svg>
-			<span>{store.running ? 'Fetching…' : 'Fetch all banks'}</span>
+			<span>{store.anyFetching ? 'Show the fetch' : 'Fetch all banks'}</span>
 		</button>
 		{#if !install.inApp && !install.done}
 			<!-- One tap where the browser can; else the steps in Settings. -->

@@ -108,6 +108,8 @@ def _read_statement(ch: Channel, page, window_from: str | None) -> tuple[list[tr
                 raise
             break  # older than Axis lets you pick: the history ends here
         rows = _read_window(ch, page, start, end)
+        if i == 0:
+            screen.keep(page, "Statement")
         if i and not rows:
             break  # an empty older window: nothing further back
         read.append(rows)
@@ -121,6 +123,7 @@ def _savings(ch: Channel, page, window_from: str | None) -> tuple[int, list[str]
     _open_accounts(page)
     last4 = account.account_last4(page)
     balance = account.current_balance(page)
+    screen.keep(page, "Accounts")
     latest = recent.rows(page)  # the list is on this page; the statement leaves it
     rows, first_day = _read_statement(ch, page, window_from)
     ref = f"axis:savings:{last4}"
@@ -205,6 +208,7 @@ def _cards(ch: Channel, context, page, warnings: list[str]) -> tuple[int, int]:
         try:
             tab = card.open_card_tab(ch, context, page, last4)
             overview, rows, announced = card.read_card(ch, tab)
+            screen.keep(tab, f"Card ••{last4}")
             if overview.get("last4") not in (None, last4):
                 raise FetchError(f"The Axis card page showed another card than ••{last4}.")
             warnings += _send_card(ch, last4, c["network"], overview, rows, announced)
@@ -276,10 +280,12 @@ def run(ch: Channel, hello: dict, workdir: Path, ask) -> dict:
             # Set first: a cancel during the login still tries the logout.
             logged_in = True
             login.login(page)
+            screen.logged_in(page, "Axis")
 
             counts, warnings = _read_all(ch, context, page, window_from)
         finally:
             if logged_in:
+                screen.last(page)
                 from ...logout import log_out
                 log_out(page, (LOGOUT_BUTTON,), lambda m: ch.send("progress", stage="logout", msg=m), "Axis")
                 with suppress(Exception):

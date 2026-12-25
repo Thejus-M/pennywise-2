@@ -10,11 +10,20 @@
 	import Button from '#lib/ui/Button.svelte';
 	import CodeBoxes from '#lib/ui/CodeBoxes.svelte';
 
-	const runBank = $derived(store.banks.find((b) => b.id === store.running));
-	const status = $derived(store.running ? store.fetchStatus[store.running] : null);
+	// One bank at a time. A second bank that asks waits until this one has its answer: its question
+	// must not empty a half-typed code, nor take it.
+	let who = $state('');
+	const asks = (f: { stage: string }) => f.stage === 'otp-needed' || f.stage === 'qr-ready';
+	const status = $derived(store.fetchingNow.find((f) => f.bank === who) ?? null);
+	const runBank = $derived(status ? store.banks.find((b) => b.id === who) : undefined);
+	const others = $derived(store.fetchingNow.filter((f) => f.bank !== who && asks(f)).length);
+	$effect.pre(() => {
+		if (status && (asks(status) || waiting)) return;
+		who = store.fetchingNow.find(asks)?.bank ?? '';
+	});
 	const ask = $derived<Ask | null>(status?.stage === 'otp-needed' ? (status.ask ?? null) : null);
 	const qr = $derived(status?.stage === 'qr-ready');
-	const last = $derived((store.running ?? '') + (ask ? ':' + ask.n : ''));
+	const last = $derived(who + (ask ? ':' + ask.n : ''));
 
 	let sentFor = $state(''); // the question that has its answer; the dialog waits for the next step
 	let answered = $state<Ask | null>(null);
@@ -32,7 +41,7 @@
 	let tooLong = $state(false);
 	let patience: ReturnType<typeof setTimeout> | undefined;
 	const checking = $derived(status?.stage === 'running' && !tooLong && (status.message === wasSaying || /check/i.test(status.message ?? '')));
-	const waiting = $derived(!!sentFor && (ask ? sentFor === `${store.running}:${ask.n}` : checking));
+	const waiting = $derived(!!sentFor && (ask ? sentFor === `${who}:${ask.n}` : checking));
 	const shown = $derived(ask ?? (waiting ? answered : null));
 	const open = $derived(!!runBank && (!!shown || qr));
 	const label = $derived(runBank?.label ?? 'The bank');
@@ -87,7 +96,7 @@
 		clearTimeout(patience);
 		patience = setTimeout(() => (tooLong = true), 20_000);
 		text = '';
-		const why = await store.answerBank(value);
+		const why = await store.answerBank(value, { job: status?.job ?? '', asks: ask.n });
 		if (why) [sentFor, failed, fails] = ['', why, fails + 1];
 	}
 	function resend() {
@@ -103,13 +112,13 @@
 		<header>
 			<BankMark bank={runBank.txdb} size={20} />
 			<h2 id="login-title">{title}</h2>
-			<button type="button" class="x" aria-label="Stop the fetch" onclick={() => (stopping = true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+			<button type="button" class="x" aria-label="Stop {label}" onclick={() => (stopping = true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
 		</header>
 		{#if stopping}
-			<p class="lead">Stop the fetch? Nothing is saved until it is done.</p>
+			<p class="lead">Stop {label}? Nothing of it is saved until it is done. The other banks go on.</p>
 			<footer>
 				<Button kind="quiet" onclick={() => (stopping = false)}>Go on</Button>
-				<Button kind="danger" onclick={() => store.cancelFetch()}>Stop the fetch</Button>
+				<Button kind="danger" onclick={() => store.cancelFetch(who)}>Stop {label}</Button>
 			</footer>
 		{:else if qr}
 			<div class="qr"><img src={status?.qr} alt="Login code for {label}" /></div>
@@ -141,6 +150,7 @@
 				<Button kind="quiet" onclick={() => (stopping = true)}>Stop the fetch</Button>
 			</footer>
 		{/if}
+		{#if others}<p class="next" role="status">{others === 1 ? 'Another bank asks' : `${others} banks ask`} after this one.</p>{/if}
 	{/if}
 </dialog>
 
@@ -174,6 +184,7 @@
 	.out { color: var(--accent-text); font-size: 14px; font-weight: 700; min-height: 32px; }
 	.state { min-height: 20px; font-size: 13px; color: var(--dim-2); }
 	.state.bad { color: var(--debit); }
+	.next { margin: 4px 0 6px; color: var(--dim-2); font-size: 13px; }
 	.qr { display: grid; place-items: center; padding: 16px; border-radius: var(--r-lg); background: #fff; margin-top: 8px; }
 	.qr img { width: min(260px, 70vw); image-rendering: pixelated; }
 	footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 4px -8px 0; }

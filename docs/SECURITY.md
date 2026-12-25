@@ -197,7 +197,12 @@ or amounts. A canary test enforces this.
 - The fetcher's stderr is read and dropped, because it can hold bank page
   text. Nothing a fetch reads is written outside the vault; lines stay in
   memory until the single `import.commit` command.
-- One job per vault, 20 minute limit, line size and line count limits.
+- One job per bank and vault, at most 3 browsers at once on the server. Logins
+  of one vault run one after another, and a code goes only to the bank that
+  asked for it. 20 minute limit, line size and line count limits.
+- Pictures of bank pages are kept only when the connector names the step, only
+  after its login, and only in the owner's encrypted `blobs.db`: 16 a fetch,
+  the last 10 fetches of a bank. Removing the bank empties them.
 - **Not done yet:** the bwrap sandbox of section 8. For now the fetcher runs
   as the server user, with network access. Add the sandbox before the server
   takes users other than the owner.

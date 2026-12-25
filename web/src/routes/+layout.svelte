@@ -15,6 +15,7 @@
 	import Login from '#lib/sections/Login.svelte';
 	import Rail from '#lib/shell/Rail.svelte';
 	import Activity from '#lib/shell/Activity.svelte';
+	import FetchDock from '#lib/shell/FetchDock.svelte';
 	import LoginDialog from '#lib/shell/LoginDialog.svelte';
 	import CommandPalette from '#lib/shell/CommandPalette.svelte';
 	import TabBar from '#lib/shell/TabBar.svelte';
@@ -185,6 +186,7 @@
 		</div>
 	</div>
 	{#if !store.wide}<TabBar />{/if}
+	<FetchDock />
 	<LoginDialog />
 	{#if store.viewerId}<BillViewer />{/if}
 	<CommandPalette />
@@ -217,7 +219,7 @@
 		display: none;
 	}
 	.app:not(.wide) .content {
-		padding-bottom: calc(72px + env(safe-area-inset-bottom));
+		padding-bottom: calc(72px + var(--dock-h, 0px) + env(safe-area-inset-bottom));
 	}
 	.app.wide .activity {
 		padding: 12px 24px 0;
