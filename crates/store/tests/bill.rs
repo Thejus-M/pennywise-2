@@ -3153,14 +3153,14 @@ fn cut_pictures_stay_with_their_items() {
     let read = |items: Value| json!({ "id": id, "total": 402.0, "details": { "items": items } });
     v.run("bill.read", read(two_items())).unwrap();
     assert_eq!(
-        pennywise_store::bill::uncropped(&v.v.main).unwrap(),
+        pennywise_store::bill::uncropped(&v.v.main, 1).unwrap(),
         vec![id.clone()]
     );
     let blob = "b".repeat(64);
     let photos = json!({ "id": id, "photos": [{ "line": 0, "blob_id": blob }, { "line": 1, "blob_id": blob }] });
     v.run("bill.item_photos", photos).unwrap();
     assert!(
-        pennywise_store::bill::uncropped(&v.v.main)
+        pennywise_store::bill::uncropped(&v.v.main, 1)
             .unwrap()
             .is_empty()
     );
@@ -3176,6 +3176,16 @@ fn cut_pictures_stay_with_their_items() {
     v.run("bill.item_photos", json!({ "id": id, "photos": [] }))
         .unwrap();
     assert_eq!(has(&v), [0, 1], "a run that finds none keeps them");
+    // A better cutter looks at it once more, and then never again.
+    let left = |v: &V| pennywise_store::bill::uncropped(&v.v.main, 2).unwrap();
+    assert_eq!(left(&v), std::slice::from_ref(&id));
+    v.run(
+        "bill.item_photos",
+        json!({ "id": id, "photos": [], "cut": 2 }),
+    )
+    .unwrap();
+    assert!(left(&v).is_empty());
+    assert_eq!(has(&v), [0, 1]);
     let mut other = two_items();
     other[1]["description"] = json!("Sugar");
     v.run("bill.read", read(other)).unwrap();
@@ -3774,7 +3784,7 @@ fn cut_pictures_do_not_destroy_the_items_of_an_edited_bill() {
     };
     assert_eq!(shown(&v), 2);
     assert_eq!(
-        pennywise_store::bill::uncropped(&v.v.main).unwrap(),
+        pennywise_store::bill::uncropped(&v.v.main, 1).unwrap(),
         std::slice::from_ref(&id),
         "crop_old takes this bill by itself"
     );
@@ -4146,7 +4156,7 @@ fn items_moved_before_the_cut_still_get_pictures() {
     let r = v.run("bill.item_photos", json!({ "id": a, "photos": [{ "line": l[0].0, "name": l[0].1, "blob_id": "a".repeat(64) }] })).unwrap().1;
     println!(
         "{r} uncropped {:?}",
-        pennywise_store::bill::uncropped(&v.v.main).unwrap()
+        pennywise_store::bill::uncropped(&v.v.main, 1).unwrap()
     );
     assert_eq!(r["n"], 1);
 }
@@ -4364,7 +4374,7 @@ fn the_poster_of_a_movie_ticket_is_kept_beside_the_bill() {
     let id = add_bill(&mut v, None);
     v.run("bill.read", json!({ "id": id, "merchant": "Demo Cinemas", "date": "2026-12-09", "total": 402.0, "details": { "kind": "movie", "items": two_items() } })).unwrap();
     assert_eq!(
-        pennywise_store::bill::uncropped(&v.v.main).unwrap(),
+        pennywise_store::bill::uncropped(&v.v.main, 1).unwrap(),
         std::slice::from_ref(&id)
     );
     let row = |v: &V| -> String {
@@ -4396,7 +4406,7 @@ fn the_poster_of_a_movie_ticket_is_kept_beside_the_bill() {
     assert_eq!(got.1, png);
     // Looked at once: not again.
     assert!(
-        pennywise_store::bill::uncropped(&v.v.main)
+        pennywise_store::bill::uncropped(&v.v.main, 1)
             .unwrap()
             .is_empty()
     );
