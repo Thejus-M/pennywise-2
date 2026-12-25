@@ -92,6 +92,8 @@ pub struct Paid {
     /// Its category, its shop or its bill says that it is petrol.
     pub fuel: bool,
     pub vehicle: Option<String>,
+    /// The user is asked about a return for it already.
+    pub asked: bool,
 }
 
 /// Money in whose text [`says_return`].
@@ -113,12 +115,14 @@ pub struct Found {
 
 /// For each return, its payment. Payments that are alike (same amount, same
 /// vehicle) are used up oldest first. Where different payments fit, or nothing
-/// says that the payment is petrol, the answer is only a question.
+/// says that the payment is petrol, the answer is only a question. A question
+/// uses nothing up: it never makes the next answer sure.
 pub fn returns(backs: &[Back], paid: &[Paid]) -> Vec<Found> {
     let mut backs: Vec<&Back> = backs.iter().collect();
     backs.sort_by(|a, b| (a.day, &a.id).cmp(&(b.day, &b.id)));
     let mut free: Vec<&Paid> = paid.iter().collect();
     free.sort_by(|a, b| (a.day, &a.id).cmp(&(b.day, &b.id)));
+    let mut asked: Vec<String> = Vec::new();
     let mut out = Vec::new();
     for b in backs {
         let fits = |fuel: bool| -> Vec<usize> {
@@ -136,7 +140,8 @@ pub fn returns(backs: &[Back], paid: &[Paid]) -> Vec<Found> {
             v if v.is_empty() => (fits(false), false),
             v => (v, true),
         };
-        let Some(first) = hits.first().copied() else {
+        let open = |i: &&usize| !free[**i].asked && !asked.contains(&free[**i].id);
+        let Some(first) = hits.iter().find(open).copied() else {
             continue;
         };
         let alike = hits.iter().all(|i| {
@@ -147,7 +152,11 @@ pub fn returns(backs: &[Back], paid: &[Paid]) -> Vec<Found> {
             paid_id: free[first].id.clone(),
             sure: fuel && alike,
         });
-        free.remove(first);
+        if fuel && alike {
+            free.remove(first);
+        } else {
+            asked.push(free[first].id.clone());
+        }
     }
     out
 }
@@ -166,6 +175,7 @@ mod tests {
             bill_minor: None,
             fuel: true,
             vehicle: None,
+            asked: false,
         }
     }
     fn back(id: &str, day: &str, amount: i64) -> Back {
@@ -255,6 +265,12 @@ mod tests {
             paid("b", "2026-01-02", 506_00),
         ];
         assert!(!returns(&b[..1], &unlike)[0].sure);
+        // Two returns for two unlike payments: both are questions, each about another payment.
+        let f = returns(&b[..2], &unlike);
+        assert_eq!(
+            f.iter().map(|f| (&*f.paid_id, f.sure)).collect::<Vec<_>>(),
+            [("a", false), ("b", false)]
+        );
         // The car or the scooter: not sure.
         let mut cars = two.clone();
         cars[0].vehicle = Some("car".into());

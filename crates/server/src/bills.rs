@@ -231,8 +231,9 @@ pub async fn upload(
         .with(move |v| {
             let blob = bill::put_photo(&v.blobs, &bytes, mime)?;
             // The very same photo again: the bill that is here already is meant, unless it is the
-            // bill of another payment.
+            // bill of another payment. An import (`read=0`) brings its own reading: always a bill of its own.
             if q.page_of.is_none()
+                && q.read != Some(0)
                 && let Some((id, txn)) = pennywise_store::bill_copy::of_photo(&v.main, &blob)?
             {
                 match (&q.txn, &txn) {
@@ -627,10 +628,13 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
         .unwrap_or_default();
     let lines: Vec<(i64, String)> = items.iter().map(|x| (x.0, x.1.clone())).collect();
     let id3 = id.clone();
+    let poster_of = id.clone();
     let photos = db
         .with(move |v| {
             let mut out = Vec::new();
-            if let Some((png, p)) = poster {
+            // A poster that is there (found before, or picked by the user) stays.
+            let has = bill::item_photo(&v.main, &v.blobs, &poster_of, bill::POSTER)?.is_some();
+            if let Some((png, p)) = poster.filter(|_| !has) {
                 let blob = bill::put_photo(&v.blobs, &png, "image/png")?;
                 let c = p.get("crop").cloned().unwrap_or(Value::Null);
                 out.push(json!({ "line": 0, "poster": true, "blob_id": blob,

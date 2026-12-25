@@ -17,17 +17,17 @@
 	const poster = $derived(store.posterUrl(receipt));
 	/** The address of a picture that did not load: the ticket then looks like one without a poster. */
 	let gone = $state('');
-	// No poster on the photo: Wikipedia is asked for it, once, with the name of the film and nothing else.
+	// No poster on the photo: the poster sources are asked for it, once, with the name of the film and nothing else.
 	$effect(() => {
 		if (!poster && t.film) void store.autoPoster(receipt);
 	});
 	let looking = $state(false);
 	let found = $state.raw<any[] | null>(null);
 	let error = $state('');
-	async function look(take = '') {
+	async function look(take = '', list = false) {
 		[looking, error] = [true, ''];
 		try {
-			found = await store.findPoster(receipt, take);
+			found = await store.findPoster(receipt, take, list);
 			gone = '';
 		} catch (e) {
 			error = (e as Error).message;
@@ -53,14 +53,14 @@
 			<Fact label="Booking ID" value={t.booking_id} mono {editable} onsave={save('booking_id', 'Booking ID')} />
 		</dl>
 	</div>
-	{#if t.film && editable && (!poster || poster === gone || found)}
+	{#if t.film && editable && (!poster || poster === gone || found || arrange)}
 		<div class="find">
 			{#if found?.length}
 				<p>Which film?</p>
 				<ul>{#each found as x (x.title)}<li><button type="button" disabled={looking} onclick={() => look(x.title)}><img src="data:{x.mime};base64,{x.image_b64}" alt="" /><b>{x.title}</b><small>{x.what}</small></button></li>{/each}</ul>
 			{:else}
-				<Button small kind="quiet" icon="search" busy={looking} disabled={store.offline} onclick={() => look()}>Find the poster</Button>
-				{#if found || error}<p role="status">{error || 'No film with this name on Wikipedia. Correct the name of the film and try again.'}</p>{/if}
+				<Button small kind="quiet" icon="search" busy={looking} disabled={store.offline} onclick={() => look('', !!poster && poster !== gone)}>{poster && poster !== gone ? 'Another poster' : 'Find the poster'}</Button>
+				{#if found || error}<p role="status">{error || 'No film with this name was found. Correct the name of the film and try again.'}</p>{/if}
 			{/if}
 		</div>
 	{/if}

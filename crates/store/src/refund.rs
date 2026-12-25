@@ -140,7 +140,9 @@ pub fn fuel_returns(conn: &Connection, since: &str, all: bool) -> crate::Result<
               AND (json_extract(b.details, '$.kind') = 'petrol' OR json_type(b.details, '$.fuel') = 'object')), \
          (SELECT b.total_minor FROM bill b WHERE b.txn_id = t.id AND b.link_state = 'linked' AND b.deleted_at IS NULL \
               AND json_type(b.details, '$.fuel') = 'object' AND b.total_minor > 0 ORDER BY b.created_at, b.id LIMIT 1), \
-         {} \
+         {}, \
+         EXISTS (SELECT 1 FROM refund_link f WHERE f.deleted_at IS NULL AND f.purchase_txn_id = t.id \
+              AND f.refund_txn_id IS NOT NULL AND f.state = 'suggested' AND NOT ?2) \
          FROM txn t LEFT JOIN d_txn d ON d.txn_id = t.id \
           AND d.line_no = (SELECT min(x.line_no) FROM d_txn x WHERE x.txn_id = t.id) \
          LEFT JOIN category c ON c.id = d.category_id \
@@ -155,7 +157,7 @@ pub fn fuel_returns(conn: &Connection, since: &str, all: bool) -> crate::Result<
     );
     let paid: Vec<fuel::Paid> = conn
         .prepare_cached(&sql)?
-        .query_map([first.to_string()], |r| {
+        .query_map(params![first.to_string(), all], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -165,13 +167,14 @@ pub fn fuel_returns(conn: &Connection, since: &str, all: bool) -> crate::Result<
                 r.get::<_, bool>(5)?,
                 r.get::<_, Option<i64>>(6)?,
                 r.get::<_, Option<String>>(7)?,
+                r.get::<_, bool>(8)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .filter(|p| !fuel::says_surcharge(&p.4))
         .filter_map(
-            |(id, account, day, amount, words, known, bill_minor, vehicle)| {
+            |(id, account, day, amount, words, known, bill_minor, vehicle, asked)| {
                 Some(fuel::Paid {
                     id,
                     account,
@@ -180,6 +183,7 @@ pub fn fuel_returns(conn: &Connection, since: &str, all: bool) -> crate::Result<
                     bill_minor,
                     fuel: known || fuel::sells(&words),
                     vehicle,
+                    asked,
                 })
             },
         )
@@ -396,6 +400,7 @@ pub fn confirm(tx: &Transaction, a: &LinkId) -> R<Value> {
     };
     if state != "linked" {
         check_fits(tx, &purchase, &refund, Some(&a.id))?;
+        one_petrol_return(tx, &purchase, &refund)?;
         clear_transfer(tx, &refund)?;
         close_pending(tx, &purchase)?;
         tx.execute(
@@ -407,6 +412,27 @@ pub fn confirm(tx: &Transaction, a: &LinkId) -> R<Value> {
         )?;
     }
     Ok(json!({ "id": a.id }))
+}
+
+/// A petrol payment gets its 1% back once.
+fn one_petrol_return(tx: &Transaction, purchase: &str, refund: &str) -> R<()> {
+    let text = |id: &str| -> R<String> {
+        Ok(tx.query_row("SELECT text FROM txn WHERE id = ?1", [id], |r| r.get(0))?)
+    };
+    if !fuel::says_return(&text(refund)?) {
+        return Ok(());
+    }
+    let there: Vec<String> = tx
+        .prepare(
+            "SELECT t.text FROM refund_link f JOIN txn t ON t.id = f.refund_txn_id \
+             WHERE f.purchase_txn_id = ?1 AND f.deleted_at IS NULL AND f.state = 'linked'",
+        )?
+        .query_map([purchase], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if there.iter().any(|t| fuel::says_return(t)) {
+        return Err(rejected("this petrol payment has its return already"));
+    }
+    Ok(())
 }
 
 /// `refund.reject`: not a refund of that purchase (or, for a waiting mark, no

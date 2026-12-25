@@ -1,10 +1,11 @@
-//! The poster of a film on a movie ticket, from Wikipedia. Only the name of the
-//! film leaves this computer. The picture is kept in the user's vault.
+//! The poster of a film on a movie ticket: from the media server on this computer
+//! (`PW_MEDIA`, which asks TMDB), else from Wikipedia. Only the name of the film
+//! leaves this computer. The picture is kept in the user's vault.
 
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::tenancy::UserDb;
-use crate::vehicles::{encoded, get};
+use crate::vehicles::{encoded, get, get_here};
 use axum::Json;
 use axum::extract::{Path, State};
 use pennywise_store::bill;
@@ -17,6 +18,9 @@ pub struct Ask {
     /// Another name to look for, typed by the user. Else the one on the ticket.
     #[serde(default)]
     film: Option<String>,
+    /// The user wants another poster: always the list.
+    #[serde(default)]
+    list: bool,
     /// The page the user picked from the list.
     #[serde(default)]
     take: Option<String>,
@@ -51,12 +55,16 @@ pub async fn find(
     if name.is_empty() || name.chars().count() > 120 || name.chars().any(char::is_control) {
         return Err(ApiError::invalid("type the name of the film first"));
     }
-    let away = || ApiError::invalid("Wikipedia did not answer. Try again later.");
-    let raw = get(&search_url(name), 512 * 1024).await.ok_or_else(away)?;
-    let answer: Value = serde_json::from_slice(&raw).map_err(|_| away())?;
-    let films = films(&answer);
+    let away = || ApiError::invalid("No poster source answered. Try again later.");
+    let mut films = from_media(name).await;
+    if films.is_empty() {
+        let raw = get(&search_url(name), 512 * 1024).await.ok_or_else(away)?;
+        let answer: Value = serde_json::from_slice(&raw).map_err(|_| away())?;
+        films = self::films(&answer);
+    }
     let one = match &a.take {
         Some(t) => films.iter().find(|f| f.title == *t),
+        None if a.list => None,
         None => sure(&films, name, year),
     };
     let Some(f) = one else {
@@ -97,6 +105,49 @@ fn search_url(name: &str) -> String {
          &gsrlimit=6&prop=pageimages%7Cdescription&piprop=thumbnail&pilicense=any&pithumbsize=400",
         encoded(name.split(['(', '[']).next().unwrap_or(name).trim())
     )
+}
+
+/// The films the media server on this computer knows by this name. None when it is off.
+async fn from_media(name: &str) -> Vec<Film> {
+    let Ok(base) = std::env::var("PW_MEDIA") else {
+        return Vec::new();
+    };
+    let name = name.split(['(', '[']).next().unwrap_or(name).trim();
+    let url = format!(
+        "{}/api/tmdb/search-movies?query={}",
+        base.trim_end_matches('/'),
+        encoded(name)
+    );
+    get_here(&url, 512 * 1024)
+        .await
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .map(|v| tmdb_films(&v, name))
+        .unwrap_or_default()
+}
+
+/// Films with this very name first and alone; else the first ones that look like it.
+fn tmdb_films(found: &Value, name: &str) -> Vec<Film> {
+    let all = found.as_array().map(Vec::as_slice).unwrap_or_default();
+    let films: Vec<Film> = all
+        .iter()
+        .filter_map(|p| {
+            let (title, url) = (p["title"].as_str()?, p["posterUrl"].as_str()?);
+            let year = p["year"].as_str().unwrap_or_default();
+            url.starts_with("https://image.tmdb.org/").then(|| Film {
+                title: if year.is_empty() {
+                    title.to_string()
+                } else {
+                    format!("{title} ({year})")
+                },
+                what: format!("{year} film").trim().to_string(),
+                picture: url.to_string(),
+            })
+        })
+        .collect();
+    let want = plain(name);
+    let (same, other): (Vec<_>, Vec<_>) = films.into_iter().partition(|f| plain(&f.title) == want);
+    let pick = if same.is_empty() { other } else { same };
+    pick.into_iter().take(4).collect()
 }
 
 /// The films of an answer that have a picture, in its own order.
@@ -158,8 +209,19 @@ fn sure<'a>(films: &'a [Film], name: &str, year: Option<i32>) -> Option<&'a Film
                 .any(|y| f.what.contains(&y.to_string()) || f.title.contains(&y.to_string()))
         })
     };
+    // A remake has the name of the old film: a year that does not fit is a question.
+    let other_year = |f: &Film| {
+        let said = format!("{} {}", f.what, f.title);
+        let mut years = said
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|w| w.len() == 4)
+            .filter_map(|w| w.parse::<i32>().ok())
+            .filter(|y| (1900..2100).contains(y))
+            .peekable();
+        year.is_some_and(|y| years.peek().is_some() && !years.any(|x| (y - 1..=y + 1).contains(&x)))
+    };
     match same.as_slice() {
-        [one] => Some(one),
+        [one] => (!other_year(one)).then_some(*one),
         many => {
             let mut hit = many.iter().filter(of_year);
             let first = hit.next()?;
@@ -192,6 +254,31 @@ mod tests {
     }
 
     #[test]
+    fn the_media_server_gives_films_of_that_name_and_the_year_tells() {
+        let p = |t: &str, y: &str, u: &str| json!({ "tmdbId": 1, "title": t, "year": y, "overview": "", "posterUrl": u });
+        let ok = "https://image.tmdb.org/t/p/w500/x.jpg";
+        let a = json!([
+            p("Lighthouse", "2026", ok),
+            p("The Other Lighthouse", "2015", ok),
+            p("Lighthouse", "1984", ok),
+            p("Lighthouse", "2025", "https://evil.example/x.jpg"),
+            p("Lighthouse", "2020", "")
+        ]);
+        let f = tmdb_films(&a, "LIGHTHOUSE");
+        assert_eq!(
+            f.iter().map(|f| &*f.title).collect::<Vec<_>>(),
+            ["Lighthouse (2026)", "Lighthouse (1984)"]
+        );
+        assert_eq!(
+            sure(&f, "LIGHTHOUSE (UA16+)", Some(2026)).unwrap().title,
+            "Lighthouse (2026)"
+        );
+        assert!(sure(&f, "Lighthouse", Some(2005)).is_none());
+        assert_eq!(tmdb_films(&a, "Other").len(), 3);
+        assert!(tmdb_films(&json!({ "error": "no key" }), "x").is_empty());
+    }
+
+    #[test]
     fn of_two_with_one_name_the_year_tells() {
         let a = json!({ "query": { "pages": {
             "1": page(1, "Lighthouse (1990 film)", "1990 film"),
@@ -203,6 +290,10 @@ mod tests {
             "Lighthouse (2026 film)"
         );
         assert!(sure(&f, "Lighthouse", None).is_none());
+        // Only the old film of that name: not sure either.
+        let old = &f[..1];
+        assert!(sure(old, "Lighthouse", Some(2026)).is_none());
+        assert!(sure(old, "Lighthouse", None).is_some());
         // Only the name is in the address, without the rating and the language of the ticket.
         assert!(
             search_url("Lighthouse (UA16+) - English").contains("gsrsearch=Lighthouse%20film&")

@@ -159,6 +159,9 @@ function collapseTransfers(rows, transferList, allRows) {
 function groupByDate(transactions, todayIso) {
   var order = []
   var byDate = {}
+  // A petrol return counts in its petrol payment, when that one is in this list too.
+  var here = {}
+  for (var h = 0; h < transactions.length; h++) if (transactions[h].fuelBack || transactions[h].fuelReturn) here[transactions[h].id] = true
   for (var i = 0; i < transactions.length; i++) {
     var t = transactions[i]
     var bucket = byDate[t.date]
@@ -169,8 +172,7 @@ function groupByDate(transactions, todayIso) {
     }
     bucket.rows.push(t)
     // Money that only moved between your own accounts is not part of the day's net.
-    // A petrol return is in its petrol payment.
-    if (!t.transferId && !t.transferSelf && !t.fuelReturn) bucket.total += t.amount + (t.fuelBack || 0)
+    if (!t.transferId && !t.transferSelf && !(t.fuelReturn && here[t.refundOf])) bucket.total += t.amount + (t.fuelBack || 0)
   }
   return order
 }
