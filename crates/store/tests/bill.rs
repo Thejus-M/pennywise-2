@@ -4605,3 +4605,86 @@ fn a_fill_with_no_vehicle_in_between_hides_the_km_per_litre() {
     d.run("bill.read", json!({"id": b, "merchant": "Hilltop Fuels", "date": "2026-12-01", "total": 300.0, "details": {"kind": "bill", "fuel": {"pump": "6"}, "items": [{"description": "Petrol", "qty": 2.985, "unit": "L", "rate": 100.5, "amount": 300.0}]}})).unwrap();
     assert!(since(&d)["km_per_litre_tenths"].is_null(), "{}", since(&d));
 }
+
+/// One payment's history: every element, also in a change of many payments, and also what
+/// was set on the bill before it had its payment.
+#[test]
+fn the_history_of_one_payment_shows_each_element() {
+    use pennywise_store::activity::{list, one};
+    let mut v = bill_vault();
+    let kirana = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, None);
+    let bill = |shop: &str, items: Value| {
+        json!({ "id": id, "merchant": shop, "date": "2026-12-09", "total": 402.0,
+                "details": { "manual": true, "items": items } })
+    };
+    let dal = json!({ "description": "Dal", "qty": 1, "amount": 200.0 });
+    v.run(
+        "bill.edit",
+        bill(
+            "Demo Kirana",
+            json!([dal, { "description": "Soap", "qty": 1, "amount": 202.0 }]),
+        ),
+    )
+    .unwrap();
+    v.run("bill.link", json!({ "id": id, "txn_id": kirana }))
+        .unwrap();
+    let (c, _) = v
+        .run(
+            "bill.edit",
+            bill(
+                "Demo Stores",
+                json!([dal, { "description": "Soap", "qty": 2, "amount": 202.0 }]),
+            ),
+        )
+        .unwrap();
+    let all: Vec<String> =
+        v.v.main
+            .prepare("SELECT id FROM txn ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+    let said = |e: &pennywise_store::activity::Entry| -> Vec<String> {
+        e.items[0]
+            .changes
+            .iter()
+            .map(|c| {
+                format!(
+                    "{}|{}|{}",
+                    c.item.clone().unwrap_or_default(),
+                    c.label,
+                    c.text.clone().unwrap_or_else(|| format!(
+                        "{} > {}",
+                        c.from.clone().unwrap(),
+                        c.to.clone().unwrap()
+                    ))
+                )
+            })
+            .collect()
+    };
+    let want = ["|Shop|Demo Kirana > Demo Stores", "Soap|Quantity|1 > 2"];
+    let mine = list(&v.v.main, None, 50, Some(&kirana), "all", None).unwrap();
+    assert_eq!(
+        said(mine.iter().find(|e| e.cmd_id == c).unwrap()),
+        want,
+        "one payment"
+    );
+    assert_eq!(said(&one(&v.v.main, &c).unwrap().unwrap()), want, "opened");
+    let short = list(&v.v.main, None, 50, None, "all", None).unwrap();
+    assert!(
+        said(short.iter().find(|e| e.cmd_id == c).unwrap())[0].contains("Items or split edited")
+    );
+    // typed before the link
+    assert_eq!(mine.iter().filter(|e| e.name == "bill.edit").count(), 2);
+    // the import made many payments: each one's history shows itself
+    for t in &all {
+        let h = list(&v.v.main, None, 50, Some(t), "all", None).unwrap();
+        let first = h.last().unwrap();
+        assert_eq!(first.title, "Came from the bank");
+        assert_eq!((first.items.len(), first.more), (1, 0));
+        assert_eq!(&first.items[0].txn_id, t);
+        assert_eq!(first.total, all.len());
+    }
+}

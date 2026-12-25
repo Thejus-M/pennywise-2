@@ -715,14 +715,20 @@ pub struct ActivityQ {
     txn: Option<String>,
     kind: Option<String>,
     find: Option<String>,
+    /// Only this change, with all its payments and elements.
+    cmd: Option<String>,
 }
 
-/// `GET /api/v1/views/activity[?before=<seq>&limit=50&txn=<id>]`: every saved change to
+/// `GET /api/v1/views/activity[?before=<seq>&limit=50&txn=<id>|cmd=<id>]`: every saved change to
 /// payments, newest first, in words. Read from the command log and history, which are
 /// never deleted.
 pub async fn activity(db: UserDb, Query(q): Query<ActivityQ>) -> ApiResult<Json<Value>> {
     let entries = db
         .with(move |v| {
+            if let Some(id) = &q.cmd {
+                let one = pennywise_store::activity::one(&v.main, id)?;
+                return Ok(one.into_iter().collect());
+            }
             Ok(pennywise_store::activity::list(
                 &v.main,
                 q.before,
