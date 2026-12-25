@@ -62,4 +62,4 @@ def test_cut_off_reply_is_split_in_two(capsys):
 
 def test_no_ollama_is_a_clear_error(capsys):
     assert guess.run({"rows": ROWS, "categories": CATS}, gen=None, check=lambda: False) == 1
-    assert "not running" in capsys.readouterr().out
+    assert "No model is free" in capsys.readouterr().out

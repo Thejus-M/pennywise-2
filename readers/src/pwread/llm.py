@@ -5,8 +5,10 @@ up the OCR output, and a vision model reading the photo directly. Both are
 measured in the same `bench` table as the deterministic methods, on the same
 ten bills, and neither becomes the default unless it actually wins there.
 
-The one hard rule, non-negotiable: **nothing talks to anything but this
-machine.** `OLLAMA_URL` is a literal loopback address, not read from an
+The one hard rule, non-negotiable: **nothing leaves the house.** A call goes
+to the user's own model server on the home network when that is free (the
+user's decision of 2026-12-25; see home_llm.py, which accepts only a private
+address), else to Ollama on this machine. `OLLAMA_URL` is a literal loopback address, not read from an
 environment variable, so a stray `OLLAMA_HOST` in the shell can never point
 this at a network endpoint. The single network action anywhere in this
 feature is the one-off `ollama pull` of the model weights — a download, not
@@ -34,6 +36,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import home_llm
 from .meta import meal_period, prompt_context
 
 # Deliberately not "localhost" (which can resolve over the network on a
@@ -304,6 +307,10 @@ def available() -> bool:
         return True
     except (urllib.error.URLError, OSError, TimeoutError):
         return False
+
+
+def any_model() -> bool:
+    return home_llm.up() or available()
 
 
 # How long to wait for ollama to come back. When memory runs out, the system
@@ -651,6 +658,17 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
         payload["think"] = think
     if images:
         payload["images"] = [base64.b64encode(b).decode("ascii") for b in images]
+    started = time.monotonic()
+    home = home_llm.answer(prompt, payload.get("images"), num_predict, think, on_chunk and (lambda _k, piece: on_chunk(piece)))
+    if home is not None:
+        out = _wrap(home["text"])
+        tell_timing(kind, home["model"], time.monotonic() - started, home["stats"], bool(out))
+        if out:
+            out.stats = dict(home["stats"], num_ctx=None, attempts=1)
+            record_timing(home["model"], kind, time.monotonic() - started, home["stats"],
+                          image_sizes[0] if image_sizes else None)
+            return out
+        log(f"{home['model']} gave no usable answer; asking {model}", on_chunk)
     attempts = 1 + max(retries, 0)
     resized = False
     waited = False

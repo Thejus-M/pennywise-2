@@ -10,7 +10,8 @@ Changed for Pennywise 2.0:
   goes out per finished batch, so the server saves each batch as it finishes;
 - the category list is the vault's own (money out / money in), and the examples
   are the owner's own past choices;
-- only loopback: llm.OLLAMA_URL is a literal 127.0.0.1 address;
+- only the home network: the user's own model server when it is free (home_llm.py), else
+  llm.OLLAMA_URL, a literal 127.0.0.1 address;
 - nothing is logged: no prompt, no reply, no row text.
 
 The server checks every answer again against the real category ids; this module
@@ -24,7 +25,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import llm
+from . import home_llm, llm
 from .meta import meal_period
 
 MODEL = llm.DEFAULT_VISION_MODEL
@@ -194,7 +195,23 @@ def parse_results(text: str, rows: list[dict], categories: list[dict]) -> list[d
     return res
 
 
+_answered_by = MODEL
+NO_MODEL = "No model is free: not the server at home, and not Ollama on this computer."
+
+
 def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
+    global _answered_by
+    started = time.monotonic()
+    home = home_llm.answer(prompt, num_predict=num_predict)
+    if home is not None:
+        text = home["text"].strip()
+        llm.tell_timing("guess", home["model"], time.monotonic() - started, home["stats"], ok=bool(text))
+        if text:
+            _answered_by = home["model"]
+            return text
+    if not reachable():
+        raise RuntimeError(NO_MODEL)
+    _answered_by = MODEL
     payload = {"model": MODEL, "prompt": prompt, "format": "json", "stream": True,
                "options": {"temperature": 0, "num_predict": num_predict}}
     if llm.thinks(MODEL):
@@ -228,6 +245,7 @@ def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
 
 
 def reachable() -> bool:
+    """Ollama on this computer answers."""
     try:
         with urllib.request.urlopen(f"{llm.OLLAMA_URL}/api/tags", timeout=5):
             return True
@@ -264,7 +282,11 @@ def guess_batch(rows, categories, taught, gen=generate) -> list[dict]:
     return none_for(rows)
 
 
-def run(req: dict, gen=generate, check=reachable) -> int:
+def ready() -> bool:
+    return home_llm.up() or reachable()
+
+
+def run(req: dict, gen=generate, check=ready) -> int:
     rows = [r for r in (req.get("rows") or []) if isinstance(r, dict) and r.get("id")][:MAX_ROWS]
     categories = [c for c in (req.get("categories") or []) if isinstance(c, dict) and c.get("name")]
     taught = req.get("taught") or []
@@ -272,7 +294,7 @@ def run(req: dict, gen=generate, check=reachable) -> int:
         out(t="done", done=0, total=0, model=MODEL)
         return 0
     if not check():
-        out(t="error", msg="The local model (Ollama) is not running on this computer.")
+        out(t="error", msg=NO_MODEL)
         return 1
     started = time.monotonic()
     done = 0
@@ -284,6 +306,6 @@ def run(req: dict, gen=generate, check=reachable) -> int:
             out(t="error", msg=str(e))
             return 1
         done += len(batch)
-        out(t="guess", results=res, done=done, total=len(rows), model=MODEL)
-    out(t="done", done=done, total=len(rows), model=MODEL, seconds=round(time.monotonic() - started, 1))
+        out(t="guess", results=res, done=done, total=len(rows), model=_answered_by)
+    out(t="done", done=done, total=len(rows), model=_answered_by, seconds=round(time.monotonic() - started, 1))
     return 0
