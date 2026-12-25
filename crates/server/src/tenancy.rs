@@ -626,6 +626,15 @@ impl UserDb {
         .await
     }
 
+    /// Every payment that a kept fetch of this user's bank brought; 404 for any other id.
+    pub async fn bank_lines(&self, id: String, seq: i64) -> ApiResult<Vec<Value>> {
+        self.with(move |v| {
+            bank::connector_bank(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
+            bank::fetch_lines(&v.main, &v.blobs, &id, seq)?.ok_or_else(ApiError::not_found)
+        })
+        .await
+    }
+
     /// One picture of a kept fetch of this user's bank; 404 for any other id.
     pub async fn bank_photo(&self, id: String, seq: i64, n: i64) -> ApiResult<Vec<u8>> {
         self.with(move |v| {

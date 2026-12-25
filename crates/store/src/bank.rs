@@ -395,6 +395,48 @@ pub fn fetch_logs(blobs: &Connection, connector_id: &str) -> crate::Result<Vec<V
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Every payment that one kept fetch brought, newest first, and what became of it: `new` (this fetch
+/// added it), `saved` (it was here before) or `held` (the user is asked). `hidden`: it is no longer in
+/// the list, as the second copy of a payment. None: no such fetch, or it ended before it saved.
+pub fn fetch_lines(
+    main: &Connection,
+    blobs: &Connection,
+    connector_id: &str,
+    seq: i64,
+) -> crate::Result<Option<Vec<Value>>> {
+    let run: Option<String> = blobs
+        .query_row(
+            "SELECT json_extract(result, '$.run_id') FROM fetch_log WHERE connector_id = ?1 AND seq = ?2",
+            params![connector_id, seq],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(run) = run else { return Ok(None) };
+    let mut st = main.prepare(
+        "SELECT a.name, o.posted_on, o.text, o.amount_minor, o.balance_minor, o.txn_id, \
+          EXISTS (SELECT 1 FROM observation e WHERE e.txn_id = o.txn_id AND e.run_id <> o.run_id AND e.created_at < o.created_at), \
+          coalesce(t.deleted_at IS NOT NULL OR t.merged_into IS NOT NULL OR t.status = 'void', 0) \
+         FROM observation o JOIN import_run r ON r.id = o.run_id JOIN account a ON a.id = o.account_id \
+         LEFT JOIN txn t ON t.id = o.txn_id \
+         WHERE o.run_id = ?1 AND r.connector_id = ?2 ORDER BY a.name, o.posted_on DESC, o.ordinal DESC",
+    )?;
+    let rows = st.query_map(params![run, connector_id], |r| {
+        let txn: Option<String> = r.get(5)?;
+        let state = match (&txn, r.get::<_, bool>(6)?) {
+            (None, _) => "held",
+            (_, true) => "saved",
+            _ => "new",
+        };
+        Ok(json!({
+            "account": r.get::<_, String>(0)?, "on": r.get::<_, String>(1)?, "text": r.get::<_, String>(2)?,
+            "amount_minor": r.get::<_, i64>(3)?, "balance_minor": r.get::<_, Option<i64>>(4)?,
+            "txn_id": txn, "state": state, "hidden": r.get::<_, bool>(7)?,
+        }))
+    })?;
+    Ok(Some(rows.collect::<Result<_, _>>()?))
+}
+
 // ------------------------------------------------------------------ a read
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -861,6 +903,20 @@ pub fn import_commit(
         // The opening came from an earlier read, not from this one.
         let mut older_figure = !opening_set && opening::has_figure(tx, &account_id)?;
         if let Some(b) = read.balances.iter().find(|b| b.ext_ref == a.ext_ref) {
+            // For the fetch log: the figures themselves, and the balance of the fetch before.
+            let was: Option<i64> = tx
+                .query_row(
+                    "SELECT amount_minor FROM balance_reading WHERE account_id = ?1 AND source = 'import' \
+                     AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+                    [&account_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(s) = account_stats.last_mut() {
+                s["balance"] =
+                    json!({ "as_of": b.as_of, "amount_minor": b.amount_minor, "was_minor": was });
+                s["card"] = json!(read.cards.iter().find(|c| c.ext_ref == a.ext_ref));
+            }
             tx.execute(
                 &format!(
                     "INSERT INTO balance_reading (id, account_id, as_of, amount_minor, source, created_at, updated_at) \

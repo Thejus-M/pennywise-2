@@ -16,3 +16,18 @@ export const logText = (l: any): string =>
 		...(l.warnings ?? []).map((w: string) => `Warning: ${w}`),
 		...(l.steps ?? [])
 	].filter(Boolean).join('\n');
+
+/** One payment as the bank sent it in a fetch. */
+export type FetchLine = { account: string; on: string; text: string; amount_minor: number; balance_minor: number | null; txn_id: string | null; state: 'new' | 'saved' | 'held'; hidden: boolean };
+export const LINE_WORDS = { new: 'New', saved: 'Already saved', held: 'To check' } as const;
+export function countLines(lines: FetchLine[]) {
+	const n = { new: 0, saved: 0, held: 0 };
+	for (const l of lines) n[l.state]++;
+	return n;
+}
+/** The payments by account, in the order they came. */
+export function groupLines(lines: FetchLine[]): { account: string; lines: FetchLine[] }[] {
+	const by = new Map<string, FetchLine[]>();
+	for (const l of lines) by.set(l.account, [...(by.get(l.account) ?? []), l]);
+	return [...by].map(([account, lines]) => ({ account, lines }));
+}

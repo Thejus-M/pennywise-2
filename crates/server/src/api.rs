@@ -449,6 +449,14 @@ pub async fn bank_remove(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// `GET /api/v1/banks/{id}/log/{seq}/lines`: every payment that this fetch brought, new or saved before.
+pub async fn bank_lines(
+    db: UserDb,
+    Path((id, seq)): Path<(String, i64)>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "lines": db.bank_lines(id, seq).await? })))
+}
+
 /// `GET /api/v1/banks/{id}/log`: the last fetches of the bank (steps, and per
 /// account what was read, saved, matched or held), newest first.
 pub async fn bank_log(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
