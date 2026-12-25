@@ -114,13 +114,13 @@
 
 <style>
 	.ent { display: inline-flex; align-items: center; gap: 8px; }
-	input { width: min(240px, 60vw); min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); color: inherit; font-size: 14px; }
+	input { width: min(240px, 60vw); min-height: 40px; padding: 6px 12px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--raised); color: inherit; font-size: 14px; }
 	.n input { width: 84px; text-align: right; }
 	input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 	.unit { min-width: 26px; color: var(--dim-2); font-size: 13px; }
 	dl { margin: 0; display: grid; }
 	dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 9px 0; font-size: 14px; }
-	dl div + div { border-top: 1px solid var(--line); }
+	dl div + div { border-top: 1px solid var(--border-normal); }
 	dt { color: var(--dim-1); }
 	dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 	dd small { display: block; color: var(--dim-2); font-weight: 500; }
