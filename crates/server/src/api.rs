@@ -568,6 +568,8 @@ pub async fn job(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answer {
+    /// Empty is refused, after the job is known to be the user's own.
+    #[serde(default)]
     value: String,
     /// The number of the question it answers (`asks` of the job).
     asks: Option<u64>,
