@@ -8,7 +8,7 @@
 	const on = $derived(kindList(store.filter.kinds));
 	const count = $derived.by(() => {
 		const m: Record<string, number> = {};
-		for (const t of store.rowsWith({ kinds: 'any' })) for (const k of kindsOfTxn(t, store.receiptsByTxn[t.id])) m[k] = (m[k] ?? 0) + 1;
+		for (const t of store.listWith({ kinds: 'any' })) for (const k of kindsOfTxn(t, store.receiptsByTxn[t.id])) m[k] = (m[k] ?? 0) + 1;
 		return m;
 	});
 	// A kind that nothing has is no choice, unless it is picked.

@@ -186,6 +186,19 @@ impl AppState {
             .is_some_and(|t| *t <= std::time::Instant::now())
     }
 
+    /// The sessions that are locked now.
+    pub(crate) fn all_away(&self) -> Vec<String> {
+        let now = std::time::Instant::now();
+        self.inner
+            .away
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, t)| **t <= now)
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
     /// The password, the code or the finger opened it again, or the session ended.
     pub(crate) fn not_away(&self, token: &str) {
         self.inner

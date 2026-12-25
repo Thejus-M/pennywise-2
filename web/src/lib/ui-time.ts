@@ -14,7 +14,7 @@ let spans: Span[] = [];
 
 /** Ids and values out of an address: "/api/v1/views/txns/0a1b?q=x" is "views/txns/:id". */
 export function route(address: string): string {
-	const p = new URL(address, 'http://x').pathname.replace(/^\/api\/v1\//, '');
+	const p = new URL(address, 'http://x').pathname.replace(/^\/api\/v1\//, '').replace(/^admin\/users\/[^/]+/, 'admin/users/:id');
 	return p.split('/').map((s) => (/^[a-z][a-z_-]{0,23}$/.test(s) ? s : ':id')).slice(0, 5).join('/');
 }
 /** "button.row" of what was tapped: the part of the app, never its words. */

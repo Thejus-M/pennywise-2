@@ -223,7 +223,7 @@ pub async fn logout(State(state): State<AppState>, a: Authed) -> ApiResult<Respo
             st.not_away(&a.token);
             // The PC in use stays open when the phone logs out.
             let elsewhere = st.system(|s| -> ApiResult<bool> {
-                Ok(s.used_elsewhere(&a.session.user_id, &a.token)?)
+                Ok(s.used_elsewhere(&a.session.user_id, &a.token, &st.all_away())?)
             })?;
             if !elsewhere {
                 st.inner.registry.lock_vault(&vault_id);

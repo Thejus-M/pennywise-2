@@ -61,7 +61,8 @@
 	/** On the short ticket in a payment: all charges in one line, open with a tap. Null: they show as always. */
 	const extra = $derived.by(() => {
 		const total = s.printed ?? receipt.total;
-		if (!bare || !compact || editable || total == null || itemsLine?.amount == null) return null;
+		// A sum that does not hold is no fee: then the lines tell what is missing.
+		if (!holds || !bare || !compact || editable || total == null || itemsLine?.amount == null) return null;
 		const n = Math.round((Number(total) - Number(itemsLine.amount)) * 100) / 100;
 		return Math.abs(n) < 0.01 ? null : n;
 	});

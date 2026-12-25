@@ -123,6 +123,15 @@ def main() -> int:
             from .same import run as same
 
             return same(req)
+        if isinstance(req, dict) and req.get("t") == "twin":
+            from .twin import run as twin
+
+            try:
+                out(t="twin", **twin(req))
+                return 0
+            except Exception:  # noqa: BLE001 - a broken picture is no answer
+                out(t="error", msg="the pictures could not be compared")
+                return 2
         data = base64.b64decode(req["image_b64"], validate=True)
     except (ValueError, KeyError, TypeError, binascii.Error):
         out(t="error", msg="the request could not be read")

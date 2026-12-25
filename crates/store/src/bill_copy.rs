@@ -1,5 +1,6 @@
 //! Photos that are in the vault twice. A copy goes away by itself only when
-//! nothing is lost: it is the very same photo, or another photo with the same
+//! nothing is lost: it is the very same photo, or the same picture in another
+//! file (it was sent again), or another photo with the same
 //! reading and the same order, invoice or booking number; the user did nothing
 //! on it; and it has no payment that the kept one lacks. What only looks alike
 //! stays a question ("Same order?"). One undo brings a copy back, and then it
@@ -8,6 +9,7 @@
 use crate::NOW_SQL;
 use crate::command::CmdError;
 use crate::{bill, bill_page};
+use pennywise_core::bill_join::pair_key;
 use rusqlite::{Connection, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -138,6 +140,15 @@ impl Seen {
 
 /// The copies: (the bill that stays, the copy that goes).
 pub fn find(conn: &Connection) -> crate::Result<Vec<(String, String)>> {
+    find_with(conn, &HashSet::new())
+}
+
+/// [`find`], when the pixels said that these pairs (by `pair_key`) show the same
+/// picture. Their readings may differ then: the reader read one of them wrong.
+pub fn find_with(
+    conn: &Connection,
+    alike: &HashSet<(String, String)>,
+) -> crate::Result<Vec<(String, String)>> {
     let mut seen: Vec<Seen> = conn
         .prepare(
             "SELECT b.id, b.blob_id, b.state = 'read', CASE WHEN b.link_state = 'linked' THEN b.txn_id END, \
@@ -198,7 +209,9 @@ pub fn find(conn: &Connection) -> crate::Result<Vec<(String, String)>> {
                 && (k.read || !d.read)
                 && !said(&k.id, &d.id)
                 && !said(&d.id, &k.id)
-                && ((d.blob.is_some() && d.blob == k.blob) || k.says_all_of(d))
+                && ((d.blob.is_some() && d.blob == k.blob)
+                    || alike.contains(&pair_key(&k.id, &d.id))
+                    || k.says_all_of(d))
         });
         if let Some((_, k)) = keep {
             gone.insert(i);
@@ -234,12 +247,20 @@ pub struct Pair {
 #[serde(deny_unknown_fields)]
 pub struct Drop {
     pub pairs: Vec<Pair>,
+    /// The pictures of each pair were compared and are the same.
+    #[serde(default)]
+    pub same_picture: bool,
 }
 
 /// `bill.drop_copies` (the server): remove what [`find`] found. Each pair is
 /// looked at again; the photo itself stays in the vault.
 pub fn drop_copies(tx: &Transaction, a: &Drop) -> R<Value> {
-    let now = find(tx)?;
+    let alike = if a.same_picture {
+        a.pairs.iter().map(|p| pair_key(&p.keep, &p.drop)).collect()
+    } else {
+        HashSet::new()
+    };
+    let now = find_with(tx, &alike)?;
     let mut n = 0;
     for p in &a.pairs {
         if !now.iter().any(|(k, d)| *k == p.keep && *d == p.drop)

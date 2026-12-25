@@ -14,7 +14,8 @@
 	const ids = $derived<string[]>(store.receipts.filter((r: any) => r.scanning).map((r: any) => r.id).reverse());
 	const key = $derived(ids.join());
 	let open = $state(true);
-	let shut = $state('');
+	/** Closed for these photos; a new photo opens it again. */
+	let shut = $state<string[]>([]);
 	let id = $state('');
 	let ended = $state('');
 	let looked = 0;
@@ -37,7 +38,7 @@
 		}
 	});
 	const done = $derived(ended ? store.receipts.find((r: any) => r.id === ended) : null);
-	const shown = $derived(ids.length ? shut !== key : !!done);
+	const shown = $derived(ids.length ? ids.some((i) => !shut.includes(i)) : !!done && !shut.includes(ended));
 	const pic = $derived(id || ended);
 	const w = $derived(it.words);
 	const head = $derived(id ? (it.lost ? 'The server does not answer' : (w?.head ?? 'Reading the photo')) : done?.error ? 'The photo could not be read' : 'The bill is read');
@@ -76,7 +77,7 @@
 					<span class="tt"><b role="status">{head}</b>{#if sub}<span class="sub num">{sub}</span>{/if}</span><span class="go">Open</span>
 				</button>
 			{/if}
-			<button type="button" class="x" aria-label="Close" onclick={() => (id ? (shut = key) : (ended = ''))} use:press><Icon name="close" size={16} /></button>
+			<button type="button" class="x" aria-label="Close" onclick={() => (id ? (shut = [...ids]) : (ended = ''))} use:press><Icon name="close" size={16} /></button>
 		</div>
 		{#if open && id}
 			<div class="open" transition:slide={{ duration: reduced() ? 0 : 260, easing: quintOut }}>
