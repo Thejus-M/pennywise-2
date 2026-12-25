@@ -36,7 +36,7 @@
 	{@const n = open(p).length}
 	<li><a class="row" href="/people/{p.id}" use:press>
 		<span class="av" style="--c:{splitColor(p.name, order)}" aria-hidden="true">{personInitials(p.name)}</span>
-		<span class="nm">{p.name}<span class="sub">{n ? `${times(n, 'part')} open since ${since(p)}` : p.count ? `${times(p.count, 'split')} · last ${day(p.lastDate)}` : 'No split yet'}</span></span>
+		<span class="nm">{p.name}<span class="sub">{n ? `${times(n, 'part')} open since ${since(p)}` : p.count ? `${times(p.count, 'split')} · last ${day(p.lastDate)}` : ''}</span></span>
 		<span class="fig" class:due={n}>{n ? rs(p.owes) : ''}<span class="sub">{n ? 'owes you' : p.count ? 'settled' : ''}</span></span>
 	</a></li>
 {/snippet}

@@ -153,14 +153,14 @@
 		}
 	}
 
-	const rupees = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(n));
-	const exact = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(n));
+	const rupees = (n: number | null | undefined) => (n == null ? '' : '₹' + M.formatGrouped(n));
+	const exact = (n: number | null | undefined) => (n == null ? '' : '₹' + M.formatGrouped(n));
 	const unitOf = (g: Good) => (g.unit && g.unit !== 'each' ? g.unit : 'each');
-	const perUnit = (g: Good, n: number | null | undefined) => (n == null ? '–' : rupees(n) + (unitOf(g) === 'each' ? ' each' : '/' + unitOf(g)));
-	const day = (d: string | null | undefined) => (d ? M.formatDate(d) : '–');
+	const perUnit = (g: Good, n: number | null | undefined) => (n == null ? '' : rupees(n) + (unitOf(g) === 'each' ? ' each' : '/' + unitOf(g)));
+	const day = (d: string | null | undefined) => (d ? M.formatDate(d) : '');
 	const ago = (d: string | null | undefined) => relativeDay(d, store.today);
-	const pct = (c: number | null) => (c == null ? '–' : (c > 0 ? '+' : c < 0 ? '−' : '') + Math.abs(Math.round(c * 100)) + '%');
-	const sn = (s: string | null | undefined) => (s ? shopName(s, names) : '–');
+	const pct = (c: number | null) => (c == null ? '' : (c > 0 ? '+' : c < 0 ? '−' : '') + Math.abs(Math.round(c * 100)) + '%');
+	const sn = (s: string | null | undefined) => (s ? shopName(s, names) : '');
 
 	// The big trend in an open item: one dot per purchase, oldest on the left.
 	const W = 320;
@@ -220,8 +220,6 @@
 		{#if s.max > s.min}
 			<span class="track"><i class="tick" class:hi={s.pos > 0.66} class:lo={s.pos < 0.34} style="left: {(s.pos * 100).toFixed(1)}%"></i></span>
 			<span class="num rtext">{rupees(s.min)}–{M.formatGrouped(s.max)}</span>
-		{:else}
-			<span class="none">–</span>
 		{/if}
 	</span>
 {/snippet}
@@ -233,8 +231,6 @@
 			<path d={p.d} />
 			{#if p.last}<circle cx={p.last.x} cy={p.last.y} r="2" />{/if}
 		</svg>
-	{:else}
-		<span class="none">–</span>
 	{/if}
 {/snippet}
 
@@ -250,7 +246,7 @@
 		<button class="item" onclick={() => open(g.key)}>
 			<span class="iname">{g.name}</span>
 			<span class="iprice num">{perUnit(g, g.lastPrice)}</span>
-			<span class="isub">{sn(s.lastShop)} · {ago(g.lastDate)}</span>
+			<span class="isub">{[sn(s.lastShop), ago(g.lastDate)].filter(Boolean).join(' · ')}</span>
 			<span class="isub end">{#if s.count > 1}{@render delta(s.change)} · {s.count} buys{:else}{g.category ?? ''}{/if}</span>
 			{#if s.saving}<span class="isub good">Cheaper at {sn(g.cheapest)}: {rupees(s.cheapestPrice)}</span>{/if}
 		</button>
@@ -430,7 +426,7 @@
 			<div class="headline">
 				<span class="big num">{perUnit(selected, selected.lastPrice)}</span>
 				{@render delta(s.change)}
-				<span class="sub">at {sn(s.lastShop)}, {ago(selected.lastDate)}</span>
+				<span class="sub">{s.lastShop ? `at ${sn(s.lastShop)}, ` : ''}{ago(selected.lastDate)}</span>
 			</div>
 			<dl class="facts">
 				<div><dt>Low to high</dt><dd>{@render range(selected, s)}</dd></div>
@@ -528,7 +524,6 @@
 	.spark { display: inline-block; vertical-align: middle; overflow: visible; }
 	.spark path { fill: none; stroke: var(--dim-2); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 	.spark circle { fill: var(--accent); }
-	.none { color: var(--dim-3); }
 	.tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: var(--r-sm); line-height: 1.5; }
 	.tag.good { background: color-mix(in srgb, var(--credit) 16%, transparent); }
 

@@ -19,7 +19,7 @@
 <div class="months" class:intro class:long={bars.length > 12} class:few={bars.length < 5} role="group" aria-label="Spend per month" bind:this={box} style="--n: {bars.length}">
 	{#each bars as b, i (b.ym)}
 		<button style="--i: {i}" class="mbar" class:none={!b.spent} class:second={(last - i) % 2 === 1} disabled={b.future} title="{monthName(b.ym)}: {rupees(b.spent)}" aria-label="{monthName(b.ym)}{b.days ? ', days ' + b.days : ''}, spent {rupees(b.spent)}" onclick={() => (store.homeMonth = b.ym)}>
-			<span class="col"><span class="amt num">{b.future ? '' : b.spent ? shortRupees(b.spent) : '–'}</span>{#if b.spent > 0}<span class="bar" style="height: {Math.max(2, (b.spent / max) * 100)}%"></span>{/if}</span>
+			<span class="col"><span class="amt num">{b.future ? '' : b.spent ? shortRupees(b.spent) : ''}</span>{#if b.spent > 0}<span class="bar" style="height: {Math.max(2, (b.spent / max) * 100)}%"></span>{/if}</span>
 			<span class="mn">{b.name}{#if b.days}<small>{b.days}</small>{/if}</span>
 		</button>
 	{/each}
