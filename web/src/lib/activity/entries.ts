@@ -1,10 +1,10 @@
 // The lines of Activity: an icon for each kind of change, and runs of the same automatic change in one line.
 import type { IconName } from '#lib/ui/Icon.svelte';
 
-export type Change = { label: string; from: string | null; to: string | null; text: string | null };
+export type Change = { /** The item of a bill it is about. */ item?: string | null; label: string; from: string | null; to: string | null; text: string | null };
 export type Item = { txn_id: string; name: string; amount: string; date: string; account: string; changes: Change[] };
 export type Entry = {
-	cmd_id: string; seq: number; at: string; name: string; title: string; items: Item[]; more: number;
+	cmd_id: string; seq: number; at: string; name: string; title: string; items: Item[]; more: number; /** Payments it touched in all. */ total?: number;
 	undone: boolean; undone_at: string | null; is_undo: boolean; can_undo: boolean; changed_later: boolean; source: string;
 };
 
@@ -79,9 +79,21 @@ export function keepKeys(lines: Line[], was: Map<string, string>): Line[] {
 	});
 }
 
-/** "Uber, Swiggy and 3 more". */
-export function namesOf(items: Item[], count: number): string {
-	const names = [...new Set(items.map((i) => i.name))].slice(0, 2);
-	const rest = count - names.length;
-	return names.join(', ') + (rest > 0 && names.length ? ` and ${rest} more` : '');
+/** What changed, for the one short line of a closed row: the most telling change, and how many more. */
+export function gistOf(changes: Change[]): { c: Change; more: number } | null {
+	const said = changes.filter((c) => c.label !== 'Review');
+	const list = said.length ? said : changes;
+	return list.length ? { c: list[0], more: list.length - 1 } : null;
+}
+
+/** The elements of a bill by the item they belong to; what is about the whole payment comes first. */
+export function byItem(changes: Change[]): { item: string; changes: Change[] }[] {
+	const out: { item: string; changes: Change[] }[] = [];
+	for (const c of changes) {
+		const item = c.item ?? '';
+		const g = out.find((x) => x.item === item);
+		if (g) g.changes.push(c);
+		else out.push({ item, changes: [c] });
+	}
+	return out.sort((a, b) => Number(!!a.item) - Number(!!b.item));
 }

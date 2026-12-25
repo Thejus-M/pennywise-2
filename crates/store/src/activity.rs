@@ -19,9 +19,13 @@ type AllocLine = (Option<String>, i64, Option<String>);
 
 /// Most payments an entry lists; the rest are counted in `more`.
 const SHOWN: usize = 4;
+/// The same for one entry that is opened.
+const SHOWN_OPEN: usize = 1000;
 
 #[derive(Debug, Serialize, Clone)]
 pub struct Change {
+    /// The item of a bill it is about.
+    pub item: Option<String>,
     /// What kind of change ("Category", "Note", "Split").
     pub label: String,
     /// Before and after, when the change has both.
@@ -32,16 +36,18 @@ pub struct Change {
 }
 
 impl Change {
-    fn pair(label: &str, from: String, to: String) -> Self {
+    pub(crate) fn pair(label: &str, from: String, to: String) -> Self {
         Self {
+            item: None,
             label: label.into(),
             from: Some(from),
             to: Some(to),
             text: None,
         }
     }
-    fn text(label: &str, text: String) -> Self {
+    pub(crate) fn text(label: &str, text: String) -> Self {
         Self {
+            item: None,
             label: label.into(),
             from: None,
             to: None,
@@ -75,6 +81,8 @@ pub struct Entry {
     pub items: Vec<Item>,
     /// Payments touched beyond the ones listed.
     pub more: usize,
+    /// Payments it touched in all, also when only one is asked for.
+    pub total: usize,
     /// The payment it is about, when one.
     pub txn_id: Option<String>,
     /// A later undo took this back (and was not taken back itself).
@@ -494,10 +502,13 @@ impl Touched {
         }
         if let Some(c) = c {
             let v = self.changes.get_mut(txn).expect("just added");
-            if !v
-                .iter()
-                .any(|x| x.label == c.label && x.text == c.text && x.to == c.to)
-            {
+            if !v.iter().any(|x| {
+                x.item.is_none()
+                    && c.item.is_none()
+                    && x.label == c.label
+                    && x.text == c.text
+                    && x.to == c.to
+            }) {
                 v.push(c);
             }
         }
@@ -521,6 +532,41 @@ pub fn list(
     kind: &str,
     find: Option<&str>,
 ) -> crate::Result<Vec<Entry>> {
+    collect(conn, before, limit, txn, kind, find, None)
+}
+
+/// One entry with all its payments and every element that changed.
+pub fn one(conn: &Connection, cmd_id: &str) -> crate::Result<Option<Entry>> {
+    Ok(collect(conn, None, 1, None, "all", None, Some(cmd_id))?.pop())
+}
+
+/// Where in the history this payment is named: itself, its splits and its bills. Commands
+/// without such a row need no look, so one payment's history does not read every row.
+fn places(conn: &Connection, txn: &str) -> crate::Result<Vec<i64>> {
+    let mut st = conn.prepare(
+        "WITH k (id) AS (SELECT ?1 UNION SELECT id FROM split WHERE txn_id = ?1 \
+           UNION SELECT id FROM bill WHERE txn_id = ?1) \
+         SELECT seq FROM history h WHERE EXISTS (SELECT 1 FROM k WHERE \
+           instr(h.row_key, k.id) OR instr(coalesce(h.new, ''), k.id) OR instr(coalesce(h.old, ''), k.id)) \
+         ORDER BY seq",
+    )?;
+    Ok(st
+        .query_map([txn], |r| r.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+fn collect(
+    conn: &Connection,
+    before: Option<i64>,
+    limit: usize,
+    txn: Option<&str>,
+    kind: &str,
+    find: Option<&str>,
+    cmd: Option<&str>,
+) -> crate::Result<Vec<Entry>> {
+    // Each element is only for one payment or one opened entry: the list says it short.
+    let deep = txn.is_some() || cmd.is_some();
+    let places = txn.map(|t| places(conn, t)).transpose()?;
     let find = find
         .map(|f| f.trim().to_lowercase())
         .filter(|f| !f.is_empty());
@@ -531,14 +577,15 @@ pub fn list(
     let mut cursor = before.unwrap_or(i64::MAX);
     let mut cmds = conn.prepare_cached(
         "SELECT cmd_id, name, client, at, seq_from, seq_to FROM command_log \
-         WHERE outcome = 'ok' AND seq_from IS NOT NULL AND seq_to < ?1 ORDER BY seq_to DESC LIMIT 200",
+         WHERE outcome = 'ok' AND seq_from IS NOT NULL AND seq_to < ?1 \
+         AND (?2 IS NULL OR cmd_id = ?2) ORDER BY seq_to DESC LIMIT 200",
     )?;
     let mut rows = conn.prepare_cached(
         "SELECT tbl, op, old, new, row_key FROM history WHERE seq BETWEEN ?1 AND ?2 ORDER BY seq",
     )?;
     loop {
         let batch: Vec<(String, String, String, String, i64, i64)> = cmds
-            .query_map([cursor], |r| {
+            .query_map(params![cursor, cmd], |r| {
                 Ok((
                     r.get(0)?,
                     r.get(1)?,
@@ -559,6 +606,12 @@ pub fn list(
             if (kind == "manual" && !manual) || (kind == "auto" && manual) {
                 continue;
             }
+            if let Some(p) = &places {
+                let i = p.partition_point(|s| s < from);
+                if p.get(i).is_none_or(|s| s > to) {
+                    continue;
+                }
+            }
             let hist: Vec<Hist> = rows
                 .query_map(params![from, to], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
@@ -566,6 +619,7 @@ pub fn list(
                 .collect::<Result<_, _>>()?;
             let mut t = Touched::default();
             let mut fetched = 0usize;
+            let mut came = false;
             let mut fetch_account = String::new();
             // alloc rows: last state of each line, by payment
             let mut lines: HashMap<String, HashMap<String, AllocLine>> = HashMap::new();
@@ -579,6 +633,7 @@ pub fn list(
                     "txn" if op == "insert" => {
                         if let Some(id) = text_of(&n, "id") {
                             fetched += 1;
+                            came |= txn == Some(id.as_str());
                             if fetch_account.is_empty() {
                                 fetch_account = text_of(&n, "account_id")
                                     .map(|a| lk.account(&a))
@@ -628,9 +683,9 @@ pub fn list(
                         }
                         if changed("note") {
                             let said = |r: &Row| {
-                                value(r, "note")
-                                    .and_then(Value::as_str)
-                                    .map(|s| format!("“{}”", short(s)))
+                                value(r, "note").and_then(Value::as_str).map(|s| {
+                                    format!("“{}”", if deep { s.into() } else { short(s) })
+                                })
                             };
                             let c = match (said(&o), said(&n)) {
                                 (Some(a), Some(b)) => Change::pair("Note", a, b),
@@ -798,6 +853,17 @@ pub fn list(
                     }
                     "bill" => {
                         let id = text_of(&n, "txn_id").or_else(|| text_of(&o, "txn_id"));
+                        // Set before the bill had its payment: it belongs to that history too.
+                        let id = id.or_else(|| {
+                            txn?;
+                            conn.query_row(
+                                "SELECT txn_id FROM bill WHERE id = ?1",
+                                [text_of(&n, "id").or_else(|| text_of(&o, "id"))?],
+                                |r| r.get(0),
+                            )
+                            .ok()
+                            .flatten()
+                        });
                         let Some(id) = id else { continue };
                         // Imports once saved each waiting bill again as it was.
                         if op == "update"
@@ -825,7 +891,17 @@ pub fn list(
                             }
                             s
                         };
-                        if changed("link_state") || changed("txn_id") {
+                        let mut each = Vec::new();
+                        if deep && !gone {
+                            each = crate::bill_diff::changes(&o, &n, day_text, &mut |c| {
+                                lk.cat(Some(c))
+                            });
+                        }
+                        if gone {
+                            t.add(&id, Some(Change::text("Bill", format!("Removed: {what}"))));
+                        } else if (changed("link_state") || changed("txn_id"))
+                            && (op != "insert" || text_of(&n, "txn_id").is_some())
+                        {
                             let c = match text_of(&n, "link_state").as_deref() {
                                 Some("linked") => Change::text("Bill", format!("Linked: {what}")),
                                 Some("suggested") => {
@@ -839,7 +915,7 @@ pub fn list(
                                 _ => Change::text("Bill", format!("Unlinked: {what}")),
                             };
                             t.add(&id, Some(c));
-                        } else if changed("details") {
+                        } else if changed("details") && each.is_empty() {
                             t.add(
                                 &id,
                                 Some(Change::text(
@@ -849,6 +925,9 @@ pub fn list(
                             );
                         } else {
                             t.add(&id, None);
+                        }
+                        for c in each {
+                            t.add(&id, Some(c));
                         }
                     }
                     "transfer_link" | "refund_link" => {
@@ -936,7 +1015,11 @@ pub fn list(
             } else {
                 title_of(name)
             };
-            if fetched > 0 && !is_undo {
+            if txn.is_some() {
+                if came && name != "txn.create" && !is_undo {
+                    title = "Came from the bank".into();
+                }
+            } else if fetched > 0 && !is_undo {
                 title = format!(
                     "{fetched} new payment{} from {}",
                     if fetched == 1 { "" } else { "s" },
@@ -950,7 +1033,8 @@ pub fn list(
             let items: Vec<Item> = t
                 .order
                 .iter()
-                .take(SHOWN)
+                .filter(|i| txn.is_none_or(|x| x == i.as_str()))
+                .take(if deep { SHOWN_OPEN } else { SHOWN })
                 .map(|id| {
                     let (nm, amt, on, acc) = lk.pay(id);
                     Item {
@@ -973,8 +1057,13 @@ pub fn list(
                 client: client.clone(),
                 name: name.clone(),
                 title,
+                more: if txn.is_some() {
+                    0
+                } else {
+                    total - items.len()
+                },
+                total,
                 items,
-                more: total.saturating_sub(SHOWN),
                 txn_id: (total == 1).then(|| t.order[0].clone()),
                 undone: undone.contains_key(cmd_id),
                 undone_at: undone.get(cmd_id).cloned(),

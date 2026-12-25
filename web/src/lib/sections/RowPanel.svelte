@@ -1,6 +1,7 @@
 <script lang="ts">
 	// One open payment: beside the list on a PC, under its row on a phone. There is no edit mode: the name,
 	// the note and the category change where they stand, save at once and have Undo.
+	import { goto } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { quintOut, reduced } from '#lib/motion.ts';
@@ -169,7 +170,8 @@
 		const off = store.offline;
 		const list: MenuItem[] = [];
 		if (!noteShown && !folds) list.push({ icon: 'note', label: 'Add a note', disabled: off, run: () => void writeNote() });
-		if (isLeg) return list;
+		const past: MenuItem = { icon: 'clock', label: 'Change history', disabled: off, run: () => void goto(`/activity?txn=${encodeURIComponent(t.id)}`) };
+		if (isLeg) return [...list, past];
 		if (out && !t.vehicleId && store.vehicles.length && !isPetrol(t, store.receiptsByTxn[t.id] ?? [])) list.push({ icon: 'car', label: 'It was for a vehicle', disabled: off, run: () => (onVehicle = true) });
 		if (out && !receipt) list.push({ icon: 'link', label: 'Link a bill', disabled: off, run: () => (linking = true) });
 		if (out && folds && receipt) list.push({ icon: 'unlink', label: 'Unlink the bill', disabled: off, run: () => void store.unlinkReceipt(receipt.id) });
@@ -178,6 +180,7 @@
 		if (canWait) list.push({ icon: 'truck', label: 'Wait for a delivery', disabled: off, run: waitFor });
 		if (!t.refundedBy?.length && t.refundOf === undefined && t.refundState !== 'pending') list.push({ icon: 'undo', label: out ? 'Refund' : 'This is a refund', disabled: off, run: () => (refunding = true) });
 		if (!split && t.refundOf === undefined && !t.ai && store.snap?.ai?.ready) list.push({ icon: 'sparkle', label: 'Ask the AI for a category', disabled: off || !!store.aiAsking[t.id], run: () => void store.askAi([t.id]) });
+		list.push(past);
 		return list;
 	});
 	let linking = $state(false);

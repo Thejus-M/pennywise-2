@@ -5,9 +5,10 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
-	import { store } from '#lib/store.svelte.ts';
+	import { store, M } from '#lib/store.svelte.ts';
 	import { p2, P2Error, commandWithId } from '#lib/p2/client.ts';
 	import { day, dayLong, isoDay } from '#lib/format.ts';
+	import { openTransaction } from '#lib/open.ts';
 	import EntryRow from '#lib/activity/Entry.svelte';
 	import { keepKeys, linesOf, type Entry } from '#lib/activity/entries.ts';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -109,6 +110,16 @@
 		typing = setTimeout(() => set({ find: v.trim() }), 250);
 	}
 
+	/** One change with all its payments and elements. */
+	const whole = async (id: string) => (await p2<{ entries: Entry[] }>(`/views/activity?cmd=${encodeURIComponent(id)}`)).entries[0] ?? null;
+	/** The payment whose history this is. */
+	const about = $derived.by(() => {
+		if (!txn) return null;
+		const t = store.transactions.find((x) => x.id === txn);
+		const it = entries[0]?.items.find((i) => i.txn_id === txn);
+		return { name: t ? M.transactionDisplayName(t, store.merchantNames) : (it?.name ?? 'One payment'), sub: it ? [it.amount, it.date && day(it.date), it.account].filter(Boolean).join(' · ') : '' };
+	});
+
 	/** The key of each change's line, so a line stays itself when its run grows. */
 	const keys = new Map<string, string>();
 	const groups = $derived.by(() => {
@@ -118,7 +129,7 @@
 			if (out.at(-1)?.day !== d) out.push({ day: d, items: [] });
 			out.at(-1)!.items.push(e);
 		}
-		return out.map((g) => ({ day: g.day, lines: keepKeys(linesOf(g.items), keys) }));
+		return out.map((g) => ({ day: g.day, lines: keepKeys(txn ? g.items.flatMap((e) => linesOf([e])) : linesOf(g.items), keys) }));
 	});
 
 	async function undo(e: Entry) {
@@ -159,15 +170,21 @@
 <main class="pw-page read">
 	<PageHeader title="Activity" />
 
-	<label class="find">
-		<Icon name="search" size={17} />
-		<span class="sr-only">Find a payment</span>
-		<input type="search" placeholder="Find a payment" value={text} oninput={(e) => type(e.currentTarget.value)} />
-	</label>
-	<div class="tools">
-		<Segment label="Whose changes" value={show} onpick={(v) => set({ show: v === 'all' ? '' : v })} options={[{ id: 'all', label: 'All' }, { id: 'mine', label: 'My changes' }, { id: 'auto', label: 'Automatic' }]} />
-		{#if txn}<Button small kind="tonal" icon="close" label="Show every payment again" onclick={() => set({ txn: '' })}>One payment</Button>{/if}
-	</div>
+	{#if about}
+		<div class="about">
+			<button type="button" onclick={() => openTransaction(txn)}><b>{about.name}</b>{#if about.sub}<span>{about.sub}</span>{/if}</button>
+			<Button small kind="tonal" icon="close" label="Show every payment again" onclick={() => set({ txn: '' })}>All payments</Button>
+		</div>
+	{:else}
+		<label class="find">
+			<Icon name="search" size={17} />
+			<span class="sr-only">Find a payment</span>
+			<input type="search" placeholder="Find a payment" value={text} oninput={(e) => type(e.currentTarget.value)} />
+		</label>
+		<div class="tools">
+			<Segment label="Whose changes" value={show} onpick={(v) => set({ show: v === 'all' ? '' : v })} options={[{ id: 'all', label: 'All' }, { id: 'mine', label: 'My changes' }, { id: 'auto', label: 'Automatic' }]} />
+		</div>
+	{/if}
 
 	{#if failed === 'first' && !entries.length}
 		<EmptyState error title={store.offline ? 'The history needs the server' : 'The history did not load'} text="Your changes are safe. Only this list is missing.">
@@ -195,7 +212,7 @@
 					<h2>{dayLong(g.day)}</h2>
 					<ul>
 						{#each g.lines as l (l.key)}
-							<EntryRow line={l} today={g.day} fresh={l.e.seq > seen} {working} onundo={(id) => { const e = entries.find((x) => x.cmd_id === id); if (e) void undo(e); }} />
+							<EntryRow line={l} today={g.day} fresh={l.e.seq > seen} {working} single={!!txn} load={whole} onhistory={(id) => set({ txn: id, find: '', show: '' })} onundo={(id) => { const e = entries.find((x) => x.cmd_id === id); if (e) void undo(e); }} />
 						{/each}
 					</ul>
 				</section>
@@ -216,8 +233,12 @@
 	.find:focus-within { outline: 2px solid var(--focus); }
 	.find input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--fg); font: 500 16px var(--sans); }
 	.find input::placeholder { color: var(--dim-2); }
+	.about { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+	.about button:first-child { display: grid; gap: 2px; min-width: 0; min-height: 44px; align-content: center; text-align: left; color: var(--fg); }
+	.about b { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.about span { color: var(--dim-2); font-size: 13px; }
 	.tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-	.log { display: grid; gap: 16px; transition: opacity var(--t-mid) var(--ease-out); }
+	.log { display: grid; gap: 8px; transition: opacity var(--t-mid) var(--ease-out); }
 	.log.old { opacity: 0.5; }
 	h2 { position: sticky; top: 0; z-index: var(--z-sticky); margin: 0; padding: 8px 12px; background: var(--bg); font-size: 13px; font-weight: 600; color: var(--dim-2); }
 	ul { list-style: none; margin: 0; padding: 4px; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-xl); background: var(--surface); }
