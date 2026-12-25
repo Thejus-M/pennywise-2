@@ -19,7 +19,6 @@
 
 {#if due.length}
 	<section class="card arriving" aria-label="Received it?" transition:collapse>
-		<h2>Received it?</h2>
 		<ul>
 			{#each shown as d (d.txnId ?? d.billId)}<li out:collapse><DeliveryLine {d} named onopen={() => open(d)} /></li>{/each}
 		</ul>
@@ -28,8 +27,8 @@
 {/if}
 
 <style>
-	.arriving { padding: 12px 12px 8px; }
-	h2 { margin: 0 4px 2px; font-size: 15px; font-weight: 700; }
+	.arriving { padding: 6px; border-radius: var(--r-xl); }
+	li + li { border-top: 1px solid var(--sep); }
 	ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
-	.link { min-height: 40px; padding: 0 4px; color: var(--accent-text); font-size: 14px; font-weight: 650; }
+	.link { min-height: 40px; padding: 0 10px; color: var(--accent-text); font-size: 14px; font-weight: 650; }
 </style>
