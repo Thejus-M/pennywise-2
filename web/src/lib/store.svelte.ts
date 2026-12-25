@@ -1272,6 +1272,13 @@ class Store {
 		this.toast(`Split saved. ${people.length === 1 ? `${people[0].person} owes` : `${people.length} people owe`} ${money(sum)}.`, '', undefined, 'edit', this.back(done.cmd));
 		return true;
 	}
+	/** My part of a split payment by bill item: only the categories change. `mine`: rupees, line from 1. */
+	async splitCategories(id: string, bill: string, items: { line: number; category: string; subcategory: string; people: string[]; me: boolean; mine: number }[]): Promise<boolean> {
+		const done = await this.write(['split-categories', id, bill, JSON.stringify(items)]);
+		if (!done) return false;
+		this.toast('Categories saved.', '', undefined, 'edit', this.back(done.cmd));
+		return true;
+	}
 	async unsplitTxn(id: string): Promise<boolean> {
 		const done = await this.write(['txn-unsplit', id]);
 		if (!done) return false;

@@ -198,6 +198,14 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			const detail = opt(rest, '--detail');
 			return commandDone('split.set', { txn_id: id, shares, detail: detail ? JSON.parse(detail) : null });
 		}
+		case 'split-categories': {
+			const items = JSON.parse(pos[2] ?? '[]').map((p: Any) => {
+				const cid = p.category ? categoryId(ctx, p.category, p.subcategory ?? '') : null;
+				if (p.category && !cid) throw new P2Error(400, 'invalid', `No category called ${p.category}.`);
+				return { line: Number(p.line) - 1, category_id: cid, mine_minor: Math.round(Number(p.mine) * 100) || 0, people: p.people ?? [], me: p.me !== false };
+			});
+			return commandDone('split.category', { txn_id: pos[0], bill_id: pos[1], items });
+		}
 		case 'txn-unsplit': {
 			// Pennywise 2 keeps a split whose shares were paid back; Pennywise 1 dropped it all at once.
 			for (const p of ctx.views.people.people ?? [])

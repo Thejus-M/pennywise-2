@@ -69,6 +69,19 @@ export function billCategory(r: Any, txn: Any = null): { category: string; subca
 	return { category: '', subcategory: '', by: '' };
 }
 
+/** The category an item of a split payment counts in. My part is saved by category when the
+ *  split is made, so a pick that is not one of those (it was changed later) is not shown. */
+export function countedCategory(r: Any, txn: Any, line: number): { category: string; subcategory: string; own: boolean } {
+	const key = (c: Any) => `${c?.category ?? ''}|${c?.subcategory ?? ''}`;
+	const parts: Any[] = txn.categoryParts ?? [txn];
+	const counted = new Set(parts.map(key));
+	const pick = r.assign?.[line];
+	if (pick?.category && counted.has(key(pick))) return { category: pick.category, subcategory: pick.subcategory ?? '', own: true };
+	const picked = new Set(Object.values(r.assign ?? {}).map(key));
+	const c = parts.find((p) => !picked.has(key(p))) ?? parts[0];
+	return { category: c.category ?? '', subcategory: c.subcategory ?? '', own: false };
+}
+
 /** People on a bill (not you), from the payment's split, else from the picks waiting on the bill. */
 export function billPeople(r: Any, txn: Any = null): string[] {
 	if (txn) return (txn.split?.people ?? []).map((p: Any) => p.person);

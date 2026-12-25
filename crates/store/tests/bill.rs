@@ -1374,6 +1374,98 @@ fn a_split_payments_own_lines_take_the_bills_category() {
     v.healthy();
 }
 
+/// A pick on an item of a split bill, and a pick for the whole payment (also as a rule for
+/// its payee), change my part; who owes what stays, also after someone paid back.
+#[test]
+fn the_category_of_a_split_payment_can_be_changed() {
+    let mut v = bill_vault();
+    let kirana = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, Some(&kirana));
+    v.run(
+        "bill.edit",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+                "details": { "manual": true, "category": { "category": "Food Out", "subcategory": "Dinner" },
+                  "items": [
+                    { "description": "Eggs", "qty": 1, "amount": 102.0 },
+                    { "description": "Drinks", "qty": 1, "amount": 300.0 } ] } }),
+    )
+    .unwrap();
+    let (dinner, other) = (
+        cat_id(&v, "food_out.dinner"),
+        cat_id(&v, "groceries.produce"),
+    );
+    v.run(
+        "bill.assign",
+        json!({ "id": id, "items": [
+            { "line": 0, "people": ["Asha"] },
+            { "line": 1, "people": ["Asha"], "category_id": other } ] }),
+    )
+    .unwrap();
+    let lent = |v: &V| -> Vec<i64> {
+        v.v.main
+            .prepare("SELECT amount_minor FROM d_txn WHERE txn_id = ?1 AND flow = 'lent'")
+            .unwrap()
+            .query_map([&kirana], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let mine = |v: &V| -> Vec<(i64, Option<String>)> {
+        v.v.main
+            .prepare("SELECT amount_minor, category_id FROM d_txn WHERE txn_id = ?1 AND coalesce(flow, '') <> 'lent' ORDER BY line_no")
+            .unwrap()
+            .query_map([&kirana], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let owed = lent(&v);
+    let total: i64 = mine(&v).iter().map(|x| x.0).sum();
+    assert_eq!(mine(&v).len(), 2);
+    let share: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM split_share WHERE deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    v.run("split.settle", json!({ "id": share })).unwrap();
+
+    // The first item goes to the other category too: one category is left.
+    let both = json!({ "txn_id": kirana, "bill_id": id, "items": [
+        { "line": 0, "category_id": other, "mine_minor": 51_00 },
+        { "line": 1, "category_id": other, "mine_minor": 150_00 } ] });
+    let (cmd, _) = v.run("split.category", both).unwrap();
+    assert_eq!(mine(&v), [(total, Some(other.clone()))]);
+    assert_eq!(lent(&v), owed);
+    assert_eq!(details(&v, &id)["assign"][0]["category_id"], json!(other));
+    assert_eq!(details(&v, &id)["assign"][0]["people"], json!(["Asha"]));
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(mine(&v).len(), 2);
+    // Two categories: the larger is first, and they add up.
+    let two = json!({ "txn_id": kirana, "bill_id": id, "items": [
+        { "line": 0, "category_id": dinner, "mine_minor": 51_00 },
+        { "line": 1, "category_id": other, "mine_minor": 150_00 } ] });
+    v.run("split.category", two).unwrap();
+    let got = mine(&v);
+    assert_eq!(got[0].1, Some(other.clone()));
+    assert_eq!(got.iter().map(|x| x.0).sum::<i64>(), total);
+    // "All from this payee" changes this payment as well.
+    v.run(
+        "payee.teach",
+        json!({ "txn_id": kirana, "category_id": dinner }),
+    )
+    .unwrap();
+    assert!(
+        mine(&v)
+            .iter()
+            .all(|x| x.1.as_deref() == Some(dinner.as_str()))
+    );
+    assert_eq!(lent(&v), owed);
+    v.healthy();
+}
+
 #[test]
 fn the_activity_log_tells_each_saved_change_and_keeps_undone_ones() {
     let mut v = bill_vault();

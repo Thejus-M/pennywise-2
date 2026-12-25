@@ -26,6 +26,7 @@
 	import { slide } from 'svelte/transition';
 	import { tick, untrack } from 'svelte';
 	import { lineShares } from '#lib/split/maths.ts';
+	import { countedCategory } from '#lib/receipts/bill-list.ts';
 
 	type Pick = { category: string; subcategory: string; people: string[]; me: boolean };
 
@@ -64,15 +65,30 @@
 			const a = receipt.assign?.[it.line];
 			const had = exact ? whoHad(split.detail, it.line) : null;
 			if (!receipt.assignFresh && (exact || (txn && !split))) {
-				const c = a ?? it;
+				const c = split ? countedCategory(receipt, txn, it.line) : (a ?? it);
 				out[it.line] = { category: c.category ?? '', subcategory: c.subcategory ?? '', people: (had ?? []).filter((n) => n !== 'You'), me: !had?.length || had.includes('You') };
 				continue;
 			}
 			out[it.line] = a
-				? { category: a.category ?? '', subcategory: a.subcategory ?? '', people: [...(a.people ?? [])], me: a.me !== false }
-				: { category: it.category ?? '', subcategory: it.subcategory ?? '', people: [], me: true };
+				? { category: a.category ?? '', subcategory: a.subcategory ?? '', people: [...(a.people ?? [])], me: a.me !== false, ...counted(it.line) }
+				: { category: it.category ?? '', subcategory: it.subcategory ?? '', people: [], me: true, ...counted(it.line) };
 		}
 		return out;
+	}
+	/** On a split payment: the category that my part of the item is saved in. */
+	function counted(line: number) {
+		if (!split || receipt.assignFresh) return {};
+		const { category, subcategory } = countedCategory(receipt, txn, line);
+		return { category, subcategory };
+	}
+	/** The item categories of a split payment. Who owes what is not touched. */
+	function saveCategories(picks: Record<number, Pick>, detail: any) {
+		const mine = items.map((it) => {
+			const had = lineShares(detail, it.line, Number(it.amount)) as { name: string; amount: number }[];
+			const p = picks[it.line];
+			return { line: it.line, category: p?.category ?? '', subcategory: p?.subcategory ?? '', people: p?.people ?? [], me: p?.me !== false, mine: had.length ? (had.find((x) => x.name === 'You')?.amount ?? 0) : Math.max(0, Number(it.amount) || 0) };
+		});
+		return store.splitCategories(txn.id, receipt.id, mine);
 	}
 	const savedKey = $derived(JSON.stringify([receipt.id, receipt.assign ?? null, receipt.assignWhole ?? null, exact ? split.detail : !split, items.map((i) => [i.line, i.category, i.subcategory])]));
 	let draft = $state<Record<number, Pick>>({});
@@ -212,7 +228,8 @@
 		let done: unknown = null;
 		const picks = items.map((it) => ({ line: it.line, ...draft[it.line] }));
 		try {
-			if (whole && names.length) {
+			if (split) done = await saveCategories(typed.draft, detail0);
+			else if (whole && names.length) {
 				// Nobody was put on an item: everybody had all of it.
 				if (!picks.some((p) => p.people.length)) for (const p of picks) p.people = [...names];
 				done = await store.assignReceipt(receipt.id, picks, { ...whole, people: names });
@@ -402,10 +419,14 @@
 			return;
 		}
 		splitSaving = true;
+		const picked = dirty && split ? $state.snapshot(draft) : null;
 		try {
 			// Categories picked on the items go first: the split keeps them for my part.
 			if (dirty && !split && !(await store.assignReceipt(receipt.id, items.map((it) => ({ line: it.line, ...draft[it.line] }))))) return;
 			if (!('unsplit' in p ? await store.unsplitTxn(txn.id) : await store.splitTxn(txn.id, p.people, p.detail))) return; // the draft stays
+			// On a payment that was split already they go after it: my part may have changed.
+			if (picked && !('unsplit' in p)) await saveCategories(picked, p.detail);
+			else if (picked) await store.assignReceipt(receipt.id, items.map((it) => ({ line: it.line, ...picked[it.line], people: [], me: true })));
 			buzz('success');
 			sd = null;
 			openKey = null;

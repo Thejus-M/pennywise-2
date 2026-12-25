@@ -184,7 +184,8 @@ pub fn teach(tx: &Transaction, a: &Teach) -> R<Value> {
         )
         .optional()?;
     let follows = |s: &str| matches!(s, "none" | "payee" | "rule" | "guess");
-    let pinned = !follows(source.as_deref().unwrap_or("none"));
+    // No line 0: the payment is split, and its lines keep their own category.
+    let pinned = source.as_deref().is_none_or(|s| !follows(s));
     if pinned {
         crate::ledger::txn_categorise(
             tx,
