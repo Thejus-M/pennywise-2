@@ -130,6 +130,9 @@
 	--page-pad: 28px;
 	/* One order of layers. */
 	--z-sticky: 10;
+	/* The room of the pop-ups at the bottom: the bank fetch (a) and the bill that is read (b). */
+	--dock-h: calc(var(--dock-a, 0px) + var(--dock-b, 0px));
+	--dock-all: calc(var(--dock-all-a, 0px) + var(--dock-all-b, 0px));
 	--z-dock: 35; /* the running fetch: under the More menu (38, 39) */
 	--z-tabbar: 40;
 	--z-full: 45; /* the fetch on the whole screen: over the tab bar, under notices and dialogs */

@@ -57,14 +57,15 @@
 	// The room it takes over the tab bar, for the page, the toasts and the status line.
 	function room(node: HTMLElement) {
 		const el = document.documentElement;
+		// The bill that is read (BillDock) stands on top of it: -a and -b add up in tokens.css.
 		// --dock-h: closed to its line, for what floats over it. --dock-all: all of it, so a page scrolls past the open card.
 		const ro = new ResizeObserver(() => {
 			if (node.classList.contains('full')) return; // it lies over the page and takes no room from it
-			el.style.setProperty('--dock-h', Math.min(node.offsetHeight, 88) + 8 + 'px');
-			el.style.setProperty('--dock-all', node.offsetHeight + 8 + 'px');
+			el.style.setProperty('--dock-a', Math.min(node.offsetHeight, 88) + 8 + 'px');
+			el.style.setProperty('--dock-all-a', node.offsetHeight + 8 + 'px');
 		});
 		ro.observe(node);
-		return { destroy: () => (ro.disconnect(), el.style.removeProperty('--dock-h'), el.style.removeProperty('--dock-all')) };
+		return { destroy: () => (ro.disconnect(), el.style.removeProperty('--dock-a'), el.style.removeProperty('--dock-all-a')) };
 	}
 </script>
 

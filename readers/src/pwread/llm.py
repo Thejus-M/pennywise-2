@@ -418,7 +418,7 @@ def tell_timing(job: str, model: str, seconds: float, stats: dict, ok: bool = Tr
 
 def tell_state(step: str, **more) -> None:
     """What the model does now, for whoever waits: load, prompt (it reads the question and the
-    photo), think. Names and numbers only. The answer itself comes through on_chunk."""
+    photo), think (with `said`, its own words). The answer itself comes through on_chunk."""
     if ON_STATE is not None:
         ON_STATE({"step": step, **more})
 
@@ -706,7 +706,7 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
 
     def heard(what: str, piece: str) -> None:
         if what == "thinking":
-            tell_state("think")
+            tell_state("think", said=piece)
         elif on_chunk:
             on_chunk(piece)
 
@@ -797,7 +797,7 @@ def _stream(payload: dict, timeout: int, on_chunk) -> _Reply:
                 except ValueError:
                     continue
                 if obj.get("thinking"):
-                    tell_state("think")
+                    tell_state("think", said=str(obj["thinking"]))
                 piece = obj.get("response", "")
                 if piece:
                     pieces.append(piece)

@@ -33,12 +33,17 @@ const READ_LIMIT: Duration = Duration::from_secs(45 * 60);
 /// when the read ends; it is never logged.
 pub type LiveMap = std::sync::Mutex<std::collections::HashMap<String, Live>>;
 
+/// About this many bytes of the model's thinking are kept to show.
+const THOUGHT_MAX: usize = 4000;
+
 #[derive(Clone)]
 pub struct Live {
     vault: String,
     /// waiting, reading
     stage: &'static str,
     text: String,
+    /// The newest words of the model while it thinks, before its answer. Memory only.
+    thought: String,
     /// When this bill was queued (its place in the line).
     order: u64,
     /// What the model does with it now: load, prompt, think, write, or nothing yet.
@@ -67,6 +72,15 @@ impl Live {
             Some("prompt") => "prompt",
             Some("think") => {
                 self.tokens += 1;
+                self.thought
+                    .push_str(m["said"].as_str().unwrap_or_default());
+                if self.thought.len() > 2 * THOUGHT_MAX {
+                    let mut at = self.thought.len() - THOUGHT_MAX;
+                    while !self.thought.is_char_boundary(at) {
+                        at += 1;
+                    }
+                    self.thought.drain(..at);
+                }
                 "think"
             }
             _ => return,
@@ -84,6 +98,7 @@ impl Live {
                 .collect();
             self.tokens_in = m["tokens_in"].as_u64().unwrap_or(0);
             self.tokens = 0;
+            self.thought.clear();
             if self.job == "retry" {
                 self.text.clear();
             }
@@ -186,7 +201,7 @@ pub async fn live(
     Ok(Json(json!({
         "stage": l.stage, "text": l.text, "place": place, "of": mine.len(), "behind": behind,
         "step": l.step, "seconds": l.since.elapsed().as_secs(), "job": l.job, "model": l.model, "home": l.home,
-        "tokens_in": l.tokens_in, "tokens": l.tokens,
+        "tokens_in": l.tokens_in, "tokens": l.tokens, "thought": l.thought,
     })))
 }
 
@@ -722,6 +737,7 @@ fn queue(st: &AppState, db: &UserDb, id: &str) -> bool {
             vault: db.vault_id().to_string(),
             stage: "waiting",
             text: String::new(),
+            thought: String::new(),
             order: ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             step: "",
             since: std::time::Instant::now(),
