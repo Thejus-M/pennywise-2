@@ -6,6 +6,8 @@
 <script lang="ts" module>
 	export type IconName = keyof typeof paths;
 	const paths = {
+		grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+		list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
 		left: 'M15 5l-7 7 7 7',
 		right: 'M9 5l7 7-7 7',
 		down: 'M5 9l7 7 7-7',

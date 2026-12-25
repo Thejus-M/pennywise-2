@@ -36,6 +36,7 @@
 	// its own pane; ↑ ↓ move and open rows, / searches.
 	import { store, M } from '#lib/store.svelte.ts';
 	import FilterToolbar from '#lib/sections/FilterToolbar.svelte';
+	import MonthBar from '#lib/sections/MonthBar.svelte';
 	import FilterBar from '#lib/sections/FilterBar.svelte';
 	import TxnList from '#lib/sections/TxnList.svelte';
 	import RowPanel from '#lib/sections/RowPanel.svelte';
@@ -103,10 +104,18 @@
 	let timer: ReturnType<typeof setTimeout>;
 	function onSearch() {
 		clearTimeout(timer);
-		timer = setTimeout(() => store.setFilterPart('q', q), 150);
+		timer = setTimeout(() => store.search(q), 150);
 	}
 	const current = $derived(store.openId ? store.transactions.find((t: any) => t.id === store.openId) : null);
 	const filtered = $derived(store.filterCount > 0 || !!store.filter.q);
+	const summed = $derived(filtered || store.oneMonth);
+	// Opened without a filter: one month. After the saved filter and the payments are in.
+	$effect(() => {
+		if (!urlReady || !store.snap || !store.transactions.length) return;
+		void navTick;
+		untrack(() => store.frameMonth());
+	});
+	const toTop = () => (scroller ? (scroller.scrollTop = 0) : window.scrollTo({ top: 0 }));
 	// A transfer is one row and counts once.
 	const count = $derived(store.rows.length);
 	const inAll = $derived(M.collapseTransfers(store.transactions, store.snap?.transfers ?? [], store.transactions).length);
@@ -132,13 +141,13 @@
 
 {#snippet tools()}
 	<div class="tools">
-		<span class="count">{filtered ? `${count} of ${inAll}` : inAll} {inAll === 1 ? 'payment' : 'payments'}</span>
+		<span class="count">{filtered ? `${count} of ${inAll}` : count} {(filtered ? inAll : count) === 1 ? 'payment' : 'payments'}</span>
 		<Button kind="quiet" small title="Tick many payments and change them together (X)" pressed={store.selectionMode} onclick={() => (store.selectionMode ? store.endSelect() : (store.selectionMode = true))}>{store.selectionMode ? 'Done' : 'Select'}</Button>
 		<Menu items={toolItems} label="More" />
 	</div>
 {/snippet}
 {#snippet sums()}
-	{#if filtered && (shown.spent || shown.came)}
+	{#if summed && (shown.spent || shown.came)}
 		<p class="sums">{#if shown.spent}<span>Spent <b class="num">{rupees(shown.spent)}</b></span>{/if}{#if shown.came}<span>Came in <b class="num">{rupees(shown.came)}</b></span>{/if}</p>
 	{/if}
 {/snippet}
@@ -166,10 +175,11 @@
 					placeholder="Search name, note, amount or category"
 					onkeydown={(e) => {
 						if (e.key === 'Enter') (document.querySelector('[data-row]') as HTMLElement | null)?.focus();
-						if (e.key === 'Escape') { q = ''; store.setFilterPart('q', ''); }
+						if (e.key === 'Escape') { q = ''; store.search(''); }
 					}}
 				/>
 			</label>
+			<MonthBar onpick={toTop} />
 			<div class="midbar">
 				<FilterToolbar />
 				{#each store.filterChips as c (c.id)}
@@ -201,6 +211,7 @@
 		<PageHeader title="Transactions" back="" />
 		<ReviewBar />
 		<AiBar />
+		<div class="stick"><MonthBar onpick={toTop} /></div>
 		<FilterBar bind:searchEl showCount={false} />
 		{@render tools()}
 		{@render sums()}
@@ -217,7 +228,8 @@
 		gap: 20px;
 		height: calc(100dvh - var(--notice-h, 0px));
 		grid-template-rows: minmax(0, 1fr);
-		max-width: var(--page-max);
+		/* A name and its amount stay in one look: the list is no wider than this. */
+		max-width: calc(760px + 20px + 56px + var(--w));
 		margin: 0 auto;
 		padding: 16px 28px 0;
 	}
@@ -231,7 +243,7 @@
 	.page { --w: min(var(--detail-w, 400px), calc(100vw - 88px - 56px - 20px - 480px)); grid-template-columns: minmax(0, 1fr) var(--w); }
 	@media (max-width: 1239px) {
 		.page { --w: clamp(300px, var(--detail-w, 360px), calc(100vw - 88px - 56px - 20px - 340px)); }
-		.page.alone { grid-template-columns: minmax(0, 1fr); }
+		.page.alone { max-width: 816px; grid-template-columns: minmax(0, 1fr); }
 		.page.alone .detail, .page.alone .grip { display: none; }
 	}
 	.detail {
@@ -358,6 +370,7 @@
 	.hint p {
 		margin: 0 0 14px;
 	}
+	.stick { position: sticky; top: 0; z-index: var(--z-sticky); margin: -4px calc(var(--page-pad) * -1) 0; padding: 4px var(--page-pad); background: var(--bg); }
 	.tools { display: flex; align-items: center; gap: 4px; }
 	.tools .count { margin-right: auto; padding: 0 8px 0 4px; white-space: nowrap; }
 	.sums { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 0 4px; color: var(--dim-1); font-size: 13px; }

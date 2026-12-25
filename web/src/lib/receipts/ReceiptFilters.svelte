@@ -7,7 +7,7 @@
 	import { press } from '#lib/motion.ts';
 	import type { Filter } from './bill-list.ts';
 
-	let { filter = $bindable(), q = $bindable(), counts, wide }: { filter: Filter; q: string; counts: Record<Filter, number>; wide: boolean } = $props();
+	let { filter = $bindable(), q = $bindable(), counts, wide, grid = false, ongrid }: { filter: Filter; q: string; counts: Record<Filter, number>; wide: boolean; grid?: boolean; ongrid?: (on: boolean) => void } = $props();
 
 	const main: [Filter, string, IconName][] = [
 		['link', 'To link', 'link'],
@@ -54,6 +54,7 @@
 			{/each}
 			{#if hidden}<button type="button" class="chip" aria-expanded={more} aria-label={more ? 'Fewer filters' : 'More filters'} title={more ? 'Fewer filters' : 'More filters'} onclick={() => (more = !more)}><Icon name={more ? 'left' : 'more'} size={16} /></button>{/if}
 		</div>
+		{#if ongrid}<IconBtn icon={grid ? 'list' : 'grid'} label={grid ? 'Show as a list' : 'Show the pictures'} tip="left" onclick={() => ongrid(!grid)} />{/if}
 	{/if}
 </div>
 

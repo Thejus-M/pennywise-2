@@ -1,6 +1,7 @@
 <script lang="ts">
 	// One open payment: beside the list on a PC, under its row on a phone. There is no edit mode: the name,
 	// the note and the category change where they stand, save at once and have Undo.
+	import { goto } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { quintOut, reduced } from '#lib/motion.ts';
@@ -13,8 +14,7 @@
 	import CatIcon from '#lib/ui/CatIcon.svelte';
 	import TxnMark from '#lib/ui/TxnMark.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
-	import BankMark from '#lib/ui/BankMark.svelte';
-	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import AccountMark from '#lib/ui/AccountMark.svelte';
 	import AvatarFan from '#lib/ui/AvatarFan.svelte';
 	import BillBoard from '#lib/receipts/BillBoard.svelte';
 	import BillPaper from '#lib/receipts/BillPaper.svelte';
@@ -169,7 +169,8 @@
 		const off = store.offline;
 		const list: MenuItem[] = [];
 		if (!noteShown && !folds) list.push({ icon: 'note', label: 'Add a note', disabled: off, run: () => void writeNote() });
-		if (isLeg) return list;
+		const past: MenuItem = { icon: 'clock', label: 'Change history', disabled: off, run: () => void goto(`/activity?txn=${encodeURIComponent(t.id)}`) };
+		if (isLeg) return [...list, past];
 		if (out && !t.vehicleId && store.vehicles.length && !isPetrol(t, store.receiptsByTxn[t.id] ?? [])) list.push({ icon: 'car', label: 'It was for a vehicle', disabled: off, run: () => (onVehicle = true) });
 		if (out && !receipt) list.push({ icon: 'link', label: 'Link a bill', disabled: off, run: () => (linking = true) });
 		if (out && folds && receipt) list.push({ icon: 'unlink', label: 'Unlink the bill', disabled: off, run: () => void store.unlinkReceipt(receipt.id) });
@@ -178,6 +179,7 @@
 		if (canWait) list.push({ icon: 'truck', label: 'Wait for a delivery', disabled: off, run: waitFor });
 		if (!t.refundedBy?.length && t.refundOf === undefined && t.refundState !== 'pending') list.push({ icon: 'undo', label: out ? 'Refund' : 'This is a refund', disabled: off, run: () => (refunding = true) });
 		if (!split && t.refundOf === undefined && !t.ai && store.snap?.ai?.ready) list.push({ icon: 'sparkle', label: 'Ask the AI for a category', disabled: off || !!store.aiAsking[t.id], run: () => void store.askAi([t.id]) });
+		list.push(past);
 		return list;
 	});
 	let linking = $state(false);
@@ -315,7 +317,7 @@
 			<div class="who">
 				<h2>{@render nameField()}</h2>
 				<span class="amt num" class:debit={out && !isLeg} class:credit={!out && !isLeg}>{M.formatAmount(t)}</span>
-				<span class="when">{M.formatFullDate(t.date)}{' · '}<BankMark bank={t.bank} size={14} />{#if network}<NetworkMark {network} size={14} />{/if}{account}{#if t.status && t.status !== 'settled'}<b class="tag">Pending</b>{/if}</span>
+				<span class="when">{M.formatFullDate(t.date)}{' · '}<AccountMark bank={t.bank} last4={t.last4} {network} size={12} text={account} />{#if t.status && t.status !== 'settled'}<b class="tag">Pending</b>{/if}</span>
 			</div>
 			<IconBtn icon="close" label="Close" tip="left" onclick={() => store.closeRow()} />
 		</header>

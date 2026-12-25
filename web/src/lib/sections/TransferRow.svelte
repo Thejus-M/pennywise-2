@@ -28,8 +28,8 @@
 {#snippet side(t: any)}
 	{@const network = t && !t.ghost ? M.cardNetwork(t, store.cardOverviews) : ''}
 	<span class="leg" class:ghost={t?.ghost}>
-		<span class="acc">{#if network}<NetworkMark {network} size={12} />{/if}<BankMark bank={t?.bank} size={14} /><span class="chip">{#if t?.ghost || !t?.last4}{pill(t)}{:else}<span class="few">••{t.last4}</span><span class="full">{pill(t)}</span>{/if}</span></span>
-		<span class="left">{t?.ghost ? 'not fetched' : t?.accountType === 'credit' ? 'card' : t?.balance != null ? short(t.balance) : ''}</span>
+		<span class="acc">{#if network}<NetworkMark {network} size={12} />{:else}<BankMark bank={t?.bank} size={14} />{/if}<span class="chip">{#if t?.ghost || !t?.last4}{pill(t)}{:else}<span class="few">••{t.last4}</span><span class="full">{pill(t)}</span>{/if}</span></span>
+		<span class="left">{t?.ghost ? 'not fetched' : t?.accountType === 'credit' ? `${t.bank ?? ''} card`.trim() : t?.balance != null ? short(t.balance) : ''}</span>
 	</span>
 {/snippet}
 
@@ -57,7 +57,7 @@
 		}}
 	>
 		<span class="avatar" aria-hidden="true"><Icon name={icon} size={20} /></span>
-		<span class="flow">{@render side(x.out)}<span class="arrow" aria-label="to"><i class="line" aria-hidden="true"></i><Icon name="arrow" size={16} /></span>{@render side(x.in)}</span>
+		<span class="flow">{@render side(x.out)}<span class="arrow" aria-label="to"><Icon name="arrow" size={16} /></span>{@render side(x.in)}</span>
 		<span class="end">
 			<span class="amt">{short(amount)}</span>
 			<span class="how" class:amber={meta.tone === 'amber'} title={meta.certainty ? `Match: ${meta.certainty}` : ''}>
@@ -90,10 +90,10 @@
 <style>
 	/* The widget's card: the accent colour says that this money only moved. */
 	.wrap { container-type: inline-size; }
-	.row { display: flex; align-items: center; gap: 12px; min-height: 60px; margin: 2px 0; padding: 8px 12px; border: 1px solid rgb(var(--accent-rgb) / 0.4); border-radius: var(--r-lg); background: rgb(var(--accent-rgb) / 0.08); cursor: pointer; outline-offset: -2px; transition: background-color 120ms var(--ease); }
+	.row { display: flex; align-items: center; gap: 10px; min-height: 56px; margin: 2px 0; padding: 5px 8px; border: 1px solid rgb(var(--accent-rgb) / 0.4); border-radius: var(--r-lg); background: rgb(var(--accent-rgb) / 0.08); cursor: pointer; outline-offset: -2px; transition: background-color 120ms var(--ease); }
 	@media (hover: hover) { .row:hover { background: rgb(var(--accent-rgb) / 0.13); } }
 	.row:active, .row.current { background: rgb(var(--accent-rgb) / 0.18); }
-	.avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; background: rgb(var(--accent-rgb) / 0.26); color: var(--accent-text); display: grid; place-items: center; }
+	.avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; background: rgb(var(--accent-rgb) / 0.26); color: var(--accent-text); display: grid; place-items: center; }
 	.flow { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
 	.leg { min-width: 0; display: grid; gap: 2px; }
 	.acc { display: flex; align-items: center; gap: 5px; min-height: 22px; white-space: nowrap; }
@@ -108,19 +108,17 @@
 	.pips { display: inline-flex; gap: 3px; }
 	.pips i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.3; }
 	.pips i.on { opacity: 1; }
-	@container (max-width: 359px) { .row { gap: 8px; padding-inline: 8px; } .avatar { width: 30px; height: 30px; } .flow { gap: 5px; } .acc { gap: 3px; } .chip { padding-inline: 4px; font-size: 12px; } .left { font-size: 11px; } }
-	.full, .line { display: none; }
+	@container (max-width: 359px) { .flow { gap: 5px; } .acc { gap: 3px; } .chip { padding-inline: 4px; font-size: 12px; } .left { font-size: 11px; } }
+	.full { display: none; }
 	.both { display: grid; gap: 10px; }
 	/* A laptop has the width: one line, the names in full, and an arrow from one side to the other. */
 	@container (min-width: 640px) {
-		.row { min-height: 47px; margin: 0; padding: 3px 10px; }
+		.row { min-height: 47px; margin: 0; padding: 3px 9px; }
 		.avatar { width: 32px; height: 32px; }
 		.flow { align-items: center; gap: 14px; }
 		.leg { flex: 0 1 auto; display: flex; align-items: center; gap: 10px; }
 		.few { display: none; }
 		.full { display: inline; }
-		.arrow { flex: 1; min-width: 40px; display: flex; align-items: center; }
-		.line { display: block; flex: 1; height: 1px; margin-right: -5px; background: rgb(var(--accent-rgb) / 0.45); }
 		.end { display: flex; align-items: center; gap: 16px; margin-left: 14px; }
 		.how { order: -1; }
 		.amt { font-size: 14px; min-width: 96px; text-align: right; }

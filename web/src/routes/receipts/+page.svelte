@@ -8,13 +8,14 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { api } from '#lib/api.ts';
+	import { api, load, save } from '#lib/api.ts';
 	import { swipeRow, collapse, fadeQuick } from '#lib/motion.ts';
 	import { portal } from '#lib/portal.ts';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import BillMachine from '#lib/receipts/BillMachine.svelte';
+	import BillGrid from '#lib/receipts/BillGrid.svelte';
 	import ReceiptRow from '#lib/receipts/ReceiptRow.svelte';
 	import ReceiptPeek from '#lib/receipts/ReceiptPeek.svelte';
 	import ReceiptFilters from '#lib/receipts/ReceiptFilters.svelte';
@@ -23,6 +24,8 @@
 	import { inFilter, matches, type Filter, type Row } from '#lib/receipts/bill-list.ts';
 
 	const PAGE = 60;
+	let grid = $state(load('pw.billgrid') === '1');
+	const setGrid = (on: boolean) => { grid = on; peek = null; save('pw.billgrid', on ? '1' : '0'); };
 	let filter = $state<Filter>(store.toLink > 0 ? 'link' : 'all');
 	// The first filter once the data is in, so a cold load and an in-app visit
 	// open the same one (QA R1-18). One the user picked stays.
@@ -158,7 +161,11 @@
 		</section>
 	{:else}
 		<SameOrder onopen={(id) => store.openViewer(id)} />
-		<ReceiptFilters bind:this={filters} bind:filter bind:q {counts} wide={store.wide} />
+		<ReceiptFilters bind:this={filters} bind:filter bind:q {counts} wide={store.wide} {grid} ongrid={setGrid} />
+		{#if grid && shown.length}
+			<BillGrid rows={shown} onpick={(id) => (store.wide ? open(id) : togglePeek(id))} />
+			{#if list.length > shown.length}<Button onclick={() => (most += PAGE)}>Show {Math.min(PAGE, list.length - shown.length)} more of {list.length - shown.length}</Button>{/if}
+		{:else}
 		<section class="card list" class:wide={store.wide} aria-label="Bills" aria-busy={!store.snap}>
 			{#if store.wide && list.length}
 				<div class="heads" aria-hidden="true">
@@ -192,6 +199,7 @@
 				<Button onclick={() => (most += PAGE)}><Icon name="down" size={16} /> Show {Math.min(PAGE, list.length - shown.length)} more of {list.length - shown.length}</Button>
 			{/if}
 		</section>
+		{/if}
 	{/if}
 </main>
 
