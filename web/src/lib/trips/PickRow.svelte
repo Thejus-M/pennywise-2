@@ -10,7 +10,7 @@
 	const name = $derived(M.transactionDisplayName(t, store.merchantNames));
 	const account = $derived(M.accountChipText(t, store.cardOverviews, store.accountNames));
 	const network = $derived(M.cardNetwork(t, store.cardOverviews));
-	const note = $derived(store.txnNotes[t.id] || '');
+	const note = $derived(store.noteOf(t));
 	const cost = $derived(Math.max(0, (t.split ? t.split.myShare : -t.amount) - (t.refundedAmount || 0)));
 </script>
 

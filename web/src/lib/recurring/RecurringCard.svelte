@@ -1,0 +1,136 @@
+<script lang="ts">
+	// Every payment that comes back: late, coming up, done and ended. A row opens to its last payments and
+	// to Change, It ended and Remove. "Add" shows the payees that come back by themselves.
+	/* eslint-disable @typescript-eslint/no-explicit-any */
+	import { onMount } from 'svelte';
+	import { slide } from 'svelte/transition';
+	import { quintOut, reduced } from '#lib/motion.ts';
+	import Button from '#lib/ui/Button.svelte';
+	import CatAvatar from '#lib/ui/CatAvatar.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
+	import { store, M } from '#lib/store.svelte.ts';
+	import { openTransaction } from '#lib/open.ts';
+	import RecurringForm from './RecurringForm.svelte';
+	import { everyWord, groupOf, monthly, stateLine, type Group } from './words.ts';
+
+	const all = $derived<any[]>(store.snap?.recurring ?? []);
+	const found = $derived<any[]>(store.snap?.recurringFound ?? []);
+	const often = $derived(found.filter((g) => g.cadence !== 'weekly'));
+	const weekly = $derived(found.filter((g) => g.cadence === 'weekly'));
+	const ordered = $derived<any[]>(M.recurringOrder(all, true));
+	const groups = $derived(([['late', 'Late'], ['soon', 'Coming up'], ['done', 'Done this time'], ['ended', 'Ended']] as [Group, string][]).map(([id, title]) => ({ id, title, rows: ordered.filter((s) => groupOf(s) === id) })).filter((g) => g.rows.length));
+	const perMonth = $derived(monthly(all));
+	const rs = (n: number) => '₹' + M.formatGrouped(n);
+	const dur = () => ({ duration: reduced() ? 0 : 220, easing: quintOut });
+
+	let openId = $state('');
+	let showEnded = $state(false);
+	let adding = $state(false);
+	let edit = $state<any>(null);
+	let track = $state<any>(null);
+	let el = $state<HTMLElement>();
+	// "Recurring" in the menu comes here: once the cards above have their data, for they push it down.
+	const show = () => { if (location.hash === '#recurring') el?.scrollIntoView({ block: 'start' }); };
+	const ready = $derived(!!store.snap);
+	$effect(() => { if (ready) void settle().then(show); });
+	const settle = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+	onMount(() => {
+		addEventListener('hashchange', show);
+		return () => removeEventListener('hashchange', show);
+	});
+</script>
+
+{#snippet row(s: any)}
+	{@const open = openId === s.id}
+	<li class:open>
+		<button type="button" class="line" aria-expanded={open} onclick={() => (openId = open ? '' : s.id)}>
+			<CatAvatar category={s.category} sub={s.subcategory} amount={s.out ? -1 : 1} size={40} />
+			<span class="nm"><b>{s.name}</b><span class="sub" class:late={groupOf(s) === 'late'}>{#each stateLine(s).split(' · ') as w, i (i)}{i ? ' · ' : ''}<span class="w">{w}</span>{/each}</span></span>
+			<span class="amt num" class:credit={!s.out}>{s.out ? '-' : '+'}{rs(s.amount)}<span class="sub">{everyWord(s.cadence)}</span></span>
+		</button>
+		{#if open}
+			<div class="in" transition:slide={dur()}>
+				{#if s.lastAmount}<p class="note">Last time {rs(s.lastAmount)}, not {rs(s.amount)}.</p>{/if}
+				{#if s.missedOn}<p class="note">No payment seen for {M.formatDate(s.missedOn)}.</p>{/if}
+				{#if s.hits.length}
+					<ul class="hits" aria-label="Last payments">{#each s.hits.slice(0, 5) as h (h.id)}<li><button type="button" onclick={() => openTransaction(h.id)}><span>{M.formatFullDate(h.date)}</span><span class="num">{rs(h.amount)}</span><Icon name="right" size={14} /></button></li>{/each}</ul>
+				{:else}<p class="dim">No payment of this kind is in your bank data yet.</p>{/if}
+				{#if s.account}<p class="dim">{s.account}</p>{/if}
+				<div class="acts">
+					<Button small icon="pencil" disabled={store.offline} onclick={() => (edit = s)}>Change</Button>
+					{#if groupOf(s) === 'ended'}<Button small icon="repeat" disabled={store.offline} onclick={() => void store.endRecurring(s, '')}>It goes on</Button>
+					{:else}<Button small icon="ban" disabled={store.offline} onclick={() => void store.endRecurring(s, store.today)}>It ended</Button>{/if}
+					<Button small kind="quiet" icon="trash" disabled={store.offline} onclick={() => void store.removeRecurring(s)}>Remove</Button>
+				</div>
+			</div>
+		{/if}
+	</li>
+{/snippet}
+{#snippet offer(g: any)}
+	<li class="offer">
+		<CatAvatar category={g.category} sub={g.subcategory} amount={g.out ? -1 : 1} size={36} />
+		<span class="nm"><b>{g.name}</b><span class="sub">{g.out ? '' : '+'}{rs(g.amount)} {everyWord(g.cadence)} · {g.count} times</span></span>
+		<Button small kind="quiet" label="{g.name} is not recurring" disabled={store.offline} onclick={() => void store.dismissRecurring(g)}>No</Button>
+		<Button small kind="tonal" label="Add {g.name}" disabled={store.offline} onclick={() => { adding = false; track = g; }}>Add</Button>
+	</li>
+{/snippet}
+
+<section class="card rec" id="recurring" bind:this={el} aria-label="Recurring payments">
+	<div class="top">
+		<h2>Recurring{#if perMonth}<span class="per num">{rs(perMonth)} a month</span>{/if}</h2>
+		<Button small icon="plus" onclick={() => (adding = true)}>Add</Button>
+	</div>
+	{#if often.length}<button type="button" class="look" onclick={() => (adding = true)}><Icon name="sparkle" size={15} /><span>{often.length === 1 ? '1 payee looks' : `${often.length} payees look`} recurring</span><Icon name="right" size={14} /></button>{/if}
+	{#if !all.length}<p class="dim empty">No recurring payments yet. Rent, bills and subscriptions show here.</p>{/if}
+	{#each groups as g (g.id)}
+		{#if g.id === 'ended'}
+			<button type="button" class="ended" aria-expanded={showEnded} onclick={() => (showEnded = !showEnded)}>Ended ({g.rows.length}) <Icon name={showEnded ? 'up' : 'down'} size={14} /></button>
+		{:else}<h3 class:late={g.id === 'late'}>{g.title}</h3>{/if}
+		{#if g.id !== 'ended' || showEnded}<ul class="rows" transition:slide={dur()}>{#each g.rows as s (s.id)}{@render row(s)}{/each}</ul>{/if}
+	{/each}
+</section>
+
+{#if adding}
+	<Sheet title="Add a recurring payment" sub="Payees that come back in your bank data" onclose={() => (adding = false)}>
+		{#if !found.length}<p class="dim">Nothing new comes back regularly.</p>{/if}
+		<ul class="rows">{#each often as g (g.payeeId + g.out)}{@render offer(g)}{/each}</ul>
+		{#if weekly.length}<h3>Every week</h3><ul class="rows">{#each weekly as g (g.payeeId + g.out)}{@render offer(g)}{/each}</ul>{/if}
+		<p class="dim">Not here? Open a payment in Transactions and tap “Repeats”.</p>
+	</Sheet>
+{/if}
+{#if edit}<RecurringForm series={edit} onclose={() => (edit = null)} />{/if}
+{#if track}<RecurringForm found={track} onclose={() => (track = null)} />{/if}
+
+<style>
+	.rec { padding: 12px 16px 14px; scroll-margin-top: calc(72px + env(safe-area-inset-top)); }
+	.top { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; }
+	h2 { margin: 0; font-size: 15px; font-weight: 700; }
+	.per { margin-left: 8px; color: var(--dim-2); font-size: 13px; font-weight: 600; }
+	h3 { margin: 12px 0 2px; color: var(--dim-2); font-size: 12px; font-weight: 700; }
+	h3.late, .sub.late { color: var(--debit); }
+	ul { list-style: none; margin: 0; padding: 0; }
+	.line { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 4px; border-radius: var(--r-md); text-align: left; transition: background-color 120ms var(--ease); }
+	.line:active { background: var(--fill-pressed); }
+	@media (hover: hover) { .line:hover { background: var(--fill-hover); } }
+	.nm { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: 15px; overflow-wrap: anywhere; }
+	.nm b { font-weight: 600; }
+	.w { white-space: nowrap; }
+	.sub { display: block; color: var(--dim-2); font-family: var(--sans); font-size: 13px; font-weight: 500; }
+	.amt { flex: none; text-align: right; font-size: 15px; font-weight: 700; }
+	.credit { color: var(--credit); }
+	.in { padding: 0 4px 12px 56px; }
+	.in p { margin: 4px 0; font-size: 13px; }
+	.note { color: var(--pending); font-weight: 600; }
+	.dim { color: var(--dim-2); font-size: 13px; }
+	.empty { margin: 8px 0; }
+	.hits button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; font-size: 13px; text-align: left; border-radius: var(--r-sm); }
+	.hits button > :first-child { flex: 1; }
+	@media (hover: hover) { .hits button:hover { background: var(--fill-hover); } }
+	.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+	.look { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; margin-top: 4px; border-radius: var(--r-md); background: var(--accent-container); color: var(--accent-text); font-size: 13px; font-weight: 600; text-align: left; }
+	.look span { flex: 1; }
+	.ended { display: flex; align-items: center; gap: 6px; min-height: 44px; margin-top: 6px; color: var(--dim-2); font-size: 13px; font-weight: 700; }
+	.offer { display: flex; align-items: center; gap: 8px; min-height: 60px; }
+	@media (max-width: 639px) { .in { padding-left: 4px; } }
+</style>

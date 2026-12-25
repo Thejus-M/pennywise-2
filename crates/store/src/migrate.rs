@@ -47,6 +47,7 @@ const MAIN: &[&str] = &[
     include_str!("../migrations/main/0030_guess_reason.sql"),
     include_str!("../migrations/main/0031_person_alias.sql"),
     include_str!("../migrations/main/0032_model_time.sql"),
+    include_str!("../migrations/main/0033_bill_parts.sql"),
 ];
 const BLOBS: &[&str] = &[
     include_str!("../migrations/blobs/0001_blobs.sql"),
@@ -89,6 +90,10 @@ pub fn migrate(conn: &mut Connection, kind: Kind) -> Result<()> {
 /// checked before the commit.
 const FOREIGN_KEYS_OFF: &str = "-- pw:foreign-keys-off";
 
+/// A migration whose first line is this changes how the derived tables are worked
+/// out: they are computed again once every pending migration is in.
+const REBUILD: &str = "-- pw:rebuild";
+
 /// Apply migrations up to version `upto` only. Tests use it to build an old vault.
 pub fn migrate_to(conn: &mut Connection, kind: Kind, upto: i64) -> Result<()> {
     let have = version(conn)?;
@@ -126,6 +131,7 @@ fn apply(conn: &mut Connection, kind: Kind, have: i64, upto: i64, check_keys: bo
     // Read again behind the lock: another program can have done them meanwhile.
     let have = version(&tx)?.max(have);
     let pending = (upto - have).max(0) as usize;
+    let mut rebuild = false;
     for (i, sql) in steps(kind)
         .iter()
         .enumerate()
@@ -133,6 +139,7 @@ fn apply(conn: &mut Connection, kind: Kind, have: i64, upto: i64, check_keys: bo
         .take(pending)
     {
         tx.execute_batch(sql)?;
+        rebuild |= sql.starts_with(REBUILD);
         tx.pragma_update(None, "user_version", (i + 1) as i64)?;
     }
     if check_keys {
@@ -145,6 +152,9 @@ fn apply(conn: &mut Connection, kind: Kind, have: i64, upto: i64, check_keys: bo
                 "migration left {broken} rows with a broken foreign key"
             )));
         }
+    }
+    if rebuild {
+        crate::derive::rebuild_all(&tx)?;
     }
     match kind {
         Kind::Main => history::install(&tx, true)?,

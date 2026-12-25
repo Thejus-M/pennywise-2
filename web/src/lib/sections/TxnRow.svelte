@@ -7,6 +7,7 @@
 	// the phone, in the side panel on the Transactions page. FEATURES §10.
 	import { store, M } from '#lib/store.svelte.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
+	import TxnMark from '#lib/ui/TxnMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import AiLine from './AiLine.svelte';
@@ -18,7 +19,7 @@
 	const account = $derived(M.accountChipText(t, store.cardOverviews, store.accountNames));
 	const network = $derived(M.cardNetwork(t, store.cardOverviews));
 	const isLeg = $derived(!!(t.transferId || t.transferSelf));
-	const note = $derived(store.txnNotes[t.id] || '');
+	const note = $derived(store.noteOf(t));
 	const hasBill = $derived(!!store.linkedIds[t.id]);
 	const open = $derived(store.openId === t.id);
 	const selected = $derived(!!store.selected[t.id]);
@@ -38,7 +39,7 @@
 	/** The page has the bar for ticked payments (a trip has its own way), and the two sides of a transfer stay out. */
 	const canTick = $derived(!isLeg && !onTrip);
 	// Hold a row (touch) to tick it: the way into "select many". The category stands in words in the row.
-	const catLabel = $derived(isLeg ? 'Transfer between your accounts' : t.category ? `${t.category}${t.subcategory ? ' › ' + t.subcategory : ''}` : 'No category yet');
+	const catLabel = $derived(isLeg ? 'Transfer between your accounts' : t.categoryParts ? t.categoryParts.map((p: any) => p.subcategory || p.category || 'No category').join(', ') : t.category ? `${t.category}${t.subcategory ? ' › ' + t.subcategory : ''}` : 'No category yet');
 	let pressTimer: ReturnType<typeof setTimeout> | undefined;
 	let held = false;
 	let from = { x: 0, y: 0 };
@@ -92,7 +93,7 @@
 			// Into the open panel; Esc there comes back here.
 			const row = e.currentTarget as HTMLElement;
 			const panel = store.wide ? document.querySelector('.panel.side') : row.closest('.wrap')?.querySelector('.panel');
-			panel?.querySelector<HTMLElement>('.facts button')?.focus();
+			panel?.querySelector<HTMLElement>('.head button, dl.facts button')?.focus();
 		} else if (k === 'ArrowRight') store.openId = t.id;
 		else if (k === 'ArrowLeft') store.closeRow();
 		else if (k === 'F2') store.edit(t.id);
@@ -147,7 +148,7 @@
 		<span class="avw" title={catLabel}>
 			{#if store.selectionMode && canTick}<span class="check" class:on={selected}><span class="sr">{selected ? 'Ticked' : 'Not ticked'}</span></span>
 			{:else}
-				<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} size={store.wide ? 32 : 40} />
+				<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} parts={t.categoryParts} size={store.wide ? 32 : 40} />
 				<!-- A mouse finds the tick box in place of the icon. X does it by keyboard. -->
 				{#if store.wide && canTick}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><span class="check hover" title="Tick (X)" onclick={(e) => { e.stopPropagation(); store.tick(t.id, e.shiftKey); }}></span>{/if}
 			{/if}
@@ -173,11 +174,8 @@
 					{#if t.ai && !isLeg}<span class="mark" style="--m: var(--accent-text)" title={t.ai.change ? `The AI suggests ${t.ai.category}: ${t.ai.reason}` : `Category by AI: ${t.ai.reason}`}>
 							<svg viewBox="0 0 24 24" aria-label="AI"><path d="M10 15a2 2 0 0 0-1.4-1.4L2.5 12l6.1-1.6A2 2 0 0 0 10 9l1.6-6.1L13.2 9a2 2 0 0 0 1.4 1.4l6.1 1.6-6.1 1.6a2 2 0 0 0-1.4 1.4l-1.6 6.1z" /></svg>
 						</span>{/if}
-					{#if note}<span class="mark" style="--m: var(--mark-note)" title="Note: {note}">
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v11l-5 5H5z M14 20v-5h5" /></svg>
-						</span>{/if}
-					{#if hasBill}<span class="mark" style="--m: var(--mark-bill)" title="Has a bill">
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18l-2.5-1.6L12 21l-2.5-1.6L7 21z M9.5 8h5 M9.5 11.5h5" /></svg>
+					{#if note || hasBill}{@const says = [hasBill ? 'Has a bill' : '', note ? `Note: ${note}` : ''].filter(Boolean).join('\n')}<span class="mark" title={says}>
+							<TxnMark kind={note && hasBill ? 'both' : note ? 'note' : 'bill'} /><span class="sr">{says}</span>
 						</span>{/if}
 					{#if t.refundOf !== undefined || t.refundState}<span class="mark" style="--m: var(--mark-refund)" title={t.refundState === 'pending' ? 'Refund pending' : 'Refund'}>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5 M4 12h11a5 5 0 0 1 0 10h-2" /></svg>
@@ -187,7 +185,7 @@
 			</span>
 			<span class="r meta">
 				<span class="where">
-					{#if !isLeg}{#if !t.category && store.wide && !store.selectionMode}<button type="button" class="cat set" tabindex="-1" onclick={(e) => { e.stopPropagation(); store.edit(t.id, 'category'); }}>Set category</button>{:else if !t.category}<span class="cat set">No category</span>{:else}<span class="cat">{t.category}{#if t.subcategory}<span class="part">{' · '}{t.subcategory}</span>{/if}</span>{/if}<span class="sep">·</span>{/if}
+					{#if !isLeg}{#if !t.category && store.wide && !store.selectionMode}<button type="button" class="cat set" tabindex="-1" onclick={(e) => { e.stopPropagation(); store.edit(t.id, 'category'); }}>Set category</button>{:else if !t.category}<span class="cat set">No category</span>{:else if store.wide}<span class="cat">{t.category}{#if t.categoryParts}<span class="part">{' · '}{t.categoryParts.length} categories</span>{:else if t.subcategory}<span class="part">{' · '}{t.subcategory}</span>{/if}</span>{:else}<span class="sr">{catLabel}</span>{/if}{#if store.wide || !t.category}<span class="sep">·</span>{/if}{/if}
 					{#if network}<NetworkMark {network} size={10} />{/if}
 					<BankMark bank={t.bank} size={10} />
 					<span class="acct">{store.wide ? account : t.last4 ? `••${t.last4}` : account}</span>
@@ -432,6 +430,8 @@
 	.rfd { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--mark-refund) 16%, transparent); color: var(--mark-refund); font-size: 11px; font-weight: 600; line-height: 1.6; }
 	.rfd.wait { background: color-mix(in srgb, var(--pending) 14%, transparent); color: var(--pending); }
 	.mark { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--chip); color: var(--dim-1); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+	/* The marks after the name: small squares, as in the widget. */
+	.name > .mark { width: 24px; height: 22px; padding: 0; }
 	/* A small link inside a row is easy to hit by accident: on touch the tap opens the payment, which has the trip. */
 	@media (pointer: coarse) { .trip { pointer-events: none; } }
 	.trip { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--accent-container); color: var(--accent-text); font-size: 11px; font-weight: 600; line-height: 1.6; text-decoration: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
