@@ -3,6 +3,7 @@
 	// Money moved between your own accounts: one row for both legs, not
 	// counted as spending or income. FEATURES §11.
 	import { store, M } from '#lib/store.svelte.ts';
+	import Icon from '#lib/ui/Icon.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
@@ -13,12 +14,21 @@
 	const fee = $derived(x.out?.transferFee ?? 0);
 	const pill = (t: any) => (t.ghost ? (t.bank || 'Other bank') : M.accountChipText(t, store.cardOverviews, store.accountNames));
 	const legs = $derived([x.out, x.in].filter((l: any) => l && !l.ghost));
-	const tagText = (t: string) => t.charAt(0) + t.slice(1).toLowerCase();
+	const kind = $derived(M.transferKind(x));
+	const missing = $derived((x.out?.ghost ? x.out : x.in)?.bank);
+	/** How the two sides were matched, in the widget's few words. */
+	const tag = $derived(kind === 'missing' && missing ? `${missing} missing` : ({ ref: 'same ref', card: 'card bill', self: 'own name', user: 'by you', missing: 'one side', lone: 'one side' } as Record<string, string>)[kind] ?? '');
+	const icon = $derived(kind === 'card' ? 'card' : kind === 'self' ? 'swap' : kind === 'missing' ? 'question' : 'link');
+	/** Room is short on a phone: whole rupees without ".00". */
+	const short = (n: number) => '₹' + M.formatGrouped(n).replace(/\.00$/, '');
 </script>
 
-{#snippet net(t: any)}
+{#snippet side(t: any)}
 	{@const network = t && !t.ghost ? M.cardNetwork(t, store.cardOverviews) : ''}
-	{#if network}<NetworkMark {network} size={10} />{/if}
+	<span class="leg" class:ghost={t?.ghost}>
+		<span class="acc">{#if network}<NetworkMark {network} size={12} />{/if}<BankMark bank={t?.bank} size={14} /><span class="chip">{t?.ghost || !t?.last4 ? pill(t) : `••${t.last4}`}</span></span>
+		<span class="left">{t?.ghost ? 'not fetched' : t?.accountType === 'credit' ? 'card' : t?.balance != null ? short(t.balance) : ''}</span>
+	</span>
 {/snippet}
 
 <div class="wrap">
@@ -30,6 +40,7 @@
 		role="button"
 		tabindex="0"
 		aria-expanded={open}
+		aria-label="Transfer of {short(amount)}, {pill(x.out)} to {pill(x.in)}. {tag}"
 		onclick={() => (store.openId = open ? null : x.id)}
 		onkeydown={(e) => {
 			if (e.key === 'Enter' || e.key === 'ArrowRight') store.openId = x.id;
@@ -43,25 +54,14 @@
 			e.preventDefault();
 		}}
 	>
-		<span class="avatar" aria-hidden="true">
-			<svg viewBox="0 0 24 24"><path d="M7 7h12l-3-3M17 17H5l3 3" /></svg>
-		</span>
-		<span class="body">
-			<span class="r">
-				<span class="name">
-					Transfer
-					{#if x.isNew}<span class="tag new">new</span>{/if}
-				</span>
-				<span class="amt">₹{M.formatGrouped(amount)}</span>
-			</span>
-			<span class="r meta">
-				<span class="route">
-					<span class="leg" class:ghost={x.out?.ghost}>{@render net(x.out)}<BankMark bank={x.out?.bank} size={10} />{pill(x.out)}</span>
-					<span class="arrow">→</span>
-					<span class="leg" class:ghost={x.in?.ghost}>{@render net(x.in)}<BankMark bank={x.in?.bank} size={10} />{pill(x.in)}</span>
-				</span>
-				{#if fee > 0}<span class="tag" title="Bank charge, counted as spending">+<span class="num">₹{M.formatGrouped(fee)}</span> fee</span>{/if}
-				{#if meta.tag}<span class="tag" class:amber={meta.tone === 'amber'} title={meta.certainty}>{x.oneSided && (x.out?.ghost ? x.out : x.in)?.bank ? `${(x.out?.ghost ? x.out : x.in).bank} missing` : tagText(meta.tag)}</span>{/if}
+		<span class="avatar" aria-hidden="true"><Icon name={icon} size={20} /></span>
+		<span class="flow">{@render side(x.out)}<span class="arrow" aria-label="to"><Icon name="arrow" size={16} /></span>{@render side(x.in)}</span>
+		<span class="end">
+			<span class="amt">{short(amount)}</span>
+			<span class="how" class:amber={meta.tone === 'amber'} title={meta.certainty ? `Match: ${meta.certainty}` : ''}>
+				{#if fee > 0}<span title="Bank charge, counted as spending">+{short(fee)} fee</span>{/if}
+				{tag}{#if meta.pips}<span class="pips" role="img" aria-label="match: {meta.certainty}">{#each [1, 2, 3] as n (n)}<i class:on={n <= meta.pips}></i>{/each}</span>{/if}
+				{#if x.isNew}<b>new</b>{/if}
 			</span>
 		</span>
 	</div>
@@ -85,120 +85,28 @@
 </div>
 
 <style>
-	.row {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		min-height: 60px;
-		padding: 8px 12px;
-		border-radius: var(--r-lg);
-		cursor: pointer;
-		outline-offset: -2px;
-		transition: background-color 120ms var(--ease);
-	}
-	@media (hover: hover) {
-		.row:hover {
-			background: var(--fill-hover);
-		}
-	}
-	.row.current {
-		background: var(--row-selected);
-	}
-	.avatar {
-		flex: none;
-		width: 40px;
-		height: 40px;
-		border-radius: 50%;
-		background: var(--chip);
-		color: var(--dim-1);
-		display: grid;
-		place-items: center;
-	}
-	.avatar svg {
-		width: 20px;
-		height: 20px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.9;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-	.body {
-		flex: 1;
-		min-width: 0;
-		display: grid;
-		gap: 3px;
-	}
-	.r {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		min-width: 0;
-	}
-	.r > :first-child {
-		flex: 1;
-		min-width: 0;
-	}
-	.name {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-size: 15px;
-		font-weight: 600;
-	}
-	.amt {
-		flex: none;
-		font-family: var(--mono);
-		font-size: 15px;
-		font-weight: 700;
-		color: var(--dim-1);
-	}
-	.meta {
-		flex-wrap: wrap;
-		font-size: 13px;
-		color: var(--dim-2);
-	}
-	.meta > .route {
-		flex: 0 0 auto; /* never squeezed: the tag wraps below instead */
-	}
-	.route {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		white-space: nowrap;
-	}
-	.leg {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		flex: none;
-	}
-	.leg.ghost {
-		flex: none;
-		padding-right: 3px; /* italic overhang */
-		font-style: italic;
-		color: var(--pending);
-	}
-	.arrow {
-		opacity: 0.7;
-	}
-	.tag {
-		flex: none;
-		font-size: 11px;
-		font-weight: 700;
-		padding: 1px 8px;
-		border-radius: var(--r-sm);
-		background: var(--chip);
-		color: var(--dim-1);
-	}
-	.tag.amber {
-		background: color-mix(in srgb, var(--pending) 18%, transparent);
-		color: var(--pending);
-	}
-	.tag.new {
-		background: var(--accent-container);
-		color: var(--accent-text);
-	}
+	/* The widget's card: the accent colour says that this money only moved. */
+	.wrap { container-type: inline-size; }
+	.row { display: flex; align-items: center; gap: 12px; min-height: 60px; margin: 2px 0; padding: 8px 12px; border: 1px solid rgb(var(--accent-rgb) / 0.4); border-radius: var(--r-lg); background: rgb(var(--accent-rgb) / 0.08); cursor: pointer; outline-offset: -2px; transition: background-color 120ms var(--ease); }
+	@media (hover: hover) { .row:hover { background: rgb(var(--accent-rgb) / 0.13); } }
+	.row:active, .row.current { background: rgb(var(--accent-rgb) / 0.18); }
+	.avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; background: rgb(var(--accent-rgb) / 0.26); color: var(--accent-text); display: grid; place-items: center; }
+	.flow { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
+	.leg { min-width: 0; display: grid; gap: 2px; }
+	.acc { display: flex; align-items: center; gap: 5px; min-height: 22px; white-space: nowrap; }
+	.chip { padding: 1px 6px; border-radius: var(--r-sm); background: rgb(var(--fg-rgb) / 0.1); font-size: 13px; font-weight: 600; }
+	.left { min-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: var(--dim-2); }
+	.ghost .chip, .ghost .left { font-style: italic; color: var(--pending); }
+	.arrow { flex: none; display: grid; place-items: center; height: 22px; color: var(--accent-text); }
+	.end { flex: none; display: grid; justify-items: end; gap: 2px; }
+	.amt { font-family: var(--mono); font-size: 15px; font-weight: 700; }
+	.how { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--accent-text); white-space: nowrap; }
+	.how.amber { color: var(--pending); }
+	.pips { display: inline-flex; gap: 3px; }
+	.pips i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.3; }
+	.pips i.on { opacity: 1; }
+	@container (max-width: 359px) { .row { gap: 8px; padding-inline: 8px; } .avatar { width: 30px; height: 30px; } .flow { gap: 5px; } .acc { gap: 3px; } .chip { padding-inline: 4px; font-size: 12px; } .left { font-size: 11px; } }
+	@container (min-width: 640px) { .row { min-height: 52px; padding-block: 4px; } .avatar { width: 32px; height: 32px; } .flow { gap: 16px; } }
 	.details {
 		padding: 4px 12px 12px 64px;
 		font-size: 13px;

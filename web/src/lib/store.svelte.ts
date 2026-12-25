@@ -851,7 +851,7 @@ class Store {
 			...s,
 			transactions: s.transactions.map((x: Any) =>
 				x.id === t.id || (!onlyThis && t.groupKey?.startsWith('payee:') && x.groupKey === t.groupKey && follows(x))
-					? { ...x, category, subcategory: sub, categoryBy: onlyThis ? 'txn' : 'payee', catSource: onlyThis ? 'txn' : 'payee' }
+					? { ...x, category, subcategory: sub, categoryBy: onlyThis ? 'txn' : 'payee', catSource: onlyThis ? 'txn' : 'payee', categoryParts: undefined }
 					: x
 			)
 		});

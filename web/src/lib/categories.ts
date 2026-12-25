@@ -4,7 +4,8 @@
 // category, not even Uncategorized. A row with no category is "No category";
 // a row whose category is the word "Uncategorized" is "Other categories".
 
-type Row = { category?: string; subcategory?: string; transferId?: string; transferSelf?: unknown };
+type Part = { category: string; subcategory: string; amount: number };
+type Row = { category?: string; subcategory?: string; categoryParts?: Part[]; transferId?: string; transferSelf?: unknown };
 
 export const UNCATEGORIZED = 'Uncategorized';
 /** A row with nothing set. The filter has two tiles: this one, and the Uncategorized category. */
@@ -16,13 +17,15 @@ export const NO_SUB = '(none)';
 
 export const isTransferRow = (t: Row): boolean => !!(t.transferId || t.transferSelf);
 export const catOf = (t: Row): string => t.category || NO_CATEGORY;
+/** A payment with items in several categories is in each of them. */
+const partsOf = (t: Row): Row[] => (t.categoryParts?.length ? t.categoryParts : [t]);
 export const subOf = (t: Row): string => t.subcategory || NO_SUB;
 
 /** True when row `t` is in category `c` (and subcategory `s`, '' = any). */
 export function inCategory(t: Row, c: string, s = ''): boolean {
 	if (!c) return true;
 	if (isTransferRow(t)) return false;
-	return catOf(t) === c && (!s || subOf(t) === s);
+	return partsOf(t).some((p) => catOf(p) === c && (!s || subOf(p) === s));
 }
 
 export function filterByCategory<T extends Row>(rows: T[], c: string, s = ''): T[] {
@@ -63,12 +66,16 @@ export function categoryCounts(rows: Row[], keep: Pick[] | string = '', keepSub 
 	}
 	for (const t of rows) {
 		if (isTransferRow(t)) continue;
-		const k = catOf(t);
-		const e = by.get(k) ?? { n: 0, subs: new Map() };
-		e.n++;
-		const s = subOf(t);
-		e.subs.set(s, (e.subs.get(s) ?? 0) + 1);
-		by.set(k, e);
+		const seen = new Set<string>();
+		for (const p of partsOf(t)) {
+			const k = catOf(p);
+			const e = by.get(k) ?? { n: 0, subs: new Map() };
+			if (!seen.has(k)) e.n++; // two subcategories of one category: one payment
+			seen.add(k);
+			const s = subOf(p);
+			e.subs.set(s, (e.subs.get(s) ?? 0) + 1);
+			by.set(k, e);
+		}
 	}
 	return [...by.entries()]
 		.map(([name, e]) => ({ name, n: e.n, subs: [...e.subs.entries()].sort((a, b) => b[1] - a[1]) }))

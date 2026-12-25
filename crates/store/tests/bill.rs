@@ -983,6 +983,115 @@ fn copies_in_two_wordings_are_merged_or_listed() {
     v.healthy();
 }
 
+fn sub_named(v: &V, name: &str) -> String {
+    v.v.main
+        .query_row(
+            "SELECT id FROM category WHERE name = ?1 AND parent_id IS NULL",
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// (category, paise) of every counted line of a payment, in their order.
+fn counted(v: &V, t: &str) -> Vec<(Option<String>, i64)> {
+    v.v.main
+        .prepare(
+            "SELECT c.name, d.amount_minor FROM d_txn d LEFT JOIN category c ON c.id = d.category_id \
+             WHERE d.txn_id = ?1 ORDER BY d.line_no",
+        )
+        .unwrap()
+        .query_map([t], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn a_bill_with_items_in_several_categories_counts_in_each() {
+    let mut v = bill_vault();
+    let third = v.txn_id(THIRD);
+    let id = add_bill(&mut v, Some(&third));
+    let item = |d: &str, a: f64, c: &str| json!({ "description": d, "amount": a, "category": { "category": c } });
+    // 140 of items and 10 of charges; one item has no category of its own.
+    let items = json!([
+        item("Rice", 70.0, "Groceries"),
+        item("Soap", 40.0, "Personal Care"),
+        { "description": "Bag", "amount": 30.0 },
+        { "description": "Sub Total", "amount": 140.0 },
+    ]);
+    let read = |sub: &str, cat: &str| {
+        json!({ "id": id, "date": "2026-12-10", "total": 150.0,
+        "details": { "category": { "category": cat, "subcategory": sub }, "items": items } })
+    };
+    v.run("bill.read", read("", "Groceries")).unwrap();
+    assert_eq!(
+        counted(&v, &third),
+        [
+            (Some("Groceries".into()), -107_15),
+            (Some("Personal Care".into()), -42_85)
+        ]
+    );
+    let row = |v: &V| {
+        views::txns(&v.v.main, &views::TxnFilter::default())
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == third)
+            .unwrap()
+    };
+    let parts: Vec<i64> = row(&v).parts.iter().map(|p| p.1).collect();
+    assert_eq!(parts, [107_15, 42_85]);
+    v.healthy();
+    // The month counts each part in its own category, and the sum is the payment.
+    let care = sub_named(&v, "Personal Care");
+    let month: i64 =
+        v.v.main
+            .query_row(
+                "SELECT expense_minor FROM d_month_category WHERE category_id = ?1",
+                [&care],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(month, 42_85);
+    // A category that the user gives the payment is for all of it; undo brings the parts back.
+    let (own, _) = v
+        .run(
+            "txn.categorise",
+            json!({ "id": third, "category_id": care }),
+        )
+        .unwrap();
+    assert_eq!(
+        counted(&v, &third),
+        [(Some("Personal Care".into()), -150_00)]
+    );
+    assert!(row(&v).parts.is_empty());
+    v.run("undo", json!({ "target": own })).unwrap();
+    assert_eq!(counted(&v, &third).len(), 2);
+    // Without the bill it is one payment again.
+    v.run("bill.unlink", json!({ "id": id })).unwrap();
+    assert_eq!(counted(&v, &third), [(None, -150_00)]);
+    v.healthy();
+}
+
+#[test]
+fn a_meal_is_one_category_whatever_is_on_the_bill() {
+    let mut v = bill_vault();
+    let third = v.txn_id(THIRD);
+    let id = add_bill(&mut v, Some(&third));
+    v.run(
+        "bill.read",
+        json!({ "id": id, "date": "2026-12-10", "total": 150.0, "details": {
+            "category": { "category": "Food Out", "subcategory": "Lunch" },
+            "items": [
+                { "description": "Thali", "amount": 100.0, "category": { "category": "Food Out", "subcategory": "Lunch" } },
+                { "description": "Water", "amount": 50.0, "category": { "category": "Groceries" } }
+            ] } }),
+    )
+    .unwrap();
+    assert_eq!(counted(&v, &third).len(), 1);
+    v.healthy();
+}
+
 const THIRD: &str = "UPI/DR/777788889999/THIRD/YESB/t@ybl/x";
 
 /// (category name, where it comes from) of a payment.

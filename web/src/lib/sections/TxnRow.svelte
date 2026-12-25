@@ -39,7 +39,7 @@
 	/** The page has the bar for ticked payments (a trip has its own way), and the two sides of a transfer stay out. */
 	const canTick = $derived(!isLeg && !onTrip);
 	// Hold a row (touch) to tick it: the way into "select many". The category stands in words in the row.
-	const catLabel = $derived(isLeg ? 'Transfer between your accounts' : t.category ? `${t.category}${t.subcategory ? ' › ' + t.subcategory : ''}` : 'No category yet');
+	const catLabel = $derived(isLeg ? 'Transfer between your accounts' : t.categoryParts ? t.categoryParts.map((p: any) => p.subcategory || p.category || 'No category').join(', ') : t.category ? `${t.category}${t.subcategory ? ' › ' + t.subcategory : ''}` : 'No category yet');
 	let pressTimer: ReturnType<typeof setTimeout> | undefined;
 	let held = false;
 	let from = { x: 0, y: 0 };
@@ -148,7 +148,7 @@
 		<span class="avw" title={catLabel}>
 			{#if store.selectionMode && canTick}<span class="check" class:on={selected}><span class="sr">{selected ? 'Ticked' : 'Not ticked'}</span></span>
 			{:else}
-				<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} size={store.wide ? 32 : 40} />
+				<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} parts={t.categoryParts} size={store.wide ? 32 : 40} />
 				<!-- A mouse finds the tick box in place of the icon. X does it by keyboard. -->
 				{#if store.wide && canTick}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><span class="check hover" title="Tick (X)" onclick={(e) => { e.stopPropagation(); store.tick(t.id, e.shiftKey); }}></span>{/if}
 			{/if}
@@ -185,7 +185,7 @@
 			</span>
 			<span class="r meta">
 				<span class="where">
-					{#if !isLeg}{#if !t.category && store.wide && !store.selectionMode}<button type="button" class="cat set" tabindex="-1" onclick={(e) => { e.stopPropagation(); store.edit(t.id, 'category'); }}>Set category</button>{:else if !t.category}<span class="cat set">No category</span>{:else if store.wide}<span class="cat">{t.category}{#if t.subcategory}<span class="part">{' · '}{t.subcategory}</span>{/if}</span>{:else}<span class="sr">{catLabel}</span>{/if}{#if store.wide || !t.category}<span class="sep">·</span>{/if}{/if}
+					{#if !isLeg}{#if !t.category && store.wide && !store.selectionMode}<button type="button" class="cat set" tabindex="-1" onclick={(e) => { e.stopPropagation(); store.edit(t.id, 'category'); }}>Set category</button>{:else if !t.category}<span class="cat set">No category</span>{:else if store.wide}<span class="cat">{t.category}{#if t.categoryParts}<span class="part">{' · '}{t.categoryParts.length} categories</span>{:else if t.subcategory}<span class="part">{' · '}{t.subcategory}</span>{/if}</span>{:else}<span class="sr">{catLabel}</span>{/if}{#if store.wide || !t.category}<span class="sep">·</span>{/if}{/if}
 					{#if network}<NetworkMark {network} size={10} />{/if}
 					<BankMark bank={t.bank} size={10} />
 					<span class="acct">{store.wide ? account : t.last4 ? `••${t.last4}` : account}</span>
@@ -430,6 +430,8 @@
 	.rfd { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--mark-refund) 16%, transparent); color: var(--mark-refund); font-size: 11px; font-weight: 600; line-height: 1.6; }
 	.rfd.wait { background: color-mix(in srgb, var(--pending) 14%, transparent); color: var(--pending); }
 	.mark { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--chip); color: var(--dim-1); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+	/* The marks after the name: small squares, as in the widget. */
+	.name > .mark { width: 24px; height: 22px; padding: 0; }
 	/* A small link inside a row is easy to hit by accident: on touch the tap opens the payment, which has the trip. */
 	@media (pointer: coarse) { .trip { pointer-events: none; } }
 	.trip { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--accent-container); color: var(--accent-text); font-size: 11px; font-weight: 600; line-height: 1.6; text-decoration: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

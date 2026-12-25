@@ -59,7 +59,9 @@
 	--dim-4: #92949c;
 	--track: #2b2d32;
 	--mark-bill: #5cc26e;
-	--mark-note: #6aa9ff;
+	--mark-note: #f0a03a;
+	/* The widget's navy, lighter here: navy on black cannot be read. */
+	--visa: #5566f0;
 	--mark-refund: #b48cff;
 	--scrim: rgb(0 0 0 / 0.55);
 
@@ -182,7 +184,8 @@
 	--dim-4: #6b6e76;
 	--track: #e3e2dd;
 	--mark-bill: #23803a;
-	--mark-note: #1f63c6;
+	--mark-note: #9a5a00;
+	--visa: #1a1f71;
 	--mark-refund: #7443c9;
 	--scrim: rgb(0 0 0 / 0.3);
 	--chip-active-hover: #f7d9ae;
@@ -217,7 +220,8 @@
 		--dim-4: #6b6e76;
 		--track: #e3e2dd;
 		--mark-bill: #23803a;
-		--mark-note: #1f63c6;
+		--mark-note: #9a5a00;
+		--visa: #1a1f71;
 		--mark-refund: #7443c9;
 		--scrim: rgb(0 0 0 / 0.3);
 		--chip-active-hover: #f7d9ae;

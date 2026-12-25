@@ -220,7 +220,9 @@
 		{#if !isLeg && !reviewing}<dt>Category</dt>
 			<dd class="cat"><CategoryChoice bind:this={catEd} {t} />
 				{#if !t.ai && !split && t.refundOf === undefined && store.snap?.ai?.ready}<Button small kind="quiet" icon="sparkle" busy={!!store.aiAsking[t.id]} disabled={store.offline} title="The AI on your server suggests a category. Nothing changes until you approve it." onclick={() => void store.askAi([t.id])}>{t.aiReason ? 'Ask again' : 'Ask AI'}</Button>{/if}
-			</dd>{/if}
+			</dd>
+			{#if t.categoryParts}<dt>From the bill</dt>
+				<dd><ul class="cats">{#each t.categoryParts as p (p.category + p.subcategory)}<li><CatAvatar category={p.category} sub={p.subcategory} amount={-1} size={24} badge={false} /><span>{p.category || 'No category'}{#if p.subcategory}{' › '}{p.subcategory}{/if}</span><span class="num">₹{M.formatGrouped(p.amount)}</span></li>{/each}</ul></dd>{/if}{/if}
 		{#if side}<dt>Note</dt>
 		<dd>{@render noteField()}
 			{#if note && remark && remark !== note}<span class="dim small remark">Bank remark: {remark}</span>{/if}
@@ -283,7 +285,7 @@
 	{#if dropping}<div class="dropzone">{receipt ? 'Drop to add another photo' : 'Drop the photo of the bill here'}</div>{/if}
 	{#if side}
 		<header>
-			<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} size={44} />
+			<CatAvatar category={isLeg ? '' : t.category} sub={t.subcategory} amount={t.amount} transfer={isLeg} parts={t.categoryParts} size={44} />
 			<div class="who">
 				<h2>{@render nameField()}</h2>
 				<span class="amt num" class:debit={out && !isLeg} class:credit={!out && !isLeg}>{M.formatAmount(t)}</span>
@@ -311,7 +313,7 @@
 
 	{#if folds}
 		<div class="head">
-			<span class="incat" class:none={!t.category}>{#if t.category}<CatIcon {glyph} size={18} />{/if}<span>{t.category || 'No category yet'}{#if t.subcategory}{' › '}{t.subcategory}{/if}</span></span>
+			<span class="incat" class:none={!t.category}>{#if t.categoryParts}<CatAvatar parts={t.categoryParts} size={26} badge={false} /><span>{t.categoryParts.map((p: any) => p.subcategory || p.category || 'No category').join(', ')}</span>{:else}{#if t.category}<CatIcon {glyph} size={18} />{/if}<span>{t.category || 'No category yet'}{#if t.subcategory}{' › '}{t.subcategory}{/if}</span>{/if}</span>
 			<button type="button" class="morebtn" aria-expanded={more} onclick={toggleMore}>{more ? 'Less' : 'More'}<Icon name={more ? 'up' : 'down'} size={14} /></button>
 		</div>
 		{#if t.ai && !reviewing}<AiLine {t} />{/if}
@@ -362,6 +364,8 @@
 	.incat { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--dim-1); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 	.incat.none { color: var(--pending); }
 	.morebtn { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 700; }
+	.cats { list-style: none; margin: 0; padding: 0; }
+	.cats li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
 	@media (hover: hover) { .morebtn:hover { background: var(--chip-hover); } }
 	@media (pointer: coarse) { .morebtn { min-height: 44px; } }
 	.edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--sep); }

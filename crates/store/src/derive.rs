@@ -304,6 +304,72 @@ pub(crate) fn bill_category(tx: &Connection, txn_id: &str) -> Result<Option<Stri
     Ok(None)
 }
 
+/// A bill with items in several categories: how much of the payment each one has,
+/// largest first (they add up to `amount`). Charges, taxes and discounts are spread
+/// over the items by price, and an item without a category goes with the bill's.
+/// Empty: one category for all. A meal is one category, whatever is on the plate.
+fn bill_parts(tx: &Connection, txn_id: &str, amount: i64) -> Result<Vec<(String, i64)>> {
+    let details: Vec<String> = tx
+        .prepare_cached(
+            "SELECT details FROM bill WHERE txn_id = ?1 AND link_state = 'linked' AND state IN ('read', 'reading') \
+             AND deleted_at IS NULL AND details IS NOT NULL ORDER BY created_at, id",
+        )?
+        .query_map([txn_id], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for d in details {
+        let Ok(d) = serde_json::from_str::<serde_json::Value>(&d) else {
+            continue;
+        };
+        // The bill that gives the payment its category gives the parts too.
+        let Some((main, ..)) = category_named(tx, txn_id, &d)? else {
+            continue;
+        };
+        let s = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+        let (whole, sub) = (
+            s(&d["category"], "category"),
+            s(&d["category"], "subcategory"),
+        );
+        if whole.eq_ignore_ascii_case("food out")
+            && ["breakfast", "brunch", "lunch", "dinner"]
+                .contains(&sub.to_ascii_lowercase().as_str())
+        {
+            return Ok(Vec::new());
+        }
+        let rest = crate::guess::resolve(tx, txn_id, &whole, &sub)?.unwrap_or(main);
+        let mut sums: Vec<(String, i64)> = Vec::new();
+        for i in d["items"].as_array().into_iter().flatten() {
+            let paise = (i["amount"].as_f64().unwrap_or(0.0) * 100.0).round() as i64;
+            if paise <= 0 || pennywise_core::bill::is_summary_line(&s(i, "description")) {
+                continue;
+            }
+            let own = crate::guess::resolve(
+                tx,
+                txn_id,
+                &s(&i["category"], "category"),
+                &s(&i["category"], "subcategory"),
+            )?;
+            let c = own.unwrap_or_else(|| rest.clone());
+            match sums.iter_mut().find(|(k, _)| *k == c) {
+                Some((_, v)) => *v += paise,
+                None => sums.push((c, paise)),
+            }
+        }
+        let total: i128 = sums.iter().map(|(_, v)| i128::from(*v)).sum();
+        for (_, v) in &mut sums {
+            *v = (i128::from(amount) * i128::from(*v) / total) as i64;
+        }
+        sums.sort_by_key(|(_, v)| std::cmp::Reverse(v.abs()));
+        sums.retain(|(_, v)| *v != 0);
+        if sums.len() < 2 {
+            return Ok(Vec::new());
+        }
+        // The paise lost in the division go to the largest part.
+        sums[0].1 += amount - sums.iter().map(|(_, v)| v).sum::<i64>();
+        return Ok(sums);
+    }
+    Ok(Vec::new())
+}
+
 /// The category these bill details give a payment: (id, name, subcategory name).
 pub(crate) fn category_named(
     tx: &Connection,
@@ -513,6 +579,7 @@ fn rebuild_txn(
         })?
         .collect::<std::result::Result<_, _>>()?;
     let split = !lines.is_empty();
+    let mut bill_split = false;
     if !split {
         lines.push(Line {
             line_no: 0,
@@ -567,6 +634,33 @@ fn rebuild_txn(
             .or(bill)
         })
     };
+
+    // A purchase whose bill has items in several categories counts in each of them. Only
+    // where the bill gives the category: a pick of the user on the payment is for all of it.
+    if !split
+        && amount < 0
+        && ucat.is_none()
+        && uflow.is_none()
+        && link.is_none()
+        && refund_of.is_none()
+    {
+        let parts = bill_parts(tx, id, amount)?;
+        if parts.iter().all(|(c, _)| ctx.cats.contains_key(c)) && !parts.is_empty() {
+            bill_split = true;
+            lines = parts
+                .into_iter()
+                .enumerate()
+                .map(|(n, (c, amount))| Line {
+                    line_no: n as i64,
+                    amount,
+                    category: Some(c),
+                    flow: None,
+                    income_source: usource.clone(),
+                    note: None,
+                })
+                .collect();
+        }
+    }
 
     // The payee: the user's pick, else the one the narration names.
     let named = pennywise_core::payee::parse(&text).and_then(|p| ctx.payees.get(&p.key));
@@ -655,7 +749,9 @@ fn rebuild_txn(
                 None
             }
         });
-        let mut source = if split && (l.category.is_some() || cat_id.is_none()) {
+        let mut source = if bill_split {
+            "bill"
+        } else if split && (l.category.is_some() || cat_id.is_none()) {
             "alloc"
         } else if cat_id.is_some() || l.flow.is_some() {
             "txn"

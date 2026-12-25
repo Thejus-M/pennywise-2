@@ -332,6 +332,8 @@ export function buildSnapshot(v: Views): Any {
 			// Pennywise 2 ids, for writes that need them.
 			p2: { categoryId: r.category_id, payee: r.payee, transferLink: r.transfer?.id ?? null }
 		};
+		// Items of its bill in several categories: my part of each.
+		if (r.parts?.length > 1) t.categoryParts = r.parts.map(([c, m]: [string | null, number]) => ({ ...catNames(L, c), amount: rupees(m) }));
 		// The local model's answer, while it waits for a yes or a no.
 		const g = guessOf.get(r.id);
 		if (g) t.ai = { ...catNames(L, g.category_id), reason: g.reason, change: g.change };
