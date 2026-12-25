@@ -231,6 +231,11 @@
 		color: var(--dim-2);
 	}
 	/* A swatch never ends a line without its label (QA R2-18). */
+	/* Phone: the title has its own line, the words for the lines stand under it from the left. */
+	@media (max-width: 599px) {
+		.card-title { flex-wrap: wrap; row-gap: 2px; }
+		.legend { flex-basis: 100%; justify-content: flex-start; gap: 4px 12px; }
+	}
 	.legend .key {
 		white-space: nowrap;
 	}

@@ -101,7 +101,7 @@
 	.pays li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 40px; font-size: 14px; }
 	.pays li span:first-child, .what { color: var(--dim-1); }
 	.what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+	.list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 	.row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 14px; border: 0; border-radius: var(--r-lg); background: var(--surface); color: var(--fg); font: inherit; text-align: left; text-decoration: none; }
 	.av { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--c, var(--dim-2)) 24%, transparent); color: color-mix(in srgb, var(--c, var(--dim-2)) 65%, var(--fg)); font-size: 12px; font-weight: 700; }
 	.nm { display: grid; min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }

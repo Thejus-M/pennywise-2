@@ -127,7 +127,8 @@
 		min-width: 0;
 	}
 	/* A long name ends in "…", not cut mid-letter (QA R1-10). */
-	@media (pointer: coarse) { button.nm { min-height: 44px; } .trip { min-height: 44px; } }
+	/* The whole row takes the touch: the name does not push its two lines apart. */
+	@media (pointer: coarse) { tbody tr { min-height: 52px; } .trip { min-height: 44px; } }
 	button.nm { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
 	.only { display: none; }
 	@media (max-width: 899px) { .only { display: inline; } }
