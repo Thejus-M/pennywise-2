@@ -532,6 +532,7 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
             Ok(out)
         })
         .await?;
+    tracing::info!(cut, pictures = photos.len(), "item pictures looked for");
     let args = json!({ "id": id3, "photos": photos, "cut": cut });
     let saved = db
         .with(move |v| UserDb::server_cmd(v, "bill.item_photos", &args))

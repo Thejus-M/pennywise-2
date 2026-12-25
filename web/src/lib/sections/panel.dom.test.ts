@@ -104,3 +104,12 @@ test('one side of a transfer can still get a note, and nothing that does not fit
 	by('Add a note').click(); await settle();
 	expect(document.querySelector('textarea')).toBeTruthy();
 });
+test('a movie ticket looks like a ticket on a laptop too; its menu gives the table', async () => {
+	store.snap = { ...store.snap, transactions: [pay('m', 'Cinema')], receipts: [{ id: 'r1', state: 'linked', transactionId: 'm', kind: 'movie', merchant: 'Demo Cinemas', date: '2026-12-02', total: 10, readState: 'read', items: [{ name: 'Ticket', amount: 10, qty: 1, line: 0 }], details: { kind: 'movie', movie: 'The Demo Film', seats: 'A1' } }] } as any;
+	open(); await settle();
+	expect(document.body.textContent).toContain('Movie ticket');
+	expect(document.querySelector('table')).toBeNull();
+	by('More about the bill').click(); await settle(); by('Show as a table').click(); await settle();
+	by('More about the bill').click(); await settle();
+	expect(by('Show as a ticket')).toBeTruthy();
+});

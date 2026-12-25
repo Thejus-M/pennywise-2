@@ -154,9 +154,7 @@
 		gap: 14px;
 	}
 	.feed {
-		width: min(100%, 640px);
-		margin: 0 auto;
-		padding: max(12px, env(safe-area-inset-top)) 12px calc(48px + env(safe-area-inset-bottom));
+		padding: max(8px, env(safe-area-inset-top)) var(--page-pad) calc(48px + env(safe-area-inset-bottom));
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 14px;

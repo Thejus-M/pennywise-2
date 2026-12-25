@@ -140,11 +140,15 @@
 	});
 	// The bill as a printed receipt in this panel (kept on this device); the table is the default here.
 	let paper = $state(localStorage.getItem('pw.panelbill') === 'receipt');
+	/** A ticket looks like a ticket; the table is one tap away in its menu. */
+	let table = $state(false);
+	const ticket = $derived(!!receipt && kindOf(receipt).id !== 'bill' && (!items || !table));
 	function setPaper(on: boolean) {
 		paper = on;
 		localStorage.setItem('pw.panelbill', on ? 'receipt' : 'table');
 	}
 	const billMenu = $derived<MenuItem[]>([
+		...(items && receipt && kindOf(receipt).id !== 'bill' ? [{ icon: 'receipt' as const, label: table ? 'Show as a ticket' : 'Show as a table', run: () => (table = !table) }] : []),
 		...(items && kindOf(receipt).id === 'bill' ? [{ icon: 'receipt' as const, label: paper ? 'Show as a table' : 'Show as a receipt', run: () => setPaper(!paper) }] : []),
 		{ icon: 'unlink' as const, label: 'Unlink the bill', run: () => void store.unlinkReceipt(receipt.id) }
 	]);
@@ -352,7 +356,7 @@
 		<section>
 			<div class="top"><h3>{kindOf(receipt).label}{#if items}{' · '}{items} {items === 1 ? 'item' : 'items'}{/if}</h3>
 				<span class="acts"><Button small kind="quiet" onclick={() => store.openViewer(receipt.id)}>Open</Button><Menu items={billMenu} label="More about the bill" /></span></div>
-			{#if !items && kindOf(receipt).id !== 'bill'}<KindBody {receipt} txn={t} />
+			{#if ticket}<KindBody {receipt} txn={t} />
 			{:else if paper && items}<BillPaper {receipt} txn={t} ontoggle={() => setPaper(false)} toggleLabel="Show the table: split and categories" />
 			{:else}
 				<BillBoard {receipt} txn={t} readonly bind:active onmark={(who, settled) => store.markPaid(t, who, settled)} onexpand={() => store.openViewer(receipt.id)}>

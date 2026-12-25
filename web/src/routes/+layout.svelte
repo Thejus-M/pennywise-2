@@ -219,7 +219,7 @@
 		display: none;
 	}
 	.app:not(.wide) .content {
-		padding-bottom: calc(72px + var(--dock-h, 0px) + env(safe-area-inset-bottom));
+		padding-bottom: calc(var(--tabbar-h, 72px) + var(--dock-h, 0px));
 	}
 	.app.wide .activity {
 		padding: 12px 24px 0;

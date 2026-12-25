@@ -77,6 +77,6 @@
 	.title { padding: 0; margin-left: -10px; background: none; }
 	.title button { min-height: 28px; padding: 0 10px; color: var(--dim-2); }
 	.title button.on { color: var(--fg); }
-	@media (max-width: 899px) { .title button { min-height: 40px; } }
+	@media (max-width: 899px) { .title { margin-left: 0; } .title button { min-height: 40px; } }
 	@media (max-width: 359px) { button { padding: 0 9px; } }
 </style>

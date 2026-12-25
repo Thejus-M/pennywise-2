@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { SECTIONS, SETTINGS, findSettings, settingHref } from './index.ts';
+import { PAGES, SECTIONS, SETTINGS, findSettings, settingHref } from './index.ts';
 
 const first = (q: string) => findSettings(q)[0]?.name;
 test('the words that people use find the setting', () => {
@@ -18,4 +18,9 @@ test('every setting has a section, and one name', () => {
 	expect(new Set(SETTINGS.map((s) => s.name)).size).toBe(SETTINGS.length);
 	expect(settingHref(SETTINGS[0])).toBe('/settings/look#theme');
 	expect(existsSync('src/routes/settings/[section]/+page.svelte')).toBe(true);
+});
+test('the pages outside the side bar are found by name and by use', () => {
+	expect(PAGES.map((p) => settingHref(findSettings(p.name)[0]))).toEqual(['/items', '/people', '/vehicles', '/activity']);
+	expect(first('mileage')).toBe('Vehicles');
+	expect(PAGES.every((p) => existsSync(`src/routes${p.href}/+page.svelte`))).toBe(true);
 });

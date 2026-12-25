@@ -39,9 +39,7 @@
 
 <style>
 	.feed {
-		width: min(100%, 560px);
-		margin: 0 auto;
-		padding: max(12px, env(safe-area-inset-top)) 12px 24px;
+		padding: max(8px, env(safe-area-inset-top)) var(--page-pad) 24px;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 12px;
@@ -50,13 +48,12 @@
 		position: sticky;
 		top: env(safe-area-inset-top);
 		z-index: 5;
-		margin: 0 -12px;
-		padding: 4px 12px;
+		margin: 0 calc(-1 * var(--page-pad));
+		padding: 4px var(--page-pad);
 		background: var(--bg);
 	}
 	.two { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 	@media (min-width: 700px) {
-		.feed { width: min(100%, 860px); }
 		.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	}
 </style>
