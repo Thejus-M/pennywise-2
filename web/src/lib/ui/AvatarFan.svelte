@@ -86,7 +86,7 @@
 		{#each people as p, i (p.name)}
 			{@const on = active === p.name}
 			{@const here = openAt === i}
-			<button class="card" class:here class:on class:left={openAt != null && i === openAt - 1} class:right={openAt != null && i === openAt + 1} class:dim={!!active && !on}
+			<button type="button" class="card" class:here class:on class:left={openAt != null && i === openAt - 1} class:right={openAt != null && i === openAt + 1} class:dim={!!active && !on}
 				style="--c: {splitColor(p.name, order)}; --i: {i}" aria-pressed={on} onpointerenter={(e) => enter(e, i)} onfocus={() => (hover = i)}
 				aria-label="{p.name}, {p.share != null ? rs(p.share) : p.items + ' items'}{p.settled ? ', paid back' : ''}. {on ? 'Clear' : 'Show their parts'}" onclick={() => pick(i)}>
 				<span class="ring">{ini(p.name)}</span>

@@ -10,12 +10,12 @@
 		<div class="toast" style="--i: {Math.min(i, 3)}" class:back={i > 0} out:rise={{ duration: 160, y: 10, scale: 0.96 }} class:debit={t.tone === 'debit'} class:credit={t.tone === 'credit'}>
 			<span>{t.text}</span>
 			{#if t.undo}
-				<button class="act" onclick={() => { store.dismiss(t.id); t.undo?.(); }}>Undo</button>
+				<button type="button" class="act" onclick={() => { store.dismiss(t.id); t.undo?.(); }}>Undo</button>
 			{/if}
 			{#if t.retry}
-				<button class="act" onclick={() => { store.dismiss(t.id); t.retry?.(); }}>Retry</button>
+				<button type="button" class="act" onclick={() => { store.dismiss(t.id); t.retry?.(); }}>Retry</button>
 			{/if}
-			<button class="x" aria-label="Close" onclick={() => store.dismiss(t.id)}><Icon name="close" size={14} /></button>
+			<button type="button" class="x" aria-label="Close" onclick={() => store.dismiss(t.id)}><Icon name="close" size={14} /></button>
 		</div>
 	{/each}
 </div>

@@ -34,10 +34,11 @@ assert all(seen), seen
 
 page = (out / "index.html").read_text()
 assert page.count("<head>") == 1
-(out / "app.html").write_text(page.replace("<head>", f'<head>\n<script src="{base}demo-shim.js"></script>', 1))
+(out / "app.html").write_text(page.replace("<head>", f'<head>\n<script src="{base}demo-shim.js"></script>\n<script src="{base}demo-tour.js" defer></script>', 1))
 for name in ("index.html", "404.html"):
     (out / name).write_text(fill("boot.html"))
 (out / "demo-sw.js").write_text(fill("sw.js"))
 (out / "demo-shim.js").write_text(fill("shim.js"))
+(out / "demo-tour.js").write_text(fill("tour.js"))
 (out / ".nojekyll").touch()
 print("made", out, sum(f.stat().st_size for f in out.rglob("*") if f.is_file()) // 1024, "KB")

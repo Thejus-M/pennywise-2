@@ -21,16 +21,20 @@
 		history.pushState = (s, t, u) => pushState.call(history, s, t, up ? out(u) : u);
 		history.replaceState = (s, t, u) => replaceState.call(history, s, t, up ? out(u) : u);
 		addEventListener('popstate', () => { strip(); setTimeout(show); }, true);
+		// A link that opens another tab, or is copied, needs the whole address.
+		const whole = (e) => {
+			const a = e.target.closest?.('a[href^="/"]');
+			if (!a) return;
+			const app = '/' + a.getAttribute('href').replace(BASE, '').replace(/^\//, '');
+			const plain = e.type === 'click' && !(e.ctrlKey || e.metaKey || e.shiftKey);
+			a.setAttribute('href', plain ? app : BASE + app.slice(1));
+			if (!plain) setTimeout(() => a.setAttribute('href', app), e.type === 'contextmenu' ? 20_000 : 500);
+		};
+		for (const kind of ['click', 'auxclick', 'contextmenu']) addEventListener(kind, whole, true);
 		const look = setInterval(() => { if (document.querySelector('.app nav, .app main')) { clearInterval(look); setTimeout(() => { up = true; show(); }, 300); } }, 150);
 	}
 	// The app's own worker would take the place of the demo's.
 	const sw = navigator.serviceWorker;
 	if (sw) sw.register = () => sw.ready;
 	try { localStorage.setItem('pw2.fingerprint.no', 'demo.pennywise'); localStorage.removeItem('pw.autolock'); } catch { /* storage is blocked */ }
-	addEventListener('DOMContentLoaded', () => {
-		const b = document.createElement('p');
-		b.textContent = 'Demo with made-up data. Changes are not kept.';
-		b.style.cssText = 'position:fixed;top:0;left:50%;translate:-50% 0;z-index:60;margin:0;padding:1px 10px 2px;border-radius:0 0 8px 8px;background:#f0a33a;color:#1a1204;font:600 11px/16px system-ui,sans-serif;white-space:nowrap;pointer-events:none';
-		document.body.append(b);
-	});
 })();
