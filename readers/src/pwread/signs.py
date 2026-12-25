@@ -64,7 +64,9 @@ def detect(text: str) -> tuple[str, bool]:
     ranked = sorted(points.items(), key=lambda p: -p[1])
     if ranked and ranked[0][1] >= 3 and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]):
         kind = ranked[0][0]
-        # A canteen bill can say "movie"; a ticket never lists a quantity column.
+        # The food bill of a cinema has a seat and a screen too, but a ticket never lists a quantity column.
+        if kind == MOVIE and marks >= 2 and re.search(r"\bqty\b", text, re.I):
+            return BILL, False
         if kind in (MOVIE, TRAIN) or not marks or ranked[0][1] >= 5:
             return kind, True
     if marks >= 2:

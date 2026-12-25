@@ -4930,6 +4930,30 @@ fn a_picture_that_was_sent_again_goes() {
     assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
 }
 
+/// The pixels can be wrong about small print, and a failed reading is no reason to lose a new photo.
+#[test]
+fn two_orders_that_look_alike_both_stay() {
+    use pennywise_store::bill_copy::find_with;
+    let mut v = bill_vault();
+    let mut add = |bytes: &[u8]| {
+        let blob = pennywise_store::bill::put_photo(&v.v.blobs, bytes, "image/jpeg").unwrap();
+        let (_, r) = v
+            .run("bill.add", json!({ "blob_id": blob, "mime": "image/jpeg" }))
+            .unwrap();
+        r["id"].as_str().unwrap().to_string()
+    };
+    let (a, b, failed, new) = (add(b"1"), add(b"2"), add(b"3"), add(b"4"));
+    for (id, no, total) in [(&a, "A-1001", 200.0), (&b, "A-1007", 240.0)] {
+        v.run("bill.read", json!({ "id": id, "merchant": "Demo Mart", "date": "2026-12-09", "total": total, "details": { "order_id": no, "items": [it("Rice", total)] } })).unwrap();
+    }
+    v.run("bill.failed", json!({ "id": failed, "error": "no" }))
+        .unwrap();
+    for (x, y) in [(&a, &b), (&failed, &new)] {
+        let alike = [pennywise_core::bill_join::pair_key(x, y)].into();
+        assert!(find_with(&v.v.main, &alike).unwrap().is_empty());
+    }
+}
+
 /// The same photo on two payments is the user's choice; an unlinked copy of a linked one is not.
 #[test]
 fn a_copy_never_takes_a_payment_with_it() {

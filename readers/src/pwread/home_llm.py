@@ -120,7 +120,7 @@ def up() -> bool:
     """It answers; it may still be busy with another job."""
     setup = _setup()
     try:
-        return bool(setup and _slot(setup))
+        return bool(ON and setup and _slot(setup))
     except _GONE:
         return False
 

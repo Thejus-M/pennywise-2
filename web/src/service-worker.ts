@@ -45,8 +45,8 @@ async function photo(event: FetchEvent, path: string): Promise<Response> {
 	const user = await device.current();
 	const hit = user ? await device.getPhoto(path, user) : null;
 	const saved = () => new Response(hit!.data, { headers: { 'content-type': hit!.type, 'cache-control': 'no-store' } });
-	// The photo of a bill never changes: the saved one is the photo.
-	if (hit && path.endsWith('/photo') && !path.includes('/items/')) return saved();
+	// The photo of a bill never changes, and a poster that changed has another address (`?v=`).
+	if (hit && (path.includes('?v=') || !path.includes('/items/'))) return saved();
 	const net = fetch(event.request).then(async (res) => {
 		if (user && res.ok) {
 			const data = await res.clone().arrayBuffer();
@@ -76,7 +76,7 @@ sw.addEventListener('fetch', (event) => {
 	if (req.method !== 'GET') return;
 	const url = new URL(req.url);
 	if (url.origin !== location.origin) return;
-	if (PHOTO.test(url.pathname) && !url.search) return event.respondWith(photo(event, url.pathname));
+	if (PHOTO.test(url.pathname) && /^(\?v=[0-9a-f]+)?$/.test(url.search)) return event.respondWith(photo(event, url.pathname + url.search));
 	if (url.pathname.startsWith('/api/') || url.pathname === '/_app/version.json') return;
 	if (req.mode === 'navigate') return event.respondWith(page(req));
 	event.respondWith(

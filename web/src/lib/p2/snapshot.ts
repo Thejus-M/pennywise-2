@@ -54,7 +54,9 @@ export class OtherUser extends Error {}
 export function twoDays(d: Any): { printed: string; photo: string; from: 'printed' | 'photo' | '' } | null {
 	const printed = String(d?.printed_on ?? '').slice(0, 10);
 	const photo = String(d?.taken ?? '').slice(0, 10);
-	if (!printed || !photo || printed === photo || d.kind === 'movie' || d.kind === 'train') return null;
+	// A camera clock that was never set, or runs ahead, says nothing (as in the reader).
+	const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+	if (!printed || !photo || photo < '2015' || photo > day || printed === photo || d.kind === 'movie' || d.kind === 'train') return null;
 	return { printed, photo, from: d.date_from ?? ((d.edited ?? []).includes('date') ? 'printed' : '') };
 }
 
@@ -541,6 +543,7 @@ export function buildSnapshot(v: Views): Any {
 			pages: b.pages ?? [],
 			/** The photo that the film's poster was cut from. */
 			poster: b.poster ?? null,
+			posterV: b.poster_v ?? null,
 			...billRows(b, d, rupees),
 			...kindBlocks(d),
 			kindSure: d.kind_sure !== false || !!d.kind_set,

@@ -594,17 +594,21 @@ async function asUploadable(file: File): Promise<Blob> {
 }
 
 /** When a picture was made: the date in its name (a screenshot), else the file's own. A file that is
- *  as new as this moment is a copy that the phone made just now, and says nothing. */
-export function madeAt(file: { name: string; lastModified: number }, now = Date.now()): string {
-	const m = /(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)(?:[-_ .T]*(?:at )?([0-2]\d)[-_.:]?([0-5]\d)[-_.:]?([0-5]\d))?/.exec(file.name);
+ *  as new as this moment is a copy that the phone made just now, and says nothing. `weak`: the date
+ *  of a file is the day of a download as often as the day of the photo; the printed one goes first. */
+export function madeAt(file: { name: string; lastModified: number }, now = Date.now()): { taken: string; weak: boolean } {
+	const m = /(?<!\d)(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)(?:[-_ .T]*(?:at )?([0-2]\d)[-_.:]?([0-5]\d)[-_.:]?([0-5]\d)\d{0,3}(?:\s*([AP])M)?)?(?!\d)/i.exec(file.name);
 	const two = (n: number) => String(n).padStart(2, '0');
 	if (m) {
 		const d = new Date(+m[1], +m[2] - 1, +m[3]);
-		if (d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] && d.getTime() <= now) return `${m[1]}-${m[2]}-${m[3]} ${m[4] ? `${m[4]}:${m[5]}:${m[6]}` : '00:00:00'}`;
+		if (d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] && d.getTime() <= now) {
+			const h = m[7] ? (+m[4] % 12) + (/p/i.test(m[7]) ? 12 : 0) : +(m[4] ?? 0);
+			return { taken: `${m[1]}-${m[2]}-${m[3]} ${m[4] && h < 24 ? `${two(h)}:${m[5]}:${m[6]}` : '00:00:00'}`, weak: false };
+		}
 	}
-	if (!file.lastModified || now - file.lastModified < 120_000) return '';
+	if (!file.lastModified || now - file.lastModified < 120_000) return { taken: '', weak: false };
 	const d = new Date(file.lastModified);
-	return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+	return { taken: `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`, weak: true };
 }
 
 /** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server).
@@ -612,8 +616,8 @@ export function madeAt(file: { name: string; lastModified: number }, now = Date.
 export async function uploadBill(file: File, txnId?: string, pageOf?: string): Promise<{ file: string; scanning: boolean; here: boolean }> {
 	try {
 		const raw = await asUploadable(file);
-		const taken = madeAt(file);
-		const q = new URLSearchParams({ ...(txnId ? { txn: txnId } : {}), ...(pageOf ? { page_of: pageOf } : {}), ...(taken ? { taken } : {}) }).toString();
+		const { taken, weak } = madeAt(file);
+		const q = new URLSearchParams({ ...(txnId ? { txn: txnId } : {}), ...(pageOf ? { page_of: pageOf } : {}), ...(taken ? { taken } : {}), ...(weak ? { weak: '1' } : {}) }).toString();
 		const r = await p2(`/bills${q ? '?' + q : ''}`, { raw });
 		invalidate();
 		emit('snapshot', {});

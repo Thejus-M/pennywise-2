@@ -217,13 +217,7 @@ impl AppState {
 
     /// Lock vaults idle longer than the configured time. Returns how many.
     pub fn sweep_idle(&self) -> usize {
-        self.sweep_idle_after(
-            // PW_IDLE_LOCK_MINUTES still counts while the page does not say otherwise.
-            match self.tune().minutes("lock_minutes") {
-                d if d == Duration::from_secs(1800) => self.inner.cfg.idle_lock,
-                d => d,
-            },
-        )
+        self.sweep_idle_after(self.tune().minutes("lock_minutes"))
     }
 
     /// Lock vaults idle for at least `idle` (the sweeper uses the configured time).

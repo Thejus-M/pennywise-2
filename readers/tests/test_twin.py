@@ -46,6 +46,25 @@ def test_one_other_digit_is_another_bill(other, dark):
     assert not same(file(bill(dark=dark), quality=90), file(bill(dark=dark, **other), quality=90))
 
 
+def page(number, w, h, size, ink):
+    im = Image.new("RGB", (w, h), "white")
+    d = ImageDraw.Draw(im)
+    for n, t in enumerate(["DEMO NET", number, "Plan 100   418.00"] + [f"Line {i} of the text" for i in range(20)]):
+        d.text((60, 60 + n * size * 2), t, fill=ink, font=ImageFont.load_default(size))
+    return im
+
+
+@pytest.mark.parametrize("paper", [(1920, 1080, 14, "#666"), (2480, 3508, 33, "black")])
+def test_small_print_on_a_wide_page_counts(paper):
+    a, b = page("ORDER 100231", *paper), page("ORDER 100237", *paper)
+    assert not same(file(a, "PNG"), file(b, "PNG"))
+    assert not same(file(a, "PNG"), file(b, quality=70))
+    assert same(file(a, "PNG"), file(a, quality=60))
+    small = [file(i.resize((paper[0] * 3 // 5, paper[1] * 3 // 5)), quality=70) for i in (a, b)]
+    assert same(file(a, "PNG"), small[0]) == (paper[0] < paper[1])
+    assert not same(file(a, "PNG"), small[1])
+
+
 def test_another_shape_is_another_picture():
     im = bill()
     assert not same(file(im), file(im.crop((0, 0, 1080, 1700))))

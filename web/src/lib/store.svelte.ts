@@ -1476,13 +1476,13 @@ class Store {
 	/** Where one item's photo is shown from (`line` counts from 1, as the items do). */
 	/** The film's poster, cut out of a ticket's photo: the picture number that no item has. */
 	posterUrl(r: any): string {
-		return r?.kind === 'movie' && r.poster ? this.itemPhotoUrl(r.poster, 1_000_000) : '';
+		return r?.kind === 'movie' && r.poster ? this.itemPhotoUrl(r.poster, 1_000_000) + (r.posterV ? `?v=${r.posterV}` : '') : '';
 	}
 	/** Films this visit asked for already: a ticket does not ask again each time it is drawn. */
 	private posterAsked = new Set<string>();
 	/** The poster of a ticket's film, from the media server or Wikipedia. Saved at once when one film has the name; else the pages to pick from. */
-	async findPoster(r: Any, take = '', list = false): Promise<Any[] | null> {
-		const a = await p2(`/bills/${encodeURIComponent(r.id)}/poster`, { body: { ...(take ? { take } : {}), ...(list ? { list } : {}) }, timeout: 70_000 });
+	async findPoster(r: Any, take = '', list = false, auto = false): Promise<Any[] | null> {
+		const a = await p2(`/bills/${encodeURIComponent(r.id)}/poster`, { body: { ...(take ? { take } : {}), ...(list ? { list } : {}), ...(auto ? { auto } : {}) }, timeout: 70_000 });
 		if (a.saved) await this.refresh(true);
 		return a.saved ? null : (a.found ?? []);
 	}
@@ -1491,7 +1491,7 @@ class Store {
 		const key = `${r.id}|${r.ticket?.film ?? ''}`;
 		if (!r.ticket?.film || r.scanning || r.poster || this.offline || this.posterAsked.has(key)) return;
 		this.posterAsked.add(key);
-		await this.findPoster(r).catch(() => {});
+		await this.findPoster(r, '', false, true).catch(() => {});
 	}
 	itemPhotoUrl(id: string, line: number): string {
 		return `${billPhoto(id)}`.replace(/\/photo$/, '') + `/items/${line - 1}/photo`;
