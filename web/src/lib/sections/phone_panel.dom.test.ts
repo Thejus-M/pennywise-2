@@ -80,7 +80,11 @@ test('a note of the user stands before the remark, and cleared it gives the rema
 	document.querySelector('textarea')!.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); await settle();
 	expect(w.mock.calls.map((x: any) => x[0])).toEqual([['txn-note', 'a', '']]);
 });
-test('the swipe to Category opens More and the picker', async () => {
+test('a payment row has no swipe actions: a sideways finger only scrolls', () => {
+	open(0);
+	expect(document.querySelector('.swipe-host, .swipe-bg')).toBeNull();
+});
+test('the key C opens More and the picker', async () => {
 	open(0);
 	store.edit('a', 'category'); flushSync(); await settle();
 	expect(document.querySelector('dl.facts')).not.toBeNull();

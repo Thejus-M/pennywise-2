@@ -60,7 +60,7 @@
 	.w { min-width: 0; overflow-wrap: anywhere; }
 	.sub { font-weight: 500; }
 	.ico { display: grid; color: color-mix(in srgb, var(--c) 70%, var(--fg)); }
-	@media (pointer: coarse) { .cat { min-height: 44px; } }
+	@media (pointer: coarse) { .cat { position: relative; min-height: 36px; } .cat::after { content: ''; position: absolute; inset: -4px 0; } }
 	:global(.cat-pop) { --picker-bg: var(--raised); z-index: var(--z-notice); width: 380px; max-width: calc(100vw - 24px); max-height: min(540px, 72vh); overflow-y: auto; overscroll-behavior: contain; padding: 12px 12px 4px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev), inset 0 0 0 1px var(--hairline); }
 	.tall { min-height: 62dvh; } /* the sheet stays still while the search finds more or less */
 	:global(.sheet) { --picker-bg: var(--raised); }

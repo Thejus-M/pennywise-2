@@ -315,6 +315,7 @@
 		void JSON.stringify(split ?? null);
 		untrack(() => {
 			if (id !== lastId) {
+				picking = null;
 				sd = null;
 				openKey = null;
 				selecting = [];
@@ -401,6 +402,7 @@
 		openKey = null;
 	}
 	function cancelEdit() {
+		picking = null;
 		unlocked = false;
 		sd = null;
 		openKey = null;
@@ -527,7 +529,7 @@
 		<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}</span>
 		{#if priced && showSplit}<span class="under">{@render splitRow(parts)}</span>{/if}
 	</div>
-	{#if picking === it.line}
+	{#if picking === it.line && editable}
 		<div class="picker" transition:slide={{ duration: 180 }}>
 			<CategoryPicker amount={-1} current={p?.category ?? ''} onpick={(c, sub) => pickCat(it.line, c, sub)} />
 		</div>

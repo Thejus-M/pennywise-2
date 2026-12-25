@@ -211,7 +211,8 @@ Rules:
 
 ## 7. Touch, gestures, feedback
 
-- Targets ≥ 44 × 44 px; spacing between targets ≥ 8 px.
+- Targets ≥ 44 × 44 px. A button inside a row or a card is drawn smaller (32 px small, 40 px
+  normal) and reaches over its edge to 44 px. Only the main button of a view is drawn 44 px; spacing between targets ≥ 8 px.
 - Every tap shows **visual feedback within 50 ms**: pressed scale .97 and a
   `--surface` flash on rows. This is the feedback on iPhone, where the web
   cannot vibrate.
@@ -222,7 +223,7 @@ Rules:
   - `success` [10, 40, 14]: a swipe or a hold that is done, a bill saved;
   - `warn` [24, 60, 24]: with the shake on an error;
   - never on scroll or on every keypress.
-- Gestures now: swipe a payment row left to mark it reviewed; swipe the cover
+- Gestures now: a payment row has none (the user asked for that); swipe the cover
   band left/right to change month; drag a sheet down to close it. Planned:
   long press starts selection (step 10). Every gesture also has a visible
   button (the payment sheet, the month arrows, the close button).
@@ -297,7 +298,7 @@ These parts win over an older line above that says something else. A page uses t
 
 All in `web/src/lib/motion.ts`; each one is off or shortened under reduced motion.
 
-- `swipeRow`: touch swipe on payment and receipt rows (right: reviewed or link, left: edit or not a bill). Rubber band, haptic tick at the commit point, toast with Undo. The sliding row lifts (scale and shadow).
+- `swipeRow`: touch swipe on receipt and Activity rows, never on payment rows (right: link, left: not a bill or undo). Rubber band, haptic tick at the commit point, toast with Undo. The sliding row lifts (scale and shadow).
 - `holdConfirm`: press and hold with a fill ring (receipt Remove, split a transfer). Enter or Space held works too.
 - `collapse`: removed list items fold to zero height.
 - `Odometer.svelte` (NumberFlow): month figures and day totals roll to the new value.

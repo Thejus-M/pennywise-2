@@ -79,6 +79,12 @@
 		transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
 	}
 	.b.small { min-height: var(--ctl-sm); padding: 0 10px; font-size: 13px; }
+	@media (pointer: coarse) {
+		.b { position: relative; }
+		.b::after { content: ''; position: absolute; inset: -2px 0; }
+		.b.small::after { inset: -6px 0; }
+		.b.main:not(.small) { min-height: 44px; }
+	}
 	.b.main { background: var(--accent); color: var(--on-accent); }
 	.b.tonal { background: var(--accent-container); color: var(--accent-text); }
 	.b.quiet { background: none; color: var(--dim-1); }

@@ -87,7 +87,8 @@
 		100% { --fade-l: 28px; --fade-r: 0px; }
 	}
 	.chip { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px; border-radius: var(--r-md); background: var(--chip); color: var(--dim-1); font-size: 14px; font-weight: 650; transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
-	.bar:not(.wide) .chip { min-height: 44px; min-width: 44px; justify-content: center; }
+	.bar:not(.wide) .chip { position: relative; min-height: 34px; min-width: 40px; padding: 0 11px; justify-content: center; }
+	.bar:not(.wide) .chip::after { content: ''; position: absolute; inset: -5px 0; }
 	@media (hover: hover) { .chip:hover { background: var(--chip-hover); } }
 	.chip[aria-pressed='true'] { background: var(--accent-container); color: var(--accent-text); }
 	.n { font-size: 12px; opacity: 0.8; }

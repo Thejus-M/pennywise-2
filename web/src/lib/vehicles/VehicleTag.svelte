@@ -45,6 +45,6 @@
 	.on small { color: var(--dim-2); font-size: 12.5px; }
 	.on:active { background: var(--fill-pressed); }
 	@media (hover: hover) { .on:hover { background: var(--fill-hover); } .chip:hover { background: var(--chip-hover); } }
-	@media (pointer: coarse) { .chip { min-height: 44px; } }
+	@media (pointer: coarse) { .chip { position: relative; min-height: 34px; } .chip::after { content: ''; position: absolute; inset: -5px 0; } }
 	@media (prefers-reduced-motion: reduce) { .chip { transition: none; } }
 </style>
