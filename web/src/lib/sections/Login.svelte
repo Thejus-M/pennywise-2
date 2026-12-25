@@ -9,6 +9,7 @@
 	import RecoveryCode from '#lib/auth/RecoveryCode.svelte';
 	import { codeFrom } from '#lib/shell/ask.ts';
 	import * as finger from '#lib/auth/fingerprint.ts';
+	import * as autolock from '#lib/autolock.ts';
 	let formEl = $state<HTMLFormElement>();
 	let { onlogin, note = '' }: { onlogin: (offline?: boolean) => void; note?: string } = $props();
 	let username = $state('');
@@ -86,6 +87,12 @@
 		} finally {
 			busy = false;
 		}
+	}
+	// Logged in, and the question still open: put away now, the app locks as at any other place.
+	function hidden() {
+		if (!document.hidden || !offer || busy || autolock.choice().after < 0) return;
+		offer = null;
+		void autolock.lockNow().then(() => device.lock()).then(() => location.reload());
 	}
 	function noFinger() {
 		finger.notNow(offer!.user);
@@ -168,6 +175,8 @@
 		}
 	}
 </script>
+
+<svelte:document onvisibilitychange={hidden} />
 
 <main>
 	<div class="brand">

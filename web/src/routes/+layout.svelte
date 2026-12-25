@@ -144,8 +144,11 @@
 		out();
 	}
 	function watchLeaving() {
+		// Android can end the app without a word: the next start sees when it was last in use.
+		setInterval(() => { if (auth === 'in' && !document.hidden) autolock.beat(store.anyFetching); }, 1000);
 		// The camera and the file picker open over the page.
-		document.addEventListener('click', (e) => { if ((e.target as HTMLElement)?.matches?.('input[type=file]')) autolock.hold(); }, true);
+		document.addEventListener('click', (e) => { if ((e.target as HTMLElement)?.matches?.('input[type=file]')) autolock.hold(60_000); }, true);
+		for (const done of ['change', 'cancel']) document.addEventListener(done, (e) => { if ((e.target as HTMLElement)?.matches?.('input[type=file]')) autolock.release(); }, true);
 		// Another window of the app went away while this one is in use: that is not leaving.
 		window.addEventListener('storage', (e) => {
 			if (e.key === 'pw.leftAt' && e.newValue && !document.hidden && auth === 'in') void autolock.back();
@@ -171,8 +174,10 @@
 		const upright = () => {
 			if (document.hidden || !install.inApp || Math.min(screen.width, screen.height) >= 600) return;
 			o?.lock?.('portrait').catch((e) => {
-				if (!told) finger.trouble('upright', e);
+				if (told) return;
 				told = true;
+				// Before the login nothing can be told: once more at the next return.
+				void finger.trouble('upright', e).then((ok) => (told = ok));
 			});
 		};
 		upright();
@@ -195,7 +200,7 @@
 			if (!document.hidden) checkBuild();
 		});
 		// Data saved on this device: draw it at once, and check the session in parallel.
-		const late = autolock.over((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type === 'reload');
+		const late = autolock.over((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type === 'reload', Date.now(), true);
 		watchLeaving();
 		let saved = await device.openDevice();
 		if (late) {

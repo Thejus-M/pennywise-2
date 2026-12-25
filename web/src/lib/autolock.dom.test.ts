@@ -48,7 +48,7 @@ test('with a fingerprint and no choice it is one minute; the choice of the user 
 test('an old finger check does not make a later leaving longer', () => {
 	a.choose(0, 'lock');
 	a.hold();
-	const later = Date.now() + 60_000;
+	const later = Date.now() + 61_000;
 	a.left(false, later);
 	expect(a.over(false, later)).toBe(true);
 });
@@ -69,4 +69,28 @@ test('back in time: with no network it is told again, and only then forgotten', 
 	vi.useRealTimers();
 	expect(n).toBe(2);
 	expect(localStorage.getItem('pw.leftAt')).toBeNull();
+});
+
+test('an app that Android ended without a word locks at its next start', () => {
+	for (const [after, gap, locked] of [[0, 400, true], [1, 1100, true], [60, 30_000, false], [60, 61_000, true], [-1, 9e9, false]] as const) {
+		localStorage.clear();
+		a.choose(after, 'lock');
+		a.beat(false, 1_000_000);
+		expect(a.over(false, 1_000_000 + gap, true), `${after} after ${gap}`).toBe(locked);
+	}
+	// A reload is no new start, a bank fetch gets its time, and a page that only comes back does not look.
+	a.choose(0, 'lock');
+	a.beat(false, 0);
+	expect(a.over(true, 2000, true)).toBe(false);
+	expect(a.over(false, 2000)).toBe(false);
+	a.beat(true, 0);
+	expect(a.over(false, 200_000, true)).toBe(false);
+});
+
+test('a finger check just before the end of the app does not leave it open for minutes', () => {
+	localStorage.clear();
+	a.choose(1, 'lock');
+	a.hold();
+	a.beat(false);
+	expect(a.over(false, Date.now() + 2000, true)).toBe(true);
 });

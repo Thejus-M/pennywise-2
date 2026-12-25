@@ -70,6 +70,32 @@
 			busy = false;
 		}
 	}
+	/** The whole way, as after a lock: the finger, then the server opens the vault with it. */
+	async function fingerTest() {
+		busy = true;
+		fingerSays = '';
+		try {
+			const r = await finger.unlock(me!.username);
+			fingerSays = r === 'open' ? 'It works. This finger check opens the vault.' : r === 'gone' ? 'It does not work any more. Turn it on again.' : 'The finger check stopped or took too long. Try again.';
+			fingerOn = !!finger.saved(me!.username);
+		} catch (e) {
+			fingerSays = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
+	let fingerSays = $state('');
+	async function lockHere() {
+		await autolock.lockNow();
+		await device.lock();
+		location.href = '/';
+	}
+	async function logOut() {
+		const told = p2('/auth/logout', { body: {}, timeout: 6000 }).catch(() => null);
+		await device.lock();
+		await told;
+		location.href = '/';
+	}
 	async function fingerTurnOff() {
 		try {
 			await finger.turnOff();
@@ -82,6 +108,8 @@
 
 	// ---- after the app is left ----
 	const auto = $state(autolock.choice());
+	// Turning the fingerprint on or off changes the time that counts when none was picked.
+	$effect(() => { void fingerOn; Object.assign(auto, autolock.choice()); });
 	function setAuto() {
 		autolock.choose(auto.after, auto.how);
 		store.toast('Saved for this device.', 'credit');
@@ -170,8 +198,9 @@
 
 	{#if me && (canFinger || fingerOn)}
 		<SettingRow id="fingerprint" name="Fingerprint" help={fingerOn ? 'On. Your finger, face or screen lock unlocks the vault on this device.' : 'Unlock the vault with the finger, face or screen lock of this device. A new login still needs the password.'}>
-			{#if fingerOn}<Ask text="Turn off the fingerprint here?" yes="Turn off" no="Keep it" onyes={fingerTurnOff}>{#snippet children(ask)}<Button onclick={ask}>Turn off</Button>{/snippet}</Ask>{:else}<Button onclick={() => ((fingerOpen = !fingerOpen), (fingerBad = ''))}>{fingerOpen ? 'Cancel' : 'Turn on'}</Button>{/if}
+			{#if fingerOn}<Button {busy} onclick={fingerTest}>Test</Button><Ask text="Turn off the fingerprint here?" yes="Turn off" no="Keep it" onyes={fingerTurnOff}>{#snippet children(ask)}<Button onclick={ask}>Turn off</Button>{/snippet}</Ask>{:else}<Button onclick={() => ((fingerOpen = !fingerOpen), (fingerBad = ''))}>{fingerOpen ? 'Cancel' : 'Turn on'}</Button>{/if}
 		</SettingRow>
+		{#if fingerSays}<p class="says" role="status">{fingerSays}</p>{/if}
 		{#if fingerOpen && !fingerOn}
 			<form class="stack" onsubmit={(e) => (e.preventDefault(), fingerTurnOn())}>
 				<input class="gone" type="text" autocomplete="username" value={me?.username ?? ''} readonly tabindex="-1" aria-hidden="true" />
@@ -181,6 +210,10 @@
 			</form>
 		{/if}
 	{/if}
+
+	<SettingRow id="lock-now" name="Lock now" help={fingerOn ? 'Lock: your finger opens it again. Log out: the password is needed once.' : 'Your password opens it again.'}>
+		<Button icon="lock" onclick={lockHere}>Lock now</Button><Button kind="quiet" onclick={logOut}>Log out</Button>
+	</SettingRow>
 
 	<SettingRow id="auto-lock" name="Lock after leaving the app" help="Closed, or another app or tab in front. Only for this device. While you take a photo or a bank fetch runs, it waits at least 5 minutes.">
 		<select class="pick" bind:value={auto.after} onchange={setAuto} aria-label="Lock after leaving the app">
@@ -235,6 +268,7 @@
 	.stack { display: grid; gap: 12px; padding-bottom: 12px; }
 	.stack p { margin: 0; font-size: 14px; }
 	.bad { color: var(--debit); }
+	.says { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
 	.gone { position: absolute; width: 1px !important; height: 1px; min-height: 0 !important; opacity: 0; pointer-events: none; }
 	.mono { font-family: var(--mono) !important; }
 	/* A scanner needs dark on white, in both themes. */
