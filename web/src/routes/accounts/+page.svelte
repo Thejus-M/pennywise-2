@@ -93,7 +93,7 @@
 							})
 						]}
 					<tbody animate:flip={{ duration: 360, easing: springOut }}>
-						{#each lines.length ? lines : [{ id: b.id, label: b.configured ? 'No accounts read yet' : 'Not set up', amount: '', word: '', tone: '', network: '', lockable: false }] as l, i (l.id)}
+						{#each lines.length ? lines : [{ id: b.id, label: b.configured ? '' : 'Not set up', amount: '', word: '', tone: '', network: '', lockable: false }] as l, i (l.id)}
 							<tr class:first={i === 0}>
 								<td>{#if i === 0}<span class="bk">{#if arranging}{@render arrows(b)}{/if}<BankMark bank={b.txdb} size={14} /><b>{b.label}</b><span class="sub">{b.login === 'qr' ? 'QR' : 'OTP'}</span></span>{/if}</td>
 								<td class="sub">{#if l.network}<span class="net"><NetworkMark network={l.network} size={12} /></span>{/if}{l.label}{#if l.lockable}<AccountLock accountId={l.id} />{@render since(b, l.id)}{/if}</td>

@@ -108,14 +108,14 @@
 	</button>
 
 	{#if wide}
-		<span class="c date">{r.date ? M.formatDate(r.date) : '–'}</span>
-		<span class="c cat">{#if cat.category}<CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} size={24} badge={false} /><span class="t" class:soft={cat.by === 'suggested'} title={cat.by === 'suggested' ? 'Suggested by the reader' : undefined}>{cat.subcategory || cat.category}</span>{:else}<span class="t soft">None</span>{/if}</span>
-		<span class="c pay">{#if txn}<BankMark bank={txn.bank} size={12} /><span class="two"><span class="t num">••{txn.last4}</span>{#if paid != null}<span class="t soft">paid {rs(paid)}</span>{/if}</span>{:else if r.state === 'cash'}<Icon name="cash" size={16} /><span class="t">Cash</span>{:else}<span class="t soft">–</span>{/if}</span>
+		<span class="c date">{r.date ? M.formatDate(r.date) : ''}</span>
+		<span class="c cat">{#if cat.category}<CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} size={24} badge={false} /><span class="t" class:soft={cat.by === 'suggested'} title={cat.by === 'suggested' ? 'Suggested by the reader' : undefined}>{cat.subcategory || cat.category}</span>{/if}</span>
+		<span class="c pay">{#if txn}<BankMark bank={txn.bank} size={12} /><span class="two"><span class="t num">••{txn.last4}</span>{#if paid != null}<span class="t soft">paid {rs(paid)}</span>{/if}</span>{:else if r.state === 'cash'}<Icon name="cash" size={16} /><span class="t">Cash</span>{/if}</span>
 		<span class="c who">{#if people.length}<span class="fan">{#each people.slice(0, 3) as p (p)}<i style="--c: {splitColor(p, ['You', ...people])}" title={p}>{personInitials(p)}</i>{/each}</span>{#if owed}<span class="t num owed">{rs(owed)} owed</span>{:else if txn}<span class="t soft">settled</span>{/if}{/if}</span>
 		<span class="c gst num">{tax ? rs(tax) : ''}</span>
 	{/if}
 	<span class="right">
-		<span class="total num">{r.total != null ? rs(r.total) : txn && kind.id === 'petrol' ? rs(txn.amount) : '–'}</span>
+		<span class="total num">{r.total != null ? rs(r.total) : txn && kind.id === 'petrol' ? rs(txn.amount) : ''}</span>
 		{#if !wide}{@render state()}{/if}
 	</span>
 	{#if wide}<span class="c st">{@render state()}</span>{/if}
