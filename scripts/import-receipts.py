@@ -37,7 +37,9 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools/import"))
+sys.path.append(str(Path(__file__).resolve().parent.parent / "readers/src/pwread"))
 import common  # noqa: E402
+import signs  # noqa: E402
 
 STATE_DIR = Path(os.environ.get("PW_IMPORT_STATE", Path.home() / ".local/state/pennywise-2"))
 APP = "/api/v1/commands"
