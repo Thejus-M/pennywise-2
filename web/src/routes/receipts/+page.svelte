@@ -41,7 +41,7 @@
 	const byId = $derived(new Map(store.transactions.map((t: any) => [t.id, t])));
 	const rows = $derived<Row[]>(store.receipts.map((r: any) => ({ r, txn: r.transactionId ? (byId.get(r.transactionId) ?? null) : null, d: deliveryOf(store.deliveries, { txnId: r.transactionId, billId: r.id }) })));
 	const payee = (t: any) => (t ? M.transactionDisplayName(t, store.merchantNames) : '');
-	const counts = $derived(Object.fromEntries((['link', 'arriving', 'owed', 'nocat', 'all', 'linked', 'cash', 'ignored'] as Filter[]).map((f) => [f, rows.filter((x) => inFilter(x, f)).length])) as Record<Filter, number>);
+	const counts = $derived(Object.fromEntries((['link', 'arriving', 'owed', 'nocat', 'date', 'all', 'linked', 'cash', 'ignored'] as Filter[]).map((f) => [f, rows.filter((x) => inFilter(x, f)).length])) as Record<Filter, number>);
 	// A search looks through every bill, whatever the filter.
 	const list = $derived(q.trim() ? rows.filter((x) => matches(x, q, payee(x.txn))) : rows.filter((x) => inFilter(x, filter)));
 	const shown = $derived(list.slice(0, most));
