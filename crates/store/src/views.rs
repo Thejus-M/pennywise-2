@@ -226,6 +226,8 @@ pub struct TxnRow {
     pub refund_of: Option<String>,
     /// Likely a copy of another payment.
     pub dup: bool,
+    /// That other payment.
+    pub dup_of: Option<String>,
     /// The payee's name, when the narration names one.
     pub payee: Option<String>,
     /// What the row shows: a name the user gave the payee, else the
@@ -315,7 +317,7 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
           AND ((f.refund_txn_id = t.id AND f.state IN ('linked', 'suggested', 'rejected')) \
                OR (f.purchase_txn_id = t.id AND f.state IN ('linked', 'pending'))) \
           ORDER BY f.state = 'pending' DESC, f.state = 'rejected' LIMIT 1), \
-         coalesce(u.dup_ok, 0) = 0 AND t.status <> 'void' AND EXISTS (DUP), \
+         CASE WHEN coalesce(u.dup_ok, 0) = 0 THEN (DUP LIMIT 1) END AS dup_of, \
          (SELECT p.name FROM payee p WHERE p.id = d0.payee_id), \
          (SELECT count(*) FROM bill b WHERE b.txn_id = t.id AND b.deleted_at IS NULL \
           AND b.link_state IN ('linked', 'suggested')), \
@@ -409,7 +411,8 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
                     },
                     refund: r.get(18)?,
                     refund_of: r.get("refund_of")?,
-                    dup: r.get(19)?,
+                    dup: r.get::<_, Option<String>>(19)?.is_some(),
+                    dup_of: r.get(19)?,
                     payee: r.get(20)?,
                     name: None,
                     remark: String::new(),

@@ -426,6 +426,52 @@ fn a_petrol_return_goes_into_its_payment() {
     v.healthy();
 }
 
+/// "Use it for all from this payee" on money back whose purchase has no category yet: the
+/// pick must stay on the row, or it waits for review again.
+#[test]
+fn a_category_picked_for_money_back_stays() {
+    let back = "PETRO SURCHARGE WAIVER";
+    let lines = || {
+        vec![
+            line("2026-12-01", -505_90, "HP PETROL PUMP", 99_494_10, 0),
+            line("2026-12-09", 5_00, back, 99_499_10, 1),
+        ]
+    };
+    let (mut v, conn) = petrol_vault(lines());
+    assert_eq!(refund_of(&v, back).unwrap().1, "linked");
+    // The purchase has no category of its own.
+    let pump = v.txn_id("HP PETROL PUMP");
+    v.run("txn.categorise", json!({ "id": pump, "category_id": null }))
+        .unwrap();
+    let id = v.txn_id(back);
+    let shown = |v: &V| -> Option<String> {
+        v.v.main
+            .query_row(
+                "SELECT category_id FROM d_txn WHERE txn_id = ?1 AND line_no = 0",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let c: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM category WHERE flow_default IN ('refund', 'reimbursement') LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    v.run("payee.teach", json!({ "txn_id": id, "category_id": c }))
+        .unwrap();
+    assert_eq!(shown(&v).as_ref(), Some(&c));
+    v.import(&conn, &read(lines(), 99_499_10, "2026-12-20"))
+        .unwrap();
+    v.run("refund.scan", json!({})).unwrap();
+    assert_eq!(shown(&v).as_ref(), Some(&c), "also after a fetch");
+    assert_eq!(refund_of(&v, back).unwrap().1, "linked", "still money back");
+    v.healthy();
+}
+
 /// A return that the user gave a category waits for the button. One undo takes the
 /// match back, and no later scan does it again.
 #[test]

@@ -266,7 +266,7 @@ pub enum Command {
     #[serde(rename = "rule.move")]
     RuleMove(rule::Move),
     #[serde(rename = "txn.hide_duplicate")]
-    TxnHideDuplicate(refund::TxnId),
+    TxnHideDuplicate(refund::HideCopy),
     #[serde(rename = "txn.merge_copies")]
     TxnMergeCopies(refund::MergeCopies),
 }

@@ -71,6 +71,7 @@ routes! {
     POST "/api/v1/auth/fingerprint/unlock" Session auth::fingerprint_unlock;
     POST "/api/v1/auth/fingerprint/remove" Session auth::fingerprint_remove;
     POST "/api/v1/auth/away" Session auth::away;
+    POST "/api/v1/auth/trouble" Session auth::trouble;
     POST "/api/v1/auth/logout" Session auth::logout;
     POST "/api/v1/auth/logout-others" Session auth::logout_others;
     POST "/api/v1/auth/password" Session auth::change_password;
