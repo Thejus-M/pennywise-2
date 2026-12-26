@@ -8,6 +8,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { isPdf, pdfPages } from '../pdf.ts';
 import { askOf } from '#lib/shell/ask.ts';
 import { load, save } from '../local.ts';
 import { p2, P2Error, setCsrf, newId } from './client.ts';
@@ -618,7 +619,14 @@ export function madeAt(file: { name: string; lastModified: number }, now = Date.
 
 /** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server).
  *  With `pageOf`, the photo is one more page of that bill. */
-export async function uploadBill(file: File, txnId?: string, pageOf?: string): Promise<{ file: string; scanning: boolean; here: boolean }> {
+export async function uploadBill(file: File, txnId?: string, pageOf?: string, password: (wrong: boolean) => Promise<string | null> = async () => null): Promise<{ file: string; scanning: boolean; here: boolean }> {
+	if (isPdf(file)) {
+		// Each page is a photo of the same bill. Sent again after a break, the server knows the pages it has.
+		const [first, ...rest] = await pdfPages(file, password);
+		const bill = await uploadBill(first, txnId, pageOf);
+		for (const p of rest) await uploadBill(p, undefined, pageOf ?? bill.file);
+		return bill;
+	}
 	try {
 		const raw = await asUploadable(file);
 		const { taken, weak } = madeAt(file);

@@ -416,6 +416,20 @@ pub fn of_photo(conn: &Connection, blob: &str) -> crate::Result<Option<(String, 
         .optional()?)
 }
 
+/// The page of bill `main` that is this very photo.
+pub fn page_of_photo(conn: &Connection, main: &str, blob: &str) -> crate::Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    Ok(conn
+        .query_row(
+            "SELECT b.id FROM bill_page p JOIN bill b ON b.id = p.page_id \
+             WHERE p.main_id = ?1 AND p.deleted_at IS NULL AND b.blob_id = ?2 AND b.deleted_at IS NULL \
+             AND b.state <> 'failed' LIMIT 1",
+            [main, blob],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pair {

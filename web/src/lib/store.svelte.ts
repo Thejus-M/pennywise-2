@@ -15,6 +15,7 @@ import type { Vehicle } from '#lib/vehicles/vehicles.ts';
 import { command as p2Command, p2 } from '#lib/p2/client.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import * as device from '#lib/device.ts';
+import { isPdf } from '#lib/pdf.ts';
 import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -1445,7 +1446,7 @@ class Store {
 	/** One more screenshot of a bill, straight from a file. */
 	async addPage(id: string, file: File) {
 		try {
-			await uploadBill(file.type ? file : new File([file], file.name, { type: 'image/jpeg' }), undefined, id);
+			await uploadBill(file.type || isPdf(file) ? file : new File([file], file.name, { type: 'image/jpeg' }), undefined, id, this.pdfPassword(file.name));
 			this.toast('Screenshot added to this bill. Reading it now.', 'credit', undefined, 'bill');
 		} catch (e) {
 			if ((e as { status?: number }).status === 0) this.offline = true;
@@ -1584,6 +1585,10 @@ class Store {
 		else if (failed.length === 0) this.toast(`${files.length} photos saved. Reading them now.`, 'credit');
 		else this.toast(`${failed.length} of ${files.length} photos failed: ${this.lastUploadError}`, 'debit');
 	}
+	/** A PDF with a password waits for it here (PdfPassword.svelte asks). */
+	pdfAsk = $state.raw<{ name: string; wrong: boolean; done: (password: string | null) => void } | null>(null);
+	private pdfPassword = (name: string) => (wrong: boolean) =>
+		new Promise<string | null>((ok) => (this.pdfAsk = { name, wrong, done: (p) => ((this.pdfAsk = null), ok(p)) }));
 	lastUploadError = '';
 	/** Photos added while the server was out of reach, encrypted on this device (device.ts). */
 	outbox = $state<{ id: string; error: string }[]>([]);
@@ -1611,7 +1616,7 @@ class Store {
 				const p = await device.outOf(x.id);
 				if (!p) continue;
 				try {
-					const d = await uploadBill(p.file, p.about.linkTo);
+					const d = await uploadBill(p.file, p.about.linkTo, undefined, again ? this.pdfPassword(p.file.name) : undefined);
 					await device.dropOut(x.id);
 					this.scanning = !!d.scanning || this.scanning;
 					sent++;
@@ -1637,7 +1642,7 @@ class Store {
 		const type = file.type || 'image/jpeg';
 		if (this.offline && (await this.holdPhoto(file, linkTo, quiet))) return '';
 		try {
-			const d = await uploadBill(file.type ? file : new File([file], file.name, { type }), linkTo);
+			const d = await uploadBill(file.type || isPdf(file) ? file : new File([file], file.name, { type }), linkTo, undefined, this.pdfPassword(file.name));
 			this.scanning = !!d.scanning;
 			this.jobLines = { ...this.jobLines, scan: [] };
 			if (quiet) return d.file ?? null;
