@@ -35,7 +35,7 @@
 		<span class="text"><Icon name="sparkle" size={18} /><span class="long">{text}</span><span class="few">{n(filed + changes, 'AI answer', 'AI answers')} to check</span></span>
 		<span class="acts">
 			<Button kind="tonal" onclick={review}>Review</Button>
-			{#if store.wide}<Button onclick={() => store.aiSeen()}>Later</Button>{:else}<IconBtn icon="close" label="Later" onclick={() => store.aiSeen()} />{/if}
+			{#if store.wide}<Button onclick={() => store.aiSeen()}>Later</Button>{:else}<IconBtn icon="close" label="Later" tip="left" onclick={() => store.aiSeen()} />{/if}
 		</span>
 	</div>
 {/if}

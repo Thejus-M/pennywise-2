@@ -61,7 +61,7 @@ against it) · **Later** · **Next**.
 | Skeleton loading, no flicker on reload | Part |
 | Row: category ring + sub badge, direction colour, display name (UPI name, not the UPI id) | Part |
 | Marks on a row: bill, note, refund, duplicate ("dup?"), locked | Part (step 6): refund, copy, transfer marks |
-| Swipe left on the phone for actions; long press starts selection | Part (swipe exists) |
+| Long press starts selection; no swipe on any row (the user's order) | Done |
 | Selection mode, select all of the filtered rows | Done (long press; select all) |
 | Details: full date, account, counterparty, note, UPI remark, category **with its source** (rule / taught / bill / this txn), raw statement text, UPI reference | Part (step 8): payee and category source shown; no UPI ref |
 | Peek cards for the note and the bill slip | Missing |

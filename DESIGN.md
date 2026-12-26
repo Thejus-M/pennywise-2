@@ -219,11 +219,11 @@ Rules:
 - **Haptics** (`buzz()` in `web/src/lib/motion.ts`, Android via
   `navigator.vibrate`; "Vibration on taps" in Settings turns it off; reduced
   motion also turns it off):
-  - `tap` 8 ms: a press, a swipe that reaches its commit point;
-  - `success` [10, 40, 14]: a swipe or a hold that is done, a bill saved;
+  - `tap` 8 ms: a press;
+  - `success` [10, 40, 14]: a hold that is done, a bill saved;
   - `warn` [24, 60, 24]: with the shake on an error;
   - never on scroll or on every keypress.
-- Gestures now: a payment row has none (the user asked for that); swipe the cover
+- Gestures now: no row of a list has one, on any page (the user asked for that); swipe the cover
   band left/right to change month; drag a sheet down to close it. Planned:
   long press starts selection (step 10). Every gesture also has a visible
   button (the payment sheet, the month arrows, the close button).
@@ -298,7 +298,6 @@ These parts win over an older line above that says something else. A page uses t
 
 All in `web/src/lib/motion.ts`; each one is off or shortened under reduced motion.
 
-- `swipeRow`: touch swipe on receipt and Activity rows, never on payment rows (right: link, left: not a bill or undo). Rubber band, haptic tick at the commit point, toast with Undo. The sliding row lifts (scale and shadow).
 - `holdConfirm`: press and hold with a fill ring (receipt Remove, split a transfer). Enter or Space held works too.
 - `collapse`: removed list items fold to zero height.
 - `Odometer.svelte` (NumberFlow): month figures and day totals roll to the new value.

@@ -132,10 +132,9 @@
 <style>
 	.row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 6px 8px; border-radius: var(--r-md); transition: background-color var(--t-fast) var(--ease-out); }
 	.row.wide { display: grid; grid-template-columns: var(--cols); gap: 14px; min-height: 56px; padding: 6px 12px 6px 4px; }
-	/* Solid, so the swipe label behind the row never shows through (tokens.css paints these with the page's ground). */
-	.row:nth-child(n) { background: var(--surface); }
-	.row.open:nth-child(n) { background: color-mix(in srgb, var(--fg) 4%, var(--surface)); }
-	@media (hover: hover) { .row:hover:nth-child(n) { background: color-mix(in srgb, var(--fg) 6%, var(--surface)); } }
+	.row { background: var(--surface); }
+	.row.open { background: color-mix(in srgb, var(--fg) 4%, var(--surface)); }
+	@media (hover: hover) { .row:hover { background: color-mix(in srgb, var(--fg) 6%, var(--surface)); } }
 	.row:has(.main:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
 	/* The row's own button covers it; the chevron and the thumb sit above. */
 	.main { flex: 1; min-width: 0; display: grid; gap: 1px; text-align: left; }
