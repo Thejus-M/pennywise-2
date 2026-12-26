@@ -53,12 +53,25 @@ test('a second bank that asks waits: the half-typed answer of the first one stay
 	type(el, 'aB3');
 	store.fetches = [f('axis', 'otp-needed', { ask: otp(1) }), f('sbi', 'otp-needed', { ask: text(1) })]; await settle();
 	expect((document.querySelector('dialog input') as HTMLInputElement).value).toBe('aB3');
-	expect(document.querySelector('dialog')!.textContent).toContain('Another bank asks after this one');
+	expect(document.querySelector('#login-title')!.textContent).toBe('Type the letters in the picture');
 	document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle();
 	expect(sent).toEqual([['aB3', { job: 'j-sbi', asks: 1 }]]);
 	// SBI goes on: now Axis is asked.
 	store.fetches = [f('axis', 'otp-needed', { ask: otp(1) }), f('sbi', 'running', { message: 'Reading the savings account' })]; await settle();
 	expect(document.querySelector('#login-title')!.textContent).toBe('Type the code from AXIS');
+});
+test('two banks ask at once: a tap on a name goes to that bank, and the answer too', async () => {
+	const sent: any[] = [];
+	store.answerBank = async (v: string, to: any) => (sent.push([v, to]), '');
+	const text = (n: number) => askOf({ asks: n, status: 'need_input', need: { kind: 'captcha', png_b64: 'AA' } });
+	store.fetches = [f('sbi', 'qr-ready', { qr: 'data:,x' }), f('axis', 'otp-needed', { ask: text(1) })];
+	mount(LoginDialog, { target: document.body }); await settle();
+	expect(document.querySelector('#login-title')!.textContent).toBe('Scan with the SBI app');
+	([...document.querySelectorAll('dialog .who button')].find((b) => /AXIS/.test(b.textContent ?? '')) as HTMLButtonElement).click(); await settle();
+	const el = document.querySelector('dialog input') as HTMLInputElement;
+	type(el, 'xY9'); flushSync();
+	document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle();
+	expect(sent).toEqual([['xY9', { job: 'j-axis', asks: 1 }]]);
 });
 test('"Stop SBI?" never becomes "Stop AXIS?" under the finger', async () => {
 	const stop = vi.spyOn(store, 'cancelFetch').mockResolvedValue();

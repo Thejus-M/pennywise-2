@@ -85,7 +85,7 @@
 
 {#snippet pic(size: number)}
 	{#if hasPhoto}
-		<img src={store.posterUrl(r) || store.photoUrl(r.id)} alt="" loading="lazy" style="width:{size}px;height:{size}px" />
+		<img src={store.posterUrl(r) || store.smallPhotoUrl(r.id)} alt="" loading="lazy" style="width:{size}px;height:{size}px" />
 		{#if cat.category && !wide}<i class="badge"><CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} size={20} badge={false} /></i>{/if}
 	{:else}
 		<CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} {size} />

@@ -49,7 +49,7 @@
 		<div class="pics">
 			{#each [main, page] as r, i (r.id)}
 				<div class="pic"><button type="button" onclick={() => (big = store.wide ? 'both' : i ? 'two' : 'one')} aria-label="Make the photo big: {r.merchant || 'an unnamed shop'}, {rs(r.total)}">
-					<span class="ph">{#if r.storedPath}<img src={store.photoUrl(r.id)} alt="" loading="lazy" />{:else}<Icon name="receipt" size={24} />{/if}<i><Icon name="expand" size={16} /></i></span>
+					<span class="ph">{#if r.storedPath}<img src={store.smallPhotoUrl(r.id)} alt="" loading="lazy" />{:else}<Icon name="receipt" size={24} />{/if}<i><Icon name="expand" size={16} /></i></span>
 					<b class="num">{rs(r.total)}</b><small>{facts(r)}</small>
 				</button>
 				<Button onclick={() => keep(r)}><Icon name="check" size={16} /> Keep only this</Button></div>

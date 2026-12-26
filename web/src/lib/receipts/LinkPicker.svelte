@@ -16,6 +16,9 @@
 	let around = $state(AROUND[0]);
 	let far = $state(false);
 
+	/** With no date there is no day to be near to: only the amount says something. */
+	const dated = $derived(!!(receipt.date || receipt.days));
+	const around2 = $derived([...new Set([receipt.date, ...(receipt.days && !receipt.days.from ? [receipt.days.printed, receipt.days.photo] : [])].filter(Boolean))].map((d: string) => M.formatDate(d)).join(' and '));
 	const name = (t: any) => M.transactionDisplayName(t, store.merchantNames);
 	const taken = $derived(takenFor(receipt, store.receiptsByTxn));
 	const found = $derived(linkCandidates(receipt, store.transactions, taken, store.today, around));
@@ -26,13 +29,13 @@
 	type Group = { title: string; rows: Candidate[] };
 	const groups = $derived.by<Group[]>(() => {
 		const all: Group[] = short
-			? [{ title: '', rows: sure.length ? sure.slice(0, 4) : [...found.alike, ...found.near].filter(free).slice(0, 3) }]
+			? [{ title: '', rows: sure.length || !dated ? sure.slice(0, 4) : [...found.alike, ...found.near].filter(free).slice(0, 3) }]
 			: s
 				? [{ title: '', rows: searchCandidates(receipt, store.transactions.filter((t: any) => t.amount > 0 === !!kindOf(receipt).income && (name(t).toLowerCase().includes(s) || String(Math.abs(t.amount)).includes(s))), taken, store.today) }]
 				: [
 						{ title: 'Same amount', rows: found.exact },
 						{ title: 'Nearly the same amount', rows: found.alike },
-						{ title: receipt.date ? `Around ${M.formatDate(receipt.date)}` : 'The last days', rows: found.near },
+						{ title: around2 ? `Around ${around2}` : 'The last days', rows: found.near },
 						...(far ? [{ title: 'Same amount, months away', rows: found.far }] : [])
 					];
 		return all.filter((g) => g.rows.length);
@@ -82,7 +85,7 @@
 			</li>
 		{/each}
 		{:else}
-			<li class="none">{q ? 'No payment matches that.' : `No payment of this amount, and none within ${around} days of this bill. Show more days, or search.`}</li>
+			<li class="none">{q ? 'No payment matches that.' : `${found.far.length ? 'No payment near this bill' : 'No payment of this amount'}${dated ? ` within ${around} days` : ''}.${found.more || found.far.length ? ' Show more below, or search.' : ' Search by name or amount.'}`}</li>
 		{/each}
 	</ul>
 	{#if !short && !q && found.more}

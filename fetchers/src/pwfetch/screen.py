@@ -7,10 +7,11 @@ Frames arrive while Playwright is working (a click, a wait), which is when
 the page changes. They are never written to disk or printed: the server keeps
 only the latest one in memory, for the owner, until the fetch ends.
 
-A few pictures are for the owner's fetch log too (`keep`, the last 10 fetches,
-in the encrypted vault). They are never taken from the live stream: the bank
-code asks for each one at a named place where only the account's own data is on
-the page. Before `logged_in`, and after a question the owner has not passed yet,
+Pictures are for the owner's fetch log too (the last 10 fetches, in the encrypted
+vault): one at each named place (`keep`), and one each time the page changed
+(`changed`, the owner's order of 2026-12-26). They are never taken from the live
+stream, which covers nothing: that only says that something changed, and the picture
+is taken when the fetch waits. Before `logged_in`, and after a question the owner has not passed yet,
 none is taken. A bank can also end the session by itself and show its login or ask
 for a code on any page, so each page is looked at first (`_asks_for_login`), before
 and after the picture, and every field on it is covered.
@@ -22,6 +23,7 @@ a CAPTCHA or a QR code: those are covered. A fetch that the owner stopped keeps 
 from __future__ import annotations
 
 import base64
+import hashlib
 import re
 import sys
 import time
@@ -35,6 +37,11 @@ _VIEWS: dict[int, dict] = {}
 # The bank asked for a code or an answer, and no data page was reached since.
 _ASKED = False
 SHOT_MS = 4000
+# Pictures of a change: the shortest time between two, the most of them, and the most time they may take
+# from one fetch. The named ones come on top (the server keeps 60 of a fetch).
+CHANGE_GAP_S = 2.0
+CHANGES = 44
+CHANGE_TIME_S = 60.0
 
 
 def _view(page: Any) -> dict | None:
@@ -53,6 +60,9 @@ def _start(page: Any, send: Callable[..., None]) -> Any | None:
             cdp.send("Page.screencastFrameAck", {"sessionId": ev["sessionId"]})
         except Exception:  # noqa: BLE001
             return
+        view = _view(page)
+        if view is not None:
+            view["new"] = True
         now = time.monotonic()
         if now - last[0] < MIN_GAP_S:
             return
@@ -72,6 +82,49 @@ def attach(page: Any, send: Callable[..., None]) -> None:
     cdp = _start(page, send)
     if cdp is not None:
         _VIEWS[id(page.context)] = {"page": page, "cdp": cdp, "send": send}
+        _watch_waits(type(page))
+
+
+def _watch_waits(kind: type) -> None:
+    """Every wait of a fetch is a moment to look at the page: the bank code need not say where."""
+    wait = kind.wait_for_timeout
+    if getattr(wait, "looks", False):
+        return
+
+    def wait_and_look(self: Any, timeout: float) -> None:
+        wait(self, timeout)
+        changed(self)
+
+    wait_and_look.looks = True  # type: ignore[attr-defined]
+    kind.wait_for_timeout = wait_and_look  # type: ignore[method-assign]
+
+
+def changed(page: Any) -> None:
+    """A picture for the fetch log when the page shows something new. After the login only, never while
+    the bank asks something, and never worth a fetch: it ends itself when it takes too long."""
+    view = _view(page)
+    if view is None or not view.get("in") or _ASKED or view["page"] is not page or not view.get("new"):
+        return
+    now = time.monotonic()
+    if now - view.get("at", 0.0) < CHANGE_GAP_S or view.get("n", 0) >= CHANGES or view.get("spent", 0.0) >= CHANGE_TIME_S:
+        return
+    view["new"] = False
+    try:
+        # A spinner or a clock is no change: what it says is.
+        text = "\n".join([page.url, *(f.locator("body").inner_text(timeout=SHOT_MS) for f in page.frames)])
+        seen = hashlib.sha256(re.sub(r"\b\d{1,2}:\d\d(:\d\d)?\b", "", text).encode()).hexdigest()
+        if seen != view.get("seen"):
+            view["seen"] = seen
+            if _shot(view, page, _heading(page), quality=40):
+                view["n"] = view.get("n", 0) + 1
+    except Exception:  # noqa: BLE001 - a picture is never worth a fetch
+        pass
+    view["at"] = time.monotonic()
+    view["spent"] = view.get("spent", 0.0) + view["at"] - now
+
+
+def _heading(page: Any) -> str:
+    return " ".join(page.title().split())[:80] or "The page changed"
 
 
 def show(page: Any) -> None:
@@ -166,16 +219,17 @@ _CODES = ("canvas, img[src^='data:'], img[src^='blob:'], "
           + ", body [id^='qr' i], body [class^='qr' i]")
 
 
-def _shot(view: dict, page: Any, step: str, failed: bool = False) -> None:
+def _shot(view: dict, page: Any, step: str, failed: bool = False, quality: int = 55) -> bool:
     try:
         if not failed and _asks_for_login(page):
-            return
+            return False
         cover = f"{_TYPED}, {_CODES}" if failed else _TYPED
-        jpeg = page.screenshot(type="jpeg", quality=55, scale="css", timeout=SHOT_MS * (2 if failed else 1),
+        jpeg = page.screenshot(type="jpeg", quality=quality, scale="css", timeout=SHOT_MS * (2 if failed else 1),
                                mask=[f.locator(cover) for f in page.frames])
         if not failed and _asks_for_login(page):  # it changed while the picture was taken
-            return
+            return False
         view["send"]("screen", jpeg_b64=base64.b64encode(jpeg).decode(), keep=step[:80],
                      **({"failed": True} if failed else {}))
+        return True
     except Exception:  # noqa: BLE001 - a picture is never worth a fetch
-        return
+        return False

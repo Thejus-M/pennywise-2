@@ -43,10 +43,16 @@
 	}
 	async function load() {
 		failed = false;
+		const asked = page.url.searchParams.get('bank');
+		// The app knows the banks already: the records come at the same time as the list, not after it.
+		const early = store.banks.find((b: any) => b.id === asked)?.id ?? store.banks[0]?.id;
+		const got = early ? pick(early) : null;
 		try {
 			banks = (await p2('/views/banks')).banks ?? [];
-			const asked = page.url.searchParams.get('bank');
-			if (banks?.length) await pick((banks.find((b) => b.id === asked) ?? banks[0]).id);
+			const want = (banks?.find((b) => b.id === asked) ?? banks?.[0])?.id;
+			if (want && want !== early) await pick(want);
+			else await got;
+			if (!want) [bank, failed] = ['', false]; // the early guess asked for a bank that is not there
 		} catch {
 			failed = true;
 		}

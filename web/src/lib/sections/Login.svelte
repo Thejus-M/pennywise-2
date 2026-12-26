@@ -73,7 +73,13 @@
 		const t = setInterval(again, 4000);
 		window.addEventListener('online', again);
 		document.addEventListener('visibilitychange', again);
+		// Another window logged out: the finger no longer opens anything here.
+		const elsewhere = () => {
+			if (finger.isOut() && (locked || alone)) [locked, alone, fingerLater] = ['', '', !!finger.saved()];
+		};
+		window.addEventListener('storage', elsewhere);
 		return () => {
+			window.removeEventListener('storage', elsewhere);
 			clearInterval(t);
 			window.removeEventListener('online', again);
 			document.removeEventListener('visibilitychange', again);
@@ -93,7 +99,7 @@
 			}
 			if (r === 'nothing') error = 'Pennywise does not answer, and the fingerprint cannot open the data saved on this device. Type your password.';
 			if (r === 'out') {
-				alone = '';
+				locked = alone = '';
 				fingerLater = true;
 			}
 			if (r === 'open') {
@@ -116,10 +122,12 @@
 	/** Open the data saved on this device for the user the server just accepted. */
 	async function signedIn(pw: string) {
 		const s = await api.get<{ username: string }>('/session').catch(() => null);
-		if (s?.username) finger.loggedIn(s.username);
-		if (s?.username) await (pw ? device.enter(s.username, pw) : device.claim(s.username));
-		if (pw && s?.username && (await finger.offerTo(s.username))) {
-			offer = { user: s.username, pw };
+		// The server took this name with the password: it counts also when the next answer does not come.
+		const user = s?.username || (pw ? username.trim().toLowerCase() : '');
+		if (user) finger.loggedIn(user);
+		if (user) await (pw ? device.enter(user, pw) : device.claim(user));
+		if (pw && user && (await finger.offerTo(user))) {
+			offer = { user, pw };
 			return;
 		}
 		onlogin();

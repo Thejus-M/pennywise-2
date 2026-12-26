@@ -111,6 +111,7 @@ routes! {
     POST "/api/v1/bills/{id}/categories" Vault bills::categories;
     GET "/api/v1/bills/{id}/photo" Vault bills::photo;
     GET "/api/v1/bills/{id}/photo/info" Vault bills::photo_info;
+    GET "/api/v1/bills/{id}/photo/small" Vault bills::small_photo;
     POST "/api/v1/bills/{id}/poster" Vault poster::find;
     POST "/api/v1/bills/{id}/item-photos" Vault bills::item_photos;
     GET "/api/v1/bills/{id}/items/{line}/photo" Vault bills::item_photo;

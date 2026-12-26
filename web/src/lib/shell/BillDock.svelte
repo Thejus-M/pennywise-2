@@ -66,7 +66,7 @@
 {#if shown}
 	<section class="dock" class:wide={store.wide} aria-label="Reading a bill" use:room transition:rise={{ y: 24, scale: 0.98, duration: 280 }}>
 		<div class="top">
-			<button type="button" class="pic" aria-label="Open the photo" onclick={() => store.openViewer(pic)} use:press><img src={store.photoUrl(pic)} alt="" /></button>
+			<button type="button" class="pic" aria-label="Open the photo" onclick={() => store.openViewer(pic)} use:press><img src={store.smallPhotoUrl(pic)} alt="" /></button>
 			{#if id}
 				<button type="button" class="sum" aria-expanded={open} onclick={() => (open = !open)} use:press>
 					<span class="tt"><b>{open ? 'Reading a bill' : head}</b><span class="sub num">{open ? (ids.length > 1 ? `${ids.length - 1} more wait` : 'You can go on. It works alone.') : sub}</span></span>

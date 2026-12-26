@@ -109,6 +109,23 @@ impl Entry {
         }
     }
 
+    /// A save beside the lists: only one that changes the main vault takes the kept lists away.
+    /// The time is when the vault was free.
+    fn aside<T>(&self, f: impl FnOnce(&mut Vault) -> ApiResult<T>) -> (Instant, ApiResult<T>) {
+        let mut g = self.saving();
+        let t1 = Instant::now();
+        let main = |v: &Option<Vault>| v.as_ref().map(|v| v.main.total_changes());
+        let had = main(&g.vault);
+        let r = match g.vault.as_mut() {
+            Some(v) => f(v),
+            None => Err(ApiError::locked()),
+        };
+        if main(&g.vault) == had {
+            g.before = saves(&g.vault);
+        }
+        (t1, r)
+    }
+
     fn changes(&self) -> u64 {
         self.changes.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -632,6 +649,21 @@ impl UserDb {
         .await?
     }
 
+    /// Save something that no list shows (a small copy of a photo): the kept lists stay.
+    pub(crate) async fn aside<T: Send + 'static, F>(&self, f: F) -> ApiResult<T>
+    where
+        F: FnOnce(&mut Vault) -> ApiResult<T> + Send + 'static,
+    {
+        let entry = self.entry.clone();
+        tokio::task::spawn_blocking(move || {
+            let t0 = Instant::now();
+            let (t1, r) = entry.aside(f);
+            vault_time::<F>(t0, t1);
+            r
+        })
+        .await?
+    }
+
     /// Read a long list. It sees all that is saved, and one state of it from start to end.
     pub(crate) async fn read<T: Send + 'static, F>(&self, f: F) -> ApiResult<T>
     where
@@ -968,6 +1000,35 @@ mod tests {
         put(e.changes(), 3);
         assert!(e.kept::<i32>("n").is_none());
         assert!(e.kept.lock().unwrap().lists.is_empty());
+    }
+
+    /// The small copy of a photo is no news for a list; a change of the main vault always is.
+    #[test]
+    fn a_small_photo_leaves_the_kept_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::now_v7().to_string();
+        let key = pennywise_crypto::Dek::generate().unwrap();
+        let e = Entry {
+            vault: Mutex::new(Some(Vault::create(dir.path(), &id, &key).unwrap())),
+            readers: Default::default(),
+            queue: Default::default(),
+            free: Default::default(),
+            changes: Default::default(),
+            kept: Default::default(),
+            last_used: Mutex::new(Instant::now()),
+        };
+        e.keep(e.changes(), "n".into(), Arc::new(1));
+        let small = |v: &mut Vault| Ok(pennywise_store::bill::put_small(&v.blobs, "b1", b"x")?);
+        e.aside(small).1.unwrap();
+        assert_eq!(e.kept::<i32>("n").as_deref(), Some(&1));
+        let main = |v: &mut Vault| {
+            v.main
+                .execute_batch("CREATE TABLE made_up (a); INSERT INTO made_up VALUES (1)")
+                .unwrap();
+            Ok(())
+        };
+        e.aside(main).1.unwrap();
+        assert!(e.kept::<i32>("n").is_none());
     }
 
     /// More lists at once than readers: each waits for the first free one.

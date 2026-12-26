@@ -12,7 +12,7 @@
 	{#each rows as x (x.r.id)}{@const r = x.r}{@const mark = stateMark(r)}
 		<li>
 			<button type="button" aria-label="{name(x)}{r.date ? ', ' + M.formatDate(r.date) : ''}{r.total != null ? ', ₹' + M.formatGrouped(r.total) : ''}, {mark.label}" onclick={() => onpick(r.id)}>
-				{#if r.thumbPath || r.storedPath}<img src={store.photoUrl(r.id)} alt="" loading="lazy" decoding="async" />
+				{#if r.thumbPath || r.storedPath}<img src={store.smallPhotoUrl(r.id)} alt="" loading="lazy" decoding="async" />
 				{:else}<span class="no"><Icon name={kindOf(r).icon} size={26} /><b>{name(x)}</b></span>{/if}
 				{#if r.state === 'unmatched' || r.readState === 'failed'}<i class={mark.tone} title={mark.label}><Icon name={mark.icon as any} size={13} /></i>{/if}
 			</button>

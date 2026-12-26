@@ -519,8 +519,7 @@ pub struct FetchMany {
     full: bool,
 }
 
-/// Several banks at once. The logins go one after the other, the reading
-/// overlaps (crate::jobs). A bank that cannot start never stops the others.
+/// Several banks at once, their logins too (crate::jobs). A bank that cannot start never stops the others.
 pub async fn banks_fetch(
     State(st): State<AppState>,
     who: Authed,

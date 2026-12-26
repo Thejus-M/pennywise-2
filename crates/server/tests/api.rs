@@ -2472,17 +2472,17 @@ async fn two_banks_fetch_together_and_a_code_reaches_only_its_own_bank() {
     let axis = t.add_bank(&boss, "axis").await;
     let sbi = t.add_bank(&boss, "sbi").await;
     t.fetch_many(&boss, &[&axis, &sbi]).await;
-    // One login at a time: SBI sends no code before Axis is logged in.
-    t.job_at(&boss, &axis, "need_otp", 1).await;
-    assert_eq!(t.job_now(&boss, &sbi).await["status"], json!("waiting"));
-    t.put("clip", "222222");
-    // Axis took the copied code; it reads on while SBI asks. The same code does not go to SBI.
-    let a = t.job_at(&boss, &axis, "running", 1).await;
+    // Both log in at once, and nobody knows whose a copied code is: it goes to no bank.
+    let a = t.job_at(&boss, &axis, "need_otp", 1).await;
     let s = t.job_at(&boss, &sbi, "need_otp", 1).await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!(t.job_now(&boss, &sbi).await["status"], json!("need_otp"));
     let (a, s) = (a["id"].as_str().unwrap(), s["id"].as_str().unwrap());
-    // A second question from Axis: now two banks wait, and a copied code goes to nobody.
+    t.put("clip", "222222");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(t.job_now(&boss, &axis).await["status"], json!("need_otp"));
+    assert_eq!(t.job_now(&boss, &sbi).await["status"], json!("need_otp"));
+    assert_eq!(t.answer(&boss, a, "222222", 1).await, StatusCode::OK);
+    t.job_at(&boss, &axis, "running", 1).await;
+    // A second question from Axis: two banks wait again, and a copied code goes to nobody.
     t.put("axis-ask", "");
     t.job_at(&boss, &axis, "need_otp", 2).await;
     t.put("clip", "123456");
@@ -2526,9 +2526,10 @@ async fn one_bank_fails_the_other_saves_and_stop_all_ends_every_fetch() {
     t.answer(&boss, j["id"].as_str().unwrap(), "123456", 1)
         .await;
     t.job_at(&boss, &sbi, "done", 1).await;
-    // Both again; "stop all" ends the one that logs in and the one that waits for its turn.
+    // Both again; "stop all" ends the two that log in, and none of them "failed".
     t.fetch_many(&boss, &[&sbi, &axis]).await;
     t.job_at(&boss, &sbi, "need_otp", 1).await;
+    t.job_at(&boss, &axis, "need_otp", 1).await;
     // The same bank twice: one fetch.
     let r = t.fetch_many(&boss, &[&sbi]).await;
     assert_eq!(r["not_started"][0]["code"], json!("busy"), "{r}");
@@ -2536,15 +2537,17 @@ async fn one_bank_fails_the_other_saves_and_stop_all_ends_every_fetch() {
         .call("POST", "/api/v1/jobs/all/cancel", &boss, Some(json!({})))
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    t.job_at(&boss, &axis, "cancelled", 0).await;
-    for _ in 0..200 {
-        let s = t.job_now(&boss, &sbi).await["status"].clone();
-        if s == json!("cancelled") || s == json!("failed") {
-            return;
+    for bank in [&axis, &sbi] {
+        for _ in 0..400 {
+            let s = t.job_now(&boss, bank).await["status"].clone();
+            if !["running", "need_otp", "waiting"].contains(&s.as_str().unwrap()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        let j = t.job_now(&boss, bank).await;
+        assert_eq!(j["status"], json!("cancelled"), "{j}");
     }
-    panic!("the running fetch did not stop");
 }
 
 /// The fetcher reads a page and does not hear the stop: it shows at once, and the server ends it.
@@ -2597,10 +2600,9 @@ async fn a_bank_that_is_removed_stops_its_own_fetch_only() {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    // The next bank gets its turn.
+    // The other bank goes on.
     let s = t.job_at(&boss, &sbi, "need_otp", 1).await;
-    let a = t.job_now(&boss, &axis).await["status"].clone();
-    assert!(a == json!("cancelled") || a == json!("failed"), "{a}");
+    t.job_at(&boss, &axis, "cancelled", 1).await;
     t.answer(&boss, s["id"].as_str().unwrap(), "123456", 1)
         .await;
     t.job_at(&boss, &sbi, "done", 1).await;
@@ -2852,4 +2854,46 @@ async fn each_person_sets_their_own_models() {
     assert_eq!(value(&r.body, "fetch_minutes"), json!(60), "{}", r.raw);
     let r = t.call("GET", tune, &boss, None).await;
     assert_eq!(value(&r.body, "ai_wait"), json!(12));
+}
+
+/// A list asks for the small copy of a photo: it is made one time, and only for its owner.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_gets_a_small_copy_of_a_photo() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let mut n = 7u32;
+    let i = image::RgbImage::from_fn(900, 1200, |_, _| {
+        n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        image::Rgb([(n >> 16) as u8, (n >> 20) as u8, (n >> 24) as u8])
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    i.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let png = png.into_inner();
+    let (_, r) = t.upload(&boss, "/api/v1/bills?read=0", png.clone()).await;
+    let url = format!("/api/v1/bills/{}/photo/small", r["id"].as_str().unwrap());
+    let get = async |who: &Who| {
+        let mut q = Request::builder().uri(&url);
+        if let Some(c) = &who.cookie {
+            q = q.header(header::COOKIE, format!("{COOKIE}={c}"));
+        }
+        let r = t
+            .app
+            .clone()
+            .oneshot(q.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (s, h) = (r.status(), r.headers().get(header::CONTENT_TYPE).cloned());
+        let b = r.into_body().collect().await.unwrap().to_bytes();
+        (s, h, b)
+    };
+    let (s, h, one) = get(&boss).await;
+    assert_eq!(
+        (s, h.unwrap().to_str().unwrap()),
+        (StatusCode::OK, "image/jpeg")
+    );
+    assert!(one.len() * 4 < png.len(), "{} of {}", one.len(), png.len());
+    assert_eq!(get(&boss).await.2, one, "the kept one");
+    t.signup(&boss, "ravi", "ravi-long-password-1").await;
+    let ravi = t.login("ravi", "ravi-long-password-1").await;
+    assert_eq!(get(&ravi).await.0, StatusCode::NOT_FOUND);
 }
