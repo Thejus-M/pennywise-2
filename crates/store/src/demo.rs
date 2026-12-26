@@ -415,7 +415,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         n -= 1;
     }
     // Lines still to sort: the review run and "to review" have work.
-    f.pay(&bank, day(2), true, 780, "UPI/9876543210@ybl", None, "upi")?;
+    f.pay(&bank, day(0), true, 780, "UPI/9876543210@ybl", None, "upi")?;
     f.pay(
         &bank,
         day(1),
@@ -444,6 +444,18 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
         None,
         "card_online",
     )?;
+
+    // A part of the card's bill, paid through an app: the note says what it was.
+    let part = f.pay(
+        &bank,
+        day(1),
+        true,
+        3_000,
+        "UPI/Amazon Pay/bill",
+        None,
+        "upi",
+    )?;
+    f.run("txn.note", json!({"id": part, "note": "HDFC card bill"}))?;
 
     // A refund: shoes sent back.
     let shoes = f.pay(
@@ -525,7 +537,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
     if let (Some(s), Some(t)) = (asha, asha_paid) {
         f.run("split.settle", json!({"id": s, "txn_id": t}))?;
     }
-    // Groceries shared with a flatmate, half each.
+    // Groceries, with their bill.
     let grocer = f.pay(
         &bank,
         day(4),
@@ -537,12 +549,16 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
     )?;
     let cafe = f.pay(
         &bank,
-        day(3),
+        day(0),
         true,
         340,
         "UPI/Third Wave Coffee/Indiranagar",
         Some("food_out.restaurants"),
         "upi",
+    )?;
+    f.run(
+        "txn.note",
+        json!({"id": cafe, "note": "Coffee with Asha after work"}),
     )?;
 
     // Bill photos, already read, each linked to its payment.
@@ -551,7 +567,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
             &photos[0],
             &cafe,
             "Third Wave Coffee",
-            day(3),
+            day(0),
             340.0,
             16.19,
             json!([["Cappuccino", 220.0], ["Banana bread", 120.0]]),
@@ -602,21 +618,15 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
             json!({"blob_id": blob, "mime": "image/jpeg", "txn_id": txn}),
         )?);
         f.read_bill(&b, shop, d, total, tax, &items, cat, sub)?;
-        // The groceries, split by item with a flatmate: the staples shared,
-        // the biscuits his, the detergent mine and filed as household.
+        // The detergent is filed as household. Nobody shares this one: the public
+        // demo's guide shows how to split it.
         if txn == &grocer {
             let household = f.cat("groceries.household");
             let dairy = f.cat("groceries.dairy");
             f.run(
                 "bill.assign",
                 json!({"id": b, "items": [
-                    {"line": 0, "people": ["Karan"]},
-                    {"line": 1, "people": ["Karan"]},
-                    {"line": 2, "people": ["Karan"]},
-                    {"line": 3, "people": ["Karan"]},
-                    {"line": 4, "people": ["Karan"]},
                     {"line": 5, "category_id": household},
-                    {"line": 6, "people": ["Karan"], "me": false},
                     {"line": 7, "category_id": dairy}]}),
             )?;
         }
@@ -832,7 +842,7 @@ fn kinds(
     )?;
     f.pay(
         card,
-        day(11),
+        day(1),
         true,
         748,
         "UPI/Galaxy Cinemas/tickets",
@@ -857,10 +867,10 @@ fn kinds(
     let ticket = add(
         f,
         &photos[3],
-        json!({"merchant": "Galaxy Cinemas", "date": day(11).to_string(), "total": 748.0, "tax_total": 16.48, "details": {
+        json!({"merchant": "Galaxy Cinemas", "date": day(1).to_string(), "total": 748.0, "tax_total": 16.48, "details": {
             "kind": "movie", "items": [{"description": "Ticket", "qty": 2, "rate": 320.0, "amount": 640.0}],
             "fees": [{"label": "Booking fee", "amount": 91.52}], "taxes": [{"rate": 18, "cgst": 8.24, "sgst": 8.24}],
-            "ticket": {"type": "movie", "film": "The Paper Lighthouse", "rating": "UA", "date": day(11).to_string(),
+            "ticket": {"type": "movie", "film": "The Paper Lighthouse", "rating": "UA", "date": day(1).to_string(),
                        "time": "19:15", "screen": "Audi 3", "seats": "G7, G8", "tickets": 2, "format": "2D",
                        "language": "English", "booking_id": "DEMO4821"}}}),
     )?;
@@ -1083,7 +1093,7 @@ fn more(
     )?;
     let cab = f.pay(
         card,
-        day(15),
+        day(1),
         true,
         860,
         "UPI/Uber/airport drop",
@@ -1210,6 +1220,15 @@ fn more(
             json!({"blob_id": blob, "mime": "image/jpeg", "txn_id": txn}),
         )?);
         f.read_bill(&b, shop, d, total, tax, &items, cat, sub)?;
+        // Split by item with a flatmate: most of it shared, the olive oil only his.
+        if txn == &basket {
+            let shared = |line: i64| json!({"line": line, "people": ["Karan"]});
+            f.run(
+                "bill.assign",
+                json!({"id": b, "items": [shared(0), shared(1), shared(2),
+                    {"line": 3, "people": ["Karan"], "me": false}, shared(4), shared(6), shared(7)]}),
+            )?;
+        }
     }
     // A bill paid in cash: filed, so it waits for no payment.
     let chai = Filler::id(&f.run(

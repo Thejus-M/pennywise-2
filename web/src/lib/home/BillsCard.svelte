@@ -31,7 +31,7 @@
 				{@const v = billView(c, M.isBillPaid(c, store.bills[c.last4]), store.today)}
 				{@const d = days(c.dueDate)}
 				<tr class="click" onclick={() => goto('/bills')} title={tidy(v.line2)}>
-					<td><span class="card-cell">{#if c.network}<NetworkMark network={c.network} size={12} />{:else}<BankMark bank={c.bank} size={12} />{/if}<a class="name" href="/bills" onclick={(e) => e.stopPropagation()}>{c.bank} <span class="sub">••{c.last4}</span></a></span></td>
+					<td><span class="card-cell">{#if c.network}<NetworkMark network={c.network} size={12} />{:else}<BankMark bank={c.bank} size={12} />{/if}<a class="name" href="/bills" onclick={(e) => e.stopPropagation()}>{String(c.bank).toUpperCase()} <span class="sub">••{c.last4}</span></a></span></td>
 					<td class:debit={d !== null && d <= 3 && v.pillTone === 'debit'}>{#if v.pillTone !== 'debit' && !v.partPaid && c.p2?.cycleTo}<span class="sub">next bill {M.formatDate(c.p2.cycleTo)}</span>{:else}{c.dueDate ? M.formatDate(c.dueDate) : '–'}{#if d !== null && d >= 0}<span class="sub gap">· {d}d</span>{/if}{/if}</td>
 					<td class="r num" style="color: {tone(v.bill.tone)}">{v.bill.text}</td>
 					<td class="r num sub">{v.soFar.text}</td>

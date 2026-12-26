@@ -7,6 +7,7 @@
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
+	import Tip from '#lib/ui/Tip.svelte';
 	import { press, quintOut, reduced, rise } from '#lib/motion.ts';
 	import type { Fetching } from '#lib/p2/bridge.ts';
 	import { store } from '#lib/store.svelte.ts';
@@ -121,6 +122,7 @@
 						</li>
 					{/each}
 				</ul>
+				{#if running}<Tip />{/if}
 				{#if running && rows.length > 1}
 					<div class="foot"><span class="sub">You can go on. The fetch works alone{rows.some((f) => f.stage === 'waiting') ? ', and asks for one login at a time' : ''}.</span><Button small kind="quiet" onclick={() => store.cancelFetch()}>Stop all</Button></div>
 				{:else if !running && failed.length > 1}

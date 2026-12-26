@@ -110,7 +110,7 @@
 	{#if wide}
 		<span class="c date">{r.date ? M.formatDate(r.date) : ''}</span>
 		<span class="c cat">{#if cat.category}<CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} size={24} badge={false} /><span class="t" class:soft={cat.by === 'suggested'} title={cat.by === 'suggested' ? 'Suggested by the reader' : undefined}>{cat.subcategory || cat.category}</span>{/if}</span>
-		<span class="c pay">{#if txn}<span class="two"><span class="t"><AccountMark bank={txn.bank} last4={txn.last4} network={M.cardNetwork(txn, store.cardOverviews)} /></span>{#if paid != null}<span class="t soft">paid {rs(paid)}</span>{/if}</span>{:else if r.state === 'cash'}<Icon name="cash" size={16} /><span class="t">Cash</span>{/if}</span>
+		<span class="c pay">{#if txn}<span class="two"><span class="t"><AccountMark card={txn.accountType === 'credit'} bank={txn.bank} last4={txn.last4} network={M.cardNetwork(txn, store.cardOverviews)} /></span>{#if paid != null}<span class="t soft">paid {rs(paid)}</span>{/if}</span>{:else if r.state === 'cash'}<Icon name="cash" size={16} /><span class="t">Cash</span>{/if}</span>
 		<span class="c who">{#if people.length}<span class="fan">{#each people.slice(0, 3) as p (p)}<i style="--c: {splitColor(p, ['You', ...people])}" title={p}>{personInitials(p)}</i>{/each}</span>{#if owed}<span class="t num owed">{rs(owed)} owed</span>{:else if txn}<span class="t soft">settled</span>{/if}{/if}</span>
 		<span class="c gst num">{tax ? rs(tax) : ''}</span>
 	{/if}
