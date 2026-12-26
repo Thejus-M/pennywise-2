@@ -742,6 +742,13 @@ pub fn txn_note(tx: &Transaction, a: &TxnNote) -> R<Value> {
         &format!("UPDATE txn_user SET note = ?2, updated_at = {NOW_SQL} WHERE txn_id = ?1"),
         params![a.id, note],
     )?;
+    // "HDFC card bill": the note can say what the payment is.
+    if note
+        .as_deref()
+        .is_some_and(pennywise_core::transfer::note_names_a_card)
+    {
+        crate::transfer::scan(tx)?;
+    }
     Ok(json!({ "id": a.id }))
 }
 

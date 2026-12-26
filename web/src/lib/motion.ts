@@ -1,3 +1,4 @@
+import { OLD_ON_TOP, playEffect, type EffectId } from './theme-effects.ts';
 // Small motion helpers. Every effect is skipped when the user asks for
 // reduced motion.
 
@@ -296,62 +297,45 @@ export function pageDirection(from: string | undefined, to: string | undefined):
 	return b > a ? 'forward' : 'back';
 }
 
-/** How far each direction of the liquid runs ahead (0) or behind (1): round fingers of paint, no two
- *  alike. `n` directions all the way round, so the last one meets the first. */
-export function drips(n: number, seed: number): number[] {
-	const rnd = (i: number) => Math.abs(Math.sin(seed * 7.13 + i * 12.9898) * 43758.5453) % 1;
-	const m = 11;
-	const drop = Array.from({ length: m }, (_, i) => ({ at: (i + 0.5 + (rnd(i) - 0.5) * 0.5) / m, wide: (0.62 + rnd(i + 31) * 0.25) / m, long: i % 2 ? 0.25 + rnd(i + 57) * 0.35 : 0.6 + rnd(i + 57) * 0.4 }));
-	let raw = Array.from({ length: n }, (_, i) => {
-		let y = 0;
-		for (const d of drop) {
-			const far = Math.abs(i / n - d.at);
-			const away = Math.min(far, 1 - far) / d.wide;
-			if (away < 1) y = Math.max(y, d.long * Math.sqrt(0.5 + 0.5 * Math.cos(away * Math.PI)));
-		}
-		return 1 - y;
-	});
-	// The valleys between two fingers are round too.
-	for (let k = 0; k < 4; k++) raw = raw.map((y, i) => (raw[(i + n - 1) % n] + 2 * y + raw[(i + 1) % n]) / 4);
-	const lo = Math.min(...raw);
-	const hi = Math.max(...raw);
-	return raw.map((v) => (v - lo) / (hi - lo || 1));
-}
-
-/** The new theme at `t` (0 to 1) as a clip: a drop at `x`, `y` (px) that spreads until it covers `reach`. */
-export function liquid(t: number, late: number[], x: number, y: number, reach: number): string {
-	const edge = late.map((d, i) => {
-		// Round at the start, wavy on the way, and nobody is late at the end.
-		const r = t ** 1.6 * (1 - d * 0.3 * Math.min(1, 0.35 + t * 1.6) * (1 - t * t)) * reach * 1.02;
-		const a = (i / late.length) * 2 * Math.PI;
-		return `${(x + r * Math.cos(a)).toFixed(1)}px ${(y + r * Math.sin(a)).toFixed(1)}px`;
-	});
-	return `polygon(${edge.join(',')})`;
-}
-
-/** The theme changes at once, and the new one flows out of `from` (the button) over the whole page.
- *  With no button on the screen it starts in the middle. */
-export function pourTheme(apply: () => void, from: Element | null = null) {
+/** The theme changes with the effect that this device chose (theme-effects.ts). The browser holds a
+ *  picture of the page before and shows the page after; `from` is the button that was pressed. */
+export function pourTheme(apply: () => void, from: Element | null, effect: EffectId, dark: boolean) {
 	const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void>; finished?: Promise<void>; skipTransition?: () => void } };
-	if (!doc.startViewTransition || reduced() || document.visibilityState === 'hidden') return apply();
+	if (effect === 'none' || !doc.startViewTransition || reduced() || document.visibilityState === 'hidden') return apply();
 	const root = document.documentElement;
 	const box = from?.getBoundingClientRect();
 	const [x, y] = box?.width ? [box.left + box.width / 2, box.top + box.height / 2] : [innerWidth / 2, innerHeight / 2];
-	const reach = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+	document.querySelector('.theme-fx')?.remove();
+	const fx = document.createElement('div');
+	fx.className = 'theme-fx';
+	fx.setAttribute('aria-hidden', 'true');
 	root.classList.add('theme-vt');
-	const late = drips(180, Math.random() * 6);
-	const vt = doc.startViewTransition(apply);
+	root.classList.toggle('old-top', OLD_ON_TOP.has(effect));
+	const moves: Animation[] = [];
+	const vt = doc.startViewTransition(() => {
+		apply();
+		document.body.append(fx);
+	});
 	pouring = vt;
 	vt.ready
 		.then(() => {
-			root.animate(
-				{ clipPath: Array.from({ length: 31 }, (_, i) => liquid(i / 30, late, x, y, reach)) },
-				{ duration: 950, easing: 'linear', fill: 'forwards', pseudoElement: '::view-transition-new(root)' }
-			);
+			playEffect(effect, {
+				w: innerWidth, h: innerHeight, x, y, dark, fx,
+				move: (layer, frames, ms) => {
+					const m = root.animate(frames, { duration: ms, easing: 'linear', fill: 'forwards', pseudoElement: `::view-transition-${layer}(root)` });
+					moves.push(m);
+					return m;
+				}
+			});
 		})
 		.catch(() => undefined);
-	// A second press ends the first one: only the last takes the mark away.
-	void Promise.resolve(vt.finished).catch(() => undefined).finally(() => pouring === vt && root.classList.remove('theme-vt'));
+	// A second press ends the first one: only the last takes the marks away.
+	void Promise.resolve(vt.finished).catch(() => undefined).finally(() => {
+		fx.remove();
+		// They hold their last frame, and would hold it in the next change too.
+		for (const m of moves) m.cancel();
+		if (pouring === vt) root.classList.remove('theme-vt', 'old-top');
+	});
 }
 let pouring: unknown;
 

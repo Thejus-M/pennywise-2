@@ -15,5 +15,6 @@ const row = (more: object) => {
 };
 test('a paid card bill with no card here says so', () => {
 	expect(row({ transferCard: true })).toMatch(/to Credit card\. card bill$/);
+	expect(row({ transferCard: true, transferOther: 'HDFC', transferTo: '2222' })).toMatch(/to HDFC card ••2222\. card bill$/);
 	expect(row({})).toMatch(/to Other bank\. one side$/);
 });

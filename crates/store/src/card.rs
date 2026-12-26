@@ -976,7 +976,15 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
         })?
         .collect::<std::result::Result<_, _>>()?;
     let n_cards = out.len();
+    let went = crate::transfer::went(conn)?;
     for c in &mut out {
+        // Bills paid to this card whose card side no fetch has read yet.
+        let mine: Vec<&String> = went
+            .iter()
+            .filter(|(_, w)| w.account_id.as_ref() == Some(&c.account_id))
+            .map(|(id, _)| id)
+            .collect();
+        let mine = serde_json::json!(mine).to_string();
         if let Some(sd) = c.statement_day
             && let Some((cl, du)) = cycle(today, sd, c.due_day)
         {
@@ -1013,14 +1021,25 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
                  WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
                  AND t.booked_on > ?2 AND t.booked_on <= ?3 AND ( \
                    (t.account_id = ?1 AND t.amount_minor > 0) \
-                   OR EXISTS (SELECT 1 FROM transfer_link l WHERE l.out_txn_id = t.id AND l.deleted_at IS NULL \
-                       AND l.state = 'linked' AND l.kind = 'card_bill' AND l.in_txn_id IS NULL \
-                       AND (?5 = 1 OR (?4 IS NOT NULL AND t.text LIKE '%' || ?4 || '%')))) \
+                   OR (EXISTS (SELECT 1 FROM transfer_link l WHERE l.out_txn_id = t.id AND l.deleted_at IS NULL \
+                         AND l.state = 'linked' AND l.kind = 'card_bill' AND l.in_txn_id IS NULL \
+                         AND (?5 = 1 OR (?4 IS NOT NULL AND t.text LIKE '%' || ?4 || '%') \
+                              OR t.id IN (SELECT value FROM json_each(?6)))) \
+                       AND NOT EXISTS (SELECT 1 FROM txn c WHERE c.account_id = ?1 AND c.amount_minor = -t.amount_minor \
+                         AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.status <> 'void' \
+                         AND abs(julianday(c.booked_on) - julianday(t.booked_on)) <= 3))) \
                  ORDER BY t.booked_on",
             )?;
             let payments: Vec<Payment> = ps
                 .query_map(
-                    params![c.account_id, closes, until, c.last4, (n_cards == 1) as i64],
+                    params![
+                        c.account_id,
+                        closes,
+                        until,
+                        c.last4,
+                        (n_cards == 1) as i64,
+                        mine
+                    ],
                     |r| {
                         Ok(Payment {
                             txn_id: r.get(0)?,

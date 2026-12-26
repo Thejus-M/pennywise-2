@@ -30,6 +30,9 @@ pub struct Link {
     #[serde(default)]
     pub in_txn_id: Option<String>,
     pub kind: Kind,
+    /// A card bill whose card side is not here: the card it paid.
+    #[serde(default)]
+    pub card_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,6 +87,7 @@ struct Auto {
 /// one that no longer holds (a one-sided one whose other side came, a guess of
 /// an older version) goes. What the user decided about a payment always stays.
 pub fn scan(tx: &Transaction) -> R<Value> {
+    join_card_sides(tx)?;
     // Payments the user decided about: "not a transfer", a transfer or a refund
     // of their own.
     let decided: HashSet<String> = tx
@@ -101,7 +105,8 @@ pub fn scan(tx: &Transaction) -> R<Value> {
          lower(coalesce(a.institution, '') || ' ' || a.name), a.kind = 'credit_card', \
          (SELECT c.key FROM category c WHERE c.id = u.category_id), \
          u.category_id IS NOT NULL OR u.flow IS NOT NULL \
-           OR EXISTS (SELECT 1 FROM txn_alloc x WHERE x.txn_id = t.id AND x.deleted_at IS NULL) \
+           OR EXISTS (SELECT 1 FROM txn_alloc x WHERE x.txn_id = t.id AND x.deleted_at IS NULL), \
+         coalesce(u.note, '') \
          FROM txn t JOIN account a ON a.id = t.account_id \
          LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
          WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status IN ('settled', 'pending') \
@@ -130,6 +135,7 @@ pub fn scan(tx: &Transaction) -> R<Value> {
                         _ => None,
                     },
                     decided: r.get(9)?,
+                    note: r.get(10)?,
                 })
             }))
         })?
@@ -172,7 +178,7 @@ pub fn scan(tx: &Transaction) -> R<Value> {
         !keep
     });
 
-    let found: Vec<core::Found> = core::detect(&txns)
+    let found: Vec<core::Found> = core::detect_with(&txns, &cards(tx)?)
         .into_iter()
         .filter(|f| {
             !taken.contains(&f.out_id) && f.in_id.as_ref().is_none_or(|i| !taken.contains(i))
@@ -231,6 +237,113 @@ pub fn scan(tx: &Transaction) -> R<Value> {
         )?;
     }
     Ok(json!({ "linked": linked, "suggested": suggested, "removed": removed }))
+}
+
+/// The user's cards with the bills of the last months, for [`core::card_of`]. A bill can be paid from
+/// the day it closes to two weeks after its due day.
+pub fn cards(conn: &Connection) -> crate::Result<Vec<core::Card>> {
+    let mut out: Vec<core::Card> = conn
+        .prepare_cached(
+            "SELECT id, lower(coalesce(institution, '') || ' ' || name), last4 FROM account \
+             WHERE kind = 'credit_card' AND deleted_at IS NULL AND archived_at IS NULL ORDER BY id",
+        )?
+        .query_map([], |r| {
+            Ok(core::Card {
+                account_id: r.get(0)?,
+                bank: bank_of(&r.get::<_, String>(1)?),
+                last4: r.get(2)?,
+                bills: Vec::new(),
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut st = conn.prepare_cached(
+        "SELECT closes_on, due_on, amount_minor FROM card_statement \
+         WHERE account_id = ?1 AND deleted_at IS NULL ORDER BY closes_on DESC LIMIT 12",
+    )?;
+    for c in &mut out {
+        c.bills = st
+            .query_map([&c.account_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter_map(|(from, due, amount)| {
+                Some((
+                    Date::parse(&from)?,
+                    Date::parse(&due)?.add_days(14)?,
+                    amount,
+                ))
+            })
+            .collect();
+        // The bank's page also names the last payment it got.
+        if let Some(s) = crate::card::state(conn, &c.account_id)?
+            && let (Some(paid), Some(on)) = (s.read.last_payment, &s.read.last_payment_on)
+            && let Some(on) = Date::parse(on)
+            && let (Some(from), Some(to)) = (on.add_days(-4), on.add_days(1))
+        {
+            c.bills.push((from, to, paid.abs()));
+        }
+    }
+    Ok(out)
+}
+
+/// Where a card bill went whose card side is not here: the card, or only its bank.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Went {
+    pub account_id: Option<String>,
+    pub bank: Option<String>,
+    pub last4: Option<String>,
+}
+
+/// Every linked card bill with one side, and where it went as far as the payment tells.
+pub fn went(conn: &Connection) -> crate::Result<HashMap<String, Went>> {
+    type Row = (String, String, String, i64, String);
+    let rows: Vec<Row> = conn
+        .prepare_cached(
+            "SELECT t.id, t.text, coalesce(u.note, ''), t.amount_minor, t.booked_on FROM transfer_link l \
+             JOIN txn t ON t.id = l.out_txn_id AND t.deleted_at IS NULL AND t.merged_into IS NULL \
+             LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
+             WHERE l.deleted_at IS NULL AND l.kind = 'card_bill' AND l.state <> 'rejected' AND l.in_txn_id IS NULL",
+        )?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    if rows.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let cards = cards(conn)?;
+    let mut chosen = HashMap::new();
+    for (id, ..) in &rows {
+        if let Some(c) = paid_card(conn, id)? {
+            chosen.insert(id.clone(), c);
+        }
+    }
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, text, note, amount, day)| {
+            let day = Date::parse(&day)?;
+            let said = chosen
+                .get(&id)
+                .and_then(|c| cards.iter().find(|k| &k.account_id == c));
+            let w = match said.or_else(|| core::card_of(&text, &note, day, amount, &cards)) {
+                Some(c) => Went {
+                    account_id: Some(c.account_id.clone()),
+                    bank: c.bank.clone(),
+                    last4: c.last4.clone(),
+                },
+                None => Went {
+                    bank: Some(core::card_bank(&note)?.into()),
+                    ..Default::default()
+                },
+            };
+            Some((id, w))
+        })
+        .collect())
 }
 
 /// The bank of an account, from its bank name and its own name.
@@ -319,6 +432,78 @@ fn clear(tx: &Transaction, keep: Option<&str>, ids: &[&str]) -> R<()> {
     Ok(())
 }
 
+fn paid_card_key(txn_id: &str) -> String {
+    format!("card_bill.to:{txn_id}")
+}
+
+/// The card that the user chose for a bill payment.
+fn save_paid_card(tx: &Transaction, txn_id: &str, card: Option<&str>) -> R<()> {
+    let key = paid_card_key(txn_id);
+    match card {
+        Some(c) => tx.execute(
+            &format!(
+                "INSERT INTO setting (key, value, updated_at) VALUES (?1, ?2, {NOW_SQL}) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, deleted_at = NULL"
+            ),
+            params![key, json!(c).to_string()],
+        )?,
+        None => tx.execute(
+            &format!(
+                "UPDATE setting SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE key = ?1 AND deleted_at IS NULL"
+            ),
+            [key],
+        )?,
+    };
+    Ok(())
+}
+
+fn paid_card(conn: &Connection, txn_id: &str) -> crate::Result<Option<String>> {
+    let v: Option<String> = conn
+        .prepare_cached("SELECT value FROM setting WHERE key = ?1 AND deleted_at IS NULL")?
+        .query_row([paid_card_key(txn_id)], |r| r.get(0))
+        .optional()?;
+    Ok(v.and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+/// A bill payment the user marked by hand gets its card side when the card is read: the one free
+/// payment into the chosen card (or into any card) of the same amount, three days away at most.
+fn join_card_sides(tx: &Transaction) -> R<usize> {
+    let alone: Vec<(String, String)> = tx
+        .prepare(
+            "SELECT id, out_txn_id FROM transfer_link WHERE deleted_at IS NULL AND state = 'linked' \
+             AND source = 'user' AND kind = 'card_bill' AND in_txn_id IS NULL ORDER BY id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut joined = 0;
+    for (link, out) in alone {
+        let card = paid_card(tx, &out).map_err(CmdError::from)?;
+        let fits: Vec<String> = tx
+            .prepare_cached(
+                "SELECT i.id FROM txn o JOIN txn i ON i.amount_minor = -o.amount_minor \
+                 AND abs(julianday(i.booked_on) - julianday(o.booked_on)) <= 3 \
+                 JOIN account a ON a.id = i.account_id AND a.kind = 'credit_card' AND a.deleted_at IS NULL \
+                 WHERE o.id = ?1 AND o.amount_minor < 0 AND (?2 IS NULL OR a.id = ?2) \
+                 AND i.deleted_at IS NULL AND i.merged_into IS NULL AND i.status IN ('settled', 'pending') \
+                 AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE l.deleted_at IS NULL AND l.in_txn_id = i.id) \
+                 AND NOT EXISTS (SELECT 1 FROM refund_link f WHERE f.deleted_at IS NULL AND f.state = 'linked' AND f.refund_txn_id = i.id) \
+                 LIMIT 2",
+            )?
+            .query_map(params![out, card], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        if let [inn] = fits.as_slice() {
+            tx.execute(
+                &format!(
+                    "UPDATE transfer_link SET in_txn_id = ?2, updated_at = {NOW_SQL} WHERE id = ?1"
+                ),
+                params![link, inn],
+            )?;
+            joined += 1;
+        }
+    }
+    Ok(joined)
+}
+
 /// `transfer.link`: the user says these payments are a transfer.
 pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
     crate::lock::check(tx, &a.out_txn_id)?;
@@ -349,6 +534,20 @@ pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
         ),
         params![id, a.out_txn_id, a.in_txn_id, a.kind.as_str(), fee],
     )?;
+    if a.kind == Kind::CardBill && a.in_txn_id.is_none() {
+        if let Some(c) = &a.card_id {
+            let card: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1 AND kind = 'credit_card' AND deleted_at IS NULL)",
+                [c],
+                |r| r.get(0),
+            )?;
+            if !card {
+                return Err(rejected("that card no longer exists"));
+            }
+        }
+        save_paid_card(tx, &a.out_txn_id, a.card_id.as_deref())?;
+        join_card_sides(tx)?;
+    }
     Ok(json!({ "id": id }))
 }
 

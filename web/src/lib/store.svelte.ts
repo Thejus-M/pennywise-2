@@ -1776,6 +1776,17 @@ class Store {
 		});
 	}
 
+	/** This payment paid the bill of a card; `card` is its account, '' when it is not in the list. */
+	async markCardBill(id: string, card = '') {
+		const done = await this.write(['card-bill', id, card]);
+		if (!done) return;
+		this.toast('Saved as a card bill. It does not count as spending.', 'credit', undefined, 'edit', this.back(done.cmd));
+		// The row becomes a transfer and gets another id: keep it open.
+		const open = this.openId === id;
+		await this.refresh();
+		if (open && this.openId === id && this.rows.some((r: Any) => r.id === 'self:' + id)) this.openId = 'self:' + id;
+	}
+
 	splitTransfer(ids: string[]) {
 		this.write(['transfer-split', ...ids]);
 	}
