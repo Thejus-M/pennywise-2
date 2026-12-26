@@ -804,6 +804,13 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
     }
     f.run(
         "setting.set",
+        json!({"key": "split.groups", "value": [
+            {"name": "Flatmates", "members": ["Asha", "Rohan"]},
+            {"name": "Office lunch", "members": ["Karan", "Meera", "Asha"]}
+        ]}),
+    )?;
+    f.run(
+        "setting.set",
         json!({"key": "tax.profile", "value": {
             "salaried": true, "c80_minor": 9_000_000, "d80_minor": 2_500_000,
             "nps_minor": 0, "home_interest_minor": 0, "hra_minor": 12_000_000, "other_income_minor": 60_000_000

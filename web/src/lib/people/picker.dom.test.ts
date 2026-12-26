@@ -53,3 +53,37 @@ it('on a phone the keyboard does not open by itself; a failed load is not an emp
 	expect(host.querySelector('[role=alert]')!.textContent).toContain('did not load');
 	p.close();
 });
+
+it('a group puts in everyone who is not in yet, and a second tap takes them out', () => {
+	const groups = [{ name: 'Flat', members: ['Friend 1', 'You', 'Friend 2'] }];
+	const chip = () => host.querySelector('.group') as HTMLElement;
+	let p = show({ people, contacts, groups }, ['Friend 1']);
+	expect(chip().textContent).toContain('2');
+	chip().click();
+	expect(p.got).toEqual(['Friend 2']);
+	p.close();
+	p = show({ people, contacts, groups }, ['FRIEND 1', 'Friend 2']);
+	expect(chip().getAttribute('aria-pressed')).toBe('true');
+	// They are a group already: nothing to save.
+	expect(host.textContent).not.toContain('as a group');
+	chip().click();
+	expect(p.got).toEqual(['FRIEND 1', 'Friend 2']);
+	p.close();
+});
+
+it('saves the people picked now as a group, and asks before it deletes one', () => {
+	const save = vi.spyOn(store, 'saveGroup').mockImplementation(() => {});
+	const drop = vi.spyOn(store, 'deleteGroup').mockImplementation(() => {});
+	const p = show({ people, contacts, groups: [{ name: 'Flat', members: ['Friend 9'] }] }, ['Friend 1', 'Friend 2']);
+	const tap = (t: string) => { ([...host.querySelectorAll('button')].find((b) => b.textContent?.includes(t)) as HTMLElement).click(); flushSync(); };
+	tap('Save these 2 as a group');
+	const i = host.querySelector('.naming input') as HTMLInputElement;
+	i.value = 'Office'; i.dispatchEvent(new Event('input', { bubbles: true })); flushSync();
+	(host.querySelector('.naming button') as HTMLElement).click(); flushSync();
+	expect(save).toHaveBeenCalledWith('Office', ['Friend 1', 'Friend 2']);
+	tap('Edit'); tap('Flat');
+	expect(drop).not.toHaveBeenCalled();
+	tap('Delete Flat?');
+	expect(drop).toHaveBeenCalledWith('Flat');
+	p.close();
+});

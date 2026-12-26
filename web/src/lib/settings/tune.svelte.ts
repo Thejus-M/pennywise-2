@@ -4,8 +4,8 @@ import { p2 } from '#lib/p2/client.ts';
 import { store } from '#lib/store.svelte.ts';
 
 export type Value = string | number | boolean | null;
-export type One = { key: string; page: string; group: string; fine: boolean; name: string; help: string; kind: 'switch' | 'number' | 'text' | 'secret'; value: Value; default: Value; least?: number; most?: number; unit?: string };
-type All = { settings: One[]; fixed: { name: string; value: string }[] };
+export type One = { key: string; page: string; group: string; fine: boolean; name: string; help: string; kind: 'switch' | 'number' | 'text' | 'secret' | 'module'; value: Value; default: Value; least?: number; most?: number; unit?: string };
+type All = { settings: One[]; fixed: { name: string; value: string }[]; demo?: boolean };
 
 /** These say something only while the home server is on. */
 const OF_HOME = ['home_url', 'home_key', 'ai_photo_models', 'ai_wait', 'ai_quiet'];
@@ -59,3 +59,25 @@ class Tune {
 	}
 }
 export const tune = new Tune();
+
+/** The question before a module sends something out for the first time (NetAsk.svelte shows it). */
+class Net {
+	ask = $state.raw<{ one: One; done: (yes: boolean | null) => void } | null>(null);
+	private later = new Set<string>();
+	/** May this module go out? Asks when nobody was asked yet. `quiet`: the page wants it, no tap of the
+	 *  user: "Not now" then counts for this visit. */
+	async may(key: 'net_films' | 'net_vehicles', quiet = false): Promise<boolean> {
+		if (!tune.all) await tune.load();
+		// The demo asks no internet, and the server says so when the user presses the button.
+		if (tune.all?.demo) return !quiet;
+		const one = tune.all?.settings.find((s) => s.key === key);
+		if (!one || one.value === true) return !!one;
+		if (quiet && (one.value === false || this.later.has(key) || this.ask)) return false;
+		this.ask?.done(null);
+		const yes = await new Promise<boolean | null>((ok) => (this.ask = { one, done: (y) => ((this.ask = null), ok(y)) }));
+		if (yes === null) this.later.add(key);
+		else if (!(await tune.put(one, yes))) return false;
+		return yes === true;
+	}
+}
+export const net = new Net();

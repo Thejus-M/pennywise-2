@@ -457,6 +457,31 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                     let of = |r: &Option<Value>| r.as_ref().map(|r| r[n].clone());
                     now.is_some() && of(&now) == of(&expected)
                 };
+                // The other way round: the user set the limit, and a fetch wrote the days since.
+                let old: Option<Value> = c
+                    .first_old
+                    .as_deref()
+                    .map(serde_json::from_str)
+                    .transpose()?;
+                let old = old.filter(|o| o["deleted_at"].is_null());
+                let was = old
+                    .as_ref()
+                    .map_or(Value::Null, |o| o["limit_minor"].clone());
+                if c.tbl == "card_terms"
+                    && expected.as_ref().is_some_and(|e| e["limit_minor"] != was)
+                    && ["limit_minor", "deleted_at"].into_iter().all(same)
+                {
+                    tx.execute(
+                        &format!(
+                            "UPDATE card_terms SET limit_minor = ?1, updated_at = {} WHERE {}",
+                            crate::NOW_SQL,
+                            row_key_match(&cols, 2)
+                        ),
+                        params![was.as_i64(), c.row_key],
+                    )?;
+                    undone += 1;
+                    continue;
+                }
                 if c.tbl == "card_terms"
                     && ["statement_day", "due_day", "deleted_at"]
                         .into_iter()

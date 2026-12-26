@@ -126,6 +126,29 @@ def own_kind(rc) -> bool:
     return sure and kind != signs.BILL
 
 
+def bring_groups(conn, api, done: dict, apply: bool) -> int:
+    """The groups of people for a split. Each comes once: one deleted or changed in Pennywise 2 stays so."""
+    old = {}
+    try:
+        for r in conn.execute("SELECT g.name AS g, m.person AS p FROM people_groups g JOIN people_group_members m "
+                              "ON m.group_id = g.id ORDER BY g.id, m.position"):
+            if r["p"].strip().lower() not in ("you", "me"):
+                old.setdefault(r["g"], []).append(r["p"])
+    except sqlite3.OperationalError:  # an older widget has no groups
+        return 0
+    brought = done.setdefault("groups", [])
+    fresh = {g: p for g, p in old.items() if g.lower() not in brought}
+    if not fresh or not apply:
+        return len(fresh)
+    now = (api.call("GET", "/api/v1/views/settings").get("settings") or {}).get("split.groups") or []
+    have = {g["name"].lower() for g in now}
+    add = [{"name": g, "members": p} for g, p in fresh.items() if g.lower() not in have]
+    if add:
+        api.cmd("setting.set", {"key": "split.groups", "value": now + add}, APP)
+    brought.extend(g.lower() for g in fresh)
+    return len(add)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true", help="write (without it: dry run)")
@@ -149,6 +172,14 @@ def main() -> int:
 
     def save():
         state_file.write_text(json.dumps(done))
+
+    try:
+        groups = bring_groups(conn, api, done, a.apply)
+        if a.apply:
+            save()
+    except SystemExit as e:
+        groups = 0
+        print(f"  ! groups: {e}")
 
     def bills() -> list[dict]:
         return api.call("GET", "/api/v1/views/bills")["bills"]
@@ -246,6 +277,7 @@ def main() -> int:
     print()
     if a.apply:
         print("Written.")
+        print(f"  groups of people       {groups}")
         print(f"  brought now            {n['new']}")
         print(f"  already here           {n['already here']}")
         print(f"  linked to a payment    {n['linked']}")
@@ -254,6 +286,7 @@ def main() -> int:
               f"{sp['kept']} left as they are")
     else:
         print("DRY RUN: nothing written. Add --apply to write.")
+        print(f"  groups of people       {groups}")
         print(f"  to bring               {n['new']}")
         print(f"  already here           {n['already here']}")
         print(f"  bills with a split     {sum(sp.values())}")

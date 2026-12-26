@@ -150,19 +150,6 @@
 		else draft = S.addPerson(draft, name);
 	}
 
-	let groupName = $state('');
-	let armGroup = $state('');
-	function useGroup(g: any) {
-		let d = draft;
-		for (const m of g.members) d = S.addPerson(d, m);
-		draft = d;
-	}
-	function delGroup(name: string) {
-		if (armGroup !== name) { armGroup = name; setTimeout(() => armGroup === name && (armGroup = ''), 3000); return; }
-		store.deleteGroup(name);
-		armGroup = '';
-	}
-
 	// ---- totals
 	function typed(name: string, v: string) {
 		const n = parseFloat(v.replace(/[₹,\s]/g, ''));
@@ -491,19 +478,9 @@
 
 		{#if sheet === 'people'}
 			<Sheet title="People" sub="{order.length} in this split" onclose={close}>
-				{#if store.groups.length}
-					<div class="groups">
-						{#each store.groups as g (g.name)}
-							<span class="grp"><button class="chip" onclick={() => useGroup(g)} title={g.members.join(', ')}>{g.name} <span class="hint">{g.members.length}</span></button><button class="icon-btn xs" class:armed={armGroup === g.name} aria-label="Delete group {g.name}" title={armGroup === g.name ? 'Click again to delete' : 'Delete group'} onclick={() => delGroup(g.name)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></span>
-						{/each}
-					</div>
-				{/if}
 				<PeoplePicker bind:this={picker} on={draft.people} ontoggle={togglePerson} color={(n) => color(n)} />
 				{#snippet foot()}
-					{#if draft.people.length > 1}
-						<input class="gname" placeholder="Name of the group" bind:value={groupName} aria-label="Group name" />
-						<Button disabled={!groupName.trim()} onclick={() => { store.saveGroup(groupName, draft.people); groupName = ''; }}>Save group</Button>
-					{:else}<span class="grow"></span>{/if}
+					<span class="grow"></span>
 					<Button kind="main" onclick={() => { picker?.finish(); close(); }}>Done</Button>
 				{/snippet}
 			</Sheet>
@@ -581,11 +558,6 @@
 	svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 	.fig { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-	.icon-btn { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-md); background: var(--chip); color: var(--fg); cursor: pointer; transition: background 120ms; }
-	@media (hover: hover) { .icon-btn:hover { background: var(--chip-hover); } }
-	.icon-btn.xs { width: 22px; height: 22px; background: none; color: var(--dim-3); }
-	.icon-btn.xs svg { width: 13px; height: 13px; }
-	.icon-btn.armed { color: var(--debit); background: var(--debit-container); }
 
 	/* the people row */
 	.people { display: flex; gap: 4px; overflow-x: auto; margin: 16px -4px 0; padding: 2px 4px 6px; scrollbar-width: none; }
@@ -709,12 +681,6 @@
 	.vin input { appearance: textfield; width: 72px; border: 0; background: none; color: var(--fg); font-family: var(--mono); font-size: 16px; font-weight: 700; text-align: right; }
 	.vin input:focus { outline: none; }
 	.vin:focus-within { box-shadow: 0 0 0 2px var(--focus); }
-	.gname { height: 40px; padding: 0 12px; border-radius: var(--r-lg); background: var(--surface); }
-	.gname:focus { box-shadow: 0 0 0 2px var(--focus); }
-	.groups { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-	.grp { display: inline-flex; align-items: center; }
-	.chip { height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--chip); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-	@media (hover: hover) { .chip:hover { background: var(--accent-container); color: var(--accent-text); } }
 	.field-l { display: grid; gap: 6px; color: var(--dim-1); font-size: 12px; margin-top: 4px; }
 	.tot { display: flex; flex-wrap: wrap; gap: 8px; }
 	.tot input { flex-basis: 140px; }
@@ -735,7 +701,7 @@
 	.mn { display: grid; }
 	.warn { color: var(--debit); font-size: 12px; margin: 8px 0 0; }
 	button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-	@media (max-width: 899px) { .icon-btn { width: 44px; height: 44px; } .icon-btn.xs { width: 32px; height: 32px; } .srow { min-height: 48px; } .line { padding: 12px 8px; } }
+	@media (max-width: 899px) { .srow { min-height: 48px; } .line { padding: 12px 8px; } }
 	/* A narrow phone: the full name on its own line, the box under it. */
 	@media (max-width: 479px) { .prow:has(.vin) { flex-wrap: wrap; padding-block: 6px; } .prow:has(.vin) .pname { flex-basis: calc(100% - 80px); } .vin { margin-left: 66px; } .vin input { width: 64px; } .prow:has(.vin) .pv { margin-left: auto; } }
 	@media (hover: none) { .line:hover, .srow:hover, .person:hover { background: none; } .line:active, .srow:active, .person:active { background: var(--fill-pressed); } }

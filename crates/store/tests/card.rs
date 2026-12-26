@@ -1529,6 +1529,41 @@ fn bill_days_by_hand_and_from_the_page() {
     }
 }
 
+/// A bank that prints no limit (SBI): the user types it, a fetch without one keeps it, undo takes it back.
+#[test]
+fn a_limit_that_the_user_typed_stays() {
+    let mut v = vault("icici");
+    let bare = || ReadCard {
+        ext_ref: IC.into(),
+        ..Default::default()
+    };
+    let page = |p: ReadCard| ic(&[LAMP], 1000_00, Some(p));
+    v.fetch("2026-12-05", &[page(bare())]);
+    let id = v.cards("2026-12-05")[0].account_id.clone();
+    let set = |l: Option<i64>| json!({ "account_id": id, "limit_minor": l });
+    assert!(v.run("card.set_limit", set(Some(5))).is_err());
+    let (cmd, _) = v.run("card.set_limit", set(Some(50_000_00))).unwrap();
+    // The next page tells the days, and no limit.
+    let mut p = bare();
+    p.closes_on = Some("2026-12-02".into());
+    p.due_on = Some("2026-12-20".into());
+    p.figures.available = Some(40_000_00);
+    p.figures.outstanding = Some(1000_00);
+    v.fetch("2026-12-06", &[page(p)]);
+    let c = v.cards("2026-12-06").remove(0);
+    assert_eq!((c.limit_minor, c.statement_day), (Some(50_000_00), Some(2)));
+    // A page that did not show the rest does not take away what the one before said.
+    v.fetch("2026-12-07", &[page(bare())]);
+    let bank = v.cards("2026-12-07").remove(0).bank.unwrap();
+    assert_eq!(
+        (bank.available_minor, bank.rest, bank.prints_limit),
+        (None, Some((40_000_00, 1000_00)), false)
+    );
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    let c = v.cards("2026-12-07").remove(0);
+    assert_eq!((c.limit_minor, c.statement_day), (None, Some(2)));
+}
+
 /// A page like ICICI's.
 fn icp(owed: i64, bill: i64, closes: Option<&str>, due: Option<&str>) -> Option<ReadCard> {
     Some(ReadCard {

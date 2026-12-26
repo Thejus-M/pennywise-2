@@ -154,6 +154,9 @@ pub struct State {
     pub read: ReadCard,
     /// The opening balance holds no unsettled spends (see `settle_opening`).
     pub opening_settled: bool,
+    /// See `PageView::rest`.
+    #[serde(default)]
+    pub rest: Option<(i64, i64)>,
     /// The fetch that first showed the difference there is now.
     pub gap_since: Option<String>,
     /// A read once gave a total the bank printed, so the opening came from one.
@@ -781,6 +784,11 @@ pub(crate) fn keep_read(
             ..r.clone()
         },
         opening_settled: before.as_ref().is_some_and(|b| b.opening_settled),
+        rest: r
+            .figures
+            .available
+            .zip(r.figures.outstanding)
+            .or(before.as_ref().and_then(|b| b.rest)),
         gap_since: None,
         had_total: false,
         unsure: before
@@ -1016,6 +1024,36 @@ pub fn set_days(tx: &Transaction, a: &SetDays) -> R<Value> {
     Ok(json!({ "account_id": a.account_id }))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetLimit {
+    pub account_id: String,
+    pub limit_minor: Option<i64>,
+}
+
+/// `card.set_limit`: the credit limit, for a bank whose page does not print it (SBI). A fetch that
+/// reads one later wins. The days stay.
+pub fn set_limit(tx: &Transaction, a: &SetLimit) -> R<Value> {
+    card(tx, &a.account_id)?;
+    if a.limit_minor
+        .is_some_and(|l| !(10_000..=10_000_000_000).contains(&l))
+    {
+        return Err(rejected("a limit is from ₹100 to ₹10,00,00,000"));
+    }
+    tx.execute(
+        &format!(
+            "INSERT INTO card_terms (account_id, limit_minor, created_at, updated_at) \
+             VALUES (?1, ?2, {NOW_SQL}, {NOW_SQL}) \
+             ON CONFLICT (account_id) DO UPDATE SET limit_minor = excluded.limit_minor, \
+             statement_day = iif(deleted_at IS NULL, statement_day, NULL), \
+             due_day = iif(deleted_at IS NULL, due_day, NULL), \
+             updated_at = excluded.updated_at, deleted_at = NULL"
+        ),
+        params![a.account_id, a.limit_minor],
+    )?;
+    Ok(json!({ "account_id": a.account_id }))
+}
+
 /// `card.accept_bank`: the user looked at the difference and takes the bank's
 /// figure. The opening balance moves by it; no payment changes.
 pub fn accept_bank(tx: &Transaction, a: &AccountId) -> R<Value> {
@@ -1127,6 +1165,10 @@ pub struct PageView {
     pub available_minor: Option<i64>,
     /// What the page itself says is owed, of the same moment as `available_minor`.
     pub outstanding_minor: Option<i64>,
+    /// The bank's page prints the limit itself.
+    pub prints_limit: bool,
+    /// What was left of the limit and what was owed, from the last page that said both.
+    pub rest: Option<(i64, i64)>,
     pub status: String,
     pub last_payment_minor: Option<i64>,
     pub last_payment_on: Option<String>,
@@ -1310,6 +1352,7 @@ pub(crate) fn demo_page(
             ..Default::default()
         },
         opening_settled: true,
+        rest: None,
         gap_since: None,
         had_total: true,
         opened_by: None,
@@ -1531,6 +1574,8 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         unsettled_minor: s.read.figures.unsettled,
         available_minor: s.read.figures.available,
         outstanding_minor: s.read.figures.outstanding,
+        prints_limit: s.read.figures.limit.is_some_and(|l| l > 0),
+        rest: s.rest,
         status: s.read.status,
         last_payment_minor: s.read.last_payment,
         last_payment_on: s.read.last_payment_on,

@@ -71,3 +71,26 @@ def test_session_cookie_login_does_not_ask_for_a_password(monkeypatch):
     api = imp.common.Api("http://127.0.0.1:1")
     api.login("admin")
     assert api.csrf == "tok" and api.cookie == "pw=abc"
+
+
+def test_groups_come_once_and_never_over_a_group_made_here():
+    import sqlite3
+
+    c = sqlite3.connect(":memory:")
+    c.row_factory = sqlite3.Row
+    c.executescript("""CREATE TABLE people_groups (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE people_group_members (group_id INTEGER, person TEXT, position INTEGER);
+        INSERT INTO people_groups VALUES (1, 'Flat'), (2, 'Office');
+        INSERT INTO people_group_members VALUES (1, 'Ravi', 1), (1, 'Asha', 0), (1, 'You', 2), (2, 'Meera', 0);""")
+
+    class A(Api):
+        def call(self, method, path):
+            return {"settings": {"split.groups": [{"name": "office", "members": ["Karan"]}]}}
+
+    api, done = A(), {}
+    assert imp.bring_groups(c, api, done, False) == 2 and not api.sent
+    assert imp.bring_groups(c, api, done, True) == 1
+    assert api.sent == [("setting.set", {"key": "split.groups", "value": [
+        {"name": "office", "members": ["Karan"]}, {"name": "Flat", "members": ["Asha", "Ravi"]}]})]
+    assert imp.bring_groups(c, api, done, True) == 0 and len(api.sent) == 1
+    assert imp.bring_groups(sqlite3.connect(":memory:"), api, {}, True) == 0

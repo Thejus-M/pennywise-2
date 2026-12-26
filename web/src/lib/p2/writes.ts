@@ -126,6 +126,11 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			await command('card.set_days', { account_id: pos[0], statement_day: day(pos[1]), due_day: day(pos[2]) });
 			return;
 		}
+		case 'card-limit': {
+			const rupees = Number(pos[1]) || 0;
+			await command('card.set_limit', { account_id: pos[0], limit_minor: rupees > 0 ? Math.round(rupees * 100) : null });
+			return;
+		}
 		case 'card-bill':
 			// The payment paid the bill of a card; pos[1] is the card, when the user knows it.
 			return (await commandDone('transfer.link', { out_txn_id: pos[0], kind: 'card_bill', card_id: pos[1] ?? '' })).cmd;
@@ -271,6 +276,8 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			return;
 		case 'vehicle-tag':
 			return commandWithId('vehicle.tag', { vehicle_id: pos[0] || null, txn_ids: pos.slice(1) });
+		case 'transfer-lite':
+			return commandDone('transfer.set_kind', { id: pos[0], kind: 'upi_lite' });
 		case 'vehicle-remove':
 			return commandWithId('vehicle.remove', { id: pos[0] });
 		case 'recurring-save': {

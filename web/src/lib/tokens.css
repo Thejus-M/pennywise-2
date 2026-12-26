@@ -63,6 +63,8 @@
 	/* The widget's navy, lighter here: navy on black cannot be read. */
 	--visa: #5566f0;
 	/* One hue for each credit card on the limit bars: a fixed order, safe for colour-blind eyes. */
+	/* The limits: each bank in its own colour. */
+	--bank-icici: #e07a1f; --bank-axis: #d23a6e; --bank-hdfc: #4468e0; --bank-sbi: #1fb0be;
 	--card-1: #338ced; --card-2: #e76624; --card-3: #00a888; --card-4: #d28e05; --card-5: #e24d8b; --card-6: #0aac23; --card-7: #9887ef; --card-8: #eb6263;
 	--mark-refund: #b48cff;
 	--scrim: rgb(0 0 0 / 0.55);
@@ -165,6 +167,7 @@
 
 /* Light theme: same roles. */
 :root[data-theme='light'] {
+	--bank-icici: #e8710a; --bank-axis: #b0174f; --bank-hdfc: #1f4fa8; --bank-sbi: #1398c4;
 	--card-1: #257de0; --card-2: #f47230; --card-3: #00b894; --card-4: #f2a600; --card-5: #ee7fac; --card-6: #008a17; --card-7: #6a4ce2; --card-8: #ec4647;
 	--bg: #f4f4f1;
 	--surface: #ffffff;
@@ -202,6 +205,7 @@
 }
 @media (prefers-color-scheme: light) {
 	:root:not([data-theme='dark']):not([data-theme='light']) {
+		--bank-icici: #e8710a; --bank-axis: #b0174f; --bank-hdfc: #1f4fa8; --bank-sbi: #1398c4;
 		--card-1: #257de0; --card-2: #f47230; --card-3: #00b894; --card-4: #f2a600; --card-5: #ee7fac; --card-6: #008a17; --card-7: #6a4ce2; --card-8: #ec4647;
 		--bg: #f4f4f1;
 		--surface: #ffffff;

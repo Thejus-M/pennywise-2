@@ -11,6 +11,7 @@ import { tune } from './tune.svelte.ts';
 import SettingsNav from './SettingsNav.svelte';
 import Models from './Models.svelte';
 import Banks from './Banks.svelte';
+import Internet from './Internet.svelte';
 import Server from './Server.svelte';
 
 /** The list as the server has it: key, page, fine. */
@@ -31,7 +32,7 @@ beforeEach(() => {
 test('every value of the server shows on one page of Settings, and a search leads to that page', async () => {
 	expect(SPECS.length).toBeGreaterThan(18);
 	const seen: string[] = [];
-	for (const [page, part] of [['ai', Models], ['banks', Banks], ['server', Server]] as const) {
+	for (const [page, part] of [['ai', Models], ['banks', Banks], ['server', Server], ['internet', Internet]] as const) {
 		put(part);
 		await vi.waitFor(() => expect(document.querySelectorAll('.row[id]').length).toBeGreaterThan(0));
 		const here = SPECS.filter((s) => document.getElementById(s.key)).map((s) => s.key);

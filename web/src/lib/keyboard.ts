@@ -9,6 +9,7 @@ export function onKeyboard(tell: (open: boolean) => void): () => void {
 	const tallest = new Map<number, number>();
 	let was: boolean | undefined;
 	const look = () => {
+		if (typeof innerHeight === 'undefined') return; // the page is gone
 		const seen = Math.min(innerHeight, visualViewport ? visualViewport.height * visualViewport.scale : innerHeight);
 		const full = Math.max(tallest.get(innerWidth) ?? 0, innerHeight);
 		tallest.set(innerWidth, full);

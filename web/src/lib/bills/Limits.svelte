@@ -1,19 +1,24 @@
 <script lang="ts">
-	// The credit limits as in the widget: one bar for the total with a piece for each card, then a bar for
+	// The credit limits as in the widget: one bar for the total with a piece for each card in the colour of its bank, then a bar for
 	// each limit. Two cards of one bank can share a limit: they are one bar with two pieces.
 	import { store, M } from '#lib/store.svelte.ts';
+	import { byBank, cardHues } from './hues.ts';
+	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import AccountMark from '#lib/ui/AccountMark.svelte';
 
 	let { brief = false }: { /** Only the total and its cards (Home). */ brief?: boolean } = $props();
 	const r = (n: number) => '₹' + M.formatGrouped(n).replace(/\.00$/, '');
 	const pct = (n: number) => (n > 0 && n < 1 ? '<1%' : Math.round(n) + '%');
 	const tone = (p: number) => (p >= 50 ? 'var(--debit)' : p >= 30 ? 'var(--pending)' : 'var(--credit)');
-	const HUES = ['var(--card-1)', 'var(--card-2)', 'var(--card-3)', 'var(--card-4)', 'var(--card-5)', 'var(--card-6)', 'var(--card-7)', 'var(--card-8)'];
 	const total = $derived(store.creditTotal);
-	const cards = $derived(total.cards ?? []);
+	const cards = $derived(byBank((total.cards ?? []) as any[]));
 	/** The same colour for a card on every bar. */
-	const hue = $derived(new Map<string, string>(cards.map((c: any, i: number) => [c.accountId, HUES[i % HUES.length]])));
+	const hue = $derived(cardHues(cards));
 	const network = (m: any) => store.cardList.find((c: any) => c.accountId === m.accountId)?.network ?? '';
+	const card = (id: string) => store.cardList.find((c: any) => c.accountId === id);
+	/** A limit that the bank does not print: the user can type it. */
+	const own = (p: any) => (p.members.length === 1 && card(p.members[0].accountId)?.limitOwn ? p.members[0].accountId : '');
+	const save = (id: string) => (v: string | number | null) => store.write(['card-limit', id, String(v ?? '')]).then((ok: any) => (ok !== false && store.toast(v ? 'The limit is saved.' : 'The limit is gone.', 'credit'), ok));
 	const about = (p: any) => p.members.some((m: any) => store.cardList.find((c: any) => c.accountId === m.accountId)?.limitAbout);
 	const unread = $derived(store.cardList.filter((c: any) => !hue.has(c.accountId)));
 	const width = (f: number) => `max(3px, ${Math.min(100, f * 100)}%)`;
@@ -40,11 +45,11 @@
 					<b class="p" style="color: {tone(p.percent)}">{pct(p.percent)}</b>
 				</div>
 				<div class="bar" aria-hidden="true">{#each p.segments as s (s.accountId)}<i style="width: {width(s.fraction)}; background: {hue.get(s.accountId)}"></i>{/each}</div>
-				<small>{#if p.credit > 0}<span class="num">{r(p.credit)}</span> in credit, limit <span class="num">{r(p.limit)}</span>{:else}<span class="num">{r(p.used)}</span> of {about(p) ? 'about ' : ''}<span class="num">{r(p.limit)}</span>{#if p.over > 0}{' · '}over the limit{/if}{/if}{#if p.cards > 1}{' · '}one limit for {p.cards} cards{/if}</small>
+				<small>{#if p.credit > 0}<span class="num">{r(p.credit)}</span> in credit, limit <span class="num">{r(p.limit)}</span>{:else}<span class="num">{r(p.used)}</span> of {about(p) ? 'about ' : ''}{#if own(p)}<span class="num"><InlineEdit kind="number" value={p.limit} text={r(p.limit)} label="Credit limit" allowEmpty onsave={save(own(p))} /></span>{:else}<span class="num">{r(p.limit)}</span>{/if}{#if p.over > 0}{' · '}over the limit{/if}{/if}{#if p.cards > 1}{' · '}one limit for {p.cards} cards{/if}</small>
 			</div>
 		{/each}
 		{#each unread as c (c.accountId)}
-			<div class="one"><div class="line"><span class="keys">{@render key(c, null)}</span></div><small>The bank did not show its limit yet.</small></div>
+			<div class="one"><div class="line"><span class="keys">{@render key(c, null)}</span></div>{#if c.limitOwn}<InlineEdit kind="number" size="control" value={null} label="Credit limit of {c.bank} ••{c.last4}" empty="Add the credit limit" hint="This bank does not print it. You type it once." onsave={save(c.accountId)} />{:else}<small>The bank did not show its limit yet.</small>{/if}</div>
 		{/each}
 	{/if}
 </div>

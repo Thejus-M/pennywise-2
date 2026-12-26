@@ -2,7 +2,7 @@
 // the page and Ctrl+K read this one list.
 import type { IconName } from '#lib/ui/Icon.svelte';
 
-export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'times' | 'calendar' | 'app' | 'security' | 'people' | 'server' | 'about' | 'pages' | 'records' | 'developer';
+export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'times' | 'calendar' | 'app' | 'security' | 'people' | 'server' | 'about' | 'pages' | 'internet' | 'records' | 'developer';
 export const GROUPS = ['This device', 'Money', 'Bills and AI', 'Server', 'More'] as const;
 export type Section = { id: SectionId; name: string; icon: IconName; group: (typeof GROUPS)[number]; /** One line under the name. */ help: string; only?: 'admin' | 'developer'; /** Not in the list: only a search or a link leads to it. */ quiet?: boolean; /** The section that leads to it. */ under?: SectionId };
 export const SECTIONS: Section[] = [
@@ -14,10 +14,11 @@ export const SECTIONS: Section[] = [
 	{ id: 'cleanup', name: 'Clean up', icon: 'join', group: 'Money', help: 'Saved twice, transfers' },
 	{ id: 'calendar', name: 'Calendar', icon: 'calendar', group: 'Money', help: 'Card due dates' },
 	{ id: 'ai', name: 'AI and pictures', icon: 'sparkle', group: 'Bills and AI', help: 'What reads your bills' },
+	{ id: 'internet', name: 'Internet', icon: 'globe', group: 'Bills and AI', help: 'Modules that send something out' },
 	{ id: 'people', name: 'People', icon: 'users', group: 'Server', help: 'Invite, turn off a login', only: 'admin' },
 	{ id: 'server', name: 'This server', icon: 'store', group: 'Server', help: 'Values for everybody', only: 'admin' },
 	{ id: 'pages', name: 'More pages', icon: 'layers', group: 'More', help: 'Items, People, Vehicles, Activity' },
-	{ id: 'about', name: 'Privacy and about', icon: 'info', group: 'More', help: 'What leaves this PC, limits, version' },
+	{ id: 'about', name: 'Privacy and about', icon: 'info', group: 'More', help: 'Limits, version' },
 	{ id: 'developer', name: 'Developer', icon: 'hash', group: 'More', help: 'For the owner', only: 'developer' },
 	{ id: 'records', name: 'Fetch records', icon: 'clock', group: 'Money', help: '', quiet: true, under: 'banks' },
 	{ id: 'times', name: 'How long the AI takes', icon: 'clock', group: 'Bills and AI', help: '', quiet: true, under: 'ai' }
@@ -84,7 +85,9 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Sign out other devices', section: 'security', at: 'devices', words: 'lost phone sessions log out logout everywhere' },
 	{ name: 'Home server for the AI', section: 'ai', at: 'ai_home', words: 'llm model llama qwen address key url server wait busy' },
 	{ name: 'Model on this computer', section: 'ai', at: 'ai_model', words: 'llm ollama gemma think local ai width time' },
-	{ name: 'Film posters', section: 'ai', at: 'poster_auto', words: 'movie poster media server wikipedia picture' },
+	{ name: 'Film posters', section: 'internet', at: 'net_films', words: 'movie poster media server wikipedia picture module plugin online' },
+	{ name: 'Find a poster by itself', section: 'internet', at: 'poster_auto', words: 'film movie automatic' },
+	{ name: 'Vehicle pictures', section: 'internet', at: 'net_vehicles', words: 'car bike photo wikipedia bikewale carwale module plugin online' },
 	{ name: 'Cut product photos', section: 'ai', at: 'item_cut', words: 'item pictures crop bill' },
 	{ name: 'Longest bank fetch', section: 'server', at: 'fetch_minutes', words: 'time limit timeout' },
 	{ name: 'Bills from the old Pennywise', section: 'server', at: 'widget_import', words: 'widget import receipts' },
@@ -99,7 +102,7 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Invite someone', section: 'people', at: 'invite', words: 'new user family link person add' },
 	{ name: 'Turn off a login', section: 'people', words: 'disable block user' },
 	{ name: "Erase a person's data", section: 'people', words: 'delete clear wipe' },
-	{ name: 'What leaves this PC', section: 'about', words: 'privacy telemetry internet data sent' },
+	{ name: 'What leaves this PC', section: 'internet', at: 'leaves', words: 'privacy telemetry internet data sent' },
 	{ name: 'Version', section: 'about', words: 'about update schema number' },
 	...PAGES.map(({ name, href, words }) => ({ name, href, words, section: 'pages' as const }))
 ];

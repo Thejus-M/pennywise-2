@@ -45,14 +45,21 @@ async function open(file: File) {
 
 /** The printed text of a PDF as lines, when it has any; null when it has a password or cannot be opened. */
 export async function pdfText(file: File): Promise<string[] | null> {
-	const { task } = await open(file);
+	const { lib, task } = await open(file);
 	try {
 		task.onPassword = () => void task.destroy();
 		const doc = await task.promise;
 		const out: string[] = [];
 		for (let n = 1; n <= Math.min(doc.numPages, MAX_PAGES); n++) {
-			const { items } = await (await doc.getPage(n)).getTextContent();
-			const words = items.flatMap((i) => ('str' in i && i.str.trim() ? [{ text: i.str.trim(), sure: 1, x: i.transform[4], y: -i.transform[5], w: i.width, h: i.height || 8 }] : []));
+			const page = await doc.getPage(n);
+			// As the page is seen: a file can hold it on its side.
+			const seen = page.getViewport({ scale: 1 }).transform;
+			const { items } = await page.getTextContent();
+			const words = items.flatMap((i) => {
+				if (!('str' in i) || !i.str.trim()) return [];
+				const [, , , , x, y] = lib.Util.transform(seen, i.transform);
+				return [{ text: i.str.trim(), sure: 1, x, y, w: i.width, h: i.height || 8 }];
+			});
 			out.push(...lines(words));
 		}
 		return out;

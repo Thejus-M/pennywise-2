@@ -6,6 +6,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { net } from '#lib/settings/tune.svelte.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import { FUELS, KINDS, photoOf, smallPhoto, type Vehicle } from './vehicles.ts';
 
@@ -30,6 +31,7 @@
 	const about = $derived(picture === undefined ? (v?.about ?? '') : (picture?.about ?? ''));
 
 	async function look() {
+		if (!(await net.may('net_vehicles'))) return;
 		[looking, error, found] = [true, '', null];
 		const asked = model.trim() + kind;
 		try {
