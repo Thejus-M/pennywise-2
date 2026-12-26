@@ -30,6 +30,7 @@
 	import CategoryPicker from './CategoryPicker.svelte';
 	import ReadStatus from '#lib/receipts/ReadStatus.svelte';
 	import RefundSect from './RefundSect.svelte';
+	import CardChoice from './CardChoice.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import FuelBack from '#lib/vehicles/FuelBack.svelte';
 	import VehicleTag from '#lib/vehicles/VehicleTag.svelte';
@@ -178,6 +179,7 @@
 		if (near) list.push({ icon: 'copy', label: 'Saved twice: hide this one', disabled: off, run: () => (pairing = true) });
 		if (isLeg) return [...list, past];
 		if (out && !t.vehicleId && store.vehicles.length && !isPetrol(t, store.receiptsByTxn[t.id] ?? [])) list.push({ icon: 'car', label: 'It was for a vehicle', disabled: off, run: () => (onVehicle = true) });
+		if (out && t.accountType !== 'credit') list.push({ icon: 'card', label: 'It paid a card bill', disabled: off, run: () => (paidCard = true) });
 		if (out && !receipt) list.push({ icon: 'link', label: 'Link a bill', disabled: off, run: () => (linking = true) });
 		if (out && folds && receipt) list.push({ icon: 'unlink', label: 'Unlink the bill', disabled: off, run: () => void store.unlinkReceipt(receipt.id) });
 		if (out && store.trips.length && !trip) list.push({ icon: 'plane', label: 'Add to a trip', disabled: off, run: () => (tripping = true) });
@@ -189,6 +191,7 @@
 		return list;
 	});
 	let linking = $state(false);
+	let paidCard = $state(false);
 	let allBills = $state(false);
 	const days = (a: string, b: string) => Math.abs((new Date(a).getTime() - new Date(b).getTime()) / 86_400_000);
 	const waiting = $derived(
@@ -291,6 +294,7 @@
 	{/if}
 {/snippet}
 {#snippet doing()}
+	{#if paidCard}<CardChoice id={t.id} onclose={() => (paidCard = false)} />{/if}
 	{#if linking}
 		<section>
 			<div class="top"><h3>{allBills ? 'Bills without a payment' : 'Fits'}</h3><Button small kind="quiet" onclick={() => (linking = allBills = false)}>Cancel</Button></div>

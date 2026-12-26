@@ -6,6 +6,7 @@
 	import Icon from '#lib/ui/Icon.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import CardChoice from './CardChoice.svelte';
 
 	let { x }: { x: any } = $props();
 	/** A paid card bill stays a card bill when the card itself is not fetched. */
@@ -13,6 +14,7 @@
 	const kind = $derived(cardBill ? 'card' : M.transferKind(x));
 	const meta = $derived(M.transferMeta(kind) ?? { tag: '', pips: 0, tone: 'accent', certainty: '' });
 	const open = $derived(store.openId === x.id);
+	let choosing = $state(false);
 	const amount = $derived(Math.abs(x.out?.amount ?? x.in?.amount ?? 0));
 	const fee = $derived(x.out?.transferFee ?? 0);
 	const pill = (t: any) => (t.ghost ? (cardBill ? [t.bank, 'card', x.real?.transferTo && '••' + x.real.transferTo].filter(Boolean).join(' ').replace(/^card/, 'Credit card') : t.bank || 'Other bank') : M.accountChipText(t, store.cardOverviews, store.accountNames));
@@ -80,9 +82,14 @@
 			</div>
 			<p class="dim">Not counted as spending or income{meta.certainty ? ` · match: ${meta.certainty}` : ''}.</p>
 			{#if fee > 0}<p class="dim">The bank charged <span class="num">₹{M.formatGrouped(fee)}</span> on this transfer. That part counts as spending, under Bank &amp; Card Fees.</p>{/if}
-			{#if !x.oneSided}
-				<button class="link" use:holdConfirm={{ onConfirm: () => store.splitTransfer(legs.map((l: any) => l.id)) }}>Hold: not a transfer</button>
+			{#if cardBill}
+				{#if choosing}<CardChoice id={x.real.id} onclose={() => (choosing = false)} />
+				{:else}<p class="dim">{x.real.transferTo ? 'The card side comes with the next fetch of this card.' : 'Which card did it pay?'}</p>{/if}
 			{/if}
+			<div class="acts">
+				{#if cardBill && !choosing}<button class="link" onclick={() => (choosing = true)}>{x.real.transferTo ? 'Another card' : 'Choose the card'}</button>{/if}
+				{#if x.real?.p2?.transferLink || !x.oneSided}<button class="link" use:holdConfirm={{ onConfirm: () => store.splitTransfer(legs.map((l: any) => l.id)) }}>Hold: {cardBill ? 'not a card bill' : 'not a transfer'}</button>{/if}
+			</div>
 		</div>
 	{/if}
 </div>
@@ -111,6 +118,7 @@
 	@container (max-width: 359px) { .flow { gap: 5px; } .acc { gap: 3px; } .chip { padding-inline: 4px; font-size: 12px; } .left { font-size: 11px; } }
 	.full { display: none; }
 	.both { display: grid; gap: 10px; }
+	.acts { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 	/* A laptop has the width: one line, the names in full, and an arrow from one side to the other. */
 	@container (min-width: 640px) {
 		.row { min-height: 47px; margin: 0; padding: 3px 9px; }

@@ -710,6 +710,23 @@ fn a_bill_paid_in_an_app_is_a_card_bill_and_names_the_card() {
     let today = pennywise_core::calendar::Date::parse("2026-12-12").unwrap();
     let bill = &pennywise_store::card::cards(&v.v.main, today).unwrap()[0].statements[0];
     assert_eq!((bill.state.as_str(), bill.payments.len()), ("paid", 1));
+    // By hand, with the card; then the card's own side comes and joins it.
+    let mark = json!({ "out_txn_id": v.txn_id(shop), "kind": "card_bill", "card_id": card });
+    let (cmd, _) = v.run("transfer.link", mark).unwrap();
+    let w = pennywise_store::transfer::went(&v.v.main).unwrap();
+    assert_eq!(
+        w[&v.txn_id(shop)].account_id.as_deref(),
+        Some(card.as_str())
+    );
+    assert_eq!(v.month().expense_minor, 0);
+    v.run("transfer.scan", json!({ "all": true })).unwrap();
+    assert_eq!(
+        v.link_of(shop).unwrap().1,
+        "card_bill",
+        "the user's word stays"
+    );
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert!(v.link_of(shop).is_none());
     // The user's note says it too, and one undo takes both back.
     let (cmd, _) = v
         .run(

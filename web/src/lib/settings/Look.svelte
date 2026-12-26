@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { amounts } from '#lib/amounts.svelte.ts';
 	import Segment from '#lib/ui/Segment.svelte';
+	import ThemeEffects from './ThemeEffects.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import SettingRow from './SettingRow.svelte';
 	import { settings } from './state.svelte.ts';
@@ -20,6 +21,7 @@
 	<SettingRow id="theme" name="Theme" help="System follows this device.">
 		<Segment label="Theme" value={settings.theme} onpick={(v) => { settings.theme = v; setThemeAnimated(v); }} options={[{ id: 'system', label: 'System' }, { id: 'dark', label: 'Dark' }, { id: 'light', label: 'Light' }]} />
 	</SettingRow>
+	<ThemeEffects />
 	<SettingRow id="accent" name="Accent colour">
 		<div class="dots" role="group" aria-label="Accent colour">
 			{#each ACCENTS as a (a.id)}<button type="button" aria-pressed={accent === a.id} aria-label={a.name} title={a.name} data-c={a.id} onclick={() => { accent = a.id; setPref('accent', a.id); }}><i></i></button>{/each}

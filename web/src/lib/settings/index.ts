@@ -47,6 +47,7 @@ export const onMorePage = (path: string): boolean => PAGES.some((p) => path.star
 export type Setting = { name: string; section: SectionId; words: string; at?: string; /** Only on a touch screen. */ touch?: boolean; /** A page of the app, not a setting. */ href?: string };
 export const SETTINGS: Setting[] = [
 	{ name: 'Theme', section: 'look', at: 'theme', words: 'dark light night day colour color black white mode' },
+	{ name: 'Theme effect', section: 'look', at: 'theme-effect', words: 'animation coin balloon receipt ledger jar flip splash preview' },
 	{ name: 'Accent colour', section: 'look', at: 'accent', words: 'color blue teal violet purple pink amber orange theme' },
 	{ name: 'Text size', section: 'look', at: 'size', words: 'font big small large zoom letters' },
 	{ name: 'Hide amounts', section: 'look', at: 'hide', words: 'blur private privacy money numbers eye' },

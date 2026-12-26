@@ -132,7 +132,7 @@ fn bank_in(note: &str) -> Option<&'static str> {
 /// This payment is a bill of the card to the paisa, or rounded up to the next rupee.
 fn pays(c: &Card, day: Date, out_minor: i64) -> bool {
     c.bills.iter().any(|(from, to, bill)| {
-        *bill >= 100_00 && day >= *from && day <= *to && (0..100).contains(&(out_minor - bill))
+        *bill >= 10_000 && day >= *from && day <= *to && (0..100).contains(&(out_minor - bill))
     })
 }
 
@@ -619,6 +619,28 @@ pub fn detect_with(txns: &[Tx], cards: &[Card]) -> Vec<Found> {
         }
     }
 
+    // A payment that an older category still calls a purchase, when it is clearly a card bill: the
+    // user's own note says so, or it is the amount of a bill to the paisa, not a round sum.
+    for o in txns {
+        if o.amount_minor >= 0 || !o.decided || o.credit || used.contains(&o.id) {
+            continue;
+        }
+        let app = by_app(&text_key(&o.text));
+        let exact = app
+            && cards.iter().any(|c| {
+                c.bills.iter().any(|(from, to, b)| {
+                    *b == -o.amount_minor
+                        && *b >= 100_000
+                        && b % 1_000 != 0
+                        && o.day >= *from
+                        && o.day <= *to
+                })
+            });
+        if exact || note_says(&o.note, app) == Some(3) {
+            sure(&mut out, &mut used, o, None, Kind::CardBill);
+        }
+    }
+
     // One-sided: UPI Lite top-ups and card bills paid from a bank account.
     for o in outs {
         if used.contains(&o.id) || o.credit {
@@ -787,9 +809,11 @@ mod tests {
             one(-1_500_00, "UPI/DR/1/AXIS B/UTIB/BILLPAY.a/x", "").0,
             None
         );
-        // What the user decided stays.
+        // An old category does not hide a bill paid to the paisa; a round sum stays as it is.
         let mut p = t("a", "sbi", "2026-12-20", -4_320_40, app);
         p.decided = true;
+        assert_eq!(detect_with(&[p.clone()], &cards).len(), 1);
+        p.amount_minor = -900_00;
         assert!(detect_with(&[p], &cards).is_empty());
     }
 
