@@ -174,7 +174,7 @@ async function answer(req, path) {
 	const { answers } = await load();
 	const [name, query = ''] = path.split('?');
 	const s = await state();
-	if (name === '/demo/state') return json({ ...s, asks: (await jobs(s)).some((j) => j.status === 'need_otp') });
+	if (name === '/demo/state') return json({ ...s, txn: s.read ? (await recorded('/views/bills')).bills.find((x) => x.merchant === SAMPLE)?.txn?.id : undefined, asks: (await jobs(s)).some((j) => j.status === 'need_otp') });
 	if (name === '/jobs/current') return json(await jobsAnswer(s));
 	let m = name.match(/^\/jobs\/([^/]+)\/screen$/);
 	if (m) return new Response(screen(m[1], Number(new URLSearchParams(query).get('n')) || 1), { headers: { 'content-type': 'image/svg+xml' } });

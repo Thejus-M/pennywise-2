@@ -4,7 +4,7 @@
 	// payment that looks right and waits for a yes.
 	import { store, M } from '#lib/store.svelte.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
-	import BankMark from '#lib/ui/BankMark.svelte';
+	import AccountMark from '#lib/ui/AccountMark.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import IconBtn from '#lib/ui/IconBtn.svelte';
 	import { dateNote } from './bill-list.ts';
@@ -21,7 +21,7 @@
 			<CatAvatar category={txn.category} sub={txn.subcategory} amount={txn.amount} size={36} />
 			<span class="info">
 				<span class="name">{M.transactionDisplayName(txn, store.merchantNames)}</span>
-				<span class="sub"><BankMark bank={txn.bank} size={10} />••{txn.last4} · {M.formatDate(txn.date)}</span>
+				<span class="sub"><AccountMark card={txn.accountType === 'credit'} bank={txn.bank} last4={txn.last4} network={M.cardNetwork(txn, store.cardOverviews)} /> · {M.formatDate(txn.date)}</span>
 				{#if note || Math.abs(off) >= 0.5}<span class="odd">{[note, Math.abs(off) >= 0.5 ? `₹${M.formatGrouped(Math.abs(off))} ${off > 0 ? 'more' : 'less'} than the bill` : ''].filter(Boolean).join(', ')}</span>{/if}
 			</span>
 			<span class="num amt">{M.formatAmount(txn)}</span>

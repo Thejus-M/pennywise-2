@@ -1,0 +1,20 @@
+// Short tips: while a fetch runs or a list loads, and one time when something new is on the screen.
+import { load, save } from '#lib/local.ts';
+
+export const HINT_DOTS = 'pw.hint.dots';
+export const wasSeen = (key: string) => load(key) === '1';
+export const seen = (key: string) => save(key, '1');
+
+/** Each says one thing that the screens do not say by themselves. */
+export const TIPS = [
+	'The dots on a transfer say how sure the match is. Tap them to see what each one means.',
+	'A card bill paid in an app counts as a transfer. Write “HDFC card bill” in its note when the app does not see it.',
+	'Paid for friends? Open the payment and tap Split. The part of each friend is not your spending.',
+	'No photo at hand? A screenshot of the order works as a bill too.',
+	'You can add a photo of a bill with no connection. It is sent when the server is back.',
+	'A wrong category? Change it one time, and the next payments to that shop follow.',
+	'Settings, Look has more than one way to change from dark to light.'
+];
+
+/** The tip of this moment: another one every `every` ms. */
+export const tipAt = (now: number, every = 9000) => TIPS[Math.floor(now / every) % TIPS.length];

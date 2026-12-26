@@ -189,7 +189,7 @@
 			<span class="r meta">
 				<span class="where">
 					{#if !isLeg}{#if !t.category && store.wide && !store.selectionMode}<button type="button" class="cat set" tabindex="-1" onclick={(e) => { e.stopPropagation(); store.edit(t.id, 'category'); }}>Set category</button>{:else if store.wide}<span class="cat">{t.category}{#if t.categoryParts}<span class="part">{' · '}{t.categoryParts.length} categories</span>{:else if t.subcategory}<span class="part">{' · '}{t.subcategory}</span>{/if}</span>{:else}<span class="sr">{catLabel}</span>{/if}{#if store.wide && t.category || store.wide && !store.selectionMode}<span class="sep">·</span>{/if}{/if}
-					<span class="acct"><AccountMark bank={t.bank} last4={t.last4} {network} text={store.wide || !t.last4 ? account : ''} /></span>
+					<span class="acct"><AccountMark card={t.accountType === 'credit'} bank={t.bank} last4={t.last4} {network} text={store.wide || !t.last4 ? account : ''} /></span>
 					{#if t.refundOf !== undefined}<span class="rfd" title="A refund">↩ refund</span>
 					{:else if t.refundState === 'full' || t.refundState === 'partial'}<span class="rfd" title="Refunded ₹{t.refundedAmount}">{t.refundState === 'full' ? 'refunded' : 'part refunded'}</span>
 					{:else if t.refundMaybe}<span class="rfd wait" title="Open it to answer">refund?</span>

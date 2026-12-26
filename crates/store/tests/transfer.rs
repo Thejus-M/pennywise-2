@@ -710,6 +710,32 @@ fn a_bill_paid_in_an_app_is_a_card_bill_and_names_the_card() {
     let today = pennywise_core::calendar::Date::parse("2026-12-12").unwrap();
     let bill = &pennywise_store::card::cards(&v.v.main, today).unwrap()[0].statements[0];
     assert_eq!((bill.state.as_str(), bill.payments.len()), ("paid", 1));
+    // The card has not shown it: it is off what the card owes, and does not come back as the next bill.
+    let owes = |v: &mut V, opening: i64| {
+        let m = &v.v.main;
+        m.execute(
+            "UPDATE account SET opening_minor = ?1 WHERE kind = 'credit_card'",
+            [opening],
+        )
+        .unwrap();
+        m.execute("DELETE FROM d_balance WHERE account_id IN (SELECT id FROM account WHERE kind = 'credit_card')", []).unwrap();
+        let c = pennywise_store::card::cards(m, today).unwrap().remove(0);
+        (c.parts.owed_minor, c.parts.left_minor, c.parts.cycle_minor)
+    };
+    assert_eq!(
+        owes(&mut v, -4_320_40),
+        (0, 0, 0),
+        "rounded up: nothing is left"
+    );
+    assert_eq!(owes(&mut v, -432_132), (32, 0, 32), "only what is new");
+    assert_eq!(owes(&mut v, -932_100), (500_000, 0, 500_000));
+    owes(&mut v, 0);
+    v.v.main
+        .execute(
+            "UPDATE account SET opening_minor = 0 WHERE kind = 'credit_card'",
+            [],
+        )
+        .unwrap();
     // By hand, with the card; then the card's own side comes and joins it.
     let mark = json!({ "out_txn_id": v.txn_id(shop), "kind": "card_bill", "card_id": card });
     let (cmd, _) = v.run("transfer.link", mark).unwrap();

@@ -891,6 +891,10 @@ pub struct CardView {
     /// and this cycle so far. One rule: `pennywise_core::card::parts`.
     #[serde(flatten)]
     pub parts: rule::Parts,
+    /// Bills paid from another account that no line or figure of the card shows yet: `parts`
+    /// has them off already.
+    #[serde(skip)]
+    pub(crate) not_on_card: i64,
     /// The last bill as far as it is known.
     pub bill: Option<BillView>,
     /// The cycle that runs now, first and last day.
@@ -1098,16 +1102,18 @@ pub(crate) fn demo_page(
     let Some(bill) = c.statements.first() else {
         return Ok(());
     };
-    let (owed, limit) = (c.parts.owed_minor, c.limit_minor);
-    let last = bill.payments.last();
+    // The page has not seen a bill payment that only the other bank shows.
+    let paid = bill.paid_minor - c.not_on_card;
+    let (owed, limit) = (c.parts.owed_minor + c.not_on_card, c.limit_minor);
+    let last = bill.payments.first();
     let s = State {
         as_of: today.to_string(),
         fetched_at: format!("{today}T03:30:00Z"),
         read: ReadCard {
             figures: BankFigures {
                 outstanding: Some(owed),
-                purchases: Some(owed - bill.amount_minor + bill.paid_minor),
-                credits: Some(bill.paid_minor),
+                purchases: Some(owed - bill.amount_minor + paid),
+                credits: Some(paid),
                 statement: Some(bill.amount_minor),
                 limit,
                 available: limit.map(|l| l - owed.max(0)),
@@ -1176,19 +1182,30 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         _ => 0,
     };
     // Paid from another account after the page, and the card has no line of it yet.
-    let paid_since: i64 = match (&reading_on, same) {
-        (Some(on), Some(b)) if page.is_some() => {
+    let not_on_card: i64 = match newest {
+        Some(b) => {
             let mut own = conn.prepare_cached("SELECT account_id = ?2 FROM txn WHERE id = ?1")?;
             let mut sum = 0;
-            for p in b.payments.iter().filter(|p| p.booked_on > *on) {
+            for p in b
+                .payments
+                .iter()
+                .filter(|p| reading_on.as_ref().is_none_or(|on| p.booked_on > *on))
+            {
                 if !own.query_row(params![p.txn_id, c.account_id], |r| r.get::<_, bool>(0))? {
                     sum += p.amount_minor;
                 }
             }
             sum
         }
-        _ => 0,
+        None => 0,
     };
+    // The card owes that much less: else a paid bill comes back as the "next" one. A bill
+    // rounded up to the rupee leaves some paise: that is not money that the card holds.
+    let owed = match owed - not_on_card {
+        o if not_on_card > 0 && owed > 0 && o < 0 && o > -rule::GAP_FROM_MINOR => 0,
+        o => o,
+    };
+    c.not_on_card = not_on_card;
     c.parts = rule::parts(
         owed,
         same.map(|b| rule::Bill {
@@ -1197,7 +1214,7 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         }),
         page.map(|p| &p.figures),
         page.is_some_and(|p| rule::says_paid(&p.status)),
-        credits_after + paid_since,
+        credits_after + not_on_card,
     );
 
     // The bank knows best what is left of its newest bill. Every place that asks for

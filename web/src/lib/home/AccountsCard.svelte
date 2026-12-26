@@ -7,7 +7,7 @@
 	import { ago, freshnessText } from '#lib/insights.ts';
 	import { press, quintOut } from '#lib/motion.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
-	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import AccountMark from '#lib/ui/AccountMark.svelte';
 
 	const r = (n: number) => '₹' + M.formatGrouped(n);
 	const shown = $derived(store.banks.filter((b: any) => b.configured));
@@ -57,7 +57,7 @@
 							<td class="sub">
 								{#if a.last4}
 									<button class="acc" aria-expanded={openAcc === a.id} title="Show the last three transactions" onclick={() => (openAcc = openAcc === a.id ? null : a.id)}>
-										{#if a.network}<span class="net"><NetworkMark network={a.network} size={11} /></span>{/if}{a.kind} <span class="nw">••{a.last4}<span class="chev" class:on={openAcc === a.id}>›</span></span>
+										{#if a.kind === 'Card'}<AccountMark card bank={b.txdb} last4={a.last4} network={a.network} size={11} />{:else}{a.kind}{/if} <span class="nw">{#if a.kind !== 'Card'}••{a.last4}{/if}<span class="chev" class:on={openAcc === a.id}>›</span></span>
 									</button>
 								{:else}{a.kind}{/if}
 							</td>
@@ -107,11 +107,6 @@
 </section>
 
 <style>
-	.net {
-		display: inline-block;
-		vertical-align: middle;
-		margin-right: 6px;
-	}
 	.bank {
 		display: inline-flex;
 		align-items: center;

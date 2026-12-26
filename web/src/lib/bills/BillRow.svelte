@@ -36,7 +36,7 @@
 	<span class="logo">{#if c.network}<NetworkMark network={c.network} size={16} />{:else}<BankMark bank={c.bank} size={16} />{/if}</span>
 	<span class="txt">
 		<span class="l">
-			<b>{c.bank} ••{c.last4}</b>
+			<b>{String(c.bank).toUpperCase()} ••{c.last4}</b>
 			{#if flag}<span class="flag" role="img" aria-label={flag} title={flag}><Icon name="warning" size={14} /></span>{/if}
 			{#if !wide}<span class="num amt" style="color: {tone}">{amount}</span>{/if}
 		</span>

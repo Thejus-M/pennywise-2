@@ -60,7 +60,7 @@
 					<CatAvatar category={c.t.category} sub={c.t.subcategory} amount={c.t.amount} size={32} />
 					<span class="info">
 						<span class="name">{name(c.t)}</span>
-						<span class="sub"><AccountMark bank={c.t.bank} last4={c.t.last4} {network} /> · {M.formatDate(c.t.date)}</span>
+						<span class="sub"><AccountMark card={c.t.accountType === 'credit'} bank={c.t.bank} last4={c.t.last4} {network} /> · {M.formatDate(c.t.date)}</span>
 						{#if c.taken}<span class="tag">Has a bill already</span>
 						{:else if fits(c) && !note}<span class="tag good"><Icon name="check" size={12} />Same amount and day</span>
 						{:else if fits(c) || note}<span class="tag" class:day={!!note}>{[fits(c) ? 'Same amount' : '', note].filter(Boolean).join(', ')}</span>{/if}

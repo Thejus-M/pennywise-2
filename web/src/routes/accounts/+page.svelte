@@ -10,7 +10,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { ago, freshnessText as stateText } from '#lib/insights.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
-	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import AccountMark from '#lib/ui/AccountMark.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import AccountLock from '#lib/ui/AccountLock.svelte';
@@ -89,14 +89,14 @@
 							...cardsOf(b.txdb).map((c: any) => {
 								const p = M.billParts(c);
 								const owed = paisa(c.p2?.owed);
-								return { lockable: false, network: c.network, id: c.accountId, label: 'Card ••' + c.last4, amount: owed ? rupees(Math.abs(owed)) : '', word: owed < 0 ? 'credit' : owed ? 'owed' : 'nothing owed', tone: owed < 0 ? 'credit' : p.payNow > 0 ? 'debit' : '' };
+								return { lockable: false, card: c, network: c.network, id: c.accountId, label: '', amount: owed ? rupees(Math.abs(owed)) : '', word: owed < 0 ? 'credit' : owed ? 'owed' : 'nothing owed', tone: owed < 0 ? 'credit' : p.payNow > 0 ? 'debit' : '' };
 							})
 						]}
 					<tbody animate:flip={{ duration: 360, easing: springOut }}>
-						{#each lines.length ? lines : [{ id: b.id, label: b.configured ? '' : 'Not set up', amount: '', word: '', tone: '', network: '', lockable: false }] as l, i (l.id)}
+						{#each lines.length ? (lines as any[]) : [{ id: b.id, label: b.configured ? '' : 'Not set up', amount: '', word: '', tone: '', network: '', lockable: false }] as l, i (l.id)}
 							<tr class:first={i === 0}>
 								<td>{#if i === 0}<span class="bk">{#if arranging}{@render arrows(b)}{/if}<BankMark bank={b.txdb} size={14} /><b>{b.label}</b><span class="sub">{b.login === 'qr' ? 'QR' : 'OTP'}</span></span>{/if}</td>
-								<td class="sub">{#if l.network}<span class="net"><NetworkMark network={l.network} size={12} /></span>{/if}{l.label}{#if l.lockable}<AccountLock accountId={l.id} />{@render since(b, l.id)}{/if}</td>
+								<td class="sub">{#if l.card}<AccountMark card bank={b.txdb} last4={l.card.last4} network={l.network} size={12} />{:else}{l.label}{/if}{#if l.lockable}<AccountLock accountId={l.id} />{@render since(b, l.id)}{/if}</td>
 								<td class="r" class:debit={l.tone === 'debit'} class:credit={l.tone === 'credit'}>{#if l.amount}<span class="num">{l.amount}</span>{/if}{#if l.word}<span class="sub gap">{l.word}</span>{/if}</td>
 								<td>{#if l.lockable}<Sparkline accountId={l.id} />{/if}</td>
 								<td>{#if i === 0}<span class="st {f}"><span class="dot"></span>{store.fetching(b.id) ? 'fetching now' : ago(store.lastFetched[b.txdb], store.now)}</span>{/if}</td>
@@ -168,7 +168,7 @@
 						{@const p = M.billParts(c)}
 						{@const owed = paisa(c.p2?.owed)}
 						<li>
-							<span>{#if c.network}<span class="net"><NetworkMark network={c.network} size={12} /></span>{/if}Card ••{c.last4}</span>
+							<span><AccountMark card bank={b.txdb} last4={c.last4} network={c.network} size={12} /></span>
 							<span class:debit={p.payNow > 0} class:credit={owed < 0}>
 								{#if owed}<span class="num">{rupees(Math.abs(owed))}</span> {owed < 0 ? 'in credit' : 'owed'}{:else}nothing owed{/if}
 							</span>
@@ -193,11 +193,6 @@
 		font-size: 13px;
 		color: var(--debit);
 		white-space: normal;
-	}
-	.net {
-		display: inline-block;
-		vertical-align: middle;
-		margin-right: 6px;
 	}
 	.page:not(.wide) {
 		max-width: none;

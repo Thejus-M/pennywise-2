@@ -1,5 +1,5 @@
 <script lang="ts">
-	// How the theme changes: see each effect on a small page first, then choose it. The preview plays
+	// How the theme changes. A tap chooses an effect and plays it on a small page. The preview plays
 	// the same code as the real change (theme-effects.ts) and never touches the theme itself.
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -7,7 +7,6 @@
 	import { getEffect, isDark, setEffect } from '#lib/prefs.ts';
 	import { EFFECTS, OLD_ON_TOP, playEffect, type EffectId } from '#lib/theme-effects.ts';
 
-	let chosen = $state(getEffect());
 	let seen = $state<EffectId>(getEffect());
 	/** The look that the small page shows now. */
 	let dark = $state(isDark());
@@ -44,9 +43,9 @@
 		fx.replaceChildren();
 		playing = false;
 	}
-	function use() {
-		setEffect(seen);
-		chosen = seen;
+	function use(id: EffectId) {
+		setEffect(id);
+		void play(id);
 	}
 </script>
 
@@ -58,7 +57,7 @@
 {/snippet}
 
 <div class="effects" id="theme-effect">
-	<div class="head"><b>Theme effect</b><small>How the page changes when you press the sun or the moon. Try one here first.</small></div>
+	<div class="head"><b>Theme effect</b><small>How the page changes when you press the sun or the moon. Tap one to use it.</small></div>
 	<div class="try">
 		<div class="stage" bind:this={stage} aria-hidden="true">
 			<div class="look" class:night={dark} bind:this={a}>{@render page(dark)}</div>
@@ -68,13 +67,12 @@
 		<div class="side">
 			<div class="names" role="group" aria-label="Theme effect">
 				{#each EFFECTS as e (e.id)}
-					<button type="button" class:on={seen === e.id} aria-pressed={seen === e.id} onclick={() => play(e.id)}>{e.label}{#if chosen === e.id}<Icon name="check" size={14} /><span class="gone">in use</span>{/if}</button>
+					<button type="button" class:on={seen === e.id} aria-pressed={seen === e.id} onclick={() => use(e.id)}>{#if seen === e.id}<Icon name="check" size={14} />{/if}{e.label}</button>
 				{/each}
 			</div>
 			<p role="status">{still && seen !== 'none' ? 'This device asks for less motion, so the theme changes with no effect.' : about.say}</p>
 			<div class="acts">
 				<Button onclick={() => play(seen)} disabled={playing}>Play again</Button>
-				<Button kind="tonal" onclick={use} disabled={chosen === seen}>{chosen === seen ? 'In use' : 'Use this effect'}</Button>
 			</div>
 		</div>
 	</div>
