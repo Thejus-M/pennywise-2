@@ -29,6 +29,8 @@ import sys
 import time
 from typing import Any, Callable
 
+from .protocol import Cancelled
+
 MIN_GAP_S = 0.9
 
 
@@ -117,6 +119,8 @@ def changed(page: Any) -> None:
             view["seen"] = seen
             if _shot(view, page, _heading(page), quality=40):
                 view["n"] = view.get("n", 0) + 1
+    except Cancelled:
+        raise  # a Stop comes one time only, and it can come here
     except Exception:  # noqa: BLE001 - a picture is never worth a fetch
         pass
     view["at"] = time.monotonic()
@@ -177,9 +181,9 @@ def last(page: Any, step: str = "The last page") -> None:
     if view is None or type(why).__name__ in ("Cancelled", "KeyboardInterrupt", "SystemExit"):
         return
     if why is not None:
-        _shot(view, view["page"], "Where it stopped", failed=True)
+        _shot(view, view["page"], "Where it stopped", failed=True, ending=True)
     elif view.get("in") and not _ASKED:
-        _shot(view, view["page"], step)
+        _shot(view, view["page"], step, ending=True)
 
 
 def trouble(page: Any, step: str) -> None:
@@ -219,7 +223,7 @@ _CODES = ("canvas, img[src^='data:'], img[src^='blob:'], "
           + ", body [id^='qr' i], body [class^='qr' i]")
 
 
-def _shot(view: dict, page: Any, step: str, failed: bool = False, quality: int = 55) -> bool:
+def _shot(view: dict, page: Any, step: str, failed: bool = False, quality: int = 55, ending: bool = False) -> bool:
     try:
         if not failed and _asks_for_login(page):
             return False
@@ -231,5 +235,9 @@ def _shot(view: dict, page: Any, step: str, failed: bool = False, quality: int =
         view["send"]("screen", jpeg_b64=base64.b64encode(jpeg).decode(), keep=step[:80],
                      **({"failed": True} if failed else {}))
         return True
+    except Cancelled:
+        if ending:  # the log out still comes
+            return False
+        raise
     except Exception:  # noqa: BLE001 - a picture is never worth a fetch
         return False

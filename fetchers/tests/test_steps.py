@@ -71,3 +71,24 @@ def test_a_stop_during_a_step_is_never_lost(said):
     steps._SAY = send
     with pytest.raises(Cancelled):
         steps._say("Click")
+
+
+@pytest.mark.parametrize("library", ["playwright", "patchright"])
+def test_the_missing_browser_of_each_library_is_fetched_with_that_library(monkeypatch, library):
+    import importlib
+    import types
+
+    from pwfetch.banks import guard
+
+    error = importlib.import_module(f"{library}.sync_api").Error
+    ran, tries = [], []
+    monkeypatch.setattr(guard.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or types.SimpleNamespace(stdout="", returncode=0))
+
+    def launch():
+        tries.append(1)
+        if len(tries) == 1:
+            raise error("Executable doesn't exist at /x")
+        return "browser"
+
+    assert guard.launch_with_install(launch) == "browser"
+    assert ran[0][2] == library

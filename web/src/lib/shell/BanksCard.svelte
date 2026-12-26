@@ -19,6 +19,7 @@
 	import { tune } from '#lib/settings/tune.svelte.ts';
 
 	const NAMES: Record<string, string> = { sbi: 'SBI', hdfc: 'HDFC', icici: 'ICICI', axis: 'Axis', indmoney: 'INDmoney' };
+	// INDmoney has a name for old data; there is no fetcher for it yet, so it is not offered.
 	const QR = ['hdfc', 'icici'];
 	// QR banks that may also keep a login (the fetch then uses it with an SMS OTP).
 	const OPTIONAL = ['hdfc', 'icici'];
@@ -205,7 +206,7 @@
 			<form class="stack" onsubmit={(e) => (e.preventDefault(), add())}>
 				<h3>Add a bank</h3>
 				<div class="buttons" role="group" aria-label="Bank">
-					{#each Object.entries(NAMES) as [k, n] (k)}<Chip active={newBank === k} onclick={() => ((newBank = k), (user = pass = ''), (answers = {}))}><BankMark bank={n} size={16} /> {n}</Chip>{/each}
+					{#each Object.entries(NAMES).filter(([k]) => k !== 'indmoney') as [k, n] (k)}<Chip active={newBank === k} onclick={() => ((newBank = k), (user = pass = ''), (answers = {}))}><BankMark bank={n} size={16} /> {n}</Chip>{/each}
 				</div>
 				{#if needsLogin(newBank)}
 					{@render login(newBank)}

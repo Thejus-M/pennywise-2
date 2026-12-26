@@ -8,6 +8,7 @@
 	import SettingsNav from '#lib/settings/SettingsNav.svelte';
 	import { SECTIONS } from '#lib/settings/index.ts';
 	import { settings } from '#lib/settings/state.svelte.ts';
+	import { tune } from '#lib/settings/tune.svelte.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import { api } from '#lib/api.ts';
 	import { getPref } from '#lib/prefs.ts';
@@ -28,11 +29,11 @@
 		const at = nav.to?.url.hash.slice(1);
 		if (!at) return;
 		await tick();
-		let el = document.getElementById(at);
+		let el = document.getElementById(tune.rowOf(at));
 		// The section may still load its data.
 		for (let i = 0; !el && i < 12; i++) {
 			await new Promise((ok) => setTimeout(ok, 150));
-			el = document.getElementById(at);
+			el = document.getElementById(tune.rowOf(at));
 		}
 		if (!el) return;
 		const fold = el.closest('details') ?? el.querySelector('details');
