@@ -65,8 +65,8 @@ pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
     };
     // Before the lists: a run that is done by now has its answers in them.
     let before = get();
-    let (list, open, seen_at, reasons) = db
-        .read(|v| {
+    let lists = db
+        .read_kept("guesses", |v| {
             Ok((
                 guess::list(&v.main)?,
                 guess::n_open(&v.main)?,
@@ -75,8 +75,9 @@ pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
             ))
         })
         .await?;
+    let (list, open, seen_at, reasons) = &*lists;
     let mut run = before;
-    if run.is_none() && open > 0 && crate::tune::mine(&db).await?.on("ai_auto") {
+    if run.is_none() && *open > 0 && crate::tune::mine(&db).await?.on("ai_auto") {
         kick(st.clone(), db.clone(), Vec::new());
         run = get();
     }

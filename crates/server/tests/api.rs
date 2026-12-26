@@ -565,6 +565,11 @@ async fn tenancy_and_leak_scan() {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    // The list was read before: it is not the kept one now.
+    let r = t
+        .call("GET", "/api/v1/views/txns?month=2026-04", &anu, None)
+        .await;
+    assert!(r.raw.contains("from the widget"), "{}", r.raw);
     let r = t
         .call(
             "POST",

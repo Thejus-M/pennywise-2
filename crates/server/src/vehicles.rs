@@ -23,8 +23,8 @@ const MAX_PICTURE: usize = 8 * 1024 * 1024;
 
 /// `GET /api/v1/views/vehicles`.
 pub async fn list(db: UserDb) -> ApiResult<Json<Value>> {
-    let (v, open) = db
-        .read(|v| {
+    let lists = db
+        .read_kept("vehicles", |v| {
             let open = pennywise_store::refund::fuel_returns(&v.main, "", true)?;
             Ok((
                 vehicle::list(&v.main)?,
@@ -32,6 +32,7 @@ pub async fn list(db: UserDb) -> ApiResult<Json<Value>> {
             ))
         })
         .await?;
+    let (v, open) = &*lists;
     // Petrol returns that one tap would put in their payments.
     Ok(Json(json!({ "vehicles": v, "returns_open": open })))
 }

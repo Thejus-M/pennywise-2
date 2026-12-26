@@ -204,7 +204,7 @@ pub async fn txns(db: UserDb, Query(q): Query<TxnQ>) -> ApiResult<Json<Value>> {
         },
         dir: q.dir.filter(|d| d == "in" || d == "out"),
     };
-    Ok(Json(json!({ "txns": db.txns(f).await? })))
+    Ok(Json(json!({ "txns": *db.txns(f).await? })))
 }
 
 pub async fn txn(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<views::TxnDetail>> {
@@ -616,14 +616,15 @@ pub async fn job_cancel(
 
 /// People I split with, what each owes, and their parts.
 pub async fn people(db: UserDb) -> ApiResult<Json<Value>> {
-    let (p, contacts) = db
-        .read(|v| {
+    let lists = db
+        .read_kept("people", |v| {
             Ok((
                 pennywise_store::split::people(&v.main)?,
                 pennywise_store::views::contacts(&v.main)?,
             ))
         })
         .await?;
+    let (p, contacts) = &*lists;
     Ok(Json(json!({ "people": p, "contacts": contacts })))
 }
 

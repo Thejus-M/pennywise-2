@@ -24,6 +24,8 @@
 	const t = $derived<any>(store.trips.find((x: any) => x.id === id) ?? null);
 	const year = new Date().getFullYear();
 	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
+	/** What the trip cost: less than nothing when more came back than was spent. */
+	const cost = (n: number) => (Number(n) < 0 ? '-' : '') + r(n);
 	const nameOf = (x: any) => M.transactionDisplayName(x, store.merchantNames);
 	const colorOf = (name: string) => store.categories.find((c: any) => c.name === name)?.color || 'var(--dim-4)';
 
@@ -131,7 +133,7 @@
 			<li>
 				<button class="tile" use:press onclick={() => (store.wide ? (catFilter = catFilter === c.category ? '' : c.category) : go('payments', c.category))} class:on={store.wide && catFilter === c.category}>
 					<span class="tn"><i style="background:{colorOf(c.category)}"></i>{c.category}</span>
-					<span class="tv">{r(c.amount)}</span>
+					<span class="tv">{cost(c.amount)}</span>
 					{#if c.budget != null}
 						<span class="tb {cb.tone}">of {r(c.budget)}</span>
 						<span class="tbar"><span class={cb.tone} style="width:{cb.pct * 100}%"></span></span>
@@ -179,7 +181,7 @@
 					<!-- money -->
 					<section in:rise={{ y: 6, duration: 200 }} class="card spentcard">
 						<span class="lbl">My spend</span>
-						<div class="big"><b>{r(t.total)}</b>{#if t.budget}<span class="of">of {r(t.budget)}</span>{/if}</div>
+						<div class="big"><b>{cost(t.total)}</b>{#if t.budget}<span class="of">of {r(t.budget)}</span>{/if}</div>
 						{#if t.budget}
 							<div class="bar {b.tone}"><span style="width:{b.pct * 100}%"></span></div>
 							<p class="line {b.tone}">
@@ -189,7 +191,7 @@
 								{:else}<b>{r(t.left)} under budget</b>{/if}
 							</p>
 						{:else}
-							<p class="line">{t.total ? `${r(t.perDaySpent)} a day` : 'Nothing spent yet'} · <button class="link" onclick={() => (editing = true)}>Set a budget</button></p>
+							<p class="line">{t.total ? `${cost(t.perDaySpent)} a day` : 'Nothing spent yet'} · <button class="link" onclick={() => (editing = true)}>Set a budget</button></p>
 						{/if}
 						{#if t.friends > 0}<p class="line"><b>{r(t.friends)}</b> more was for friends (split payments)</p>{/if}
 					</section>

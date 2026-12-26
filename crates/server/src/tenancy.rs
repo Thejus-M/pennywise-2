@@ -30,27 +30,85 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct Entry {
     vault: Mutex<Option<Vault>>,
-    /// Two more connections, for the long lists only (`UserDb::read`): a photo, a payment or a
+    /// More connections, for the long lists only (`UserDb::read`): a photo, a payment or a
     /// save does not wait behind them. They open and close with the vault.
     readers: [Mutex<Option<Vault>>; READERS],
-    turn: std::sync::atomic::AtomicUsize,
+    /// Somebody waits for a reader / a reader is free.
+    queue: Mutex<()>,
+    free: std::sync::Condvar,
+    /// Goes up with each change of the vault.
+    changes: std::sync::atomic::AtomicU64,
+    /// Long lists as they were worked out last. They go with a change and with the lock.
+    kept: Mutex<Kept>,
     last_used: Mutex<Instant>,
 }
 
-const READERS: usize = 2;
+#[derive(Default)]
+struct Kept {
+    changes: u64,
+    lists: HashMap<String, (Instant, Arc<dyn std::any::Any + Send + Sync>)>,
+}
+
+/// The app asks for about a dozen lists at once.
+const READERS: usize = 4;
+/// Some lists know the day, so none is kept for long.
+const KEEP: Duration = Duration::from_secs(300);
+const KEEP_LISTS: usize = 32;
 
 impl Entry {
-    /// A free reader, else the next one in turn.
+    /// The first reader that is free.
     fn reader(&self) -> std::sync::MutexGuard<'_, Option<Vault>> {
-        for r in &self.readers {
-            if let Ok(g) = r.try_lock() {
-                return g;
+        use std::sync::TryLockError::{Poisoned, WouldBlock};
+        let mut q = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            for r in &self.readers {
+                match r.try_lock() {
+                    Ok(g) => return g,
+                    Err(Poisoned(e)) => return e.into_inner(),
+                    Err(WouldBlock) => {}
+                }
             }
+            // A reader can get free just before the wait begins: so not for long.
+            q = self
+                .free
+                .wait_timeout(q, Duration::from_millis(10))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
-        let n = self.turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.readers[n % READERS]
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn changes(&self) -> u64 {
+        self.changes.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Something is saved: what was worked out before is old. Call it before the vault is free.
+    fn changed(&self) {
+        self.changes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = Kept::default();
+    }
+
+    fn kept<T: Send + Sync + 'static>(&self, key: &str) -> Option<Arc<T>> {
+        let k = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let (at, list) = k.lists.get(key)?;
+        (k.changes == self.changes() && at.elapsed() < KEEP)
+            .then(|| list.clone().downcast().ok())
+            .flatten()
+    }
+
+    /// `at`: what `changes` said before the list was read.
+    fn keep(&self, at: u64, key: String, list: Arc<dyn std::any::Any + Send + Sync>) {
+        let mut k = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if at != self.changes() {
+            return;
+        }
+        if k.changes != at || k.lists.len() >= KEEP_LISTS {
+            *k = Kept {
+                changes: at,
+                ..Default::default()
+            };
+        }
+        k.lists.insert(key, (Instant::now(), list));
     }
 
     fn touch(&self) {
@@ -69,6 +127,7 @@ impl Entry {
 
     /// Close the vault (checkpoint and close; the SQLCipher key is wiped on close).
     fn close(&self) {
+        self.changed();
         // The readers first: then the last one that closes can fold the WAL.
         for r in &self.readers {
             drop(r.lock().unwrap_or_else(PoisonError::into_inner).take());
@@ -109,11 +168,15 @@ impl Registry {
                 Arc::new(Entry {
                     vault: Mutex::new(None),
                     readers: Default::default(),
-                    turn: Default::default(),
+                    queue: Default::default(),
+                    free: Default::default(),
+                    changes: Default::default(),
+                    kept: Default::default(),
                     last_used: Mutex::new(Instant::now()),
                 })
             });
             entry.touch();
+            entry.changed();
             for (place, r) in entry.readers.iter().zip(readers) {
                 drop(
                     place
@@ -218,7 +281,7 @@ pub(crate) fn unlock(st: &AppState, who: &Unlocked) -> ApiResult<()> {
     }
     let vault = open_vault(st, who)?;
     let reader = || Vault::open_reader(&st.cfg().data, &who.vault_id, &who.dek);
-    let readers = [reader()?, reader()?];
+    let readers = [reader()?, reader()?, reader()?, reader()?];
     crate::feed::refresh(st, &vault);
     st.inner.registry.insert(vault, readers);
     after_unlock(st, who.vault_id.clone());
@@ -514,7 +577,12 @@ impl UserDb {
             let mut g = entry.vault.lock().unwrap_or_else(PoisonError::into_inner);
             let t1 = Instant::now();
             let v = g.as_mut().ok_or_else(ApiError::locked)?;
+            let saved = |v: &Vault| v.main.total_changes() + v.blobs.total_changes();
+            let before = saved(v);
             let r = f(v);
+            if saved(v) != before {
+                entry.changed();
+            }
             drop(g);
             vault_time::<F>(t0, t1);
             if !quiet {
@@ -543,6 +611,7 @@ impl UserDb {
             let r = f(v);
             drop(one);
             drop(g);
+            entry.free.notify_one();
             vault_time::<F>(t0, t1);
             if !quiet {
                 entry.touch();
@@ -550,6 +619,26 @@ impl UserDb {
             r
         })
         .await?
+    }
+
+    /// [`UserDb::read`], and the answer is kept until the vault changes. `key` names the list and
+    /// all it depends on.
+    pub(crate) async fn read_kept<T, F>(&self, key: impl Into<String>, f: F) -> ApiResult<Arc<T>>
+    where
+        T: Send + Sync + 'static,
+        F: FnOnce(&Vault) -> ApiResult<T> + Send + 'static,
+    {
+        let key = key.into();
+        if let Some(list) = self.entry.kept(&key) {
+            if !self.quiet {
+                self.entry.touch();
+            }
+            return Ok(list);
+        }
+        let at = self.entry.changes();
+        let list = Arc::new(self.read(f).await?);
+        self.entry.keep(at, key, list.clone());
+        Ok(list)
     }
 
     /// Rebuild this vault's calendar feed.
@@ -595,8 +684,11 @@ impl UserDb {
         self.read(|v| Ok(views::categories(&v.main)?)).await
     }
 
-    pub async fn txns(&self, f: TxnFilter) -> ApiResult<Vec<views::TxnRow>> {
-        self.read(move |v| Ok(views::txns(&v.main, &f)?)).await
+    pub async fn txns(&self, f: TxnFilter) -> ApiResult<Arc<Vec<views::TxnRow>>> {
+        self.read_kept(format!("txns {f:?}"), move |v| {
+            Ok(views::txns(&v.main, &f)?)
+        })
+        .await
     }
 
     pub async fn txn(&self, id: String) -> ApiResult<Option<views::TxnDetail>> {
@@ -801,5 +893,66 @@ impl UserDb {
             self.state.notify(&self.vault_id, seq);
         }
         Ok(json!({ "result": o.result, "replayed": o.replayed, "seq": seq }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A kept list goes with a change and with the lock, and one that was read before a change is
+    /// not kept after it.
+    #[test]
+    fn a_kept_list_is_never_older_than_the_vault() {
+        let e = Entry {
+            vault: Mutex::new(None),
+            readers: Default::default(),
+            queue: Default::default(),
+            free: Default::default(),
+            changes: Default::default(),
+            kept: Default::default(),
+            last_used: Mutex::new(Instant::now()),
+        };
+        let put = |at: u64, n: i32| e.keep(at, "n".into(), Arc::new(n));
+        put(e.changes(), 1);
+        assert_eq!(e.kept::<i32>("n").as_deref(), Some(&1));
+        assert!(e.kept::<i32>("m").is_none());
+        let before = e.changes();
+        e.changed();
+        assert!(e.kept::<i32>("n").is_none());
+        put(before, 1);
+        assert!(e.kept::<i32>("n").is_none());
+        put(e.changes(), 2);
+        e.close();
+        assert!(e.kept::<i32>("n").is_none());
+        assert!(e.kept.lock().unwrap().lists.is_empty());
+    }
+
+    /// More lists at once than readers: each waits for the first free one.
+    #[test]
+    fn many_lists_at_once_all_get_a_reader() {
+        let e = Arc::new(Entry {
+            vault: Mutex::new(None),
+            readers: Default::default(),
+            queue: Default::default(),
+            free: Default::default(),
+            changes: Default::default(),
+            kept: Default::default(),
+            last_used: Mutex::new(Instant::now()),
+        });
+        let all: Vec<_> = (0..20)
+            .map(|_| {
+                let e = e.clone();
+                std::thread::spawn(move || {
+                    let g = e.reader();
+                    std::thread::sleep(Duration::from_millis(5));
+                    drop(g);
+                    e.free.notify_one();
+                })
+            })
+            .collect();
+        for t in all {
+            t.join().unwrap();
+        }
     }
 }
