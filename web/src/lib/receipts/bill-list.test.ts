@@ -64,10 +64,15 @@ describe('what a bill saved and taxed', () => {
 });
 describe('linking', () => {
 	const t = (id: string, date: string, amount: number, x: object = {}) => ({ id, date, amount, ...x });
-	it('same day first by amount, then 3 days, taken ones last', () => {
+	it('the same amount first on any day, then the day, then the days around it', () => {
 		const c = linkCandidates(bill(), [t('a', '2026-12-09', -90), t('b', '2026-12-09', -100), t('c', '2026-12-11', -100), t('d', '2026-12-20', -100), t('e', '2026-12-09', 100), t('f', '2026-12-09', -100, { transferId: 'x' })], new Set(['b']));
-		expect(c.same.map((x) => x.t.id)).toEqual(['a', 'b']);
-		expect(c.near.map((x) => x.t.id)).toEqual(['c']);
+		expect(c.exact.map((x) => x.t.id)).toEqual(['c', 'd', 'b']);
+		expect(c.same.map((x) => x.t.id)).toEqual(['a']);
+		expect(c.near).toEqual([]);
+		// No date on the bill: the same amount still shows, the newest first.
+		expect(linkCandidates(bill({ date: '' }), [t('a', '2026-11-09', -100), t('b', '2026-12-09', -100), t('c', '2026-12-09', -7)], new Set()).exact.map((x) => x.t.id)).toEqual(['b', 'a']);
+		// The day of the photo counts too.
+		expect(linkCandidates(bill({ days: { printed: '2026-12-09', photo: '2026-12-20', from: '', file: false } }), [t('a', '2026-12-20', -7)], new Set()).same.map((x) => x.t.id)).toEqual(['a']);
 	});
 	it('says how far away a payment is', () => {
 		expect(dateNote('2026-12-09', '2026-12-09')).toBe('');

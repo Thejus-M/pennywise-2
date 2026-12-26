@@ -139,7 +139,7 @@ export function itemDetail(saved: any, people: { person: string; share: number }
 	const items = lines.map((l) => {
 		const a = assign?.[l.line];
 		const who = a ? [...(a.me === false ? [] : ['You']), ...names.filter((n) => (a.people ?? []).some((x: string) => low(x) === low(n)))] : ['You'];
-		return { line: l.line, people: who, mode: 'even' as Mode, values: {} };
+		return { line: l.line, people: who, mode: (a?.mode ?? 'even') as Mode, values: { ...a?.values } };
 	});
 	return { people: names, items, overrides: fixedTotals({ people: names, items, overrides: {} }, people, lines, paid), clubs: [], derived: true };
 }

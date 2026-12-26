@@ -17,6 +17,7 @@
 		amount,
 		title,
 		isClub = false,
+		qty = 1,
 		onunclub
 	}: {
 		draft: S.Draft;
@@ -24,6 +25,8 @@
 		amount: number;
 		title: string;
 		isClub?: boolean;
+		/** How many were bought: shares are then pieces. */
+		qty?: number;
 		onunclub?: () => void;
 	} = $props();
 
@@ -31,7 +34,8 @@
 	const everyone = $derived(['You', ...draft.people]);
 	const mode = $derived<S.Mode>(tick?.mode ?? 'even');
 	const rs = (n: number) => '₹' + M.formatGrouped(Number(n) || 0);
-	const MODES: [S.Mode, string, 'equals' | 'percent' | 'layers' | 'rupee'][] = [['even', 'Even', 'equals'], ['percent', 'Percent', 'percent'], ['shares', 'Shares', 'layers'], ['amount', 'Amount', 'rupee']];
+	const pieces = $derived(!isClub && qty > 1 && Number.isInteger(qty));
+	const MODES = $derived<[S.Mode, string, 'equals' | 'percent' | 'layers' | 'rupee'][]>([['even', 'Even', 'equals'], ['percent', 'Percent', 'percent'], ['shares', pieces ? 'Pieces' : 'Shares', 'layers'], ['amount', 'Amount', 'rupee']]);
 	const unit = $derived(mode === 'percent' ? '%' : mode === 'shares' ? '×' : '₹');
 	const parts = $derived(Object.fromEntries(lineShares(draft, rowKey as number, amount).map((p: any) => [p.name, p.amount])));
 	const total = $derived(tick ? tick.people.reduce((a, n) => a + (Number(tick.values[n]) || 0), 0) : 0);
@@ -77,7 +81,13 @@
 			{#each tick.people as n (n)}
 				<li>
 					<span class="nm">{n}</span>
-					{#if mode !== 'even'}
+					{#if mode === 'shares'}
+						<span class="step">
+							<button type="button" aria-label="One less for {n}" disabled={!(Number(tick.values[n]) > 0)} onclick={() => { draft = S.setValue(draft, rowKey, n, Math.max(0, (Number(tick.values[n]) || 0) - 1)); buzz('tap'); }}>−</button>
+							<label class="val"><input inputmode="decimal" value={tick.values[n] ?? ''} aria-label="{n}, {pieces ? 'pieces' : 'shares'}" onchange={(e) => (draft = S.setValue(draft, rowKey, n, Number(e.currentTarget.value)))} /></label>
+							<button type="button" aria-label="One more for {n}" onclick={() => { draft = S.setValue(draft, rowKey, n, (Number(tick.values[n]) || 0) + 1); buzz('tap'); }}>+</button>
+						</span>
+					{:else if mode !== 'even'}
 						<label class="val"><input inputmode="decimal" value={tick.values[n] ?? ''} aria-label="{n}, {unit}"
 							onchange={(e) => (draft = S.setValue(draft, rowKey, n, Number(e.currentTarget.value)))} /><span>{unit}</span></label>
 					{/if}
@@ -86,7 +96,7 @@
 			{/each}
 		</ul>
 		<p class="live" class:off={!ok}>
-			{#if mode === 'percent'}{total}% of 100%{:else if mode === 'amount'}{rs(total)} of {rs(amount)}{:else if mode === 'shares'}{total} share{total === 1 ? '' : 's'} of {rs(amount)}{:else}{rs(amount)} shared evenly{/if}
+			{#if mode === 'percent'}{total}% of 100%{:else if mode === 'amount'}{rs(total)} of {rs(amount)}{:else if mode === 'shares'}{pieces ? `${total} of ${qty} given` : `${total} share${total === 1 ? '' : 's'} of ${rs(amount)}`}{:else}{rs(amount)} shared evenly{/if}
 			{#if !ok}<b>{gap > 0 ? 'short' : 'over'} by {mode === 'percent' ? Math.abs(gap) + '%' : rs(Math.abs(gap))}</b>{:else}<span aria-hidden="true"> ✓</span>{/if}
 		</p>
 	{:else}
@@ -100,6 +110,8 @@
 <style>
 	.panel {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		container-type: inline-size;
 		gap: 10px;
 		padding: 10px 4px 12px;
 		margin: 2px 0 6px;
@@ -143,6 +155,19 @@
 		font-size: 11px;
 		font-weight: 700;
 	}
+	/* A phone: all four ways fit, and the amount stays on the paper. */
+	@container (max-width: 420px) {
+		.panel > div :global(.seg) { display: flex; }
+		.panel > div :global(.seg button) { flex: 1 1 auto; padding: 0 4px; }
+		.panel > div :global(.seg svg) { display: none; }
+		.vals li { gap: 6px; }
+		.step .val input { width: 3.2em; padding: 0 4px; text-align: center; }
+		.got { min-width: 0; }
+	}
+	.step { display: inline-flex; align-items: center; gap: 4px; }
+	.step button { width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--fill-hover); color: var(--fg); font-size: 20px; line-height: 1; cursor: pointer; }
+	.step button:active { transform: scale(0.92); }
+	.step button:disabled { opacity: 0.35; }
 	.chip.add {
 		--c: var(--dim-3, #888);
 		padding: 3px 14px;

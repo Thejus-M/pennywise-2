@@ -1401,8 +1401,8 @@ class Store {
 		this.write(['receipt-confirm', id], this.patchReceipt(id, { state: 'linked', transactionId: txnId, suggestedTxn: null, needsReview: false }));
 	}
 	/** Category and people per bill item (bill.assign). picks: one per line, 1-based. */
-	assignReceipt(id: string, picks: { line: number; category: string; subcategory: string; people: string[]; me: boolean }[], whole: Any = null) {
-		const assign = Object.fromEntries(picks.map((p) => [p.line, { category: p.category, subcategory: p.subcategory, people: p.people, me: p.me }]));
+	assignReceipt(id: string, picks: { line: number; category: string; subcategory: string; people: string[]; me: boolean; mode?: string; values?: Record<string, number> }[], whole: Any = null) {
+		const assign = Object.fromEntries(picks.map((p) => [p.line, { category: p.category, subcategory: p.subcategory, people: p.people, me: p.me, ...(p.mode ? { mode: p.mode, values: p.values } : {}) }]));
 		return this.write(['receipt-assign', id, JSON.stringify(picks), ...(whole ? [JSON.stringify(whole)] : [])], this.patchReceipt(id, { assign, assignWhole: whole, assignFresh: true }));
 	}
 	/** The payment's category, trip and note, set on the bill (all of it, each time). */

@@ -1,5 +1,6 @@
 // Per-device look settings: theme and text size, kept in localStorage.
 import { load, save } from '#lib/api.ts';
+import { pourTheme } from '#lib/motion.ts';
 
 export type Theme = 'system' | 'dark' | 'light';
 export type Size = 's' | 'm' | 'l';
@@ -45,19 +46,17 @@ export function toggleAmounts(): boolean {
 	return on;
 }
 
-/** Theme change with the circle reveal from the control that was pressed
- *  (or from the centre). Plain swap under reduced motion. */
-export function setThemeAnimated(value: string, from?: { clientX?: number; clientY?: number; currentTarget?: EventTarget | null } | null) {
-	let x: number | undefined;
-	let y: number | undefined;
-	const el = from?.currentTarget as HTMLElement | null | undefined;
-	if (el?.getBoundingClientRect) {
-		const r = el.getBoundingClientRect();
-		x = r.left + r.width / 2;
-		y = r.top + r.height / 2;
-	} else if (from?.clientX != null) {
-		x = from.clientX;
-		y = from.clientY;
-	}
-	import('#lib/motion.ts').then(({ revealTheme }) => revealTheme(() => setPref('theme', value), x, y));
+/** Is the page dark now, by the choice or by the device? */
+export function isDark(value = getPref('theme')): boolean {
+	return value === 'system' ? !matchMedia('(prefers-color-scheme: light)').matches : value === 'dark';
+}
+
+/** Change the theme. The old one runs down the screen; with no change to see, nothing moves. */
+export function setThemeAnimated(value: string) {
+	const apply = () => {
+		setPref('theme', value);
+		window.dispatchEvent(new Event('pw:theme'));
+	};
+	if (isDark(value) === isDark()) apply();
+	else pourTheme(apply);
 }

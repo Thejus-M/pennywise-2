@@ -1,6 +1,7 @@
 <script lang="ts">
-	// Pick the payment a bill was for: the same day first, nearest amount on top;
-	// other days (up to 3 away) behind one button. Search reaches any payment.
+	// Pick the payment a bill was for: the same amount first, on any day; then the
+	// other payments of that day; the days around it behind one button. Search
+	// reaches any payment. `short`: a few rows on a bill that waits, one tap links it.
 	import { store, M } from '#lib/store.svelte.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import AccountMark from '#lib/ui/AccountMark.svelte';
@@ -9,7 +10,7 @@
 	import { kindOf } from './kinds.ts';
 	import { dateNote, linkCandidates, notFetchedSince, takenFor, type Candidate } from './bill-list.ts';
 
-	let { receipt, onpick, oncancel }: { receipt: any; onpick: (txnId: string) => void; oncancel: () => void } = $props();
+	let { receipt, onpick, oncancel, short = false, not = '', onmore }: { receipt: any; onpick: (txnId: string) => void; oncancel?: () => void; short?: boolean; /** Already asked about. */ not?: string; onmore?: () => void } = $props();
 	let q = $state('');
 	let nearby = $state(false);
 
@@ -17,11 +18,13 @@
 	const taken = $derived(takenFor(receipt, store.receiptsByTxn));
 	const found = $derived(linkCandidates(receipt, store.transactions, taken));
 	const fits = (c: Candidate) => c.diff < 0.5;
-	// Nothing fits on the day itself: the days around it show at once.
-	const showNear = $derived(nearby || !found.same.some((c) => fits(c) && !c.taken));
+	const sure = $derived(found.exact.filter((c) => !c.taken && c.t.id !== not));
+	// Nothing fits: the days around it show at once.
+	const showNear = $derived(nearby || (!sure.length && !found.same.length));
 	const list = $derived.by<Candidate[]>(() => {
 		const s = q.trim().toLowerCase().replace(/[₹,]/g, '');
-		if (!s) return (showNear ? [...found.same, ...found.near] : found.same).slice(0, 24);
+		if (short) return (sure.length ? sure : [...found.same, ...found.near].filter((c) => !c.taken && c.t.id !== not)).slice(0, sure.length ? 4 : 3);
+		if (!s) return [...found.exact, ...found.same, ...(showNear ? found.near : [])].slice(0, 40);
 		return store.transactions
 			.filter((t: any) => t.amount > 0 === !!kindOf(receipt).income && (name(t).toLowerCase().includes(s) || String(Math.abs(t.amount)).includes(s)))
 			.slice(0, 24)
@@ -30,15 +33,16 @@
 	const stale = $derived(notFetchedSince(receipt.date, store.snap?.lastFetched ?? {}));
 </script>
 
-<section class="picker" aria-label="Link to a payment">
+{#if !short || list.length}
+<section class="picker" class:short aria-label={short ? 'Payments that fit' : 'Link to a payment'}>
 	<header>
-		<h3>{kindOf(receipt).ask}</h3>
-		<IconBtn icon="close" label="Close" tip="left" onclick={oncancel} />
+		<h3>{!short ? kindOf(receipt).ask : not ? 'Or this one?' : sure.length > 1 ? `${sure.length} payments have this amount` : sure.length ? 'This payment has the same amount' : 'Payments near this day'}</h3>
+		{#if short}<button class="more" onclick={onmore}>Show more</button>{:else}<IconBtn icon="close" label="Close" tip="left" onclick={() => oncancel?.()} />{/if}
 	</header>
-	<label class="search">
+	{#if !short}<label class="search">
 		<Icon name="search" size={16} />
-		<input bind:value={q} placeholder="Payee or amount" aria-label="Search payments" onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); if (q) q = ''; else oncancel(); } }} />
-	</label>
+		<input bind:value={q} placeholder="Payee or amount" aria-label="Search payments" onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); if (q) q = ''; else oncancel?.(); } }} />
+	</label>{/if}
 	{#if stale.length && !q}
 		<p class="warn"><Icon name="warning" size={15} /><span>{stale.join(', ')} not fetched since this bill, so its payment may not be here yet.</span></p>
 	{/if}
@@ -60,13 +64,14 @@
 				</button>
 			</li>
 		{:else}
-			<li class="none">{q ? 'No payment matches that.' : 'No payment within 3 days of this bill. Search to find another one.'}</li>
+			<li class="none">{q ? 'No payment matches that.' : 'No payment of this amount, and none within 5 days of this bill. Search to find another one.'}</li>
 		{/each}
 	</ul>
-	{#if !q && !showNear && found.near.length}
+	{#if !short && !q && !showNear && found.near.length}
 		<button class="near" onclick={() => (nearby = true)}><Icon name="calendar" size={15} /> Show {found.near.length} from the days around it</button>
 	{/if}
 </section>
+{/if}
 
 <style>
 	.picker { display: grid; gap: 8px; padding: 10px 10px 8px; border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--hairline); }
@@ -91,4 +96,5 @@
 	.none { padding: 10px 8px; font-size: 13px; color: var(--dim-2); }
 	.near { justify-self: start; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 650; }
 	@media (hover: hover) { .near:hover { background: var(--chip-hover); } }
+	.more { min-height: 40px; padding: 0 8px; border: 0; background: none; color: var(--accent-text, var(--accent)); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 </style>

@@ -106,11 +106,19 @@ pub(crate) fn main_picks(
     for p in &mut out {
         let mut people: Vec<String> = Vec::with_capacity(p.people.len());
         for n in &p.people {
-            let n = main_name(tx, n)?;
-            if !people.contains(&n) {
-                people.push(n);
+            let main = main_name(tx, n)?;
+            if main != *n
+                && let Some(v) = p.values.remove(n)
+            {
+                *p.values.entry(main.clone()).or_default() += v;
+            }
+            if !people.contains(&main) {
+                people.push(main);
             }
         }
+        // Only who is on the item has a part of it.
+        p.values
+            .retain(|n, _| n == "You" && p.me || people.contains(n));
         p.people = people;
     }
     Ok(out)
@@ -393,6 +401,7 @@ fn in_picks(d: &mut Value, old: &str, new: &str) -> bool {
         .flatten()
     {
         hit |= p.get_mut("people").is_some_and(|l| in_list(l, old, new));
+        hit |= p.get_mut("values").is_some_and(|m| in_keys(m, old, new));
     }
     if let Some(w) = d.get_mut("assign_whole") {
         hit |= w.get_mut("people").is_some_and(|l| in_list(l, old, new));
