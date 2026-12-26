@@ -1,47 +1,57 @@
 <script lang="ts">
-	// Pick the payment a bill was for: the same amount first, within three months; then
-	// the other payments of that day; the days around it behind one button. Older ones,
-	// in the list and in a search, show after a press on "Show older". `short`: a few rows on a bill that waits, one tap links it.
+	// Pick the payment a bill was for. Everything counts from the bill's own date, however old the
+	// bill is: the same amount first, then nearly the same amount, then the other payments of those
+	// days, with more days on a press. A search looks in every month, the nearest to the bill first.
+	// `short`: a few rows on a bill that waits, one tap links it.
 	import { store, M } from '#lib/store.svelte.ts';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import AccountMark from '#lib/ui/AccountMark.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import IconBtn from '#lib/ui/IconBtn.svelte';
 	import { kindOf } from './kinds.ts';
-	import { dateNote, isRecent, linkCandidates, notFetchedSince, takenFor, type Candidate } from './bill-list.ts';
+	import { AROUND, dateNote, linkCandidates, notFetchedSince, searchCandidates, takenFor, type Candidate } from './bill-list.ts';
 
 	let { receipt, onpick, oncancel, short = false, not = '', onmore }: { receipt: any; onpick: (txnId: string) => void; oncancel?: () => void; short?: boolean; /** Already asked about. */ not?: string; onmore?: () => void } = $props();
 	let q = $state('');
-	let nearby = $state(false);
-	let old = $state(false);
+	let around = $state(AROUND[0]);
+	let far = $state(false);
 
 	const name = (t: any) => M.transactionDisplayName(t, store.merchantNames);
 	const taken = $derived(takenFor(receipt, store.receiptsByTxn));
-	const found = $derived(linkCandidates(receipt, store.transactions, taken, store.today));
+	const found = $derived(linkCandidates(receipt, store.transactions, taken, store.today, around));
 	const fits = (c: Candidate) => c.diff < 0.5;
 	const sure = $derived(found.exact.filter((c) => !c.taken && c.t.id !== not));
-	// Nothing fits: the days around it show at once.
-	const showNear = $derived(nearby || (!sure.length && !found.same.length));
 	const s = $derived(q.trim().toLowerCase().replace(/[₹,]/g, ''));
-	/** What the search finds: within three months, and older. */
-	const hits = $derived.by(() => {
-		const all = s ? store.transactions.filter((t: any) => t.amount > 0 === !!kindOf(receipt).income && (name(t).toLowerCase().includes(s) || String(Math.abs(t.amount)).includes(s))) : [];
-		return { recent: all.filter((t: any) => isRecent(receipt, t, store.today)), older: all.filter((t: any) => !isRecent(receipt, t, store.today)) };
+	const free = (c: Candidate) => !c.taken && c.t.id !== not;
+	type Group = { title: string; rows: Candidate[] };
+	const groups = $derived.by<Group[]>(() => {
+		const all: Group[] = short
+			? [{ title: '', rows: sure.length ? sure.slice(0, 4) : [...found.alike, ...found.near].filter(free).slice(0, 3) }]
+			: s
+				? [{ title: '', rows: searchCandidates(receipt, store.transactions.filter((t: any) => t.amount > 0 === !!kindOf(receipt).income && (name(t).toLowerCase().includes(s) || String(Math.abs(t.amount)).includes(s))), taken, store.today) }]
+				: [
+						{ title: 'Same amount', rows: found.exact },
+						{ title: 'Nearly the same amount', rows: found.alike },
+						{ title: receipt.date ? `Around ${M.formatDate(receipt.date)}` : 'The last days', rows: found.near },
+						...(far ? [{ title: 'Same amount, months away', rows: found.far }] : [])
+					];
+		return all.filter((g) => g.rows.length);
 	});
-	const hidden = $derived(old ? 0 : s ? hits.older.length : found.older.length);
-	const list = $derived.by<Candidate[]>(() => {
-		if (short) return (sure.length ? sure : [...found.same, ...found.near].filter((c) => !c.taken && c.t.id !== not)).slice(0, sure.length ? 4 : 3);
-		if (!s) return [...found.exact, ...found.same, ...(showNear ? found.near : []), ...(old ? found.older : [])].slice(0, 60);
-		return [...hits.recent.slice(0, 24), ...(old ? hits.older.slice(0, 40) : [])]
-			.map((t: any) => ({ t, diff: Math.abs(Math.abs(t.amount) - Math.abs(Number(receipt.total) || 0)), days: null, taken: taken.has(t.id) }));
-	});
+	/** The next step that shows more payments, not an empty one. */
+	function widen() {
+		const now = found.near.length;
+		for (const n of AROUND.filter((x) => x > around)) {
+			around = n;
+			if (found.near.length > now) break;
+		}
+	}
 	const stale = $derived(notFetchedSince(receipt.date, store.snap?.lastFetched ?? {}));
 </script>
 
-{#if !short || list.length}
+{#if !short || groups.length}
 <section class="picker" class:short aria-label={short ? 'Payments that fit' : 'Link to a payment'}>
 	<header>
-		<h3>{!short ? kindOf(receipt).ask : not ? 'Or this one?' : sure.length > 1 ? `${sure.length} payments have this amount` : sure.length ? 'This payment has the same amount' : 'Payments near this day'}</h3>
+		<h3>{!short ? kindOf(receipt).ask : not ? 'Or this one?' : sure.length > 1 ? `${sure.length} payments have this amount` : sure.length ? 'This payment has the same amount' : found.alike.some(free) ? 'Nearly the same amount' : 'Payments near this day'}</h3>
 		{#if short}<button class="more" onclick={onmore}>Show more</button>{:else}<IconBtn icon="close" label="Close" tip="left" onclick={() => oncancel?.()} />{/if}
 	</header>
 	{#if !short}<label class="search">
@@ -52,7 +62,9 @@
 		<p class="warn"><Icon name="warning" size={15} /><span>{stale.join(', ')} not fetched since this bill, so its payment may not be here yet.</span></p>
 	{/if}
 	<ul>
-		{#each list as c (c.t.id)}
+		{#each groups as g (g.title)}
+		{#if g.title}<li class="head">{g.title}</li>{/if}
+		{#each g.rows as c (c.t.id)}
 			{@const network = M.cardNetwork(c.t, store.cardOverviews)}
 			{@const note = dateNote(receipt.date, c.t.date)}
 			<li>
@@ -68,15 +80,16 @@
 					<span class="num amt">{M.formatAmount(c.t)}</span>
 				</button>
 			</li>
+		{/each}
 		{:else}
-			<li class="none">{q ? `No payment ${old ? '' : 'of these 3 months '}matches that.` : 'No payment of this amount, and none within 5 days of this bill. Search to find another one.'}</li>
+			<li class="none">{q ? 'No payment matches that.' : `No payment of this amount, and none within ${around} days of this bill. Show more days, or search.`}</li>
 		{/each}
 	</ul>
-	{#if !short && !q && !showNear && found.near.length}
-		<button class="near" onclick={() => (nearby = true)}><Icon name="calendar" size={15} /> Show {found.near.length} from the days around it</button>
+	{#if !short && !q && found.more}
+		<button class="near" onclick={widen}><Icon name="calendar" size={15} /> Show {found.more} more from the days around it</button>
 	{/if}
-	{#if !short && hidden}
-		<button class="near" onclick={() => (old = true)}><Icon name="clock" size={15} /> Show {hidden > 40 ? '' : hidden + ' '}older {hidden === 1 ? 'payment' : 'payments'}</button>
+	{#if !short && !q && !far && found.far.length}
+		<button class="near" onclick={() => (far = true)}><Icon name="clock" size={15} /> Show {found.far.length} with this amount, months away</button>
 	{/if}
 </section>
 {/if}
@@ -103,6 +116,7 @@
 	.tag.day { color: var(--pending); }
 	.amt { font-size: 14px; font-weight: 700; white-space: nowrap; }
 	.none { padding: 10px 8px; font-size: 13px; color: var(--dim-2); }
+	.head { padding: 8px 8px 2px; font-size: 12px; font-weight: 700; color: var(--dim-2); }
 	.near { justify-self: start; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); font-size: 13px; font-weight: 650; }
 	@media (hover: hover) { .near:hover { background: var(--chip-hover); } }
 	.more { min-height: 40px; padding: 0 8px; border: 0; background: none; color: var(--accent-text, var(--accent)); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
