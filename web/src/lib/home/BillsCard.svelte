@@ -3,13 +3,12 @@
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { tidy, billView, differenceText } from '#lib/bills.ts';
-	import { creditTone } from '#lib/insights.ts';
+	import Limits from '#lib/bills/Limits.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import NetworkMark from '#lib/ui/NetworkMark.svelte';
 
 	const r = (n: number) => '₹' + M.formatGrouped(n);
 	const tone = (t: string) => (t === 'debit' ? 'var(--debit)' : t === 'credit' ? 'var(--credit)' : t === 'pending' ? 'var(--pending)' : 'var(--fg)');
-	const total = $derived(store.creditTotal);
 	const differ = $derived(store.cardList.filter((c: any) => differenceText(c)));
 	const days = (iso: string) => (iso ? M.daysUntil(iso) : null);
 </script>
@@ -42,15 +41,9 @@
 	</table>
 	{/if}
 	{#each differ as c (c.last4)}
-		<p class="differs"><a href="/bills">{c.bank} ••{c.last4}: the payments do not add up to the bank's figure</a></p>
+		<p class="differs"><a href="/bills">{String(c.bank).toUpperCase()} ••{c.last4}: {differenceText(c)}</a></p>
 	{/each}
-	{#if total.limit > 0}
-		<div class="limit">
-			<span>Credit used <span class="num">{r(total.used)}</span> of <span class="num">{r(total.limit)}</span></span>
-			<span class="bar-cell"><span style="width: max(2px, {Math.min(100, total.percent)}%); background: {creditTone(total.percent)}"></span></span>
-			<b>{Math.round(total.percent)}%</b>
-		</div>
-	{/if}
+	<Limits brief />
 </section>
 
 <style>
@@ -68,15 +61,6 @@
 		background: color-mix(in srgb, var(--t) 15%, transparent);
 	}
 	.name { color: inherit; text-decoration: none; }
-	.limit {
-		display: grid;
-		grid-template-columns: auto 1fr auto;
-		align-items: center;
-		gap: 10px;
-		margin-top: 10px;
-		font-size: 12px;
-		color: var(--dim-2);
-	}
 	.differs {
 		margin: 8px 0 0;
 		font-size: 12px;

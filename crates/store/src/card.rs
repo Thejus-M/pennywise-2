@@ -287,6 +287,16 @@ pub fn balance(
     ))
 }
 
+/// SBI shows a card's payments some days after its total has them.
+fn lists_late(conn: &Connection, account_id: &str) -> crate::Result<bool> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM connector_account WHERE account_id = ?1 AND deleted_at IS NULL \
+             AND ext_ref LIKE 'sbi:card:%')",
+        )?
+        .query_row([account_id], |r| r.get(0))?)
+}
+
 /// `balance` for any account: another kind than a card keeps its ledger.
 pub fn balance_of(
     conn: &Connection,
@@ -295,11 +305,24 @@ pub fn balance_of(
     ledger: i64,
     gap: Option<i64>,
 ) -> crate::Result<i64> {
-    if kind == "credit_card" {
-        balance(conn, account_id, ledger, gap)
-    } else {
-        Ok(ledger)
+    if kind != "credit_card" {
+        return Ok(ledger);
     }
+    let shown = balance(conn, account_id, ledger, gap)?;
+    // A bill paid from another account that the card does not show yet.
+    let waits: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM transfer_link WHERE deleted_at IS NULL AND state = 'linked' \
+             AND kind = 'card_bill' AND in_txn_id IS NULL)",
+        )?
+        .query_row([], |r| r.get(0))?;
+    if !waits && !lists_late(conn, account_id)? {
+        return Ok(shown);
+    }
+    Ok(cards(conn, crate::delivery::today(conn)?)?
+        .iter()
+        .find(|c| c.account_id == account_id)
+        .map_or(shown, |c| -c.parts.owed_minor))
 }
 
 /// How much more the bank says is owed than the payments up to its figure add
@@ -979,7 +1002,6 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
             })
         })?
         .collect::<std::result::Result<_, _>>()?;
-    let n_cards = out.len();
     let went = crate::transfer::went(conn)?;
     for c in &mut out {
         // Bills paid to this card whose card side no fetch has read yet.
@@ -1027,31 +1049,22 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
                    (t.account_id = ?1 AND t.amount_minor > 0) \
                    OR (EXISTS (SELECT 1 FROM transfer_link l WHERE l.out_txn_id = t.id AND l.deleted_at IS NULL \
                          AND l.state = 'linked' AND l.kind = 'card_bill' AND l.in_txn_id IS NULL \
-                         AND (?5 = 1 OR (?4 IS NOT NULL AND t.text LIKE '%' || ?4 || '%') \
-                              OR t.id IN (SELECT value FROM json_each(?6)))) \
+                         AND t.id IN (SELECT value FROM json_each(?4))) \
                        AND NOT EXISTS (SELECT 1 FROM txn c WHERE c.account_id = ?1 AND c.amount_minor = -t.amount_minor \
                          AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.status <> 'void' \
+                         AND NOT EXISTS (SELECT 1 FROM transfer_link m WHERE m.in_txn_id = c.id \
+                           AND m.deleted_at IS NULL AND m.state = 'linked') \
                          AND abs(julianday(c.booked_on) - julianday(t.booked_on)) <= 3))) \
                  ORDER BY t.booked_on",
             )?;
             let payments: Vec<Payment> = ps
-                .query_map(
-                    params![
-                        c.account_id,
-                        closes,
-                        until,
-                        c.last4,
-                        (n_cards == 1) as i64,
-                        mine
-                    ],
-                    |r| {
-                        Ok(Payment {
-                            txn_id: r.get(0)?,
-                            booked_on: r.get(1)?,
-                            amount_minor: r.get(2)?,
-                        })
-                    },
-                )?
+                .query_map(params![c.account_id, closes, until, mine], |r| {
+                    Ok(Payment {
+                        txn_id: r.get(0)?,
+                        booked_on: r.get(1)?,
+                        amount_minor: r.get(2)?,
+                    })
+                })?
                 .collect::<std::result::Result<_, _>>()?;
             let paid: i64 = payments.iter().map(|p| p.amount_minor).sum();
             let left = (amount - paid).max(0);
@@ -1182,28 +1195,53 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         _ => 0,
     };
     // Paid from another account after the page, and the card has no line of it yet.
-    let not_on_card: i64 = match newest {
+    let (not_on_card, from_elsewhere): (i64, i64) = match newest {
         Some(b) => {
             let mut own = conn.prepare_cached("SELECT account_id = ?2 FROM txn WHERE id = ?1")?;
-            let mut sum = 0;
-            for p in b
-                .payments
-                .iter()
-                .filter(|p| reading_on.as_ref().is_none_or(|on| p.booked_on > *on))
-            {
-                if !own.query_row(params![p.txn_id, c.account_id], |r| r.get::<_, bool>(0))? {
+            let opened: String = conn.query_row(
+                "SELECT opening_date FROM account WHERE id = ?1",
+                [&c.account_id],
+                |r| r.get(0),
+            )?;
+            // With no figure of the bank, the starting balance knows what came before it.
+            let on = reading_on.as_ref().unwrap_or(&opened);
+            // Paid on the day of the page itself: before the page was read, or after?
+            let not_shown = |p: &Payment, so_far: i64| {
+                page.filter(|_| reading_on.is_some()).is_some_and(|g| {
+                    let last = g.last_payment.map(i64::abs);
+                    let is_last = last.is_some_and(|l| (0..100).contains(&(p.amount_minor - l)));
+                    let counted = g.figures.credits.is_some_and(|k| k >= so_far - 99);
+                    (last.is_some() || g.figures.credits.is_some()) && !is_last && !counted
+                })
+            };
+            let (mut sum, mut so_far, mut elsewhere) = (0, 0, 0);
+            for p in &b.payments {
+                so_far += p.amount_minor;
+                let after = p.booked_on > *on || (p.booked_on == *on && not_shown(p, so_far));
+                let own_line: bool =
+                    own.query_row(params![p.txn_id, c.account_id], |r| r.get(0))?;
+                if !own_line {
+                    elsewhere += p.amount_minor;
+                }
+                if after && !own_line {
                     sum += p.amount_minor;
                 }
             }
-            sum
+            (sum, elsewhere)
         }
-        None => 0,
+        None => (0, 0),
     };
     // The card owes that much less: else a paid bill comes back as the "next" one. A bill
     // rounded up to the rupee leaves some paise: that is not money that the card holds.
     let owed = match owed - not_on_card {
         o if not_on_card > 0 && owed > 0 && o < 0 && o > -rule::GAP_FROM_MINOR => 0,
         o => o,
+    };
+    // SBI's total and its list of payments do not change on the same day: the larger one counts.
+    let owed = if gap.is_some() && lists_late(conn, &c.account_id)? {
+        owed.max(-ledger - from_elsewhere)
+    } else {
+        owed
     };
     c.not_on_card = not_on_card;
     c.parts = rule::parts(
@@ -1272,7 +1310,7 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
                 .or_else(|| same.and_then(|b| b.min_due_minor)),
             paid_minor: page
                 .and_then(|p| p.figures.credits)
-                .map_or(found, |k| k + credits_after),
+                .map_or(found, |k| k + credits_after + not_on_card),
             paid_marked: same.is_some_and(|b| b.paid_marked),
         });
     }

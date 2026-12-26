@@ -2073,3 +2073,165 @@ fn the_copy_check_reads_only_the_days_near_a_payment() {
         "{plan:#?}"
     );
 }
+
+/// A bill of ₹4,320.40 on the first card, read on 10 Dec, and a savings account to pay it from.
+fn with_a_bill(cards: &[&str], page_of: impl Fn(&mut ReadCard)) -> (V, String) {
+    let mut v = vault("hdfc");
+    let reads: Vec<Card> = cards
+        .iter()
+        .map(|e| {
+            let mut p = page(e, 4_320_40, 0, 0, 4_320_40).unwrap();
+            p.closes_on = Some("2026-12-01".into());
+            p.due_on = Some("2026-12-20".into());
+            p.statement_day = Some(1);
+            page_of(&mut p);
+            Card {
+                ext_ref: e,
+                lines: &[("2026-11-20", -4_320_40, "SHOES")],
+                owed: 4_320_40,
+                page: Some(p),
+            }
+        })
+        .collect();
+    v.fetch("2026-12-10", &reads);
+    let bank = v
+        .run(
+            "account.create",
+            json!({ "name": "Demo savings", "kind": "savings", "opening_date": "2026-11-01" }),
+        )
+        .unwrap()
+        .1["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    (v, bank)
+}
+
+impl V {
+    fn pay(&mut self, bank: &str, day: &str, amount: i64, text: &str, note: &str) -> String {
+        let id = self
+            .run("txn.create", json!({ "account_id": bank, "booked_on": day, "direction": "out", "amount": format!("{}.{:02}", amount / 100, amount % 100), "text": text }))
+            .unwrap()
+            .1["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        if !note.is_empty() {
+            self.run("txn.note", json!({ "id": id, "note": note }))
+                .unwrap();
+        }
+        self.run("transfer.scan", json!({ "all": true })).unwrap();
+        id
+    }
+}
+
+#[test]
+fn a_bill_of_another_card_leaves_this_card_alone() {
+    let (mut v, bank) = with_a_bill(&[ONE], |_| ());
+    v.pay(
+        &bank,
+        "2026-12-11",
+        3_000_00,
+        "UPI/DR/123456789012/AMAZON PAY/YESB/x",
+        "ICICI card bill",
+    );
+    assert_eq!(v.first("2026-12-12").0, 4_320_40);
+    // The digits of a reference are not the digits of a card.
+    let (mut v, bank) = with_a_bill(&[ONE, TWO], |_| ());
+    let id = v.pay(
+        &bank,
+        "2026-12-11",
+        3_000_00,
+        "UPI/DR/123456900212/AMAZON PAY/YESB/x",
+        "",
+    );
+    let one = v.cards("2026-12-12")[0].account_id.clone();
+    v.run(
+        "transfer.link",
+        json!({ "out_txn_id": id, "kind": "card_bill", "card_id": one }),
+    )
+    .unwrap();
+    let owed: Vec<i64> = v
+        .cards("2026-12-12")
+        .iter()
+        .map(|c| c.parts.owed_minor)
+        .collect();
+    assert_eq!(owed, [1_320_40, 4_320_40]);
+}
+
+#[test]
+fn another_card_means_no_card_of_the_app() {
+    let (mut v, bank) = with_a_bill(&[ONE], |_| ());
+    let id = v.pay(&bank, "2026-12-11", 4_320_40, "NETBANKING TRANSFER", "");
+    v.run(
+        "transfer.link",
+        json!({ "out_txn_id": id, "kind": "card_bill", "card_id": "" }),
+    )
+    .unwrap();
+    assert_eq!(v.first("2026-12-12").0, 4_320_40);
+    assert_eq!(v.cards("2026-12-12")[0].statements[0].state, "not_paid");
+}
+
+#[test]
+fn a_bill_paid_after_the_page_was_read_that_same_day_is_paid() {
+    let pay = "UPI/DR/123456789012/AMAZON PAY/YESB/x";
+    for day in ["2026-12-10", "2026-12-11"] {
+        let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+        v.pay(&bank, day, 4_321_00, pay, "");
+        let c = v.cards("2026-12-12").remove(0);
+        assert_eq!((c.parts.left_minor, c.parts.cycle_minor), (0, 0), "{day}");
+        assert_eq!(c.statements[0].state, "paid", "{day}");
+        assert_eq!(c.bill.unwrap().paid_minor, 4_321_00, "{day}");
+        v.first("2026-12-12"); // every page says the same
+    }
+    // The page has it already: it is counted once.
+    let (mut v, bank) = with_a_bill(&[ONE], |p| {
+        p.figures.credits = Some(1_000_00);
+        p.last_payment = Some(1_000_00);
+        p.last_payment_on = Some("2026-12-10".into());
+    });
+    let id = v.pay(&bank, "2026-12-10", 1_000_00, pay, "HDFC card bill");
+    assert!(
+        pennywise_store::transfer::went(&v.v.main)
+            .unwrap()
+            .contains_key(&id)
+    );
+    assert_eq!(v.first("2026-12-12").0, 4_320_40);
+}
+
+/// SBI's total moves first and its payments come later, or the other way: the larger one shows.
+#[test]
+fn an_sbi_card_shows_the_larger_of_its_total_and_its_payments() {
+    let e = "sbi:card:9001";
+    let read = |v: &mut V, day: &str, lines: Lines, owed: i64| {
+        let mut p = page(e, owed, 0, 0, 0).unwrap();
+        p.figures = BankFigures {
+            outstanding: Some(owed),
+            ..Default::default()
+        };
+        v.fetch(
+            day,
+            &[Card {
+                ext_ref: e,
+                lines,
+                owed,
+                page: Some(p),
+            }],
+        );
+    };
+    let mut v = vault("sbi");
+    let tea = ("2026-12-02", -100_00, "TEA");
+    read(&mut v, "2026-12-05", &[tea], 100_00);
+    assert_eq!(v.first("2026-12-05").0, 100_00);
+    // The total has a payment that the list does not have.
+    read(&mut v, "2026-12-08", &[tea], 600_00);
+    assert_eq!(v.first("2026-12-08").0, 600_00);
+    // The list is ahead of the total.
+    read(
+        &mut v,
+        "2026-12-09",
+        &[tea, ("2026-12-08", -900_00, "SHOES")],
+        600_00,
+    );
+    assert_eq!(v.first("2026-12-09").0, 1_000_00);
+}

@@ -96,12 +96,15 @@ export function differenceText(c: any): string {
 	const d = c?.p2?.difference;
 	if (!d) return '';
 	const by = money(Math.abs(d.more));
-	const since = d.since ? `, since ${M.formatDate(d.since)}` : '';
-	const why =
-		d.more > 0
-			? `The payments here are ${by} short of what ${c.bank} says you owe${since}. A payment may be missing.`
-			: `The payments here add up to ${by} more than ${c.bank} says you owe${since}. A payment may be counted twice, or a refund may be missing.`;
-	return why + (d.canBeUnsettled ? ' It can also be a payment the bank has not settled yet.' : '');
+	return d.more > 0 ? `${c.bank} says ${by} more than the payments here.` : `The payments here are ${by} more than ${c.bank} says.`;
+}
+/** The likely reason, in one line. SBI's total and its list of payments do not change on the same day. */
+export function differenceWhy(c: any): string {
+	const d = c?.p2?.difference;
+	if (!d) return '';
+	if (c.bank === 'SBI') return 'SBI often updates late. The larger amount is shown.';
+	if (d.canBeUnsettled) return 'A payment is not settled yet, or is missing.';
+	return d.more > 0 ? 'A payment may be missing.' : 'A payment may be here twice, or a refund is missing.';
 }
 
 /** A bill that closed after the last fetch: its amount is not known, so it is said, not guessed. */
