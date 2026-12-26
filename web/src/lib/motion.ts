@@ -296,28 +296,61 @@ export function pageDirection(from: string | undefined, to: string | undefined):
 	return b > a ? 'forward' : 'back';
 }
 
-/** Theme reveal: the new theme spreads as a circle from (x, y). */
-export function revealTheme(apply: () => void, x?: number, y?: number) {
-	const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void> } };
-	if (!doc.startViewTransition || reduced()) {
-		apply();
-		return;
-	}
-	const cx = x ?? innerWidth / 2;
-	const cy = y ?? innerHeight / 2;
-	const r = Math.hypot(Math.max(cx, innerWidth - cx), Math.max(cy, innerHeight - cy));
-	document.documentElement.classList.add('theme-vt');
+/** How far each column of the liquid runs ahead (0) or behind (1): a few fat drips, no two alike, and
+ *  calm at both edges. `n` columns from left to right. */
+export function drips(n: number, seed: number): number[] {
+	const rnd = (i: number) => Math.abs(Math.sin(seed * 7.13 + i * 12.9898) * 43758.5453) % 1;
+	const m = Math.max(4, Math.round(n / 16));
+	// Round tongues side by side: steep sides and a full tip, as a drop has. Some are long, some are short.
+	const drop = Array.from({ length: m }, (_, i) => ({ at: (i + 0.5 + (rnd(i) - 0.5) * 0.5) / m, wide: (0.62 + rnd(i + 31) * 0.25) / m, long: i % 2 ? 0.25 + rnd(i + 57) * 0.35 : 0.6 + rnd(i + 57) * 0.4 }));
+	const raw = Array.from({ length: n }, (_, i) => {
+		const x = i / (n - 1);
+		let y = 0;
+		for (const d of drop) {
+			const away = Math.abs(x - d.at) / d.wide;
+			if (away < 1) y = Math.max(y, d.long * Math.sqrt(0.5 + 0.5 * Math.cos(away * Math.PI)));
+		}
+		return 1 - y;
+	});
+	// The valleys between two drops are round too.
+	const soft = (v: number[]) => v.map((y, i) => ((v[i - 1] ?? y) + 2 * y + (v[i + 1] ?? y)) / 4);
+	for (let i = 0; i < 3; i++) raw.splice(0, n, ...soft(raw));
+	const lo = Math.min(...raw);
+	const hi = Math.max(...raw);
+	return raw.map((v) => (v - lo) / (hi - lo || 1));
+}
+
+/** The edge of the liquid at `t` (0 to 1) as a clip: what is left of the old theme, below the edge. */
+export function liquid(t: number, late: number[]): string {
+	const edge = late.map((d, i) => {
+		// Each drip starts a little later and falls faster and faster, as liquid does.
+		const own = Math.min(1, Math.max(0, (t - d * 0.2) / 0.8));
+		return `${((i / (late.length - 1)) * 100).toFixed(2)}% ${(own * own * (1.6 - 0.6 * own) * 101).toFixed(2)}%`;
+	});
+	return `polygon(${edge.join(',')},100% 101%,0% 101%)`;
+}
+
+/** The theme changes at once, and the old one runs down the screen like liquid. */
+export function pourTheme(apply: () => void) {
+	const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void>; finished?: Promise<void>; skipTransition?: () => void } };
+	if (!doc.startViewTransition || reduced() || document.visibilityState === 'hidden') return apply();
+	const root = document.documentElement;
+	root.classList.add('theme-vt');
+	const late = drips(innerWidth < 700 ? 80 : 160, Math.random() * 6);
 	const vt = doc.startViewTransition(apply);
+	pouring = vt;
 	vt.ready
 		.then(() => {
-			document.documentElement.animate(
-				{ clipPath: [`circle(0px at ${cx}px ${cy}px)`, `circle(${r}px at ${cx}px ${cy}px)`] },
-				{ duration: 520, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', pseudoElement: '::view-transition-new(root)' }
+			root.animate(
+				{ clipPath: Array.from({ length: 31 }, (_, i) => liquid(i / 30, late)) },
+				{ duration: 950, easing: 'linear', fill: 'forwards', pseudoElement: '::view-transition-old(root)' }
 			);
 		})
 		.catch(() => undefined);
-	(vt as unknown as { finished?: Promise<void> }).finished?.finally(() => document.documentElement.classList.remove('theme-vt'));
+	// A second press ends the first one: only the last takes the mark away.
+	void Promise.resolve(vt.finished).catch(() => undefined).finally(() => pouring === vt && root.classList.remove('theme-vt'));
 }
+let pouring: unknown;
 
 // ---- touch helpers: swipe actions, hold to confirm, collapse ---------------
 

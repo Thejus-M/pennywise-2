@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { onMorePage } from '#lib/settings/index.ts';
 	import { store } from '#lib/store.svelte.ts';
+	import ThemeButton from '#lib/ui/ThemeButton.svelte';
 	import { glide, press, replay } from '#lib/motion.ts';
 	import { install } from '#lib/install.svelte.ts';
 	import { toggleAmounts } from '#lib/prefs.ts';
@@ -63,6 +64,7 @@
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14" /></svg>
 		</button>
 	{/if}
+	<div class="theme"><ThemeButton /></div>
 	<button class="eye" title={hidden ? 'Show amounts (H)' : 'Hide amounts (H)'} aria-label={hidden ? 'Show amounts' : 'Hide amounts'} aria-pressed={hidden} use:press onclick={() => toggleAmounts()}>
 		<svg viewBox="0 0 24 24" aria-hidden="true"><path d={hidden ? 'M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.4 5.2A9.7 9.7 0 0 1 12 5c5 0 9 5 9 7a12 12 0 0 1-2.6 3.4M6.1 6.1C3.9 7.6 3 10.4 3 12c0 2 4 7 9 7a9.5 9.5 0 0 0 4.3-1' : 'M3 12s3.5-7 9-7 9 7 9 7-3.5 7-9 7-9-7-9-7z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'} /></svg>
 	</button>
@@ -217,6 +219,8 @@
 			transform: rotate(335deg);
 		}
 	}
+	.theme { margin: auto 0 -14px; }
+	.theme ~ .eye { margin-top: 0; }
 	.kbd-hint {
 		font-family: var(--mono);
 		font-size: 11px;
@@ -248,6 +252,7 @@
 	/* A laptop's window: every item and the fetch button fit without a scroll. */
 	@media (max-height: 960px) {
 		.rail { gap: 8px; padding: 12px 0 10px; }
+		.theme { margin-bottom: -6px; }
 		ul { gap: 1px; }
 		ul a { gap: 1px; padding: 2px 0; }
 		.pill { height: 28px; }

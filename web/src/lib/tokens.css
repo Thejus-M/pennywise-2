@@ -886,18 +886,21 @@ p {
 	animation-delay: calc(min(var(--i, 0), 10) * 32ms + 80ms);
 	transition: width var(--t-xslow) var(--ease-spring);
 }
-/* Theme reveal (revealTheme): the new theme is clipped to a growing
-   circle from the pressed control; the old one stays still under it. */
+/* Theme change (pourTheme): the new theme is there at once, and the old one lies on it and runs
+   down like liquid. Presses go through to the page meanwhile. */
+:root.theme-vt { view-transition-name: root; }
+:root.theme-vt * { view-transition-name: none !important; }
+::view-transition { pointer-events: none; }
 :root.theme-vt::view-transition-old(root),
 :root.theme-vt::view-transition-new(root) {
 	animation: none;
 	mix-blend-mode: normal;
 }
 :root.theme-vt::view-transition-old(root) {
-	z-index: 0;
+	z-index: 1;
 }
 :root.theme-vt::view-transition-new(root) {
-	z-index: 1;
+	z-index: 0;
 }
 /* In a glide group the moving pill is the active background. */
 .glide-host .chip.active {

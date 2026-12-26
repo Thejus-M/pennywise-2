@@ -3,6 +3,7 @@
 	// the other pages.
 	import { page } from '$app/state';
 	import { store } from '#lib/store.svelte.ts';
+	import ThemeButton from '#lib/ui/ThemeButton.svelte';
 
 	let { back = false }: { back?: boolean } = $props();
 
@@ -23,6 +24,7 @@
 	</a>
 	<span class="spacer"></span>
 	{#if store.offline && !store.snap}<span class="off" title="Showing saved data">offline</span>{/if}
+	<ThemeButton />
 	{#each links as l (l.href)}
 		<a class="icon" class:on={page.url.pathname.startsWith(l.href)} href={l.href} aria-label={l.label} title={l.label}>
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d={l.icon} /></svg>
