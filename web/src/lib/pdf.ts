@@ -1,6 +1,8 @@
 // A bill as a PDF: each page becomes a picture, here on the device. The library loads only when a
 // PDF is added. Its own fonts and picture decoders come from this app, never from the internet.
 
+import { lines } from './read/ocr.ts';
+
 /** Said to the user as it is (`status`: as the server says a refused photo). */
 const refuse = (message: string) => Object.assign(new Error(message), { status: 400 });
 
@@ -26,8 +28,7 @@ class Own {
 
 export const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 
-/** The pages as JPEG files. `password` is asked for only when the file has one; null means "stop". */
-export async function pdfPages(file: File, password: (wrong: boolean) => Promise<string | null>): Promise<File[]> {
+async function open(file: File) {
 	const lib = await import('pdfjs-dist');
 	const { default: worker } = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
 	lib.GlobalWorkerOptions.workerSrc = worker;
@@ -39,6 +40,32 @@ export async function pdfPages(file: File, password: (wrong: boolean) => Promise
 		disableFontFace: true,
 		enableXfa: false
 	});
+	return { lib, task };
+}
+
+/** The printed text of a PDF as lines, when it has any; null when it has a password or cannot be opened. */
+export async function pdfText(file: File): Promise<string[] | null> {
+	const { task } = await open(file);
+	try {
+		task.onPassword = () => void task.destroy();
+		const doc = await task.promise;
+		const out: string[] = [];
+		for (let n = 1; n <= Math.min(doc.numPages, MAX_PAGES); n++) {
+			const { items } = await (await doc.getPage(n)).getTextContent();
+			const words = items.flatMap((i) => ('str' in i && i.str.trim() ? [{ text: i.str.trim(), sure: 1, x: i.transform[4], y: -i.transform[5], w: i.width, h: i.height || 8 }] : []));
+			out.push(...lines(words));
+		}
+		return out;
+	} catch {
+		return null;
+	} finally {
+		void task.destroy();
+	}
+}
+
+/** The pages as JPEG files. `password` is asked for only when the file has one; null means "stop". */
+export async function pdfPages(file: File, password: (wrong: boolean) => Promise<string | null>): Promise<File[]> {
+	const { lib, task } = await open(file);
 	const asked = new Promise<never>((_, no) => {
 		task.onPassword = (use: (p: string) => void, reason: number) => {
 			void password(reason === lib.PasswordResponses.INCORRECT_PASSWORD).then((p) => {
