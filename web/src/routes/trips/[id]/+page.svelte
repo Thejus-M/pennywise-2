@@ -138,8 +138,11 @@
 						<span class="tb {cb.tone}">of {r(c.budget)}</span>
 						<span class="tbar"><span class={cb.tone} style="width:{cb.pct * 100}%"></span></span>
 					{:else}
-						<span class="tb">{Math.round((c.amount / Math.max(1, t.total)) * 100)}% of the trip</span>
-						<span class="tbar"><span class="plain" style="width:{Math.min(100, (c.amount / Math.max(1, t.total)) * 100)}%; background:{colorOf(c.category)}"></span></span>
+						{@const part = t.total > 0 ? Math.max(0, Math.min(1, c.amount / t.total)) : 0}
+						{#if part}
+							<span class="tb">{Math.round(part * 100)}% of the trip</span>
+							<span class="tbar"><span class="plain" style="width:{part * 100}%; background:{colorOf(c.category)}"></span></span>
+						{/if}
 					{/if}
 				</button>
 			</li>

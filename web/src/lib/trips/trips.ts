@@ -64,5 +64,5 @@ export function whenLabel(t: any): string {
 export function budgetBar(spent: number, budget: number | null | undefined): { pct: number; tone: 'ok' | 'near' | 'over' | 'none' } {
 	if (!budget) return { pct: 0, tone: 'none' };
 	const r = spent / budget;
-	return { pct: Math.min(1, r), tone: r > 1 ? 'over' : r > 0.85 ? 'near' : 'ok' };
+	return { pct: Math.max(0, Math.min(1, r)), tone: r > 1 ? 'over' : r > 0.85 ? 'near' : 'ok' };
 }

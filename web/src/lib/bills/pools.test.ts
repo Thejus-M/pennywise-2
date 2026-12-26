@@ -47,3 +47,8 @@ test('two equal limits stay two when one card owes nothing, is paid since, or ha
 		expect([t.limit, t.used]).toEqual([200000, used]);
 	}
 });
+
+test('a shared limit stays one when the page of one card is older', () => {
+	const t = total([c('HDFC', '1111', '₹1,00,000.00', '₹20,000.00', '₹70,000.00'), c('HDFC', '2222', '₹1,00,000.00', '₹30,000.00', '₹50,000.00')]);
+	expect(t.limit).toBe(100000);
+});

@@ -730,6 +730,7 @@ pub fn detect_with(txns: &[Tx], cards: &[Card], ruled: &Ruled) -> Vec<Found> {
                     && t.day <= to
                     && (0..100).contains(&(-t.amount_minor - bill))
                     && !t.credit
+                    && !t.decided
                     && !used.contains(&t.id)
                     && !ruled.ids.contains(&t.id)
                     && (by_app(&t.text) || bill_words())
