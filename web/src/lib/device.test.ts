@@ -105,3 +105,25 @@ test('photos stay below the limit, the oldest go first', async () => {
 	}
 	expect((await d.photos()).map((p) => p.path).sort()).toEqual(['/p/2', '/p/3']);
 });
+
+test('a photo added with no server waits encrypted, also after a log out, until it is taken off', async () => {
+	await d.enter('asha', 'a long password');
+	const file = new File(['JPEGDATA of a bill'], 'IMG_20261224_131100.jpg', { type: 'image/jpeg', lastModified: 1_766_000_000_000 });
+	expect(await d.keepOut(file, 'txn-1')).toBe(true);
+	expect(await d.keepOut(new File(['second'], 'b.jpg', { type: 'image/jpeg' }))).toBe(true);
+	const [first] = await d.outIds();
+	expect(await dump()).not.toMatch(/JPEGDATA|IMG_2026/);
+	await d.lock();
+	expect(await d.outIds()).toEqual([]);
+	expect(await d.keepOut(file)).toBe(false);
+	await d.enter('asha', 'a long password');
+	expect(await d.outIds()).toHaveLength(2);
+	const p = (await d.outOf(first))!;
+	expect([await p.file.text(), p.file.name, p.file.type, p.file.lastModified, p.about.linkTo]).toEqual(['JPEGDATA of a bill', file.name, 'image/jpeg', file.lastModified, 'txn-1']);
+	// Another user of this device sees none of them.
+	await d.enter('ravi', 'another password');
+	expect(await d.outIds()).toEqual([]);
+	await d.enter('asha', 'a long password');
+	await d.dropOut(first);
+	expect(await d.outIds()).toHaveLength(1);
+});
