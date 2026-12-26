@@ -24,7 +24,7 @@ use pennywise_store::{bank, check, held, ledger};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 // ---------------------------------------------------------------- registry
 
@@ -46,7 +46,29 @@ pub(crate) struct Entry {
 #[derive(Default)]
 struct Kept {
     changes: u64,
-    lists: HashMap<String, (Instant, Arc<dyn std::any::Any + Send + Sync>)>,
+    lists: HashMap<String, (SystemTime, Arc<dyn std::any::Any + Send + Sync>)>,
+    /// The vault is locked: nothing is kept any more.
+    closed: bool,
+}
+
+/// The vault for a save. When it goes, also by a panic, all kept lists go if anything changed.
+struct Saving<'a> {
+    entry: &'a Entry,
+    vault: std::sync::MutexGuard<'a, Option<Vault>>,
+    before: u64,
+}
+
+fn saves(v: &Option<Vault>) -> u64 {
+    v.as_ref()
+        .map_or(0, |v| v.main.total_changes() + v.blobs.total_changes())
+}
+
+impl Drop for Saving<'_> {
+    fn drop(&mut self) {
+        if saves(&self.vault) != self.before {
+            self.entry.changed();
+        }
+    }
 }
 
 /// The app asks for about a dozen lists at once.
@@ -77,6 +99,16 @@ impl Entry {
         }
     }
 
+    /// The only way to the vault for work that can save.
+    fn saving(&self) -> Saving<'_> {
+        let vault = self.vault.lock().unwrap_or_else(PoisonError::into_inner);
+        Saving {
+            entry: self,
+            before: saves(&vault),
+            vault,
+        }
+    }
+
     fn changes(&self) -> u64 {
         self.changes.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -85,13 +117,27 @@ impl Entry {
     fn changed(&self) {
         self.changes
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = Kept::default();
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .lists
+            .clear();
+    }
+
+    fn opened(&self, open: bool) {
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .closed = !open;
+        self.changed();
     }
 
     fn kept<T: Send + Sync + 'static>(&self, key: &str) -> Option<Arc<T>> {
         let k = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let (at, list) = k.lists.get(key)?;
-        (k.changes == self.changes() && at.elapsed() < KEEP)
+        // The clock on the wall: a laptop that slept has older lists than it thinks.
+        let young = at.elapsed().is_ok_and(|t| t < KEEP);
+        (!k.closed && k.changes == self.changes() && young)
             .then(|| list.clone().downcast().ok())
             .flatten()
     }
@@ -99,16 +145,14 @@ impl Entry {
     /// `at`: what `changes` said before the list was read.
     fn keep(&self, at: u64, key: String, list: Arc<dyn std::any::Any + Send + Sync>) {
         let mut k = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if at != self.changes() {
+        if k.closed || at != self.changes() {
             return;
         }
         if k.changes != at || k.lists.len() >= KEEP_LISTS {
-            *k = Kept {
-                changes: at,
-                ..Default::default()
-            };
+            k.lists.clear();
+            k.changes = at;
         }
-        k.lists.insert(key, (Instant::now(), list));
+        k.lists.insert(key, (SystemTime::now(), list));
     }
 
     fn touch(&self) {
@@ -127,7 +171,7 @@ impl Entry {
 
     /// Close the vault (checkpoint and close; the SQLCipher key is wiped on close).
     fn close(&self) {
-        self.changed();
+        self.opened(false);
         // The readers first: then the last one that closes can fold the WAL.
         for r in &self.readers {
             drop(r.lock().unwrap_or_else(PoisonError::into_inner).take());
@@ -176,7 +220,7 @@ impl Registry {
                 })
             });
             entry.touch();
-            entry.changed();
+            entry.opened(true);
             for (place, r) in entry.readers.iter().zip(readers) {
                 drop(
                     place
@@ -206,8 +250,8 @@ impl Registry {
     /// For the calendar feed, which a calendar app polls with no person there.
     pub(crate) fn peek<T>(&self, vault_id: &str, f: impl FnOnce(&Vault) -> T) -> Option<T> {
         let e = self.get(vault_id)?;
-        let g = e.vault.lock().unwrap_or_else(PoisonError::into_inner);
-        g.as_ref().map(f)
+        let g = e.saving();
+        g.vault.as_ref().map(f)
     }
 
     /// Is it open already (on another device)? Then this counts as use.
@@ -313,8 +357,8 @@ fn after_unlock(st: &AppState, vault_id: String) {
             let Some(e) = st.inner.registry.get(&vault_id) else {
                 return;
             };
-            let mut g = e.vault.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(v) = g.as_mut() else { return };
+            let mut g = e.saving();
+            let Some(v) = g.vault.as_mut() else { return };
             let t = Instant::now();
             f(v);
             tracing::info!(
@@ -574,15 +618,10 @@ impl UserDb {
         let (entry, quiet) = (self.entry.clone(), self.quiet);
         tokio::task::spawn_blocking(move || {
             let t0 = Instant::now();
-            let mut g = entry.vault.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut g = entry.saving();
             let t1 = Instant::now();
-            let v = g.as_mut().ok_or_else(ApiError::locked)?;
-            let saved = |v: &Vault| v.main.total_changes() + v.blobs.total_changes();
-            let before = saved(v);
+            let v = g.vault.as_mut().ok_or_else(ApiError::locked)?;
             let r = f(v);
-            if saved(v) != before {
-                entry.changed();
-            }
             drop(g);
             vault_time::<F>(t0, t1);
             if !quiet {
@@ -925,6 +964,9 @@ mod tests {
         put(e.changes(), 2);
         e.close();
         assert!(e.kept::<i32>("n").is_none());
+        // A list that was still being read when the lock came.
+        put(e.changes(), 3);
+        assert!(e.kept::<i32>("n").is_none());
         assert!(e.kept.lock().unwrap().lists.is_empty());
     }
 
@@ -954,5 +996,15 @@ mod tests {
         for t in all {
             t.join().unwrap();
         }
+    }
+
+    /// A save that is not by the user (the scans after an unlock), and one that ends in a panic.
+    #[test]
+    fn every_save_takes_the_kept_lists_away() {
+        let src = include_str!("tenancy.rs");
+        let locks = src.split("mod tests").next().unwrap();
+        // `saving`, `close` and `insert`: no other place takes the vault by itself.
+        let flat: String = locks.split_whitespace().collect();
+        assert_eq!(flat.matches(".vault.lock()").count(), 3);
     }
 }
