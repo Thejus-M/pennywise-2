@@ -131,37 +131,54 @@ export function dateNote(bill: string, txn: string): string {
 }
 
 export type Candidate = { t: Any; diff: number; days: number | null; taken: boolean };
-/** Three months: a payment further away from the bill is shown only when asked for. */
-export const RECENT_DAYS = 92;
+/** The days around a bill that the list opens with, and what each "Show more" adds. */
+export const AROUND = [5, 15, 31, 92];
+/** A payment with the same amount this far from the bill still counts as near it. */
+const FAR = 92;
+/** A total and what was paid can differ: a tip, a delivery fee, a coupon. */
+const alike = (total: number) => Math.max(20, total * 0.15);
 /** Days from the bill to a payment; a bill with two dates counts from the nearer one, null with none. */
 function daysToBill(r: Any, t: Any): number | null {
 	const dates = [r.date, r.days?.printed, r.days?.photo].filter(Boolean);
 	return dates.map((d) => daysFrom(d, t.date)).filter((n): n is number => n != null).sort((a, b) => Math.abs(a) - Math.abs(b))[0] ?? null;
 }
-/** Is the payment within three months of the bill (of today, for a bill with no date)? */
-export const isRecent = (r: Any, t: Any, today: string) => Math.abs(daysToBill(r, t) ?? daysFrom(today, t.date) ?? 0) <= RECENT_DAYS;
+/** How far a payment is from the bill's time, however old the bill is; a bill with no date counts from today. */
+const away = (r: Any, t: Any, today: string) => Math.abs(daysToBill(r, t) ?? daysFrom(today, t.date) ?? 9999);
 
-/** Payments this bill could be for: `exact`, the same amount within three months (the nearest on top); `older`,
- *  the same amount further away; `same`, the rest of the bill's day; `near`, the rest up to 5 days away. */
-export function linkCandidates(r: Any, txns: Any[], taken: Set<string>, today: string): { exact: Candidate[]; older: Candidate[]; same: Candidate[]; near: Candidate[] } {
+/** Payments this bill could be for, all around the bill's own date: `exact`, the same amount, the nearest on top;
+ *  `alike`, nearly the same amount within a month; `near`, the rest up to `around` days away, the nearest day first;
+ *  `more`, how many a wider step would add; `far`, the same amount months away. */
+export function linkCandidates(r: Any, txns: Any[], taken: Set<string>, today: string, around = AROUND[0]): { exact: Candidate[]; alike: Candidate[]; near: Candidate[]; more: number; far: Candidate[] } {
 	const total = Math.abs(Number(r.total) || 0);
 	const sign = kindOf(r).income ? 1 : -1;
-	const from = (t: Any) => daysToBill(r, t);
-	const all: Candidate[] = txns
+	const all = txns
 		.filter((t) => t.amount * sign > 0 && !t.transferId && !t.transferSelf)
-		.map((t) => ({ t, diff: r2(Math.abs(Math.abs(t.amount) - total)), days: from(t), taken: taken.has(t.id) }));
-	const free = (a: Candidate, b: Candidate) => Number(a.taken) - Number(b.taken);
-	const byDay = (a: Candidate, b: Candidate) => Math.abs(a.days ?? 9999) - Math.abs(b.days ?? 9999) || String(b.t.date).localeCompare(String(a.t.date));
-	const byFit = (a: Candidate, b: Candidate) => free(a, b) || a.diff - b.diff || byDay(a, b);
-	const fits = (c: Candidate) => total > 0 && c.diff < 0.5;
-	const rest = all.filter((c) => !fits(c));
+		.map((t) => ({ t, diff: r2(Math.abs(Math.abs(t.amount) - total)), days: daysToBill(r, t), off: away(r, t, today), taken: taken.has(t.id) }));
+	type Row = (typeof all)[number];
+	const free = (a: Row, b: Row) => Number(a.taken) - Number(b.taken);
+	const byDay = (a: Row, b: Row) => a.off - b.off || (total ? a.diff - b.diff : 0) || String(b.t.date).localeCompare(String(a.t.date));
+	const fits = (c: Row) => total > 0 && c.diff < 0.5;
+	const isAlike = (c: Row) => total > 0 && !fits(c) && c.diff <= alike(total) && c.off <= 31;
+	const score = (c: Row) => c.diff / alike(total) + c.off / 31;
 	const equal = all.filter(fits).sort((a, b) => free(a, b) || byDay(a, b));
+	const rest = all.filter((c) => !fits(c) && !isAlike(c)).sort((a, b) => byDay(a, b));
+	const near = rest.filter((c) => c.off <= around);
+	const next = AROUND.find((n) => n > around && rest.some((c) => c.off > around && c.off <= n));
 	return {
-		exact: equal.filter((c) => isRecent(r, c.t, today)).slice(0, 12),
-		older: equal.filter((c) => !isRecent(r, c.t, today)).slice(0, 24),
-		same: rest.filter((c) => c.days === 0).sort(byFit),
-		near: rest.filter((c) => c.days !== 0 && c.days !== null && Math.abs(c.days) <= 5).sort(byFit)
+		exact: equal.filter((c) => c.off <= FAR).slice(0, 12),
+		alike: all.filter(isAlike).sort((a, b) => free(a, b) || score(a) - score(b)).slice(0, 8),
+		near,
+		more: next ? rest.filter((c) => c.off > around && c.off <= next).length : 0,
+		far: equal.filter((c) => c.off > FAR).slice(0, 24)
 	};
+}
+/** What a search finds, in any month: the nearest to the bill's own date on top. */
+export function searchCandidates(r: Any, txns: Any[], taken: Set<string>, today: string): Candidate[] {
+	const total = Math.abs(Number(r.total) || 0);
+	return txns
+		.map((t) => ({ t, diff: r2(Math.abs(Math.abs(t.amount) - total)), days: daysToBill(r, t), off: away(r, t, today), taken: taken.has(t.id) }))
+		.sort((a, b) => a.off - b.off || a.diff - b.diff)
+		.slice(0, 60);
 }
 
 /** Bills that can be joined to this one, the nearest day first: not two that have
