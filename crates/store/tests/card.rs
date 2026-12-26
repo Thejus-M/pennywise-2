@@ -2406,7 +2406,7 @@ fn sbi_page(v: &mut V, day: &str, as_of: &str, lines: Lines, owed: i64, bill: (i
 /// twice off when SBI's total has it already.
 #[test]
 fn an_sbi_bill_paid_from_savings_counts_once() {
-    const NOV: (i64, &str, &str) = (5_000_00, "2026-11-12", "2026-12-14");
+    const NOV: (i64, &str, &str) = (5_000_00, "2026-11-12", "2026-12-10");
     const DEC: (i64, &str, &str) = (1_000_00, "2026-12-12", "2027-01-01");
     let shoes = ("2026-11-05", -5_000_00, "SHOES");
     let tea = ("2026-12-02", -1_000_00, "TEA SET");
@@ -2451,4 +2451,177 @@ fn what_makes_a_payment_a_card_bill() {
         v.pay(&bank, "2026-12-11", amount, text, note);
         assert_eq!(bill_payments(&v).len() == 1, is, "{note} {text}");
     }
+}
+
+const AGAIN: &str = "UPI/DR/123456789013/AMAZON PAY/YESB/x";
+
+fn link_of(v: &V, txn: &str) -> String {
+    v.v.main
+        .query_row(
+            "SELECT id FROM transfer_link WHERE deleted_at IS NULL AND out_txn_id = ?1",
+            [txn],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+fn savings(v: &mut V) -> String {
+    let args = json!({ "name": "Demo savings", "kind": "savings", "opening_date": "2026-11-01" });
+    v.run("account.create", args).unwrap().1["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// The user's link for this month does not take last month's bill, of the same amount, from the
+/// payment that paid it.
+#[test]
+fn the_same_bill_two_months_running() {
+    let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+    let card = v.cards("2026-12-05")[0].account_id.clone();
+    let nov = json!({ "account_id": card, "closes_on": "2026-11-01", "due_on": "2026-11-21", "amount_minor": 4_320_40 });
+    v.run("card.statement_set", nov).unwrap();
+    let a = v.pay(&bank, "2026-11-10", 4_321_00, BY_APP, "");
+    let b = v.pay(&bank, "2026-12-03", 4_321_00, "NETBANKING TRANSFER", "");
+    v.run(
+        "transfer.link",
+        json!({ "out_txn_id": b, "kind": "card_bill", "card_id": card }),
+    )
+    .unwrap();
+    let mut both = vec![a, b];
+    both.sort();
+    assert_eq!(bill_payments(&v), both);
+    let c = v.cards("2026-12-05").remove(0);
+    let nov = c.statements.iter().find(|s| s.closes_on == "2026-11-01");
+    assert_eq!(nov.unwrap().state, "paid");
+}
+
+/// "Not a transfer", then a fetch with the card's own line: the line goes to the payment that is
+/// left, and the answer can still be taken back.
+#[test]
+fn an_answer_can_be_undone_after_the_next_fetch() {
+    for away in [false, true] {
+        let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+        let a = v.pay(&bank, "2026-12-11", 4_321_00, BY_APP, "");
+        let b = v.pay(&bank, "2026-12-13", 4_321_00, AGAIN, "");
+        let (cmd, _) = if away {
+            let args = json!({ "out_txn_id": a, "kind": "card_bill", "card_id": "" });
+            v.run("transfer.link", args).unwrap()
+        } else {
+            let id = link_of(&v, &a);
+            v.run("transfer.reject", json!({ "id": id })).unwrap()
+        };
+        let lines = &[
+            ("2026-11-20", -4_320_40, "SHOES"),
+            ("2026-12-13", 4_321_00, "PAYMENT RECEIVED BBPS"),
+        ];
+        v.fetch(
+            "2026-12-14",
+            &[Card {
+                ext_ref: ONE,
+                lines,
+                owed: -60,
+                page: None,
+            }],
+        );
+        let paired = |v: &V, id: &str| -> bool {
+            v.v.main
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM transfer_link WHERE deleted_at IS NULL AND state = 'linked' \
+                     AND out_txn_id = ?1 AND in_txn_id IS NOT NULL)",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert!(paired(&v, &b), "away {away}");
+        v.run("undo", json!({ "target": cmd })).unwrap();
+        let ruled: i64 = v
+            .v
+            .main
+            .query_row(
+                "SELECT count(*) FROM transfer_link WHERE deleted_at IS NULL AND source = 'user'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ruled, 0, "away {away}");
+    }
+}
+
+/// The first total had the payment off already: the starting balance holds it, for good.
+#[test]
+fn an_sbi_payment_before_the_first_fetch_is_not_taken_off_again() {
+    const NOV: (i64, &str, &str) = (5_000_00, "2026-11-12", "2026-12-02");
+    const DEC: (i64, &str, &str) = (100_00, "2026-12-12", "2027-01-01");
+    let shoes = ("2026-11-05", -5_000_00, "SHOES");
+    let tea = ("2026-12-02", -100_00, "TEA");
+    let bag = ("2026-12-14", -900_00, "BAG");
+    let mut v = vault("sbi");
+    let bank = savings(&mut v);
+    sbi_page(&mut v, "2026-11-25", "2026-11-05", &[shoes], 0, NOV);
+    v.pay(&bank, "2026-11-20", 5_000_00, "SBI CARD PAYMENT", "");
+    let list = &[shoes, tea, bag];
+    sbi_page(&mut v, "2026-12-15", "2026-12-14", list, 100_00, DEC);
+    // The list is ahead of the total: the larger one shows.
+    assert_eq!(v.first("2026-12-15").0, 1_000_00);
+}
+
+/// Two part payments of the same amount, and the card shows one of them so far.
+#[test]
+fn one_line_of_the_card_stands_for_one_payment() {
+    const NOV: (i64, &str, &str) = (5_000_00, "2026-11-12", "2026-12-10");
+    let shoes = ("2026-11-05", -5_000_00, "SHOES");
+    let mut v = vault("sbi");
+    let bank = savings(&mut v);
+    sbi_page(&mut v, "2026-11-20", "2026-11-05", &[shoes], 5_000_00, NOV);
+    v.pay(&bank, "2026-12-08", 2_000_00, "SBI CARD PAYMENT A", "");
+    v.pay(&bank, "2026-12-09", 2_000_00, "SBI CARD PAYMENT B", "");
+    let list = &[shoes, ("2026-12-08", 2_000_00, "PAYMENT RECEIVED")];
+    sbi_page(&mut v, "2026-12-10", "2026-12-08", list, 1_000_00, NOV);
+    let c = v.cards("2026-12-10").remove(0);
+    assert_eq!(
+        (c.parts.owed_minor, c.parts.left_minor),
+        (1_000_00, 1_000_00)
+    );
+}
+
+/// A bill paid in a locked month is paid: the next payment of that amount is not for it.
+#[test]
+fn a_bill_paid_in_a_locked_month_stays_paid() {
+    let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+    let a = v.pay(&bank, "2026-12-05", 4_321_00, BY_APP, "");
+    let lock = json!({ "account_id": bank, "up_to": "2026-12-06", "balance_minor": -4_321_00 });
+    v.run("account.reconcile", lock).unwrap();
+    v.pay(&bank, "2026-12-11", 4_321_00, AGAIN, "");
+    assert_eq!(bill_payments(&v), [a]);
+}
+
+/// The answer to one payment, and then an answer to another: the first can still be taken back.
+#[test]
+fn undo_of_a_link_leaves_a_later_answer() {
+    let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+    let mut other = |amount: &str, text: &str| {
+        let args = json!({ "account_id": bank, "booked_on": "2026-12-09", "direction": "out", "amount": amount, "text": text });
+        v.run("txn.create", args).unwrap().1["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let x = other("700.00", "IMPS P2A 88");
+    let y = other("800.00", "UPI/DR/123456789013/CRED CLUB/YESB/x");
+    let args = json!({ "out_txn_id": x, "kind": "own" });
+    let (cmd, _) = v.run("transfer.link", args).unwrap();
+    let id = link_of(&v, &y);
+    v.run("transfer.confirm", json!({ "id": id })).unwrap();
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    let (left, state): (String, String) =
+        v.v.main
+            .query_row(
+                "SELECT out_txn_id, state FROM transfer_link WHERE deleted_at IS NULL",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+    assert_eq!((left, state.as_str()), (y, "linked"));
 }

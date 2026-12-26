@@ -18,7 +18,7 @@
 
 use crate::calendar::Date;
 use crate::matcher::text_key;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// The most days between the money out and the money in of one transfer.
 pub const WINDOW_DAYS: i64 = 3;
@@ -193,6 +193,12 @@ fn pays(c: &Card, day: Date, out_minor: i64) -> bool {
     })
 }
 
+/// "XX9002", "552260XXXXXX9002": a card number with its middle hidden.
+fn masks(word: &str, last4: &str) -> bool {
+    word.strip_suffix(last4)
+        .is_some_and(|m| m.ends_with('X') && m.bytes().all(|b| b == b'X' || b.is_ascii_digit()))
+}
+
 /// The card a bill payment went to, when the payment tells it: its last digits, the bank in the
 /// user's note, or the amount of a bill. `None` when two could be it.
 pub fn card_of<'a>(
@@ -205,12 +211,9 @@ pub fn card_of<'a>(
     let only = |l: Vec<&'a Card>| (l.len() == 1).then(|| l[0]);
     let words = text_key(&format!("{text} {note}"));
     let named = |c: &&Card| {
-        c.last4.as_deref().is_some_and(|l| {
-            l.len() == 4
-                && words
-                    .split(' ')
-                    .any(|w| w == l || w.strip_suffix(l).is_some_and(|m| m.ends_with('X')))
-        })
+        c.last4
+            .as_deref()
+            .is_some_and(|l| l.len() == 4 && words.split(' ').any(|w| w == l || masks(w, l)))
     };
     let hit = only(cards.iter().filter(named).collect());
     if hit.is_some() {
@@ -478,7 +481,12 @@ fn sure(out: &mut Vec<Found>, used: &mut HashSet<String>, o: &Tx, i: Option<&Tx>
     });
 }
 
-fn detect_sure(txns: &[Tx], out: &mut Vec<Found>, used: &mut HashSet<String>) {
+fn detect_sure(
+    txns: &[Tx],
+    ruled: &HashSet<String>,
+    out: &mut Vec<Found>,
+    used: &mut HashSet<String>,
+) {
     // 1. A shared UPI reference.
     let mut by_ref: std::collections::BTreeMap<&str, Vec<&Tx>> = Default::default();
     for t in txns {
@@ -513,10 +521,12 @@ fn detect_sure(txns: &[Tx], out: &mut Vec<Found>, used: &mut HashSet<String>) {
     let debits: Vec<&Tx> = txns
         .iter()
         .filter(|t| !used.contains(&t.id) && t.amount_minor < 0 && !t.credit)
+        .filter(|t| !ruled.contains(&t.id))
         .collect();
     let credits: Vec<&Tx> = txns
         .iter()
         .filter(|t| !used.contains(&t.id) && t.amount_minor > 0 && t.credit)
+        .filter(|t| !ruled.contains(&t.id))
         .collect();
     let wanted: Vec<Vec<&Tx>> = debits
         .iter()
@@ -639,20 +649,25 @@ fn detect_sure(txns: &[Tx], out: &mut Vec<Found>, used: &mut HashSet<String>) {
 
 /// Every transfer the payments show. A payment is in at most one finding.
 pub fn detect(txns: &[Tx]) -> Vec<Found> {
-    detect_with(txns, &[], &HashMap::new())
+    detect_with(txns, &[], &Ruled::default())
+}
+
+/// What the user decided already.
+#[derive(Debug, Clone, Default)]
+pub struct Ruled {
+    /// Payments with an answer of the user: they are not looked at again, and they take no bill
+    /// and no line of a card from the payment that really paid it.
+    pub ids: HashSet<String>,
+    /// Bills that are paid: the card, the day and the amount (more than 0) of each payment.
+    pub paid: Vec<(String, Date, i64)>,
 }
 
 /// [`detect`], with the user's cards: a payment to a bill app of exactly an open bill's amount
-/// is that bill. `ruled`: the payments the user decided about, each with the card whose bill it
-/// paid. `None`: it paid no bill of a card here, so the bill stays open for the real payment.
-pub fn detect_with(
-    txns: &[Tx],
-    cards: &[Card],
-    ruled: &HashMap<String, Option<String>>,
-) -> Vec<Found> {
+/// is that bill.
+pub fn detect_with(txns: &[Tx], cards: &[Card], ruled: &Ruled) -> Vec<Found> {
     let mut out = Vec::new();
     let mut used = HashSet::new();
-    detect_sure(txns, &mut out, &mut used);
+    detect_sure(txns, &ruled.ids, &mut out, &mut used);
     // One bill is paid by one payment: also by one whose card side is here already.
     let mut paid: HashSet<(usize, usize)> = HashSet::new();
     // The open bills that a payment fits: of one card, when the payment names it.
@@ -673,14 +688,17 @@ pub fn detect_with(
         }
         fit
     };
-    // It pays one of them, the oldest. What the bank's page calls the last payment (a few days
+    // It pays one of them, the newest that is closed. What the bank's page calls the last payment (a few days
     // long) is the same bill once more.
     let claim = |paid: &mut HashSet<(usize, usize)>, fit: &[((usize, usize), Date, i64)]| {
         let short = |(n, k): (usize, usize)| {
             let (from, to, _) = cards[n].bills[k];
             from.days_until(to) <= 5
         };
-        if let Some((one, ..)) = fit.iter().min_by_key(|(k, to, _)| (short(*k), *to, *k)) {
+        if let Some((one, ..)) = fit
+            .iter()
+            .min_by_key(|(k, to, _)| (short(*k), std::cmp::Reverse(*to), *k))
+        {
             paid.insert(*one);
             paid.extend(
                 fit.iter()
@@ -689,16 +707,12 @@ pub fn detect_with(
             );
         }
     };
-    for t in txns {
-        let (of, out_minor) = match ruled.get(&t.id) {
-            Some(Some(card)) if t.amount_minor < 0 => (card.as_str(), -t.amount_minor),
-            Some(_) => continue,
-            None if t.credit && t.amount_minor > 0 && used.contains(&t.id) => {
-                (t.account_id.as_str(), t.amount_minor)
-            }
-            None => continue,
-        };
-        let fit = open_bills(&paid, t.day, out_minor, Some(of));
+    let lines = txns
+        .iter()
+        .filter(|t| t.credit && t.amount_minor > 0 && used.contains(&t.id))
+        .map(|t| (&t.account_id, t.day, t.amount_minor));
+    for (card, day, out) in ruled.paid.iter().map(|(c, d, m)| (c, *d, *m)).chain(lines) {
+        let fit = open_bills(&paid, day, out, Some(card));
         claim(&mut paid, &fit);
     }
     let names = |t: &Tx| {
@@ -759,7 +773,7 @@ pub fn detect_with(
             || !o.decided
             || o.credit
             || used.contains(&o.id)
-            || ruled.contains_key(&o.id)
+            || ruled.ids.contains(&o.id)
         {
             continue;
         }
@@ -777,7 +791,7 @@ pub fn detect_with(
 
     // One-sided: UPI Lite top-ups and card bills paid from a bank account.
     for o in outs {
-        if used.contains(&o.id) || o.credit || ruled.contains_key(&o.id) {
+        if used.contains(&o.id) || o.credit || ruled.ids.contains(&o.id) {
             continue;
         }
         let key = text_key(&o.text);
@@ -920,7 +934,7 @@ mod tests {
         let mut gift = t("g", "sbi", "2026-12-08", -1_000_00, app);
         gift.note = "Gift card payment".into();
         gift.decided = true;
-        assert!(detect_with(&[gift], &cards, &HashMap::new()).is_empty());
+        assert!(detect_with(&[gift], &cards, &Ruled::default()).is_empty());
         // A round sum is only a suggestion, and a shop's address is not the app.
         let round = t("r", "sbi", "2026-12-08", -500_00, app);
         let shop = t(
@@ -930,14 +944,14 @@ mod tests {
             -500_00,
             "UPI/DR/123456789013/TEA STALL/YESB/paytm.s1x9",
         );
-        let f = detect_with(&[round, shop], &cards, &HashMap::new());
+        let f = detect_with(&[round, shop], &cards, &Ruled::default());
         assert_eq!((f.len(), f[0].out_id.as_str(), f[0].certainty), (1, "r", 2));
         // One bill is paid once.
         let bill = |id: &str, d: &str| t(id, "sbi", d, -4_321_00, app);
         let f = detect_with(
             &[bill("a", "2026-12-08"), bill("b", "2026-12-10")],
             &cards,
-            &HashMap::new(),
+            &Ruled::default(),
         );
         assert_eq!((f.len(), f[0].out_id.as_str(), f[0].certainty), (1, "a", 3));
     }
@@ -961,7 +975,7 @@ mod tests {
             p.note = note.into();
             let c = card_of(text, note, p.day, amt, &cards).map(|c| c.account_id.clone());
             (
-                detect_with(&[p], &cards, &HashMap::new())
+                detect_with(&[p], &cards, &Ruled::default())
                     .first()
                     .map(|f| (f.kind, f.certainty)),
                 c,
@@ -996,9 +1010,12 @@ mod tests {
         // An old category does not hide a bill paid to the paisa; a round sum stays as it is.
         let mut p = t("a", "sbi", "2026-12-20", -4_320_40, app);
         p.decided = true;
-        assert_eq!(detect_with(&[p.clone()], &cards, &HashMap::new()).len(), 1);
+        assert_eq!(
+            detect_with(&[p.clone()], &cards, &Ruled::default()).len(),
+            1
+        );
         p.amount_minor = -900_00;
-        assert!(detect_with(&[p], &cards, &HashMap::new()).is_empty());
+        assert!(detect_with(&[p], &cards, &Ruled::default()).is_empty());
     }
 
     #[test]

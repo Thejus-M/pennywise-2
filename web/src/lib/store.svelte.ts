@@ -16,7 +16,7 @@ import { command as p2Command, p2 } from '#lib/p2/client.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import * as device from '#lib/device.ts';
 import { isPdf } from '#lib/pdf.ts';
-import { limitPools } from '#lib/bills/pools.ts';
+import { limitTotal } from '#lib/bills/pools.ts';
 import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -183,13 +183,13 @@ class Store {
 	monthSummary = $derived(periodSummary(this.transactions, this.today.slice(0, 7)));
 	/** The cards did not load and nothing older is here: no figure, not ₹0. */
 	billsUnknown: boolean = $derived(!this.snap || ((this.snap.failed ?? []).includes('cards') && this.cardList.length === 0));
-	billsDue: number = $derived(M.billsDueTotal(this.cardList, this.bills));
+	billsDue: number = $derived(this.cardList.reduce((n, c) => n + M.billsDueTotal([c], { [c.last4]: this.bills[c.accountId] }), 0));
 	billsNext: number = $derived(M.billsNextTotal(this.cardList));
-	creditPools: Any[] = $derived(limitPools(this.cardList));
-	creditTotal: Any = $derived(M.creditLimitTotal(this.creditPools));
+	creditTotal: Any = $derived(limitTotal(this.cardList));
+	creditPools: Any[] = $derived(this.creditTotal.pools);
 	/** Recurring payments past due with no bank row (Cashew's series, dev mode): the Bills badge. */
 	recurringLate: number = $derived((this.snap?.recurring ?? []).filter((s: Any) => s.active && s.state === 'late' && s.out !== false).length);
-	anyBillDue: boolean = $derived(this.cardList.some((c) => !M.isBillPaid(c, this.bills[c.last4])));
+	anyBillDue: boolean = $derived(this.cardList.some((c) => !M.isBillPaid(c, this.bills[c.accountId])));
 
 	/** Bank rank from the order set on the Accounts page (AN7). */
 	bankRank(bank: string): number {
@@ -1096,12 +1096,10 @@ class Store {
 		this.filter = M.filterWithPart(M.defaultFilter(), 'ai', 'only');
 	}
 
-	setBillPaid(last4: string, value: boolean) {
-		const card = this.cardOverviews[last4];
-		const acct = card?.accountId ?? `HDFC|credit|${last4}`;
+	setBillPaid(acct: string, value: boolean) {
 		this.write(['bill-paid', acct, value ? '1' : '0'], (s) => ({
 			...s,
-			bills: { ...(s.bills ?? {}), [last4]: { ...((s.bills ?? {})[last4] ?? {}), markedPaid: value } }
+			bills: { ...(s.bills ?? {}), [acct]: { ...((s.bills ?? {})[acct] ?? {}), markedPaid: value } }
 		}));
 	}
 
