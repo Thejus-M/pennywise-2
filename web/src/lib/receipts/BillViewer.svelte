@@ -85,9 +85,13 @@
 	})();
 	let paneW = $state<number>(Math.min(1100, Math.max(280, Number(saved.w) || 520)));
 	let folded = $state<'' | 'photo' | 'bill'>(saved.folded === true ? 'photo' : saved.folded === 'bill' ? 'bill' : saved.folded === 'photo' ? 'photo' : '');
-	let tab = $state<'bill' | 'photo'>('bill');
+	/** Phone: the bill, its photo, or the photo above the bill to compare them. */
+	let tab = $state<'bill' | 'both' | 'photo'>(saved.both ? 'both' : 'bill');
+	/** The photo's part of the height when both show. */
+	let share = $state<number>(Math.min(0.75, Math.max(0.2, Number(saved.share) || 0.45)));
+	const showBill = () => { if (tab === 'photo') tab = 'bill'; };
 	$effect(() => {
-		localStorage.setItem(KEY, JSON.stringify({ w: Math.round(paneW), folded }));
+		localStorage.setItem(KEY, JSON.stringify({ w: Math.round(paneW), folded, both: tab === 'both', share }));
 	});
 	const widest = () => Math.max(300, innerWidth - 460);
 	function drag(e: PointerEvent) {
@@ -104,6 +108,26 @@
 		el.addEventListener('pointermove', move);
 		el.addEventListener('pointerup', up);
 		el.addEventListener('pointercancel', up);
+	}
+	/** Phone, both: the line between them goes up and down. */
+	function dragDown(e: PointerEvent) {
+		const el = e.currentTarget as HTMLElement;
+		const room = el.parentElement!.getBoundingClientRect();
+		el.setPointerCapture(e.pointerId);
+		const move = (m: PointerEvent) => (share = Math.min(0.75, Math.max(0.2, (m.clientY - room.top) / room.height)));
+		const up = () => {
+			el.removeEventListener('pointermove', move);
+			el.removeEventListener('pointerup', up);
+			el.removeEventListener('pointercancel', up);
+		};
+		el.addEventListener('pointermove', move);
+		el.addEventListener('pointerup', up);
+		el.addEventListener('pointercancel', up);
+	}
+	function shareKey(e: KeyboardEvent) {
+		if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+		e.preventDefault();
+		share = Math.min(0.75, Math.max(0.2, share + (e.key === 'ArrowUp' ? -0.05 : 0.05)));
 	}
 	function gripKey(e: KeyboardEvent) {
 		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -176,7 +200,7 @@
 	}
 	/** The pickers open at the top of the bill. */
 	function toTop() {
-		tab = 'bill';
+		showBill();
 		if (folded === 'bill') folded = '';
 		body?.scrollTo({ top: 0, behavior: 'smooth' });
 	}
@@ -201,14 +225,14 @@
 		sure(() => {
 			splitting = !splitting;
 			arrange = false;
-			tab = 'bill';
+			showBill();
 		});
 	}
 	function toggleArrange() {
 		sure(() => {
 			arrange = !arrange;
 			splitting = false;
-			tab = 'bill';
+			showBill();
 		});
 	}
 	function recalc() {
@@ -233,7 +257,7 @@
 			? []
 			: [
 					...(wide || !kind.paper ? [] : [{ icon: 'calculator' as const, label: 'Check the sums', run: recalc }]),
-					...(!wide && hasPhoto ? [{ icon: 'info' as const, label: 'Photo info', run: () => { tab = 'bill'; void toggleInfo(); } }] : []),
+					...(!wide && hasPhoto ? [{ icon: 'info' as const, label: 'Photo info', run: () => { showBill(); void toggleInfo(); } }] : []),
 					...(receipt.state === 'cash' || receipt.state === 'ignored' ? [{ icon: 'undo' as const, label: 'Back to the bills to link', run: () => store.unlinkReceipt(receipt.id) }] : []),
 					...(receipt.state !== 'cash' && receipt.state !== 'linked' && !kind.income ? [{ icon: 'cash' as const, label: 'Paid in cash', run: () => store.receiptCash(receipt.id) }] : []),
 					...(receipt.state !== 'ignored' && receipt.state !== 'linked' ? [{ icon: 'ban' as const, label: kind.id === 'bill' ? 'Not a bill' : 'Not needed', run: () => store.receiptIgnore(receipt.id) }] : []),
@@ -477,11 +501,11 @@
 			</header>
 
 			{#if !wide && hasPhoto}
-				<div class="which"><Segment full tabs label="Bill or photo" value={tab} options={[{ id: 'bill', label: kind.tab, icon: kind.icon }, { id: 'photo', label: 'Photo', icon: 'image' }]} onpick={(v) => (v === 'photo' ? sure(() => (tab = 'photo')) : (tab = 'bill'))} /></div>
+				<div class="which"><Segment full tabs label="Bill or photo" value={tab} options={[{ id: 'bill', label: kind.tab, icon: kind.icon }, { id: 'both', label: 'Both', icon: 'photoside', title: 'The photo above the bill, to compare them' }, { id: 'photo', label: 'Photo', icon: 'image' }]} onpick={(v) => (v === 'photo' ? sure(() => (tab = 'photo')) : (tab = v))} /></div>
 			{/if}
 
-			<div class="panes fold-{hasPhoto ? folded : 'photo'}" class:nophoto={!hasPhoto} style="--pw: {paneW}px">
-				{#if hasPhoto && (wide ? folded !== 'photo' : tab === 'photo')}
+			<div class="panes fold-{hasPhoto ? folded : 'photo'}" class:nophoto={!hasPhoto} class:both={!wide && hasPhoto && tab === 'both'} style="--pw: {paneW}px; --ph: {share * 100}%">
+				{#if hasPhoto && (wide ? folded !== 'photo' : tab !== 'bill')}
 					<section class="photo-pane" aria-label="Photo">
 						<PhotoPane src={store.photoUrl(photo)} count={photos.length} at={photos.indexOf(photo)} onat={showPhoto} alt="Photo of the bill from {title}">
 							{#snippet extra()}
@@ -497,10 +521,13 @@
 					{#if wide && !folded}
 						<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 						<div class="grip" role="separator" aria-orientation="vertical" aria-label="Width of the photo" aria-valuenow={Math.round(paneW)} tabindex="0" onpointerdown={drag} onkeydown={gripKey}></div>
+					{:else if !wide && tab === 'both'}
+						<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+						<div class="grip flat" role="separator" aria-orientation="horizontal" aria-label="Height of the photo" aria-valuenow={Math.round(share * 100)} tabindex="0" onpointerdown={dragDown} onkeydown={shareKey}></div>
 					{/if}
 				{/if}
 
-				{#if wide ? folded !== 'bill' : tab === 'bill' || !hasPhoto}
+				{#if wide ? folded !== 'bill' : tab !== 'photo' || !hasPhoto}
 					<section class="bill-pane" aria-label="Bill">
 						{#if wide}
 							<div class="tools" role="toolbar" aria-label="Bill tools">
@@ -662,9 +689,12 @@
 	.viewer:not(.wide) .panes { grid-row: 3; }
 	.wide .panes { grid-template-columns: min(var(--pw), max(300px, 100vw - 460px)) 9px minmax(0, 1fr); }
 	.wide .panes.fold-photo, .wide .panes.fold-bill, .wide .panes.nophoto { grid-template-columns: minmax(0, 1fr); }
+	.panes.both { grid-template-rows: var(--ph) 22px minmax(0, 1fr); }
 	.photo-pane { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 	.grip { position: relative; cursor: col-resize; touch-action: none; }
 	.grip::after { content: ''; position: absolute; inset: 0 4px; background: var(--sep); transition: background-color var(--t-fast) var(--ease-out); }
+	.grip.flat { cursor: row-resize; }
+	.grip.flat::after { inset: 9px auto auto 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: var(--dim-3); }
 	.grip:focus-visible::after { background: var(--accent); }
 	@media (hover: hover) { .grip:hover::after { background: var(--accent); } }
 	.bill-pane { container-type: inline-size; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
