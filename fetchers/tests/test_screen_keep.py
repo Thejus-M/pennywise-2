@@ -177,3 +177,7 @@ def test_a_stop_while_a_picture_is_taken_ends_the_fetch():
     with pytest.raises(Cancelled):
         screen._shot(view, page, "Savings")
     assert screen._shot(view, page, "Where it stopped", failed=True, ending=True) is False, "the log out still comes"
+
+
+def test_no_broad_except_can_take_a_stop():
+    assert not issubclass(Cancelled, Exception), "a Stop comes one time only"

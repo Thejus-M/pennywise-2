@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import re
 import time
-from decimal import Decimal
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
@@ -65,14 +64,18 @@ _TILE_FIGURES = (("available_limit", re.compile(r"available\s+limit\s*:?\s*₹\s
 
 
 def tile_figures(text: str) -> dict:
-    """"Total Available Limit ₹ 5,000.00 Total O/S: ₹ 700.00" of the tile. The two together are the card's whole
-    limit; a payment that waits is in neither, so only a whole number of thousands is taken for it."""
-    out = {key: "₹ " + m.group(1) for key, m in ((k, r.search(text or "")) for k, r in _TILE_FIGURES) if m}
-    if len(out) == 2:
-        total = sum(Decimal(v[2:].replace(",", "")) for v in out.values())
-        if total and total % 1000 == 0:
-            out["credit_limit_total"] = f"₹ {total:,.2f}"
-    return out
+    """"Total Available Limit ₹ 5,000.00 Total O/S: ₹ 700.00" of the tile. The two together are about the
+    card's limit: a payment that waits is in neither, so the app works it out and says "about"."""
+    return {key: "₹ " + m.group(1) for key, m in ((k, r.search(text or "")) for k, r in _TILE_FIGURES) if m}
+
+
+def one_card(page: Page) -> bool:
+    """The tile of the home page adds all SBI cards up: its limit is this card's only when there is one."""
+    try:
+        faces = page.locator(".cc-card").all_inner_texts()
+    except PlaywrightError:
+        return False
+    return len({m[-1] for m in (re.findall(r"\d{4}\b", t.split("₹")[0]) for t in faces) if m}) <= 1
 
 
 def _read_tile(page: Page, tile, say) -> dict:

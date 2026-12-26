@@ -60,4 +60,5 @@ test('a bank that shows only the rest: the limit is worked out, up to the next t
 	expect(limitFromRest(925_000, 70_000)).toBe(1_000_000);
 	expect(limitFromRest(1_000_000, -5_000)).toBe(1_000_000);
 	expect(limitFromRest(null, 70_000)).toBeNull();
+	expect(limitFromRest(300_000, null), 'the page did not say what was owed then').toBeNull();
 });

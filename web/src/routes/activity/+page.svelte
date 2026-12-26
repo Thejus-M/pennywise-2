@@ -44,6 +44,8 @@
 	/** The question on its way: a new one stops it, so that the server does not work for nobody. */
 	let asking: AbortController | undefined;
 	let tries = $state(0);
+	/** It waits to ask again: still loading, for the end of the list and for the eye. */
+	let waiting = $state(false);
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	const TRIES = 3;
 
@@ -58,6 +60,7 @@
 	async function load(before?: number, keep = false) {
 		const mine = ++ask;
 		clearTimeout(retry);
+		waiting = false;
 		asking?.abort();
 		const on = (asking = new AbortController());
 		loading = true;
@@ -83,6 +86,7 @@
 			// A busy server: ask again by itself, a few times.
 			if (!store.offline && tries < TRIES) {
 				tries++;
+				waiting = true;
 				retry = setTimeout(() => void load(before, keep), 1500 * tries);
 			} else {
 				tries = 0;
@@ -90,7 +94,7 @@
 			}
 		} finally {
 			clearTimeout(wait);
-			if (mine === ask) loading = slow = false;
+			if (mine === ask) [loading, slow] = [false, waiting];
 		}
 	}
 	// A new filter in the address: the old rows fade until the new ones are here.
@@ -100,13 +104,13 @@
 	});
 	$effect(() => {
 		// Look again after each page: many changes can fold into one line, and then the end stays in view.
-		if (!sentinel || loading || failed) return;
+		if (!sentinel || loading || waiting || failed) return;
 		const io = new IntersectionObserver((hit) => hit[0].isIntersecting && older(), { rootMargin: '600px 0px' });
 		io.observe(sentinel);
 		return () => io.disconnect();
 	});
 	const older = () => {
-		if (more && !loading && entries.length) void load(entries[entries.length - 1].seq);
+		if (more && !loading && !waiting && entries.length) void load(entries[entries.length - 1].seq);
 	};
 
 	function set(part: Record<string, string>) {
@@ -228,7 +232,7 @@
 		{/if}
 	{:else}
 		{#if failed === 'first'}<p class="late" role="alert">The list may be old: the server did not answer. <Button small onclick={() => load()}>Try again</Button></p>{/if}
-		<div class="log" class:old={loading && slow} aria-busy={loading}>
+		<div class="log" class:old={(loading || waiting) && slow} aria-busy={loading || waiting}>
 			{#each groups as g (g.day)}
 				<section>
 					<h2>{dayLong(g.day)}</h2>

@@ -61,3 +61,19 @@ test('a busy server: the page asks again by itself, and a new filter stops the o
 	expect(n).toBe(2);
 	expect(lines()).toBe(1);
 });
+
+test('a filter that fails once: no older page joins the rows of the filter before it', async () => {
+	await show([ent(9)]); document.body.innerHTML = ''; asked = [];
+	let n = 0;
+	const all = Array.from({ length: 120 }, (_, i) => ent(1000 - i));
+	setTransport(async (u: any) => {
+		const q = new URL(String(u), 'http://x').searchParams; const b = q.get('before'); asked.push(b ?? 'top');
+		if (b && ++n === 1) throw new DOMException('slow', 'TimeoutError');
+		return new Response(JSON.stringify({ entries: all.filter((e) => e.seq < Number(b ?? Infinity)).slice(0, 50) }), { headers: { 'content-type': 'application/json' } });
+	});
+	mount(Page, { target: document.body }); await wait(900); flushSync();
+	expect(asked, 'a busy server gets time before the next question').toEqual(['top', '951']);
+	expect(document.querySelector('.log')!.getAttribute('aria-busy')).toBe('true');
+	await wait(1500); flushSync();
+	expect(asked.slice(0, 3)).toEqual(['top', '951', '951']);
+});

@@ -27,8 +27,9 @@ function shared(cards: any[]): boolean {
 
 /** The limit of a card whose bank shows only what is left of it (SBI): that and what is owed, up to the next
  *  whole thousand, because a payment that waits is taken off the rest and is not owed yet. In paise. */
-export function limitFromRest(available: number | null | undefined, owed: number): number | null {
-	if (available == null || available < 0) return null;
+export function limitFromRest(available: number | null | undefined, owed: number | null | undefined): number | null {
+	// Both from the same page: what is owed now can be less since then, and the rest is not renewed with it.
+	if (available == null || available < 0 || owed == null) return null;
 	const sum = available + Math.max(0, owed);
 	return sum > 0 ? Math.ceil(sum / 100_000) * 100_000 : null;
 }

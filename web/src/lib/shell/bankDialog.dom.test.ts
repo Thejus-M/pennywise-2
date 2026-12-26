@@ -54,3 +54,22 @@ test('a resend is no wrong code', async () => {
 	const bad = !!document.querySelector('.boxes.bad');
 	expect(bad).toBe(false);
 });
+test('digits typed for one bank are there again after a look at the other one', async () => {
+	store.banks = [{ id: 'b1', label: 'SBI', txdb: 'SBI' }, { id: 'b2', label: 'Axis', txdb: 'AXIS' }];
+	const job = (n: number) => ({ asks: n, status: 'need_input', need: { kind: 'text', label: 'Answer' } });
+	const both = (n: number) => {
+		store.fetches = ['b1', 'b2'].map((bank) => ({ bank, job: 'j' + bank, loggedIn: false, screen: 0, stage: 'otp-needed', message: '', ask: askOf(job(bank === 'b1' ? n : 1) as any), updated: String(Math.random()) }));
+		flushSync();
+	};
+	both(1);
+	c = mount(LoginDialog, { target: document.body }); flushSync(); await tick();
+	const input = () => document.querySelector('dialog input:not([type=radio])') as HTMLInputElement;
+	const tab = (name: string) => { const b = [...document.querySelectorAll('.who button, .who label, .who input')].find((x) => (x.textContent || (x as any).ariaLabel || '').includes(name)) as HTMLElement; b.click(); flushSync(); };
+	type(input(), '12');
+	tab('Axis');
+	expect(input().value).toBe('');
+	tab('SBI');
+	expect(input().value).toBe('12');
+	tab('Axis'); both(2); tab('SBI');
+	expect(input().value, 'a new code has other digits').toBe('');
+});

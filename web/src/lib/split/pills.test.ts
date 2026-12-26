@@ -47,3 +47,11 @@ test('an even split by hand with totals that are nearly the same stays even', ()
 	const items = [{ line: 1, people: ['You', 'Asha'], mode: 'even', values: {} }];
 	expect(of(itemParts(bill, two(305, 325, { people: ['Asha'], items, overrides: { Asha: 325 } }))[1])).toEqual({ You: 300, Asha: 300 });
 });
+
+test('a line with nobody ticked is yours, and the shared line does not pay for it', () => {
+	const b = { items: [{ line: 1, amount: 900 }, { line: 2, amount: 100 }] };
+	const items = [{ line: 1, people: [], mode: 'even', values: {} }, { line: 2, people: ['You', 'Asha'], mode: 'even', values: {} }];
+	const p = itemParts(b, two(940, 60, { people: ['Asha'], items, overrides: { Asha: 60 } }));
+	expect(of(p[1])).toEqual({ You: 900 });
+	expect(of(p[2]).Asha).toBeGreaterThanOrEqual(50);
+});

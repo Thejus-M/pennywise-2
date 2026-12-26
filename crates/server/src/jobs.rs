@@ -113,6 +113,9 @@ pub struct Job {
     stop: tokio::sync::Notify,
     stopping: AtomicBool,
     ended: OnceLock<std::time::Instant>,
+    /// The bank may still send a code for this login: it was asked for, or can be on its way.
+    code_due: AtomicBool,
+    asked_code: AtomicBool,
     /// The steps of this fetch with their time, kept in the fetch log at the
     /// end (the fetcher's own words for the user: never a secret).
     log: Mutex<Vec<String>>,
@@ -203,7 +206,15 @@ impl Job {
             .unwrap_or_else(PoisonError::into_inner)
             .contains(code)
     }
+    /// It ended before its login was done, and its SMS can still come.
+    fn code_can_come(&self) -> bool {
+        !self.view().logged_in
+            && self.code_due.load(Ordering::SeqCst)
+            && (self.asked_code.load(Ordering::SeqCst) || self.stopping.load(Ordering::SeqCst))
+            && self.ended.get().is_some_and(|t| t.elapsed() < LATE_CODE)
+    }
     async fn send_code(&self, code: String) {
+        self.code_due.store(false, Ordering::SeqCst);
         self.sent
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -278,6 +289,8 @@ impl Seats {
 #[derive(Default)]
 struct VaultJobs {
     jobs: Vec<Arc<Job>>,
+    /// Ended in a round before this one, and their code can still come.
+    late: Vec<Arc<Job>>,
     sent: Arc<Mutex<HashSet<String>>>,
 }
 
@@ -292,12 +305,13 @@ impl Jobs {
     /// logs in: its code can be on the phone before its page asks. A QR login sends none.
     fn code_of_another(&self, vault_id: &str, job: &Arc<Job>) -> bool {
         let mine = job.view().connector_id;
-        self.of(vault_id).iter().any(|j| {
+        let before = {
+            let g = self.by_vault.lock().unwrap_or_else(PoisonError::into_inner);
+            g.get(vault_id).map(|v| v.late.clone()).unwrap_or_default()
+        };
+        self.of(vault_id).iter().chain(&before).any(|j| {
             let v = j.view();
-            // Ended before its login was done: its SMS can still come.
-            let late = !v.logged_in
-                && v.connector_id != mine
-                && j.ended.get().is_some_and(|t| t.elapsed() < LATE_CODE);
+            let late = v.connector_id != mine && j.code_can_come();
             !Arc::ptr_eq(j, job)
                 && (late || v.status == "need_otp" || (v.status == "running" && !v.logged_in))
         })
@@ -607,6 +621,8 @@ fn launch(
         stop: tokio::sync::Notify::new(),
         stopping: AtomicBool::new(false),
         ended: OnceLock::new(),
+        code_due: AtomicBool::new(false),
+        asked_code: AtomicBool::new(false),
         log: Mutex::new(vec![format!(
             "{} Starting the {}…",
             chrono_like_now().get(11..19).unwrap_or_default(),
@@ -643,8 +659,12 @@ fn launch(
         }
         if !v.jobs.iter().any(open) {
             // A new round: what ended before is not a part of it.
-            v.jobs.clear();
-            v.sent = Default::default();
+            let ended = std::mem::take(&mut v.jobs);
+            v.late.extend(ended);
+            v.late.retain(|j| j.code_can_come());
+            if v.late.is_empty() {
+                v.sent = Default::default();
+            }
         }
         v.jobs.retain(|j| j.view().connector_id != *cid);
         job.sent = v.sent.clone();
@@ -696,6 +716,9 @@ fn follow(
             v.status = "running";
             v.progress = vec!["Starting…".into()];
         });
+        // A login with a password: the bank sends a code. A QR login sends none.
+        let password = hello["credentials"].get("username").is_some();
+        job.code_due.store(password, Ordering::SeqCst);
         let mut stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
@@ -935,6 +958,8 @@ async fn read_lines(
                 });
             }
             "need_otp" => {
+                job.asked_code.store(true, Ordering::SeqCst);
+                job.code_due.store(true, Ordering::SeqCst);
                 let mut asks = 0;
                 job.set(|v| {
                     v.status = "need_otp";

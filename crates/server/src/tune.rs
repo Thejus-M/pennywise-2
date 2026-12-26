@@ -234,7 +234,7 @@ fn check(s: &Spec, value: &Value, admin: bool) -> ApiResult<()> {
                     bad("an address on this computer, such as http://localhost:4300")
                 }
                 "ai_model" if t.trim().is_empty() => bad("type the name of the model"),
-                "home_url" if !t.trim().is_empty() && !own_network(t.trim()) => {
+                "home_url" if !t.trim().is_empty() && !own_network(t.trim(), admin) => {
                     bad("an address in your own network, such as http://192.168.1.20:8080")
                 }
                 _ => Ok(()),
@@ -347,7 +347,8 @@ async fn put_own(db: &UserDb, s: &'static Spec, value: Value) -> ApiResult<()> {
 }
 
 /// `http://` and an address that only your own network knows: a key goes there.
-fn own_network(url: &str) -> bool {
+/// Only the owner of this computer names a program on it: for others it is a way to look around in it.
+fn own_network(url: &str, admin: bool) -> bool {
     let Some(rest) = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
@@ -362,7 +363,7 @@ fn own_network(url: &str) -> bool {
         },
     );
     host.parse::<std::net::Ipv4Addr>()
-        .is_ok_and(|a| a.is_private() || a.is_loopback())
+        .is_ok_and(|a| a.is_private() || (admin && a.is_loopback()))
 }
 
 /// Whole or not at all, and for this user only.
@@ -461,6 +462,9 @@ mod tests {
         }
         let wait = spec("ai_wait").unwrap();
         assert!(check(wait, &json!(60), true).is_ok() && check(wait, &json!(60), false).is_err());
+        let (home, here) = (spec("home_url").unwrap(), json!("http://127.0.0.1:8080"));
+        assert!(check(home, &here, true).is_ok() && check(home, &here, false).is_err());
+        assert!(check(home, &json!("http://192.168.1.20:8080"), false).is_ok());
         let s = spec("fetch_minutes").unwrap();
         t.put(s, json!(60)).unwrap();
         assert_eq!(
@@ -503,7 +507,7 @@ mod tests {
             "https://10.0.0.4",
             "http://127.0.0.1:1/",
         ] {
-            assert!(own_network(ok), "{ok}");
+            assert!(own_network(ok, true), "{ok}");
         }
         for no in [
             "http://8.8.8.8:80",
@@ -512,7 +516,7 @@ mod tests {
             "http://192.168.1.2@8.8.8.8",
             "http://192.168.1.2:x",
         ] {
-            assert!(!own_network(no), "{no}");
+            assert!(!own_network(no, true), "{no}");
         }
     }
 }

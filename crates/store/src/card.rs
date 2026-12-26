@@ -1125,6 +1125,8 @@ pub struct PageView {
     pub fetched_at: String,
     pub unsettled_minor: Option<i64>,
     pub available_minor: Option<i64>,
+    /// What the page itself says is owed, of the same moment as `available_minor`.
+    pub outstanding_minor: Option<i64>,
     pub status: String,
     pub last_payment_minor: Option<i64>,
     pub last_payment_on: Option<String>,
@@ -1528,6 +1530,7 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         fetched_at: s.fetched_at,
         unsettled_minor: s.read.figures.unsettled,
         available_minor: s.read.figures.available,
+        outstanding_minor: s.read.figures.outstanding,
         status: s.read.status,
         last_payment_minor: s.read.last_payment,
         last_payment_on: s.read.last_payment_on,

@@ -75,7 +75,10 @@
 		untrack(() => {
 			if (!ask || last === sentFor) return;
 			sentFor = '';
-			text = '';
+			// Typed for this same question before another bank came in front.
+			const was = typed.get(who);
+			text = was && was.n === ask.n ? was.text : '';
+			typed.delete(who);
 			failed = '';
 		});
 	});
@@ -111,10 +114,14 @@
 		if (why && who !== to) store.toast(`${store.bankLabel(to)}: ${why}`, 'debit');
 		else if (why) [sentFor, failed, fails] = ['', why, fails + 1];
 	}
+	/** What was typed for each bank, while another one is in front. */
+	const typed = new Map<string, { n: number | undefined; text: string }>();
 	function turnTo(bank: string) {
 		if (bank === who) return;
+		typed.set(who, { n: ask?.n, text });
 		who = bank;
 		[text, sentFor, answered, failed] = ['', '', null, ''];
+
 	}
 	function resend() {
 		void send('resend');
