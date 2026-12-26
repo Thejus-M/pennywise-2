@@ -28,7 +28,7 @@
 	import { lineShares } from '#lib/split/maths.ts';
 	import { countedCategory } from '#lib/receipts/bill-list.ts';
 
-	type Pick = { category: string; subcategory: string; people: string[]; me: boolean };
+	type Pick = { category: string; subcategory: string; people: string[]; me: boolean; /** How they share the item; none: evenly. */ mode?: S.Mode; values?: Record<string, number> };
 
 	let {
 		receipt,
@@ -70,7 +70,7 @@
 				continue;
 			}
 			out[it.line] = a
-				? { category: a.category ?? '', subcategory: a.subcategory ?? '', people: [...(a.people ?? [])], me: a.me !== false, ...counted(it.line) }
+				? { category: a.category ?? '', subcategory: a.subcategory ?? '', people: [...(a.people ?? [])], me: a.me !== false, ...(a.mode ? { mode: a.mode, values: { ...a.values } } : {}), ...counted(it.line) }
 				: { category: it.category ?? '', subcategory: it.subcategory ?? '', people: [], me: true, ...counted(it.line) };
 		}
 		return out;
@@ -160,11 +160,17 @@
 					? receipt.category.category + (receipt.category.subcategory ? ' › ' + receipt.category.subcategory : '')
 					: 'Category';
 
+	/** Who has the item changes: the typed parts fit no longer. */
+	function evenAgain(p: Pick) {
+		delete p.mode;
+		delete p.values;
+	}
 	function tapItem(line: number) {
 		if (!editable || !eye || !active) return;
 		const p = draft[line];
 		if (!p) return;
 		whole = null; // by item again
+		evenAgain(p);
 		if (active === 'You') p.me = !p.me;
 		else p.people = p.people.includes(active) ? p.people.filter((n) => n !== active) : [...p.people, active];
 		buzz('tap');
@@ -204,7 +210,9 @@
 		const was = receipt.id;
 		for (const it of items) {
 			const p = draft[it.line];
-			if (p) p.people = p.people.filter((n) => n !== who);
+			if (!p?.people.includes(who)) continue;
+			evenAgain(p);
+			p.people = p.people.filter((n) => n !== who);
 		}
 		extra = extra.filter((n) => n !== who);
 		active = null;
@@ -242,6 +250,7 @@
 			}
 			buzz('success');
 			active = null;
+			openKey = null;
 			unlocked = false;
 		} finally {
 			saving = false;
@@ -269,6 +278,7 @@
 			if (!(Number(it.amount) > 0)) continue;
 			const p = draft[it.line];
 			if (!p) continue;
+			if (on(it.line, active) !== put) evenAgain(p);
 			if (active === 'You') p.me = put;
 			else if (put && !p.people.includes(active)) p.people = [...p.people, active];
 			else if (!put) p.people = p.people.filter((n) => n !== active);
@@ -373,11 +383,37 @@
 			return;
 		}
 		if (editable && eye && active && !split) return tapItem(line);
-		if (!splitOn) return;
-		ensure();
+		if (!splitOn && !canPart(line)) return;
+		if (splitOn) ensure();
 		openKey = openKey === line ? null : line;
 		buzz('tap');
 	}
+	// ---- one item of a bill that waits for its payment: by percent, amount or shares
+	const canPart = (line: number) => waiting && editable && eye && !active && Number(items.find((i) => i.line === line)?.amount) > 0;
+	/** The picks as the splitter's draft, for the panel of one item. */
+	const pickDraft = $derived<S.Draft>({
+		people: names,
+		overrides: {},
+		items: items.map((it) => ({ line: it.line, people: whoOn(it.line), mode: draft[it.line]?.mode ?? 'even', values: { ...draft[it.line]?.values } }))
+	});
+	function takePart(line: number, d: S.Draft) {
+		const t = d.items.find((x) => x.line === line);
+		const p = draft[line];
+		if (!t || !p) return;
+		whole = null;
+		for (const n of d.people) if (!names.includes(n)) extra = [...extra, n];
+		p.me = t.people.includes('You');
+		p.people = t.people.filter((n) => n !== 'You');
+		if (t.mode === 'even') evenAgain(p);
+		else Object.assign(p, { mode: t.mode, values: { ...t.values } });
+	}
+	/** An item whose typed parts do not add up yet. */
+	const partBad = $derived.by(() => {
+		if (byDraft || whole || !waiting) return '';
+		const rows = items.map((it) => ({ line: it.line, description: it.description || 'Item', amount: Number(it.amount) || 0 })).filter((l) => l.amount > 0);
+		const st = S.splitState(pickDraft, rows, rows.reduce((a, l) => a + l.amount, 0));
+		return Object.keys(st.lines).length ? (st.problem?.text ?? '') : '';
+	});
 	// Long press (touch) or Shift-click (mouse) starts picking items to club.
 	let pressT: ReturnType<typeof setTimeout> | undefined;
 	function rowDown(e: PointerEvent, line: number) {
@@ -451,6 +487,9 @@
 		if (dd) {
 			const ls = lineShares(dd, line as number, amount) as { name: string; amount: number }[];
 			if (ls.length) return ls;
+		} else if (draft[line as number]?.mode) {
+			const ls = lineShares(pickDraft, line as number, amount) as { name: string; amount: number }[];
+			if (ls.length) return ls;
 		}
 		const who = dd ? whoFor(line) : whoOn(line as number);
 		return who.length ? who.map((n) => ({ name: n, amount: amount / who.length })) : [];
@@ -499,7 +538,7 @@
 	{@const has = lit(it.line)}
 	{@const price = Number(it.rate) || Number(it.amount) / q}
 	{@const priced = Number(it.amount) > 0}
-	{@const pickable = (editable && eye && !!active) || (splitOn && priced)}
+	{@const pickable = (editable && eye && !!active) || ((splitOn || canPart(it.line)) && priced)}
 	{@const catName = p?.category || txn?.category || receipt.category?.category || ''}
 	{@const catSub = p?.category ? p?.subcategory : (txn?.category ? txn?.subcategory : receipt.category?.subcategory) || ''}
 	{@const parts = priced ? shares(it.line, Number(it.amount)) : []}
@@ -507,7 +546,7 @@
 	<div class="item row5" class:tappable={pickable} class:has class:off={!!active && !has} class:selected={selecting.includes(it.line)}
 		role={pickable ? 'button' : undefined} tabindex={pickable ? 0 : undefined}
 		aria-pressed={editable && eye && active ? has : undefined}
-		aria-expanded={splitOn && !selecting.length ? openKey === it.line : undefined}
+		aria-expanded={(splitOn || canPart(it.line)) && !selecting.length ? openKey === it.line : undefined}
 		onpointerdown={(e) => rowDown(e, it.line)} onpointerup={rowUp} onpointerleave={rowUp} onpointercancel={rowUp}
 		onclick={(e) => rowClick(it.line, e)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rowClick(it.line); } }}>
 		<span class="d">
@@ -594,7 +633,7 @@
 					{:else if atOnce || byDraft}
 						Tap an item to split only that item.
 					{:else}
-						Tap a name, then tap the items they had. Tax and charges are shared the same way.
+						Tap a name, then tap the items they had. Tap an item first to split it by pieces, % or ₹. Tax and charges are shared the same way.
 					{/if}
 				</p>
 			{/if}
@@ -628,7 +667,9 @@
 			{#if g.k === 'item'}
 				{@render itemRow(g.it)}
 				{#if openKey === g.it.line && sd}
-					<ItemSplit bind:draft={sd} rowKey={g.it.line} amount={Number(g.it.amount)} title={g.it.description || 'Item'} />
+					<ItemSplit bind:draft={sd} rowKey={g.it.line} amount={Number(g.it.amount)} title={g.it.description || 'Item'} qty={Number(g.it.qty) || 1} />
+				{:else if openKey === g.it.line && canPart(g.it.line)}
+					<ItemSplit bind:draft={() => pickDraft, (d) => takePart(g.it.line, d)} rowKey={g.it.line} amount={Number(g.it.amount)} title={g.it.description || 'Item'} qty={Number(g.it.qty) || 1} />
 				{/if}
 			{:else}
 				{@const c = g.c}
@@ -721,9 +762,9 @@
 
 	{#if dirty && editable && !splitDirty}
 		<div class="savebar" transition:slide={{ duration: 160 }}>
-			<span class="dim2">{wholeBad || (orphan ? `Nobody is on ${orphan.description || 'an item'} yet` : 'Not saved yet')}</span>
-			<Button onclick={() => { draft = fromSaved(); extra = []; active = null; whole = savedWhole(); }}>Undo</Button>
-			<Button kind="main" disabled={saving || !!orphan || !!wholeBad} onclick={save}>{saving ? 'Saving…' : 'Save'}</Button>
+			<span class="dim2">{wholeBad || partBad || (orphan ? `Nobody is on ${orphan.description || 'an item'} yet` : 'Not saved yet')}</span>
+			<Button onclick={() => { draft = fromSaved(); extra = []; active = null; openKey = null; whole = savedWhole(); }}>Undo</Button>
+			<Button kind="main" disabled={saving || !!orphan || !!wholeBad || !!partBad} onclick={save}>{saving ? 'Saving…' : 'Save'}</Button>
 		</div>
 	{/if}
 </div>

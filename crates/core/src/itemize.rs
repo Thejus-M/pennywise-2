@@ -4,8 +4,8 @@
 //! The payment is what was really paid, so it is the total. Tax, fees,
 //! discounts and any rounding between the bill and the payment spread over the
 //! items in proportion to their printed price (largest remainder, so the parts
-//! sum exactly). Each item's cost then splits evenly among the people on it,
-//! in their order. Lines that are not items (a discount line, a zero line) take
+//! sum exactly). Each item's cost then splits among the people on it, evenly or
+//! by their weights, in their order. Lines that are not items (a discount line, a zero line) take
 //! no share and carry no cost.
 
 use crate::money::largest_remainder;
@@ -20,6 +20,9 @@ pub struct Item<C> {
     /// Who shares it, as indexes into the people list; 0 is the payer. Empty
     /// means the payer alone.
     pub parties: Vec<usize>,
+    /// How much of it each of them has, in the same order (percent, rupees or
+    /// shares, all as weights). Empty: evenly.
+    pub weights: Vec<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +45,8 @@ pub enum ItemizeError {
     NoSuchPerson(usize),
     /// A person is on one item twice.
     Twice(usize),
+    /// An item's weights do not fit its people, or are all 0.
+    BadWeights,
 }
 
 /// Spread `paid_minor` over `items`; `people` counts the payer (index 0) too.
@@ -77,7 +82,13 @@ pub fn itemize<C: Clone + PartialEq>(
         if c == 0 {
             continue;
         }
-        let parts = largest_remainder(c, &vec![1; parties.len()]).unwrap_or_default();
+        let parts = if item.weights.is_empty() {
+            largest_remainder(c, &vec![1; parties.len()]).unwrap_or_default()
+        } else if item.weights.len() == parties.len() {
+            largest_remainder(c, &item.weights).ok_or(ItemizeError::BadWeights)?
+        } else {
+            return Err(ItemizeError::BadWeights);
+        };
         for (&p, part) in parties.iter().zip(parts) {
             if p == 0 {
                 match mine.iter_mut().find(|(k, _)| *k == item.category) {
@@ -106,7 +117,20 @@ mod tests {
             price_minor: price,
             category: cat,
             parties: parties.to_vec(),
+            weights: vec![],
         }
+    }
+
+    #[test]
+    fn weights_divide_one_item_and_the_rest_stays_even() {
+        let mut a = item(10_000, Some("food"), &[0, 1]);
+        a.weights = vec![7_000, 3_000];
+        let out = itemize(22_000, &[a.clone(), item(10_000, None, &[0, 1])], 2).unwrap();
+        assert_eq!(out.owed, vec![0, 3_300 + 5_500], "tax follows the item");
+        a.weights = vec![0, 0];
+        assert_eq!(itemize(100, &[a.clone()], 2), Err(ItemizeError::BadWeights));
+        a.weights = vec![1];
+        assert_eq!(itemize(100, &[a], 2), Err(ItemizeError::BadWeights));
     }
 
     #[test]
