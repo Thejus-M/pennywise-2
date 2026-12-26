@@ -2263,7 +2263,7 @@ fn a_payment_the_user_ruled_out_does_not_use_up_the_bill() {
             "UPI/DR/123456789013/AMAZON PAY/YESB/x",
             "",
         );
-        assert_eq!(bill_payments(&v), [a.clone()]);
+        assert_eq!(bill_payments(&v), [a.as_str()]);
         let done = if away {
             v.run(
                 "transfer.link",
