@@ -1,0 +1,3 @@
+-- pw:rebuild
+-- Vault main.db, migration 37: no new table. Money back on a purchase that the user split by hand
+-- counts in each category of that split (2026-12-26), so the stored lines are worked out once again.

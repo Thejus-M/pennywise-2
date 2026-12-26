@@ -854,6 +854,8 @@ pub fn txn_void(tx: &Transaction, a: &TxnId, void: bool) -> R<Value> {
         &format!("UPDATE txn SET status = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
         params![a.id, to],
     )?;
+    // The bill or the other side that it had is free for another payment, or taken again.
+    crate::transfer::scan(tx)?;
     Ok(json!({ "id": a.id }))
 }
 

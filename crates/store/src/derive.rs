@@ -358,20 +358,51 @@ fn bill_parts(tx: &Connection, txn_id: &str, amount: i64) -> Result<Vec<(String,
                 None => sums.push((c, paise)),
             }
         }
-        let total: i128 = sums.iter().map(|(_, v)| i128::from(*v)).sum();
-        for (_, v) in &mut sums {
-            *v = (i128::from(amount) * i128::from(*v) / total) as i64;
-        }
-        sums.sort_by_key(|(_, v)| std::cmp::Reverse(v.abs()));
-        sums.retain(|(_, v)| *v != 0);
-        if sums.len() < 2 {
-            return Ok(Vec::new());
-        }
-        // The paise lost in the division go to the largest part.
-        sums[0].1 += amount - sums.iter().map(|(_, v)| v).sum::<i64>();
-        return Ok(sums);
+        return Ok(spread(sums, amount));
     }
     Ok(Vec::new())
+}
+
+/// `amount` over these categories, each by its size. Empty when that is only one.
+fn spread(mut sums: Vec<(String, i64)>, amount: i64) -> Vec<(String, i64)> {
+    let total: i128 = sums.iter().map(|(_, v)| i128::from(*v)).sum();
+    if total == 0 {
+        return Vec::new();
+    }
+    for (_, v) in &mut sums {
+        *v = (i128::from(amount) * i128::from(*v) / total) as i64;
+    }
+    sums.sort_by_key(|(_, v)| std::cmp::Reverse(v.abs()));
+    sums.retain(|(_, v)| *v != 0);
+    if sums.len() < 2 {
+        return Vec::new();
+    }
+    // The paise lost in the division go to the largest part.
+    sums[0].1 += amount - sums.iter().map(|(_, v)| v).sum::<i64>();
+    sums
+}
+
+/// `amount` over the categories that the user split this payment into. Empty when a part is no
+/// plain spending (a friend's share) or has no category.
+fn hand_parts(tx: &Connection, txn_id: &str, amount: i64) -> Result<Vec<(String, i64)>> {
+    let lines: Vec<(Option<String>, bool, i64)> = tx
+        .prepare_cached(
+            "SELECT category_id, flow IS NOT NULL, abs(amount_minor) FROM txn_alloc \
+             WHERE txn_id = ?1 AND deleted_at IS NULL ORDER BY line_no",
+        )?
+        .query_map([txn_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    let mut sums: Vec<(String, i64)> = Vec::new();
+    for (category, flow, part) in lines {
+        let Some(c) = category.filter(|_| !flow) else {
+            return Ok(Vec::new());
+        };
+        match sums.iter_mut().find(|(k, _)| *k == c) {
+            Some((_, v)) => *v += part,
+            None => sums.push((c, part)),
+        }
+    }
+    Ok(spread(sums, amount))
 }
 
 /// The category these bill details give a payment: (id, name, subcategory name).
@@ -685,6 +716,7 @@ fn rebuild_txn(
     // A linked refund counts against its purchase's category (the user's
     // category on the purchase: facts only, so a full rebuild gives the same).
     let mut refunded_bill: Option<String> = None;
+    let mut refunded: Option<String> = None;
     let refund_of: Option<Option<String>> = if link.is_some() {
         None
     } else {
@@ -698,6 +730,7 @@ fn rebuild_txn(
             )?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
             .optional()?;
+        refunded = row.as_ref().filter(|r| !r.4).map(|r| r.3.clone());
         // The purchase's category as derive gives it: the user's, its receipt, its payee
         // rule, or Pennywise's list.
         let bill = match &row {
@@ -758,13 +791,15 @@ fn rebuild_txn(
     }
 
     // Money back on such a purchase comes off each of its categories, not off the main one alone.
-    if let Some(purchase) = refunded_bill.filter(|_| !split && ucat.is_none() && uflow.is_none()) {
+    if let Some(purchase) = refunded.filter(|_| !split && ucat.is_none() && uflow.is_none()) {
         let shared: i64 = tx
             .prepare_cached(
                 "SELECT count(*) FROM txn_alloc WHERE txn_id = ?1 AND deleted_at IS NULL",
             )?
             .query_row([&purchase], |r| r.get(0))?;
-        let parts = if shared == 0 {
+        let parts = if shared > 0 {
+            hand_parts(tx, &purchase, amount)?
+        } else if refunded_bill.is_some() {
             bill_parts(tx, &purchase, amount)?
         } else {
             Vec::new()
