@@ -2,6 +2,7 @@
 	// The credit limits as in the widget: one bar for the total with a piece for each card, then a bar for
 	// each limit. Two cards of one bank can share a limit: they are one bar with two pieces.
 	import { store, M } from '#lib/store.svelte.ts';
+	import { cardKey } from './pools.ts';
 	import AccountMark from '#lib/ui/AccountMark.svelte';
 
 	let { brief = false }: { /** Only the total and its cards (Home). */ brief?: boolean } = $props();
@@ -12,37 +13,37 @@
 	const total = $derived(store.creditTotal);
 	const cards = $derived(total.cards ?? []);
 	/** The same colour for a card on every bar. */
-	const hue = $derived(new Map<string, string>(cards.map((c: any, i: number) => [c.last4, HUES[i % HUES.length]])));
-	const network = (last4: string) => store.cardList.find((c: any) => c.last4 === last4)?.network ?? '';
-	const unread = $derived(store.cardList.filter((c: any) => !hue.has(c.last4)));
+	const hue = $derived(new Map<string, string>(cards.map((c: any, i: number) => [cardKey(c), HUES[i % HUES.length]])));
+	const network = (m: any) => store.cardList.find((c: any) => cardKey(c) === cardKey(m))?.network ?? '';
+	const unread = $derived(store.cardList.filter((c: any) => !hue.has(cardKey(c))));
 	const width = (f: number) => `max(3px, ${Math.min(100, f * 100)}%)`;
 </script>
 
 {#snippet key(c: any, percent: number | null)}
-	<span class="key"><i style="background: {hue.get(c.last4) ?? 'var(--track)'}"></i><AccountMark card bank={c.bank} last4={c.last4} network={network(c.last4)} size={12} />{#if percent !== null}<b>{pct(percent)}</b>{/if}</span>
+	<span class="key"><i style="background: {hue.get(cardKey(c)) ?? 'var(--track)'}"></i><AccountMark card bank={c.bank} last4={c.last4} network={network(c)} size={12} />{#if percent !== null}<b>{pct(percent)}</b>{/if}</span>
 {/snippet}
 
 <div class="limits">
 	{#if total.limit > 0}
 		<div class="one total">
 			<div class="line"><b>{brief ? 'Credit used' : 'All cards'}</b><span class="fig"><span class="num">{r(total.used)}</span> of <span class="num">{r(total.limit)}</span></span><b class="p" style="color: {tone(total.percent)}">{pct(total.percent)}</b></div>
-			<div class="bar" aria-hidden="true">{#each cards as c (c.last4)}{#if c.amount > 0}<i style="width: {width(c.fraction)}; background: {hue.get(c.last4)}"></i>{/if}{/each}</div>
-			{#if !brief}<small><span class="num">{r(total.available)}</span> free</small>
-			{:else}<div class="keys">{#each cards as c (c.last4)}{@render key(c, c.percent)}{/each}</div>{/if}
+			<div class="bar" aria-hidden="true">{#each cards as c (cardKey(c))}{#if c.amount > 0}<i style="width: {width(c.fraction)}; background: {hue.get(cardKey(c))}"></i>{/if}{/each}</div>
+			{#if !brief}<small>{#if total.available < 0}<span class="num">{r(-total.available)}</span> over the limits{:else}<span class="num">{r(total.available)}</span> free{/if}</small>
+			{:else}<div class="keys">{#each cards as c (cardKey(c))}{@render key(c, c.percent)}{/each}</div>{/if}
 		</div>
 	{/if}
 	{#if !brief}
-		{#each total.pools ?? [] as p (p.label)}
+		{#each total.pools ?? [] as p (p.key)}
 			<div class="one">
 				<div class="line">
 					<span class="keys">{#each p.members as m (m.last4)}{@render key(m, null)}{/each}</span>
 					<b class="p" style="color: {tone(p.percent)}">{pct(p.percent)}</b>
 				</div>
-				<div class="bar" aria-hidden="true">{#each p.segments as s (s.last4)}<i style="width: {width(s.fraction)}; background: {hue.get(s.last4)}"></i>{/each}</div>
-				<small>{#if p.credit > 0}<span class="num">{r(p.credit)}</span> in credit, limit <span class="num">{r(p.limit)}</span>{:else}<span class="num">{r(p.used)}</span> of <span class="num">{r(p.limit)}</span>{/if}{#if p.cards > 1}{' · '}one limit for {p.cards} cards{/if}</small>
+				<div class="bar" aria-hidden="true">{#each p.segments as s (s.last4)}<i style="width: {width(s.fraction)}; background: {hue.get(cardKey({ bank: p.bank, last4: s.last4 }))}"></i>{/each}</div>
+				<small>{#if p.credit > 0}<span class="num">{r(p.credit)}</span> in credit, limit <span class="num">{r(p.limit)}</span>{:else}<span class="num">{r(p.used)}</span> of <span class="num">{r(p.limit)}</span>{#if p.over > 0}{' · '}over the limit{/if}{/if}{#if p.cards > 1}{' · '}one limit for {p.cards} cards{/if}</small>
 			</div>
 		{/each}
-		{#each unread as c (c.last4)}
+		{#each unread as c (c.accountId)}
 			<div class="one"><div class="line"><span class="keys">{@render key(c, null)}</span></div><small>The bank did not show its limit yet.</small></div>
 		{/each}
 	{/if}

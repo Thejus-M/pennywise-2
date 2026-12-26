@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Add or change a vehicle. Only the name and the kind are needed. The picture is the user's own photo, or
-	// one from Wikipedia: the button sends the model and nothing else.
+	// one from the lookup (every colour of the model, then Wikipedia): the button sends the model and nothing else.
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { untrack } from 'svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -32,7 +32,7 @@
 	async function look() {
 		[looking, error, found] = [true, '', null];
 		try {
-			found = await store.lookUpVehicle(model.trim());
+			found = await store.lookUpVehicle(model.trim(), kind);
 		} catch (e) {
 			error = (e as Error).message;
 		}
@@ -83,7 +83,7 @@
 
 <Sheet title={v ? `Change ${v.name}` : 'Add a vehicle'} {onclose}>
 	<form id="veh-form" onsubmit={save}>
-		<div class="seg" role="group" aria-label="Kind">{#each KINDS as k (k.id)}<button type="button" aria-pressed={kind === k.id} onclick={() => (kind = k.id)}><Icon name={k.icon} size={22} />{k.label}</button>{/each}</div>
+		<div class="seg" role="group" aria-label="Kind">{#each KINDS as k (k.id)}<button type="button" aria-pressed={kind === k.id} onclick={() => { if (kind !== k.id) found = null; kind = k.id; }}><Icon name={k.icon} size={22} />{k.label}</button>{/each}</div>
 		<label>Name<input bind:value={name} maxlength="60" autocomplete="off" placeholder="My bike" /></label>
 		<label>Model<input bind:value={model} maxlength="80" autocomplete="off" placeholder="Honda Activa" oninput={() => (found = null)} /></label>
 		{#if shown}<figure><img src={shown} alt="The vehicle" />{#if about}<figcaption>{about}</figcaption>{/if}</figure>{/if}
@@ -93,10 +93,10 @@
 			{#if shown}<Button small kind="quiet" icon="trash" onclick={() => { picture = null; shown = ''; }}>No picture</Button>{/if}
 			<input bind:this={fileEl} type="file" accept="image/*" hidden onchange={own} />
 		</div>
-		{#if model.trim() && !shown}<p class="hint">“Find a picture” asks Wikipedia and its photo library. It sends the model and nothing else.</p>{/if}
+		{#if model.trim() && !shown}<p class="hint">“Find a picture” shows the colours of the model. It sends the model and nothing else.</p>{/if}
 		{#if found}
 			{#if !found.length}<p class="hint" role="status">No picture for this model. Try the maker and the model, like “Honda Activa”.</p>{/if}
-			<ul class="found">{#each found as x (x.source_url)}<li><button type="button" onclick={() => take(x)}><img src="data:{x.mime};base64,{x.image_b64}" alt="" /><b>{x.title}</b>{#if x.what}<small>{x.what}</small>{/if}</button></li>{/each}</ul>
+			<ul class="found">{#each found as x (x.source_url)}<li><button type="button" onclick={() => take(x)}><img src="data:{x.mime};base64,{x.image_b64}" alt="" /><b>{#if x.colour}<i style="background:{x.colour}"></i>{/if}{x.title}</b>{#if x.what}<small>{x.what}</small>{/if}</button></li>{/each}</ul>
 		{/if}
 		{#if !details}<div class="acts"><Button small kind="quiet" icon="plus" onclick={() => (details = true)}>Plate, year, fuel, tank</Button></div>{:else}
 		<div class="two">
@@ -128,6 +128,8 @@
 	.found { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 	.found button { display: grid; gap: 4px; width: 100%; padding: 6px; border-radius: var(--r-md); background: var(--chip); text-align: left; font-size: 13.5px; }
 	.found img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--r-sm); }
+	.found b { display: flex; align-items: center; gap: 6px; }
+	.found i { flex: none; width: 12px; height: 12px; border: 1px solid var(--border-normal); border-radius: 50%; }
 	.found small, .hint { color: var(--dim-2); font-size: 12.5px; }
 	.hint { margin: -6px 0 0; }
 	.err { margin: 0; color: var(--debit); font-size: 13px; font-weight: 600; }
