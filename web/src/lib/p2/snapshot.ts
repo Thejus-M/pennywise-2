@@ -528,7 +528,7 @@ export function buildSnapshot(v: Views): Any {
 			assign: Object.fromEntries(
 				(Array.isArray(d.assign) ? d.assign : []).map((p: Any) => {
 					const c = catNames(L, p.category_id);
-					return [Number(p.line) + 1, { category: c.category, subcategory: c.subcategory, people: (p.people ?? []).map(String), me: p.me !== false }];
+					return [Number(p.line) + 1, { category: c.category, subcategory: c.subcategory, people: (p.people ?? []).map(String), me: p.me !== false, ...(p.mode ? { mode: String(p.mode), values: { ...p.values } } : {}) }];
 				})
 			),
 			// Picks kept on a bill whose payment has not come from the bank yet.

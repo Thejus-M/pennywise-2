@@ -13,7 +13,9 @@
 	import Icon from '#lib/ui/Icon.svelte';
 	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
 	import { lineShares, personInitials, splitColor } from '#lib/split/maths.ts';
-	import { collapse } from '#lib/motion.ts';
+	import PartPills from '#lib/split/PartPills.svelte';
+	import { wholeParts } from '#lib/split/state.ts';
+	import { buzz, collapse } from '#lib/motion.ts';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import { km } from './kinds.ts';
 	import { checkLine, parseAmount, receiptNotes, slipLines } from './bill-lines.ts';
@@ -120,13 +122,35 @@
 		const picks = items.map((it) => {
 			const a = receipt.assign?.[it.line];
 			const c = it.line === line ? { category, subcategory } : { category: (a ?? it).category ?? '', subcategory: (a ?? it).subcategory ?? '' };
-			return { line: it.line, ...c, people: txn ? [] : (a?.people ?? []), me: txn ? true : a?.me !== false };
+			return { line: it.line, ...c, people: txn ? [] : (a?.people ?? []), me: txn ? true : a?.me !== false, ...(!txn && a?.mode ? { mode: a.mode, values: a.values } : {}) };
 		});
-		void store.assignReceipt(receipt.id, picks);
+		// A category changes nothing in who pays what.
+		void store.assignReceipt(receipt.id, picks, txn ? null : (receipt.assignWhole ?? null));
 	}
 
 	// ---- who had what ----
-	const waitingPeople = $derived<string[]>(txn ? [] : ([...new Set(Object.values(receipt.assign ?? {}).flatMap((a: any) => a.people ?? []))] as string[]));
+	const waitingPeople = $derived<string[]>(txn ? [] : ([...new Set([...Object.values(receipt.assign ?? {}).flatMap((a: any) => a.people ?? []), ...(receipt.assignWhole?.people ?? [])])] as string[]));
+	/** What each one pays once the payment is linked: tax and charges follow the items. */
+	const waitingShares = $derived.by<{ name: string; amount: number }[]>(() => {
+		const total = Math.abs(Number(receipt.total) || 0);
+		if (!waitingPeople.length || !total) return [];
+		if (receipt.assignWhole) {
+			const w = wholeParts(receipt.assignWhole, receipt.assignWhole.people, total).amounts;
+			return ['You', ...receipt.assignWhole.people].map((name: string) => ({ name, amount: w[name] ?? 0 }));
+		}
+		const sum: Record<string, number> = {};
+		let all = 0;
+		for (const it of items) for (const p of Number(it.amount) > 0 ? parts(it) : []) all += (sum[p.name] = (sum[p.name] ?? 0) + p.amount, p.amount);
+		return all > 0 ? order.map((name) => ({ name, amount: ((sum[name] ?? 0) * total) / all })) : [];
+	});
+	/** The eye: categories and parts in words. Kept on this device. */
+	let words = $state(typeof localStorage === 'undefined' || localStorage.getItem('pw.billWords') !== '0');
+	const wordy = $derived(words && !compact);
+	function toggleWords() {
+		words = !words;
+		try { localStorage.setItem('pw.billWords', words ? '1' : '0'); } catch { /* storage is blocked */ }
+		buzz('tap');
+	}
 	const order = $derived<string[]>(['You', ...(split ? split.people.map((p: any) => p.person) : waitingPeople)]);
 	function parts(it: any): { name: string; amount: number }[] {
 		const amount = Number(it.amount) || 0;
@@ -135,7 +159,12 @@
 		const picks = Object.values(receipt.assign ?? {}) as any[];
 		if ((txn && !split) || !picks.some((a) => a.people?.length)) return [];
 		const a = receipt.assign?.[it.line];
+		if (!txn && receipt.assignWhole && amount > 0) {
+			const w = wholeParts(receipt.assignWhole, receipt.assignWhole.people, amount).amounts;
+			return ['You', ...receipt.assignWhole.people].map((name: string) => ({ name, amount: w[name] ?? 0 })).filter((x) => x.amount > 0);
+		}
 		const who = [...(a?.me === false ? [] : ['You']), ...(a?.people ?? [])];
+		if (a?.mode) return (lineShares({ people: a.people, items: [{ line: it.line, people: who, mode: a.mode, values: a.values }] }, it.line, amount) as any[]).filter((x) => x.amount > 0).sort((x, y) => order.indexOf(x.name) - order.indexOf(y.name));
 		return who.map((name) => ({ name, amount: amount / who.length }));
 	}
 
@@ -190,7 +219,8 @@
 <article class="paper" class:compact class:arrange class:bare class:gst={anyGst} aria-label="Bill of {receipt.merchant || 'the shop'}">
 	{#if !bare}<header>
 		<h3><InlineEdit value={receipt.merchant} label="Shop" {editable} empty="Add the shop" align={compact ? 'left' : 'center'} onsave={saveHead('merchant', 'Shop')} /></h3>
-		{#if ontoggle}<button class="tg" type="button" aria-label={toggleLabel} title={toggleLabel} onclick={ontoggle}><Icon name="down" size={16} /></button>{/if}
+		{#if ontoggle}<button class="tg" type="button" aria-label={toggleLabel} title={toggleLabel} onclick={ontoggle}><Icon name="down" size={16} /></button>
+		{:else if !compact && items.length}<button class="tg" type="button" aria-pressed={words} aria-label={words ? 'Hide categories and parts in words' : 'Show categories and parts in words'} title={words ? 'Hide the details' : 'Show the details'} onclick={toggleWords}><Icon name={words ? 'eye' : 'eyeoff'} size={18} /></button>{/if}
 		<p class="facts">
 			{#if receipt.date || arrange}<span><Icon name="calendar" size={13} /><InlineEdit value={receipt.date} text={receipt.date ? M.formatDate(receipt.date) : ''} kind="date" label="Date" {editable} empty="Add the date" onsave={saveHead('date', 'Date')} /></span>{/if}
 			{#if receipt.time || arrange}<span><Icon name="clock" size={13} /><InlineEdit value={receipt.time} text={receipt.time ? M.formatClock(receipt.time) : ''} kind="time" label="Time" {editable} empty="Time" allowEmpty onsave={saveHead('time', 'Time')} /></span>{/if}
@@ -232,10 +262,9 @@
 							<InlineEdit value={it.qty} text={qtyText(q)} kind="number" label="Quantity of {nm}" {editable} onsave={saveItem(it, 'qty', 'Quantity')} /> × <InlineEdit value={it.rate ?? rateOf(it)} text={money(rateOf(it))} kind="number" label="Rate of {nm}" {editable} onsave={saveItem(it, 'rate', 'Rate')} />{#if it.gstRate != null || (arrange && anyGst)}<i>GST</i> <InlineEdit value={it.gstRate} text={it.gstRate != null ? it.gstRate + '%' : ''} kind="number" label="GST of {nm}" {editable} empty="add" allowEmpty onsave={saveItem(it, 'gst_rate', 'GST')} />{/if}
 						</span>
 						{#if off}<span class="off num"><s>₹{money(off.original)}</s> {off.free ? 'FREE' : `−₹${money(off.saved)}`}</span>{/if}
+						{#if wordy && c.category}<span class="catw">{c.category}{c.subcategory ? ' › ' + c.subcategory : ''}</span>{/if}
 						{#if who.length > 0}
-							<span class="who" aria-label="Had by {who.map((w) => w.name).join(', ')}">
-								{#each who as w (w.name)}<i class:fade={!!active && active !== w.name} style="--c: {splitColor(w.name, order)}" title="{w.name} {rs(w.amount)}">{w.name === 'You' ? 'Y' : personInitials(w.name)}</i>{/each}
-							</span>
+							<PartPills parts={who} {order} qty={q} {active} words={wordy} small={compact} />
 						{/if}
 						</span>
 					</span>
@@ -363,7 +392,20 @@
 			{/each}
 		</section>
 	{:else if waitingPeople.length}
-		<p class="none"><Icon name="users" size={14} /> Split with {waitingPeople.join(', ')} once the payment is linked.</p>
+		{#if waitingShares.length && !compact}
+			<div class="rule"></div>
+			<section class="split" aria-label="Split">
+				{#each waitingShares as p (p.name)}
+					<div class="person" class:on={active === p.name}>
+						<button type="button" class="pname" aria-pressed={active === p.name} title="Show what {p.name === 'You' ? 'you' : p.name} had" onclick={() => (active = active === p.name ? null : p.name)}>
+							<i style="--c: {splitColor(p.name, order)}">{p.name === 'You' ? 'Y' : personInitials(p.name)}</i>{p.name}
+						</button>
+						<span class="num">{rs(p.amount)}</span>
+					</div>
+				{/each}
+			</section>
+		{/if}
+		<p class="none"><Icon name="users" size={14} /> {waitingShares.length && !compact ? 'This split goes onto the payment when the bill is linked.' : `Split with ${waitingPeople.join(', ')} once the payment is linked.`}</p>
 	{/if}
 </article>
 
@@ -415,7 +457,7 @@
 	header { position: relative; display: grid; gap: 6px; justify-items: center; }
 	h3 { margin: 0; padding: 0 28px; font-size: 17px; font-weight: 750; text-align: center; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 	.compact h3 { font-size: 15px; }
-	.tg { position: absolute; right: -6px; top: -6px; width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--r-md); color: var(--dim-1); }
+	.tg { position: absolute; right: -6px; top: -6px; width: 40px; height: 40px; display: grid; place-items: center; border-radius: var(--r-md); color: var(--dim-1); }
 	@media (hover: hover) { .tg:hover { background: var(--fill-hover); } }
 	.facts { margin: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 12.5px; color: var(--dim-1); }
 	.facts > span, .foot > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
@@ -446,13 +488,11 @@
 	.off { font-size: 12px; font-weight: 500; color: var(--credit); }
 	s { color: var(--dim-3); font-weight: 400; }
 	.sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
-	.who { display: flex; gap: 0; margin: 2px 0; }
-	.who i, .pname i {
+	.catw { flex: 1 0 100%; order: 3; font-size: 12.5px; font-weight: 500; color: var(--dim-1); }
+	.pname i {
 		width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; font-size: 9.5px; font-weight: 750; font-style: normal; letter-spacing: -0.02em;
 		background: color-mix(in srgb, var(--c) 30%, var(--surface)); color: color-mix(in srgb, var(--c) 70%, var(--fg)); box-shadow: 0 0 0 2px var(--surface);
 	}
-	.who i + i { margin-left: -4px; }
-	.who .fade { opacity: 0.3; }
 	.cut { width: 28px; height: 28px; margin-top: 1px; display: grid; place-items: center; border-radius: var(--r-sm); color: var(--dim-3); }
 	@media (hover: hover) { .cut:hover { background: var(--debit-container); color: var(--debit); } }
 	.pick { padding: 10px 0 6px; display: grid; gap: 8px; }
@@ -514,8 +554,6 @@
 	.compact:not(.arrange) .d { align-items: center; }
 	.compact:not(.arrange) .nm { gap: 0; padding-top: 0; line-height: 1.3; }
 	.compact:not(.arrange) .sub { gap: 0 10px; line-height: 1.3; }
-	.compact:not(.arrange) .who { margin: 0; }
-	.compact:not(.arrange) .who i { width: 17px; height: 17px; font-size: 8.5px; }
 	@media (pointer: coarse) {
 		.link { position: relative; min-height: 32px; }
 		.link::after { content: ''; position: absolute; inset: -6px 0; }

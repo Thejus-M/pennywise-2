@@ -693,6 +693,8 @@ fn my_item_categories(tx: &Transaction, a: &MyCategory, bill: &str) -> R<Value> 
                 category_id: c.clone(),
                 people: i.people.clone(),
                 me: i.me,
+                mode: ItemMode::Even,
+                values: Default::default(),
             }),
         }
         let v = i.mine_minor.clamp(0, 100_000_000_000);
@@ -763,6 +765,62 @@ pub struct ItemPick {
     /// Do I share it? (default yes)
     #[serde(default = "yes")]
     pub me: bool,
+    /// How they share it.
+    #[serde(default, skip_serializing_if = "ItemMode::is_even")]
+    pub mode: ItemMode,
+    /// Percent, rupees or shares of each one on it, by name ("You" is the payer).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub values: std::collections::BTreeMap<String, f64>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemMode {
+    #[default]
+    Even,
+    Percent,
+    Amount,
+    Shares,
+}
+
+impl ItemMode {
+    // serde asks with a reference.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_even(&self) -> bool {
+        *self == ItemMode::Even
+    }
+}
+
+impl ItemPick {
+    /// What each of `on` has of an item that costs `price` paise, as weights; none: evenly.
+    /// The same rules as `splitState` in `web/src/lib/split/state.ts`.
+    fn weights(&self, on: &[&str], price: i64) -> R<Vec<u64>> {
+        if self.mode == ItemMode::Even || on.len() < 2 && self.mode != ItemMode::Amount {
+            return Ok(Vec::new());
+        }
+        let no = |why: &str| rejected(format!("item {}: {why}", self.line + 1));
+        let v: Vec<f64> = on
+            .iter()
+            .map(|n| self.values.get(*n).copied().unwrap_or(0.0))
+            .collect();
+        if v.iter().any(|x| !x.is_finite() || *x < 0.0 || *x > 1e9) {
+            return Err(no("a part must be a number from 0 up"));
+        }
+        let (n, sum) = (v.len() as f64, v.iter().sum::<f64>());
+        let fits = match self.mode {
+            // 33 for each of three means the same for everyone.
+            ItemMode::Percent => {
+                (sum - 100.0).abs() <= 0.05 * n + 1e-6
+                    || n > 2.0 && v.iter().all(|x| *x == (100.0 / n).round())
+            }
+            ItemMode::Amount => ((sum * 100.0).round() as i64 - price).abs() <= 1,
+            _ => sum > 0.0,
+        };
+        if !fits {
+            return Err(no("the parts do not add up"));
+        }
+        Ok(v.iter().map(|x| (x * 100.0).round() as u64).collect())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1048,8 +1106,8 @@ fn picked(
             .filter(|r| r.is_finite() && r.abs() < 1e9)
             .map(|r| (r * 100.0).round() as i64)
             .unwrap_or(0);
-        let (category, parties) = match picks[i] {
-            None => (None, vec![0]),
+        let (category, parties, weights) = match picks[i] {
+            None => (None, vec![0], Vec::new()),
             Some(p) => {
                 let mut parties = Vec::new();
                 if p.me {
@@ -1068,13 +1126,23 @@ fn picked(
                 if parties.is_empty() && price > 0 {
                     return Err(rejected(format!("item {} has nobody on it", i + 1)));
                 }
-                (p.category_id.clone(), parties)
+                let on: Vec<&str> = parties
+                    .iter()
+                    .map(|k| if *k == 0 { ME } else { names[*k].as_str() })
+                    .collect();
+                let weights = if price > 0 {
+                    p.weights(&on, price)?
+                } else {
+                    Vec::new()
+                };
+                (p.category_id.clone(), parties, weights)
             }
         };
         items.push(Item {
             price_minor: price,
             category,
             parties,
+            weights,
         });
     }
     Ok((names, items))

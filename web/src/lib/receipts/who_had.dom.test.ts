@@ -14,7 +14,7 @@ const txn = (split: any) => ({ id: 't', date: '2026-12-02', amount: -300, catego
 const split = { paid: 300, myShare: 200, owed: 100, people: [{ person: 'Asha', share: 100, settled: false }], detail };
 let c: any;
 const show = (C: any, props: any) => { c = mount(C, { target: document.body, props }); flushSync(); };
-const names = () => [...document.querySelectorAll('.who')].map((e) => [...e.querySelectorAll('i')].map((i) => i.getAttribute('title')!.split(' ')[0]));
+const names = () => [...document.querySelectorAll('.who, .pills')].map((e) => [...e.querySelectorAll('i, button')].map((i) => (i.getAttribute('title') ?? i.getAttribute('aria-label'))!.split(/[ :]/)[0]));
 beforeEach(() => { if (c) void unmount(c); c = null; document.body.innerHTML = ''; localStorage.clear(); });
 
 test('an item that only I had carries my name on a split bill', () => {
@@ -24,6 +24,37 @@ test('an item that only I had carries my name on a split bill', () => {
 test('also when only the picks on the bill say it', () => {
 	show(BillPaper, { receipt: receipt({ state: 'unmatched', transactionId: null, assign: { 0: { people: [], me: true }, 1: { people: ['Asha'], me: false } } }), txn: null });
 	expect(names()).toEqual([['You'], ['Asha']]);
+});
+test('one item of a bill that waits for its payment is split by percent', () => {
+	const r = receipt({ state: 'unmatched', transactionId: null, assignPending: true, assign: { 0: { people: [], me: true }, 1: { people: ['Asha'], me: true, mode: 'percent', values: { You: 25, Asha: 75 } } } });
+	show(BillBoard, { receipt: r, txn: null, startUnlocked: true });
+	const amounts = () => document.querySelectorAll('.slip .item.row5')[2].querySelector('.under')!.textContent!.replace(/\s+/g, ' ');
+	expect(amounts()).toContain('75/25%');
+	(document.querySelectorAll('.slip .item.row5')[2] as HTMLElement).click();
+	flushSync();
+	const inputs = [...document.querySelectorAll<HTMLInputElement>('.vals input')];
+	expect(inputs.map((i) => i.value)).toEqual(['25', '75']);
+	// Parts that do not add up cannot be saved.
+	inputs[1].value = '60';
+	inputs[1].dispatchEvent(new Event('change', { bubbles: true }));
+	flushSync();
+	const save = [...document.querySelectorAll<HTMLButtonElement>('.savebar button')].at(-1)!;
+	const got = [...document.querySelectorAll<HTMLInputElement>('.vals input')].map((i) => Number(i.value));
+	expect(got.reduce((a, b) => a + b, 0) === 100 || save.disabled).toBe(true);
+});
+test('two of three pieces: a pill twice as wide, and the words on a tap', () => {
+	localStorage.setItem('pw.billWords', '0');
+	const one = [{ line: 1, description: 'Meals', qty: 3, amount: 708 }];
+	show(BillPaper, { receipt: receipt({ state: 'unmatched', transactionId: null, items: one, total: 743, assign: { 1: { people: ['Asha'], me: true, mode: 'shares', values: { You: 1, Asha: 2 } } } }), txn: null, editable: true });
+	const pills = [...document.querySelectorAll<HTMLButtonElement>('.pills button')];
+	expect(pills.map((b) => b.style.width)).toEqual(['24px', '48px']);
+	pills[1].click();
+	flushSync();
+	expect(document.querySelector('.told')!.textContent).toContain('2 of 3');
+	expect(document.querySelector('.told')!.textContent).toContain('472');
+	// The tap opens no value, and the split of the total follows the pieces.
+	expect(document.querySelector('.item input')).toBeNull();
+	expect([...document.querySelectorAll('.person .num')].map((e) => e.textContent)).toEqual(['₹247.67', '₹495.33']);
 });
 test('a bill that nobody shares names nobody', () => {
 	show(BillPaper, { receipt: receipt({ assign: { 1: { people: ['Asha'], me: true } } }), txn: txn(null) });
