@@ -1021,12 +1021,23 @@ fn twins(st: &AppState, db: &UserDb, main: &str, page: &str, can: bool) -> Optio
         tokio::spawn(async move {
             let _one = ONE.acquire().await;
             let same = same_picture(&st, &db, &main, &page).await;
-            if same == Some(true) {
-                drop_twin(&db, main, page).await;
+            let mut tell = true;
+            if same == Some(true) && !drop_twin(&db, main.clone(), page.clone()).await {
+                // Both stay and nobody is asked: no open page has anything new to show.
+                tell = db
+                    .read(move |v| {
+                        Ok(pennywise_store::bill_copy::read_apart(
+                            &v.main, &main, &page,
+                        )?)
+                    })
+                    .await
+                    .unwrap_or(true);
             }
             let failed = Answer::Failed(std::time::Instant::now());
             pairs_known().insert(key, same.map_or(failed, Answer::Twin));
-            db.changed().await;
+            if tell {
+                db.changed().await;
+            }
         });
     }
     match answer {
@@ -1174,6 +1185,8 @@ async fn drop_twin(db: &UserDb, a: String, b: String) -> bool {
                 let args = json!({ "pairs": pairs, "same_picture": true });
                 return Ok(UserDb::server_cmd(v, "bill.drop_copies", &args)?["n"] != json!(0));
             }
+            let why = pennywise_store::bill_copy::why_both(&v.main, &a, &b)?;
+            tracing::info!(why, "two bills with the same picture both stay");
             Ok(false)
         })
         .await;
@@ -1189,32 +1202,44 @@ async fn drop_twin(db: &UserDb, a: String, b: String) -> bool {
 async fn with_adds(st: &AppState, db: &UserDb, pairs: Vec<Value>) -> ApiResult<Vec<Value>> {
     use sha2::{Digest, Sha256};
     let can = !db.demo && !st.cfg().reader.is_empty();
-    let mut out = Vec::new();
-    for mut p in pairs {
-        let (main, page) = (
-            p["id"].as_str().unwrap_or("").to_string(),
-            p["page_id"].as_str().unwrap_or("").to_string(),
-        );
-        // The same picture goes away by itself, and nobody is asked, unless the readings name two orders.
+    // The same picture goes away by itself, and nobody is asked, unless the readings name two orders.
+    let (mut other, mut twin) = (Vec::new(), Vec::new());
+    for p in pairs {
+        let id = |k: &str| p[k].as_str().unwrap_or("").to_string();
+        let (main, page) = (id("id"), id("page_id"));
         let same = if db.demo {
             Some(false)
         } else {
             twins(st, db, &main, &page, can)
         };
-        let (m, g) = (main.clone(), page.clone());
-        let ask_the_user = same == Some(false)
-            || same == Some(true)
-                && db
-                    .read(move |v| Ok(pennywise_store::bill_copy::read_apart(&v.main, &m, &g)?))
-                    .await?;
-        if !ask_the_user {
-            continue;
+        match same {
+            Some(false) => other.push((p, main, page)),
+            Some(true) => twin.push((p, main, page)),
+            None => {}
         }
-        let adds = |same: Vec<String>| {
-            let (m, g) = (main.clone(), page.clone());
-            db.with(move |v| Ok(bill_page::adds(&v.main, &m, &g, &same)?))
-        };
-        let mut gives = adds(Vec::new()).await?;
+    }
+    if other.is_empty() && twin.is_empty() {
+        return Ok(Vec::new());
+    }
+    // One look at the vault for all pairs.
+    let asked = db
+        .read(move |v| {
+            let ids: Vec<_> = twin
+                .iter()
+                .map(|(_, a, b)| (a.clone(), b.clone()))
+                .collect();
+            let apart = pennywise_store::bill_copy::all_read_apart(&v.main, &ids)?;
+            let two = twin.into_iter().zip(apart).filter(|(_, a)| *a);
+            let mut out = Vec::new();
+            for (p, main, page) in other.into_iter().chain(two.map(|(t, _)| t)) {
+                let gives = bill_page::adds(&v.main, &main, &page, &[])?;
+                out.push((p, main, page, gives));
+            }
+            Ok(out)
+        })
+        .await?;
+    let mut out = Vec::new();
+    for (mut p, main, page, mut gives) in asked {
         let ask = gives["ask"].clone();
         let (mut same, mut checking) = (Vec::new(), false);
         if !ask.is_null() {
@@ -1246,7 +1271,10 @@ async fn with_adds(st: &AppState, db: &UserDb, pairs: Vec<Value>) -> ApiResult<V
             checking = matches!(answer, Answer::Asked);
             if let Answer::Lines(on) = answer {
                 same = photo_names(&ask, &on);
-                gives = adds(same.clone()).await?;
+                let (m, g, s) = (main.clone(), page.clone(), same.clone());
+                gives = db
+                    .read(move |v| Ok(bill_page::adds(&v.main, &m, &g, &s)?))
+                    .await?;
             }
         }
         p["checking"] = json!(checking);

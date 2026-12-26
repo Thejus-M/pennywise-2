@@ -13,7 +13,7 @@ use pennywise_core::bill_join::pair_key;
 use rusqlite::{Connection, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 type R<T> = Result<T, CmdError>;
 
@@ -191,9 +191,52 @@ fn all(conn: &Connection) -> crate::Result<Vec<Seen>> {
 
 /// Do the readings of two bills name two orders? Then the user says whether their photos are one bill.
 pub fn read_apart(conn: &Connection, a: &str, b: &str) -> crate::Result<bool> {
+    Ok(all_read_apart(conn, &[(a.to_string(), b.to_string())])?[0])
+}
+
+/// [`read_apart`] for many pairs: the bills are read once, not once for each pair.
+pub fn all_read_apart(conn: &Connection, pairs: &[(String, String)]) -> crate::Result<Vec<bool>> {
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let seen: HashMap<String, Seen> = all(conn)?.into_iter().map(|s| (s.id.clone(), s)).collect();
+    Ok(pairs
+        .iter()
+        .map(|(a, b)| {
+            matches!((seen.get(a), seen.get(b)), (Some(a), Some(b)) if a.says_another_than(b))
+        })
+        .collect())
+}
+
+/// Why two bills with the same picture both stay, in one word for the log.
+pub fn why_both(conn: &Connection, a: &str, b: &str) -> crate::Result<&'static str> {
     let seen = all(conn)?;
     let of = |id: &str| seen.iter().find(|s| s.id == id);
-    Ok(matches!((of(a), of(b)), (Some(a), Some(b)) if a.says_another_than(b)))
+    let (Some(x), Some(y)) = (of(a), of(b)) else {
+        return Ok("gone");
+    };
+    if x.says_another_than(y) {
+        return Ok("two orders");
+    }
+    if x.txn.is_some() && y.txn.is_some() && x.txn != y.txn {
+        return Ok("two payments");
+    }
+    if x.filed || y.filed {
+        return Ok("put away");
+    }
+    if x.touched && y.touched {
+        return Ok("both changed");
+    }
+    let taken_back: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM command_log l, json_each(l.args, '$.pairs') p \
+         WHERE l.name = 'bill.drop_copies' AND l.outcome = 'ok' AND json_extract(p.value, '$.drop') IN (?1, ?2))",
+        [a, b],
+        |r| r.get(0),
+    )?;
+    if taken_back {
+        return Ok("taken back");
+    }
+    Ok("other")
 }
 
 /// The copies: (the bill that stays, the copy that goes).
