@@ -5,7 +5,8 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 	import BankMark from '#lib/ui/BankMark.svelte';
-	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import MatchDots from '#lib/ui/MatchDots.svelte';
+	import AccountMark from '#lib/ui/AccountMark.svelte';
 	import CardChoice from './CardChoice.svelte';
 
 	let { x }: { x: any } = $props();
@@ -17,7 +18,9 @@
 	let choosing = $state(false);
 	const amount = $derived(Math.abs(x.out?.amount ?? x.in?.amount ?? 0));
 	const fee = $derived(x.out?.transferFee ?? 0);
-	const pill = (t: any) => (t.ghost ? (cardBill ? [t.bank, 'card', x.real?.transferTo && '••' + x.real.transferTo].filter(Boolean).join(' ').replace(/^card/, 'Credit card') : t.bank || 'Other bank') : M.accountChipText(t, store.cardOverviews, store.accountNames));
+	const pill = (t: any) => (t.ghost ? (cardBill ? (t.bank ? `${t.bank} ${x.real.transferTo ? '••' + x.real.transferTo : 'card'}` : 'Credit card') : t.bank || 'Other bank') : t.accountType === 'credit' ? `${t.bank} ••${t.last4}` : M.accountChipText(t, store.cardOverviews, store.accountNames));
+	/** The card on a side: also the one that a bill was paid to and that is not fetched. */
+	const cardOf = (t: any) => (t?.ghost ? (cardBill && t.bank ? { bank: t.bank, last4: x.real.transferTo } : null) : t?.accountType === 'credit' ? { bank: t.bank, last4: t.last4 } : null);
 	const legs = $derived([x.out, x.in].filter((l: any) => l && !l.ghost));
 	const missing = $derived((x.out?.ghost ? x.out : x.in)?.bank);
 	/** How the two sides were matched, in the widget's few words. */
@@ -28,10 +31,13 @@
 </script>
 
 {#snippet side(t: any)}
-	{@const network = t && !t.ghost ? M.cardNetwork(t, store.cardOverviews) : ''}
+	{@const c = cardOf(t)}
 	<span class="leg" class:ghost={t?.ghost}>
-		<span class="acc">{#if network}<NetworkMark {network} size={12} />{:else}<BankMark bank={t?.bank} size={14} />{/if}<span class="chip">{#if t?.ghost || !t?.last4}{pill(t)}{:else}<span class="few">••{t.last4}</span><span class="full">{pill(t)}</span>{/if}</span></span>
-		<span class="left">{t?.ghost ? 'not fetched' : t?.accountType === 'credit' ? `${t.bank ?? ''} card`.trim() : t?.balance != null ? short(t.balance) : ''}</span>
+		<span class="acc">{#if c}
+			{@const network = M.cardNetwork({ accountType: 'credit', last4: c.last4 }, store.cardOverviews)}
+			<span class="chip few"><AccountMark card tight {...c} {network} size={13} /></span><span class="chip full"><AccountMark card {...c} {network} size={13} /></span>
+		{:else}<BankMark bank={t?.bank} size={14} /><span class="chip">{#if t?.ghost || !t?.last4}{pill(t)}{:else}<span class="few">••{t.last4}</span><span class="full">{pill(t)}</span>{/if}</span>{/if}</span>
+		<span class="left">{t?.ghost ? 'not fetched' : t?.accountType === 'credit' ? '' : t?.balance != null ? short(t.balance) : ''}</span>
 	</span>
 {/snippet}
 
@@ -64,7 +70,7 @@
 			<span class="amt">{short(amount)}</span>
 			<span class="how" class:amber={meta.tone === 'amber'} title={meta.certainty ? `Match: ${meta.certainty}` : ''}>
 				{#if fee > 0}<span title="Bank charge, counted as spending">+{short(fee)} fee</span>{/if}
-				{tag}{#if meta.pips}<span class="pips" role="img" aria-label="match: {meta.certainty}">{#each [1, 2, 3] as n (n)}<i class:on={n <= meta.pips}></i>{/each}</span>{/if}
+				{tag}{#if meta.pips}<MatchDots on={meta.pips} of={kind === 'card' ? 2 : 3} word={meta.certainty} />{/if}
 				{#if x.isNew}<b>new</b>{/if}
 			</span>
 		</span>
@@ -112,9 +118,6 @@
 	.amt { font-family: var(--mono); font-size: 15px; font-weight: 700; }
 	.how { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--accent-text); white-space: nowrap; }
 	.how.amber { color: var(--pending); }
-	.pips { display: inline-flex; gap: 3px; }
-	.pips i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.3; }
-	.pips i.on { opacity: 1; }
 	@container (max-width: 359px) { .flow { gap: 5px; } .acc { gap: 3px; } .chip { padding-inline: 4px; font-size: 12px; } .left { font-size: 11px; } }
 	.full { display: none; }
 	.both { display: grid; gap: 10px; }

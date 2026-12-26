@@ -17,7 +17,7 @@
 	<CatAvatar category={t.category} sub={t.subcategory} amount={t.amount} />
 	<span class="mid">
 		<span class="nm">{name}</span>
-		<span class="meta"><AccountMark bank={t.bank} last4={t.last4} {network} text={account} /> · {t.category || 'Uncategorized'}{t.subcategory ? ' · ' + t.subcategory : ''}</span>
+		<span class="meta"><AccountMark card={t.accountType === 'credit'} bank={t.bank} last4={t.last4} {network} text={account} /> · {t.category || 'Uncategorized'}{t.subcategory ? ' · ' + t.subcategory : ''}</span>
 		{#if note}<span class="note">{note}</span>{/if}
 	</span>
 	<span class="right">

@@ -2,8 +2,7 @@
 	// "It paid a card bill": which card? The card's own side comes with its next fetch.
 	import { store } from '#lib/store.svelte.ts';
 	import Button from '#lib/ui/Button.svelte';
-	import BankMark from '#lib/ui/BankMark.svelte';
-	import NetworkMark from '#lib/ui/NetworkMark.svelte';
+	import AccountMark from '#lib/ui/AccountMark.svelte';
 
 	let { id, onclose }: { id: string; onclose: () => void } = $props();
 	const pick = (card: string) => {
@@ -17,8 +16,7 @@
 	<div class="cards">
 		{#each store.cardList as c (c.accountId)}
 			<button type="button" disabled={store.offline} onclick={() => pick(c.accountId)}>
-				{#if c.network}<NetworkMark network={c.network} size={16} />{:else}<BankMark bank={c.bank} size={18} />{/if}
-				<span>{c.bank} ••{c.last4}</span>
+				<AccountMark card bank={c.bank} last4={c.last4} network={c.network} size={16} />
 			</button>
 		{/each}
 		<button type="button" disabled={store.offline} onclick={() => pick('')}><span>{store.cardList.length ? 'Another card' : 'A card that is not here'}</span></button>

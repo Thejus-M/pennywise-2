@@ -333,7 +333,7 @@
 			<div class="who">
 				<h2>{@render nameField()}</h2>
 				<span class="amt num" class:debit={out && !isLeg} class:credit={!out && !isLeg}>{M.formatAmount(t)}</span>
-				<span class="when">{M.formatFullDate(t.date)}{' · '}<AccountMark bank={t.bank} last4={t.last4} {network} size={12} text={account} />{#if t.status && t.status !== 'settled'}<b class="tag">Pending</b>{/if}</span>
+				<span class="when">{M.formatFullDate(t.date)}{' · '}<AccountMark card={t.accountType === 'credit'} bank={t.bank} last4={t.last4} {network} size={12} text={account} />{#if t.status && t.status !== 'settled'}<b class="tag">Pending</b>{/if}</span>
 			</div>
 			<IconBtn icon="close" label="Close" tip="left" onclick={() => store.closeRow()} />
 		</header>

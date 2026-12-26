@@ -12,6 +12,9 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import TxnRow from './TxnRow.svelte';
 	import TransferRow from './TransferRow.svelte';
+	import DotsHint from './DotsHint.svelte';
+	import Tip from '#lib/ui/Tip.svelte';
+	import { HINT_DOTS, wasSeen } from '#lib/tips.ts';
 	import PendingRow from './PendingRow.svelte';
 	import { withPending } from '#lib/pending.ts';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -118,6 +121,9 @@
 		});
 	});
 
+	let hintOff = $state(wasSeen(HINT_DOTS));
+	const hintAt = $derived(hintOff ? null : rows.find((r: any) => r.isTransfer)?.id);
+
 	/** The day of the topmost row, once its own title has scrolled away: it stays at the top. */
 	const pin = $derived.by(() => {
 		const v = $virtualizer as any;
@@ -157,13 +163,14 @@
 						{#if Math.round(r.sectionTotal * 100) !== 0}<span class="num"><Odometer value={r.sectionTotal} currency={r.sectionCurrency} signed /></span>{/if}
 					</div>
 				{/if}
-				{#if r.isPending}<PendingRow p={r} />{:else if r.isTransfer}<TransferRow x={r} />{:else}<TxnRow t={r} />{/if}
+				{#if r.isPending}<PendingRow p={r} />{:else if r.isTransfer}<TransferRow x={r} />{#if r.id === hintAt}<DotsHint onclose={() => (hintOff = true)} />{/if}{:else}<TxnRow t={r} />{/if}
 			</div>
 		{/if}
 	{/each}
 </div>
 
 {#if !store.snap}
+	<div class="late"><Tip /></div>
 	<Skeleton kind="rows" rows={10} />
 {:else if store.partial}
 	<p class="empty">Loading older payments…</p>
@@ -179,6 +186,9 @@
 {/if}
 
 <style>
+	/* Only when the list takes its time. */
+	.late { opacity: 0; animation: late 200ms 1200ms forwards; }
+	@keyframes late { to { opacity: 1; } }
 	.list {
 		position: relative;
 		width: 100%;
