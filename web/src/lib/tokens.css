@@ -886,11 +886,15 @@ p {
 	animation-delay: calc(min(var(--i, 0), 10) * 32ms + 80ms);
 	transition: width var(--t-xslow) var(--ease-spring);
 }
-/* Theme change (pourTheme): the new theme lies on the old one and flows out of the button
-   like liquid (its clip starts at nothing). Presses go through to the page meanwhile. */
+/* Theme change (pourTheme): the new theme lies on the old one, and its clip starts at nothing. With
+   `old-top` the old one lies on top and moves away. Presses go through to the page meanwhile. */
 :root.theme-vt { view-transition-name: root; }
 :root.theme-vt * { view-transition-name: none !important; }
+:root.theme-vt .theme-fx { view-transition-name: theme-fx !important; }
+.theme-fx { position: fixed; inset: 0; z-index: 9999; overflow: hidden; pointer-events: none; contain: strict; }
 ::view-transition { pointer-events: none; }
+:root.theme-vt::view-transition-group(theme-fx) { z-index: 3; animation: none; }
+:root.theme-vt::view-transition-new(theme-fx),
 :root.theme-vt::view-transition-old(root),
 :root.theme-vt::view-transition-new(root) {
 	animation: none;
@@ -902,6 +906,13 @@ p {
 :root.theme-vt::view-transition-new(root) {
 	z-index: 1;
 	clip-path: circle(0);
+}
+:root.theme-vt.old-top::view-transition-old(root) {
+	z-index: 1;
+}
+:root.theme-vt.old-top::view-transition-new(root) {
+	z-index: 0;
+	clip-path: none;
 }
 /* In a glide group the moving pill is the active background. */
 .glide-host .chip.active {

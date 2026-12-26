@@ -1,6 +1,7 @@
 // Per-device look settings: theme and text size, kept in localStorage.
 import { load, save } from '#lib/api.ts';
 import { pourTheme } from '#lib/motion.ts';
+import { isEffect, type EffectId } from '#lib/theme-effects.ts';
 
 export type Theme = 'system' | 'dark' | 'light';
 export type Size = 's' | 'm' | 'l';
@@ -51,12 +52,19 @@ export function isDark(value = getPref('theme')): boolean {
 	return value === 'system' ? !matchMedia('(prefers-color-scheme: light)').matches : value === 'dark';
 }
 
-/** Change the theme. The new one flows out of `from`, the button; with no change to see, nothing moves. */
+/** How the theme changes on this device. */
+export function getEffect(): EffectId {
+	const v = load('pw.themeEffect');
+	return isEffect(v) ? v : 'splash';
+}
+export const setEffect = (v: EffectId) => save('pw.themeEffect', v);
+
+/** Change the theme. The effect starts at `from`, the button; with no change to see, nothing moves. */
 export function setThemeAnimated(value: string, from: Element | null = document.activeElement?.closest('button, label') ?? null) {
 	const apply = () => {
 		setPref('theme', value);
 		window.dispatchEvent(new Event('pw:theme'));
 	};
 	if (isDark(value) === isDark()) apply();
-	else pourTheme(apply, from);
+	else pourTheme(apply, from, getEffect(), isDark(value));
 }
