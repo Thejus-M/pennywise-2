@@ -6,16 +6,20 @@ import * as M from '#lib/model/widget.js';
 
 const num = (s: any) => Number(M.parseCurrencyString(s ?? '')) || 0;
 
-/** Cards of one bank with the same limit: is it one limit, or one for each? What is used of a shared
- *  limit is what all of them owe; what is used of an own limit is what that card owes. */
+/** Cards of one bank with the same limit: is it one limit, or one for each? What is used of an own limit
+ *  is what that card owes; what is used of a shared limit is what all of them owe. */
 function shared(cards: any[]): boolean {
 	if (cards[0].bank === 'SBI') return false;
 	const limit = num(cards[0].credit_limit_total);
-	const near = (a: number, b: number) => Math.abs(a - b) <= limit * 0.01;
-	const said = cards.filter((c) => c.available_limit);
-	const owed = (l: any[]) => l.reduce((n, c) => n + Math.max(0, num(c.total_outstanding)), 0);
-	if (!said.length || said.some((c) => near(limit - num(c.available_limit), owed(cards)))) return true;
-	return !said.every((c) => near(limit - num(c.available_limit), owed([c])));
+	const owed = (c: any) => Math.max(0, num(c.total_outstanding));
+	const all = cards.reduce((n, c) => n + owed(c), 0);
+	const said = cards.filter((c) => c.available_limit).map((c) => ({ rest: num(c.available_limit), owed: owed(c) }));
+	const fits = (of: (c: any) => number) => said.every((c) => Math.abs(limit - c.rest - of(c)) <= limit * 0.01);
+	if (fits(() => all)) return true;
+	if (fits((c) => c.owed)) return false;
+	// Neither: a spend waits, or a bill is paid since. One limit has one rest, but for the hours between.
+	const rests = said.map((c) => c.rest);
+	return Math.max(...rests) - Math.min(...rests) <= limit * 0.1;
 }
 
 function groups(cards: any[]): any[][] {

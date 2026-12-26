@@ -300,30 +300,94 @@ fn lists_late(conn: &Connection, account_id: &str) -> crate::Result<bool> {
         .query_row([account_id], |r| r.get(0))?)
 }
 
-/// Every bill of the card that another account paid and that has no line on the card, of any
-/// month: the card's own list still counts those purchases as owed. Up to `held` the starting
-/// balance has them.
-fn paid_elsewhere(conn: &Connection, account_id: &str, held: &str) -> crate::Result<i64> {
-    let ids: Vec<String> = crate::transfer::went(conn)?
-        .into_iter()
+/// The payments of this card's bills from other accounts (id, day, amount) that have no line on the
+/// card. The card can show one with no link to it: one such line stands for one payment.
+fn unlisted(
+    conn: &Connection,
+    account_id: &str,
+    went: &std::collections::HashMap<String, crate::transfer::Went>,
+) -> crate::Result<Vec<(String, String, i64)>> {
+    let ids: Vec<&String> = went
+        .iter()
         .filter(|(_, w)| w.account_id.as_deref() == Some(account_id))
         .map(|(id, _)| id)
         .collect();
-    Ok(conn
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out: Vec<(String, String, i64)> = conn
         .prepare_cached(
-            "SELECT coalesce(sum(-t.amount_minor), 0) FROM txn t \
+            "SELECT t.id, t.booked_on, -t.amount_minor FROM txn t \
              JOIN transfer_link l ON l.out_txn_id = t.id AND l.deleted_at IS NULL AND l.state = 'linked' \
-             WHERE t.id IN (SELECT value FROM json_each(?2)) AND t.booked_on > ?3 AND t.status <> 'void' \
-             AND (SELECT count(*) FROM txn c WHERE c.account_id = ?1 AND c.amount_minor = -t.amount_minor \
-               AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.status <> 'void' \
-               AND NOT EXISTS (SELECT 1 FROM transfer_link m WHERE m.in_txn_id = c.id \
-                 AND m.deleted_at IS NULL AND m.state = 'linked') \
-               AND abs(julianday(c.booked_on) - julianday(t.booked_on)) <= 3) \
-                         < (SELECT count(*) FROM txn p WHERE p.id IN (SELECT value FROM json_each(?2)) \
-                           AND p.amount_minor = t.amount_minor AND abs(julianday(p.booked_on) - julianday(t.booked_on)) <= 3 \
-                           AND (p.booked_on, p.id) <= (t.booked_on, t.id))",
+             WHERE t.id IN (SELECT value FROM json_each(?1)) AND t.status <> 'void' ORDER BY t.booked_on, t.id",
         )?
-        .query_row(params![account_id, serde_json::to_string(&ids)?, held], |r| r.get(0))?)
+        .query_map([serde_json::to_string(&ids)?], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    let mut lines: Vec<(String, i64)> = conn
+        .prepare_cached(
+            "SELECT c.booked_on, c.amount_minor FROM txn c WHERE c.account_id = ?1 AND c.amount_minor > 0 \
+             AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.status <> 'void' \
+             AND NOT EXISTS (SELECT 1 FROM transfer_link m WHERE m.in_txn_id = c.id \
+               AND m.deleted_at IS NULL AND m.state = 'linked') ORDER BY c.booked_on, c.id",
+        )?
+        .query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    // Both in the order of their days, and each payment takes the first line it fits: no other
+    // way gives more pairs.
+    let near = |a: &str, b: &str| {
+        Date::parse(a)
+            .zip(Date::parse(b))
+            .is_some_and(|(a, b)| a.days_until(b).abs() <= 3)
+    };
+    out.retain(|(_, day, amount)| {
+        let line = lines
+            .iter()
+            .position(|(on, m)| m == amount && near(day, on));
+        line.map(|i| lines.remove(i)).is_none()
+    });
+    Ok(out)
+}
+
+/// What other accounts paid to this card and the card's own list does not show: the list still
+/// counts those purchases as owed. What the starting balance holds already is not in it.
+fn paid_elsewhere(
+    conn: &Connection,
+    account_id: &str,
+    state: Option<&State>,
+) -> crate::Result<i64> {
+    // The first total made the starting balance (or the one the user took later): it had every
+    // payment up to then.
+    let anew = state.and_then(|s| s.opened_by.clone());
+    let first: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT date(created_at, 'localtime'), -amount_minor FROM balance_reading \
+             WHERE account_id = ?1 AND deleted_at IS NULL AND (?2 IS NULL OR (as_of = ?2 AND created_at = ?3)) \
+             ORDER BY created_at, as_of LIMIT 1",
+            params![
+                account_id,
+                anew.as_ref().map(|a| &a.0),
+                anew.as_ref().map(|a| &a.1)
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((read_on, total)) = first else {
+        return Ok(0); // No figure of the bank yet: the starting balance holds nothing to compare.
+    };
+    let day = match (&anew, state.and_then(|s| s.first_on.clone())) {
+        (Some((as_of, _)), _) => as_of.clone(),
+        (None, Some(on)) => on,
+        (None, None) => read_on,
+    };
+    let left = unlisted(conn, account_id, &crate::transfer::went(conn)?)?;
+    Ok(left
+        .into_iter()
+        // On the day itself: a total below the payment shows that it was off already.
+        .filter(|(_, on, amount)| *on > day || (*on == day && *amount <= total))
+        .map(|(.., amount)| amount)
+        .sum())
 }
 
 /// `balance` for any account: another kind than a card keeps its ledger.
@@ -656,7 +720,10 @@ pub(crate) fn keep_read(
             .unwrap_or_default(),
         first_on: match &before {
             Some(b) => b.first_on.clone(),
-            None => tx.query_row("SELECT date(?1, 'localtime')", [fetched_at], |x| x.get(0))?,
+            None if is_new => {
+                tx.query_row("SELECT date(?1, 'localtime')", [fetched_at], |x| x.get(0))?
+            }
+            None => None,
         },
         opened_by: before.as_ref().and_then(|b| b.opened_by.clone()),
         closes_unprinted: unprinted,
@@ -1038,10 +1105,9 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
     let went = crate::transfer::went(conn)?;
     for c in &mut out {
         // Bills paid to this card whose card side no fetch has read yet.
-        let mine: Vec<&String> = went
-            .iter()
-            .filter(|(_, w)| w.account_id.as_ref() == Some(&c.account_id))
-            .map(|(id, _)| id)
+        let mine: Vec<String> = unlisted(conn, &c.account_id, &went)?
+            .into_iter()
+            .map(|(id, ..)| id)
             .collect();
         let mine = serde_json::json!(mine).to_string();
         if let Some(sd) = c.statement_day
@@ -1080,17 +1146,7 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
                  WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
                  AND t.booked_on > ?2 AND t.booked_on <= ?3 AND ( \
                    (t.account_id = ?1 AND t.amount_minor > 0) \
-                   OR (EXISTS (SELECT 1 FROM transfer_link l WHERE l.out_txn_id = t.id AND l.deleted_at IS NULL \
-                         AND l.state = 'linked' AND l.kind = 'card_bill' AND l.in_txn_id IS NULL \
-                         AND t.id IN (SELECT value FROM json_each(?4))) \
-                       AND (SELECT count(*) FROM txn c WHERE c.account_id = ?1 AND c.amount_minor = -t.amount_minor \
-                         AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.status <> 'void' \
-                         AND NOT EXISTS (SELECT 1 FROM transfer_link m WHERE m.in_txn_id = c.id \
-                           AND m.deleted_at IS NULL AND m.state = 'linked') \
-                         AND abs(julianday(c.booked_on) - julianday(t.booked_on)) <= 3) \
-                         < (SELECT count(*) FROM txn p WHERE p.id IN (SELECT value FROM json_each(?4)) \
-                           AND p.amount_minor = t.amount_minor AND abs(julianday(p.booked_on) - julianday(t.booked_on)) <= 3 \
-                           AND (p.booked_on, p.id) <= (t.booked_on, t.id)))) \
+                   OR t.id IN (SELECT value FROM json_each(?4))) \
                  ORDER BY t.booked_on",
             )?;
             let payments: Vec<Payment> = ps
@@ -1286,18 +1342,7 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
     };
     // SBI's total and its list of payments do not change on the same day: the larger one counts.
     let owed = if gap.is_some() && late {
-        // The starting balance came from the first total, which had every payment up to then.
-        let first: Option<String> = conn.query_row(
-            "SELECT min(as_of) FROM balance_reading WHERE account_id = ?1 AND deleted_at IS NULL",
-            [&c.account_id],
-            |r| r.get(0),
-        )?;
-        let known = state.as_ref().and_then(|s| s.first_on.clone());
-        let again = state
-            .as_ref()
-            .and_then(|s| Some(s.opened_by.as_ref()?.0.clone()));
-        let held = known.or(first).max(again).unwrap_or(opened);
-        owed.max(-ledger - paid_elsewhere(conn, &c.account_id, &held)?)
+        owed.max(-ledger - paid_elsewhere(conn, &c.account_id, state.as_ref())?)
     } else {
         owed
     };

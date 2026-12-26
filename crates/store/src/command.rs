@@ -260,6 +260,54 @@ fn is_card_state(tbl: &str, row_key: &str) -> bool {
     tbl == "setting" && row_key.contains("card.state.")
 }
 
+/// Nothing changed in this link but the card's own line, which a fetch put to it.
+fn only_joined(now: &Option<Value>, expected: &Option<Value>) -> bool {
+    let (Some(now), Some(old)) = (now, expected) else {
+        return false;
+    };
+    let mut was = now.clone();
+    for n in ["in_txn_id", "updated_at"] {
+        was[n] = old[n].clone();
+    }
+    old["in_txn_id"].is_null() && was == *old
+}
+
+/// A link comes back, and the app put one of its payments to another by now: that one goes. An
+/// answer of the user stays, and then the old one cannot come back.
+fn make_room(tx: &Transaction, old: Option<&str>) -> Result<bool, CmdError> {
+    let old: Value = old
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
+    if !old["deleted_at"].is_null() {
+        return Ok(false);
+    }
+    let of = |n: &str| old[n].as_str();
+    let at =
+        "deleted_at IS NULL AND id IS NOT ?1 AND (out_txn_id IN (?2, ?3) OR in_txn_id IN (?2, ?3))";
+    let ids = params![of("id"), of("out_txn_id"), of("in_txn_id")];
+    let answered: Option<String> = tx
+        .query_row(
+            &format!("SELECT id FROM transfer_link WHERE {at} AND (source <> 'auto' OR state = 'rejected') LIMIT 1"),
+            ids,
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = answered {
+        return Err(CmdError::Conflict(
+            json!({ "table": "transfer_link", "row": [id] }),
+        ));
+    }
+    let gone = tx.execute(
+        &format!(
+            "UPDATE transfer_link SET deleted_at = {0}, updated_at = {0} WHERE {at}",
+            crate::NOW_SQL
+        ),
+        ids,
+    )?;
+    Ok(gone > 0)
+}
+
 /// Another link is on one of the payments of this one by now.
 fn newer_link(tx: &Transaction, row: Option<&Value>) -> Result<bool, CmdError> {
     let of = |n: &str| row.and_then(|r| r[n].as_str());
@@ -372,10 +420,12 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                 && (now != expected || newer_link(tx, expected.as_ref())?)
             {
                 found_again = true;
-                undone += 1;
                 continue;
             }
-            if now != expected && !same_row(&now, &expected) {
+            // The fetch put the card's own line to the user's answer: the answer is still the same.
+            let joined = c.tbl == "transfer_link" && only_joined(&now, &expected);
+            found_again |= joined;
+            if now != expected && !same_row(&now, &expected) && !joined {
                 // What a card's page said last is written again by each fetch. It is no
                 // choice of the user, so it cannot stand in the way of an undo.
                 if is_card_state(&c.tbl, &c.row_key) {
@@ -436,6 +486,9 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                     "expected": expected,
                     "current": now,
                 })));
+            }
+            if c.tbl == "transfer_link" && c.first_op != "insert" {
+                found_again |= make_room(tx, c.first_old.as_deref())?;
             }
             if c.first_op == "insert" {
                 if !cols.iter().any(|col| col.name == "deleted_at") {
