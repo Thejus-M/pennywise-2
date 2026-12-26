@@ -4,13 +4,17 @@ import { drips, liquid } from './motion.ts';
 import { getPref, setPref } from './prefs.ts';
 import ThemeButton from './ui/ThemeButton.svelte';
 
-test('the liquid covers all at the start and nothing at the end, and never runs up', () => {
-	const late = drips(36, 2);
-	const ys = (t: number) => [...liquid(t, late).matchAll(/% ([\d.]+)%/g)].slice(0, 36).map((m) => Number(m[1]));
-	expect(Math.max(...ys(0))).toBe(0);
-	expect(Math.min(...ys(1))).toBeGreaterThanOrEqual(100);
-	for (let i = 1; i <= 30; i++) ys(i / 30).forEach((y, k) => expect(y).toBeGreaterThanOrEqual(ys((i - 1) / 30)[k]));
-	expect(new Set(ys(0.5)).size).toBeGreaterThan(20);
+test('the liquid starts at the button, never runs back, and covers every corner at the end', () => {
+	const late = drips(180, 2);
+	const [x, y, w, h] = [360, 30, 390, 844];
+	const reach = Math.hypot(x, h - y);
+	const far = (t: number) => [...liquid(t, late, x, y, reach).matchAll(/(-?[\d.]+)px (-?[\d.]+)px/g)].map((m) => Math.hypot(+m[1] - x, +m[2] - y));
+	expect(Math.max(...far(0))).toBe(0);
+	for (const [cx, cy] of [[0, 0], [w, 0], [0, h], [w, h]]) expect(Math.min(...far(1))).toBeGreaterThan(Math.hypot(cx - x, cy - y));
+	for (let i = 1; i <= 30; i++) far(i / 30).forEach((r, k) => expect(r).toBeGreaterThanOrEqual(far((i - 1) / 30)[k] - 0.2));
+	expect(new Set(far(0.5).map(Math.round)).size).toBeGreaterThan(15);
+	// The last direction meets the first: no cut in the edge.
+	expect(Math.abs(late[0] - late.at(-1)!)).toBeLessThan(0.15);
 });
 
 test('the button changes the theme at once, and says what the next press does', () => {
