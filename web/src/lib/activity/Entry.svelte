@@ -1,9 +1,9 @@
 <script lang="ts">
 	// One line of Activity in two short rows: the payment, and under it what changed. A tap opens the details
-	// in place: every element, the undo and the way to the payment. A swipe to the left takes the change back.
+	// in place: every element, the undo and the way to the payment.
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	import { slide } from 'svelte/transition';
-	import { quintOut, reduced, swipeRow } from '#lib/motion.ts';
+	import { quintOut, reduced } from '#lib/motion.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import CatAvatar from '#lib/ui/CatAvatar.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -79,7 +79,7 @@
 	{/each}
 {/snippet}
 
-<li class:undone={e.undone} in:slide={{ duration: fresh && !reduced() ? 260 : 0, easing: quintOut }} use:swipeRow={{ left: canUndo ? { label: act, tone: 'warn', run: back } : undefined }}>
+<li class:undone={e.undone} in:slide={{ duration: fresh && !reduced() ? 260 : 0, easing: quintOut }}>
 	<div class="in">
 		<button type="button" class="main" disabled={!opens} aria-expanded={opens ? open : undefined} onclick={tap}>
 			{#if one && !single}<span class="av"><CatAvatar category={pay?.transferId ? '' : (pay?.category ?? '')} sub={pay?.subcategory} amount={out(one.amount) ? -1 : 1} transfer={!!(pay?.transferId || pay?.transferSelf)} parts={pay?.categoryParts} size={36} badge={false} /></span>

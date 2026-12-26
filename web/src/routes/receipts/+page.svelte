@@ -9,7 +9,7 @@
 	import { goto } from '$app/navigation';
 	import { store, M } from '#lib/store.svelte.ts';
 	import { api, load, save } from '#lib/api.ts';
-	import { swipeRow, collapse, fadeQuick } from '#lib/motion.ts';
+	import { collapse, fadeQuick } from '#lib/motion.ts';
 	import { portal } from '#lib/portal.ts';
 	import { isPdf } from '#lib/pdf.ts';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -187,13 +187,7 @@
 				{/if}
 				{#each shown as x (x.r.id)}
 					{@const r = x.r}
-					<li
-						out:collapse
-						use:swipeRow={{
-							right: r.state === 'unmatched' && !r.scanning ? { label: 'Link', tone: 'ok', run: () => open(r.id) } : undefined,
-							left: r.state === 'unmatched' ? { label: 'Not a bill', tone: 'warn', run: () => void store.receiptIgnore(r.id) } : undefined
-						}}
-					>
+					<li out:collapse>
 						<ReceiptRow {r} txn={x.txn} d={x.d} wide={store.wide} open={store.wide && peek === r.id} onopen={() => open(r.id)} onpeek={() => togglePeek(r.id)} onphoto={(at) => showPhoto(r.id, at)} />
 						{#if store.wide && peek === r.id}
 							<div transition:collapse={{ duration: 220 }}><ReceiptPeek receipt={r} txn={x.txn} onopen={() => open(r.id)} /></div>
