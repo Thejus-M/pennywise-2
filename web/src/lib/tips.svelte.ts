@@ -2,8 +2,12 @@
 import { load, save } from '#lib/local.ts';
 
 export const HINT_DOTS = 'pw.hint.dots';
-export const wasSeen = (key: string) => load(key) === '1';
-export const seen = (key: string) => save(key, '1');
+const now = $state<Record<string, boolean>>({});
+export const wasSeen = (key: string) => !!now[key] || load(key) === '1';
+export const seen = (key: string) => {
+	now[key] = true;
+	save(key, '1');
+};
 
 /** Each says one thing that the screens do not say by themselves. */
 export const TIPS = [

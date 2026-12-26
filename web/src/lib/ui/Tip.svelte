@@ -3,7 +3,7 @@
 	import { fade } from 'svelte/transition';
 	import Icon from './Icon.svelte';
 	import { reduced } from '#lib/motion.ts';
-	import { tipAt } from '#lib/tips.ts';
+	import { tipAt } from '#lib/tips.svelte.ts';
 	let now = $state(Date.now());
 	$effect(() => {
 		const t = setInterval(() => (now = Date.now()), 1000);
