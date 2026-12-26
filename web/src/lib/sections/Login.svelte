@@ -49,9 +49,13 @@
 	async function look() {
 		// A lock that did not reach the server goes first, else its session is still open.
 		if (autolock.mustLock()) await autolock.lockNow();
+		// A tap can open the saved data, also before the server's silence is sure.
+		const slow = setTimeout(() => (alone = finger.offlineUser()), navigator.onLine === false ? 0 : 2000);
 		const user = await lockedUser();
+		clearTimeout(slow);
 		// No answer (a phone that wakes before its network): look again when it is back.
 		unsure = user === null;
+		alone = unsure ? finger.offlineUser() : '';
 		if (user && finger.saved(user)) {
 			fingerLater = false;
 			locked = username = user;
@@ -59,6 +63,8 @@
 		} else fingerLater = !unsure && !!finger.saved();
 	}
 	let unsure = $state(false);
+	/** The server does not answer: the finger can open what is saved on this device for this user. */
+	let alone = $state('');
 	function again() {
 		if (unsure && !busy && !document.hidden && mode === 'login') void lookForFinger();
 	}
@@ -74,24 +80,33 @@
 	});
 	let locked = $state('');
 	let fingerLater = $state(false);
-	/** `alone`: asked when the page opened. Some browsers want a tap first; then the button is there. */
-	async function byFinger(alone = false) {
+	/** `auto`: asked when the page opened. Some browsers want a tap first; then the button is there. */
+	async function byFinger(auto = false) {
 		busy = true;
 		error = '';
 		try {
-			const r = await finger.unlock(locked);
+			const r = locked ? await finger.unlock(locked) : await finger.unlock(alone, () => lockedUser(3000));
+			if (r === 'offline') {
+				openedOffline();
+				return onlogin(true);
+			}
+			if (r === 'nothing') error = 'Pennywise does not answer, and the fingerprint cannot open the data saved on this device. Type your password.';
+			if (r === 'out') {
+				alone = '';
+				fingerLater = true;
+			}
 			if (r === 'open') {
 				unlockedHere();
 				return await signedIn('');
 			}
-			if (r === 'stopped' && !alone) error = 'The finger check stopped or took too long. Try again, or type your password.';
+			if (r === 'stopped' && !auto) error = 'The finger check stopped or took too long. Try again, or type your password.';
 			if (r === 'gone') {
-				locked = '';
+				locked = alone = '';
 				error = 'The fingerprint does not work here any more. Log in with your password, then turn it on again in Settings, Security.';
 			}
 		} catch (err) {
 			// A browser that wants a tap first is no error. A server that refuses is one.
-			if (!alone || (err as { status?: number }).status) error = (err as Error).message;
+			if (!auto || (err as { status?: number }).status) error = (err as Error).message;
 		} finally {
 			busy = false;
 		}
@@ -100,6 +115,7 @@
 	/** Open the data saved on this device for the user the server just accepted. */
 	async function signedIn(pw: string) {
 		const s = await api.get<{ username: string }>('/session').catch(() => null);
+		if (s?.username) finger.loggedIn(s.username);
 		if (s?.username) await (pw ? device.enter(s.username, pw) : device.claim(s.username));
 		if (pw && s?.username && (await finger.offerTo(s.username))) {
 			offer = { user: s.username, pw };
@@ -193,6 +209,7 @@
 				const r = await device.enterOffline(username, password);
 				if (r === 'open') {
 					openedOffline();
+					finger.loggedIn(device.who());
 					return onlogin(true);
 				}
 				error = `Pennywise does not answer at ${location.host}. ${r === 'wrong' ? 'The password does not open the data saved on this device.' : 'No data of this user is saved on this device.'}`;
@@ -234,6 +251,9 @@
 			{#if locked && mode === 'login'}
 				<Button kind="main" icon="finger" {busy} onclick={() => byFinger()}>Unlock with your fingerprint</Button>
 				<p class="cap dim2 or">or type the password of {locked}</p>
+			{:else if alone && mode === 'login'}
+				<Button kind="main" icon="finger" {busy} onclick={() => byFinger()}>Open with your fingerprint</Button>
+				<p class="cap dim2 or">Pennywise does not answer. This opens the data saved on this device. Or type your password.</p>
 			{:else if fingerLater && mode === 'login'}
 				<p class="cap dim2">You are logged out, so the password is needed once. After that, your fingerprint works again.</p>
 			{/if}

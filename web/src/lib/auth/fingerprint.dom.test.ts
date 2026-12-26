@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { beforeEach, expect, test, vi } from 'vitest';
 import * as finger from './fingerprint.ts';
+import * as device from '#lib/device.ts';
 
 const secret = new Uint8Array(32).fill(7).buffer;
 const cred = (results: any, enabled = true) => ({ rawId: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 250]).buffer, getClientExtensionResults: () => ({ prf: { enabled, results } }) });
@@ -50,4 +51,33 @@ test('a stop is no error; a removed one is forgotten; a browser with no secret s
 	creds.create.mockResolvedValue(cred(undefined, false));
 	await expect(finger.turnOn('anu', 'pw')).rejects.toThrow('cannot use the fingerprint');
 	expect(finger.saved()).toBeNull();
+});
+
+test('with no server the finger opens the saved data, but not after a log out', async () => {
+	const opens = vi.spyOn(device, 'enterFinger').mockResolvedValue(true);
+	creds.create.mockResolvedValue(cred({ first: secret }));
+	creds.get.mockResolvedValue(cred({ first: secret }));
+	await finger.turnOn('anu', 'pw');
+	const asked = sent.length;
+	expect(finger.offlineUser()).toBe('anu');
+	expect(await finger.unlock('anu', async () => null)).toBe('offline');
+	expect(opens).toHaveBeenCalledTimes(1);
+	expect(sent.length).toBe(asked); // the secret goes nowhere
+	// The network goes in the middle of the unlock.
+	globalThis.fetch = vi.fn(async () => { throw new TypeError('no network'); }) as any;
+	expect(await finger.unlock('anu')).toBe('offline');
+	finger.loggedOut();
+	expect(finger.offlineUser()).toBe('');
+	expect(await finger.unlock('anu', async () => null)).toBe('nothing');
+	expect(await finger.unlock('anu')).toBe('nothing');
+	// The server answers again, and this browser is logged out.
+	expect(await finger.unlock('anu', async () => '')).toBe('out');
+	expect(opens).toHaveBeenCalledTimes(2);
+	finger.loggedIn('demo');
+	expect(finger.offlineUser()).toBe('');
+	finger.loggedIn('anu');
+	expect(await finger.unlock('anu', async () => null)).toBe('offline');
+	opens.mockResolvedValue(false);
+	expect(await finger.unlock('anu', async () => null)).toBe('nothing');
+	opens.mockRestore();
 });
