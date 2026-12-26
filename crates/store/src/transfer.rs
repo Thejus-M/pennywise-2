@@ -30,7 +30,7 @@ pub struct Link {
     #[serde(default)]
     pub in_txn_id: Option<String>,
     pub kind: Kind,
-    /// A card bill whose card side is not here: the card it paid.
+    /// A card bill whose card side is not here: the card it paid. "" is a card that is not in the app.
     #[serde(default)]
     pub card_id: Option<String>,
 }
@@ -330,7 +330,18 @@ pub fn went(conn: &Connection) -> crate::Result<HashMap<String, Went>> {
             let said = chosen
                 .get(&id)
                 .and_then(|c| cards.iter().find(|k| &k.account_id == c));
-            let w = match said.or_else(|| core::card_of(&text, &note, day, amount, &cards)) {
+            let elsewhere = chosen.get(&id).is_some_and(|c| c.is_empty());
+            let guess = || {
+                core::card_of(&text, &note, day, amount, &cards).or_else(|| {
+                    match cards.as_slice() {
+                        [c] if !core::names_another_bank(&text, &note, c.bank.as_deref()) => {
+                            Some(c)
+                        }
+                        _ => None,
+                    }
+                })
+            };
+            let w = match said.or_else(|| (!elsewhere).then(guess).flatten()) {
                 Some(c) => Went {
                     account_id: Some(c.account_id.clone()),
                     bank: c.bank.clone(),
@@ -478,6 +489,9 @@ fn join_card_sides(tx: &Transaction) -> R<usize> {
     let mut joined = 0;
     for (link, out) in alone {
         let card = paid_card(tx, &out).map_err(CmdError::from)?;
+        if card.as_deref() == Some("") {
+            continue; // the user paid a card that is not in the app
+        }
         let fits: Vec<String> = tx
             .prepare_cached(
                 "SELECT i.id FROM txn o JOIN txn i ON i.amount_minor = -o.amount_minor \
@@ -535,7 +549,7 @@ pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
         params![id, a.out_txn_id, a.in_txn_id, a.kind.as_str(), fee],
     )?;
     if a.kind == Kind::CardBill && a.in_txn_id.is_none() {
-        if let Some(c) = &a.card_id {
+        if let Some(c) = a.card_id.as_ref().filter(|c| !c.is_empty()) {
             let card: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1 AND kind = 'credit_card' AND deleted_at IS NULL)",
                 [c],

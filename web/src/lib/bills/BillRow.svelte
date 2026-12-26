@@ -24,7 +24,7 @@
 	const amount = $derived(v.bill.text.replace(/ credit$/, ''));
 	/** "₹3.00 of ₹1,200.00 paid" on a part-paid bill. */
 	const partly = $derived(payLine(c, v).find((x) => / of ₹.* paid$/.test(x)) ?? '');
-	const flag = $derived(differenceText(c) ? 'does not add up to the bank' : unreadText(c) ? 'a newer bill is not read yet' : '');
+	const flag = $derived(differenceText(c) ? `the payments differ from ${c.bank}` : unreadText(c) ? 'a newer bill is not read yet' : '');
 	const marked = $derived(!!store.bills[c.last4]?.markedPaid);
 	// In the row already.
 	const SAID = new Set(['Status', 'New spend this cycle', 'Left to pay', 'In credit']);

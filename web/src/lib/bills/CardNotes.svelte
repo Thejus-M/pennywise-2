@@ -2,7 +2,7 @@
 	// What a person must know before trusting a card's figures: the payments do
 	// not add up to the bank's own total, or a newer bill is not read yet.
 	import { store, M } from '#lib/store.svelte.ts';
-	import { differenceText, unreadText } from '#lib/bills.ts';
+	import { differenceText, differenceWhy, unreadText } from '#lib/bills.ts';
 	import { filterToQuery } from '#lib/urlFilter.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Ask from '#lib/ui/Ask.svelte';
@@ -21,9 +21,9 @@
 
 {#if differs}
 	<div class="note differs" role="note">
-		<p><b>Does not add up.</b> <Money text={differs} /> The amounts shown for this card are {card.bank}'s own.</p>
+		<p><b><Money text={differs} /></b><br /><span class="why">{differenceWhy(card)}</span></p>
 		<div class="acts">
-			<a href={rows}>Check the payments</a>
+			<a href={rows}>See the payments</a>
 			<Ask text="Use {card.bank}'s figure for ••{card.last4}? The starting balance of this card changes, so that the payments add up to it. No payment changes." yes="Use the figure" onyes={accept}>{#snippet children(ask)}<Button small kind="quiet" onclick={ask}>Use {card.bank}'s figure</Button>{/snippet}</Ask>
 		</div>
 	</div>
@@ -37,6 +37,7 @@
 {#if unread}<p class="note" role="note">{unread}</p>{/if}
 
 <style>
+	.why { color: var(--dim-2); }
 	.note {
 		margin: 0;
 		padding: 10px 12px;

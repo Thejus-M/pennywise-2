@@ -14,7 +14,7 @@ await import.meta.glob('../service-worker.ts')['../service-worker.ts'](); // by 
 const ask = (path: string) => {
 	let res!: Promise<Response>; const waits: Promise<unknown>[] = [];
 	on.fetch({ request: new Request('http://x' + path), respondWith: (p: any) => (res = p), waitUntil: (p: any) => waits.push(p) });
-	return { res, done: () => Promise.all(waits) };
+	return { res, done: () => res.then(() => Promise.all(waits)) };
 };
 const P = (n: number) => `/api/v1/bills/b${n}/photo`;
 const bytesOf = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
