@@ -11,6 +11,7 @@
 	import { api, load, save } from '#lib/api.ts';
 	import { swipeRow, collapse, fadeQuick } from '#lib/motion.ts';
 	import { portal } from '#lib/portal.ts';
+	import { isPdf } from '#lib/pdf.ts';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -96,9 +97,9 @@
 		if ((reader as any)?.scanning) store.scanning = true;
 	});
 	async function add(files: File[]) {
-		const photos = files.filter((f) => f.type.startsWith('image/'));
+		const photos = files.filter((f) => f.type.startsWith('image/') || isPdf(f));
 		if (photos.length) await store.uploadReceipts(photos);
-		else if (files.length) store.toast('Only photos of bills can be added here.', 'debit');
+		else if (files.length) store.toast('Only photos and PDF files of bills can be added here.', 'debit');
 		if (fileEl) fileEl.value = '';
 	}
 	const pick = () => fileEl?.click();
@@ -143,7 +144,7 @@
 	<PageHeader title="Receipts">
 		{#snippet actions()}<Button kind="main" onclick={pick}><Icon name="camera" size={18} /> Add a bill</Button>{/snippet}
 	</PageHeader>
-		<input bind:this={fileEl} type="file" accept="image/*" multiple hidden onchange={(e) => add([...(e.currentTarget.files ?? [])])} />
+		<input bind:this={fileEl} type="file" accept="image/*,application/pdf" multiple hidden onchange={(e) => add([...(e.currentTarget.files ?? [])])} />
 
 	{#if !reading.length && reader && !reader.reader}
 		<p class="note">Photos are saved, but the receipt reader is not set up on this PC, so nothing is read yet. You can still link a bill by hand.</p>
@@ -164,7 +165,7 @@
 	{#if store.snap && !store.receipts.length && !store.failed.includes('bills')}
 		<section class="first">
 			<Icon name="receipt" size={40} />
-			<p>Take a photo of a shop bill. Pennywise reads it and finds the payment it was for.</p>
+			<p>Take a photo of a shop bill, or add its PDF. Pennywise reads it and finds the payment it was for.</p>
 			<Button kind="main" onclick={pick}><Icon name="camera" size={18} /> Add a bill photo</Button>
 		</section>
 	{:else}

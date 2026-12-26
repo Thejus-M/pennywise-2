@@ -269,6 +269,12 @@ pub async fn upload(
                     _ => {}
                 }
             }
+            // The rest of a PDF sent again after a break: a page that this bill has stays one page.
+            if let Some(main) = &q.page_of
+                && let Some(id) = pennywise_store::bill_copy::page_of_photo(&v.main, main, &blob)?
+            {
+                return Ok((id, false));
+            }
             let own = pennywise_store::exif::photo_info(&bytes).taken;
             let r = UserDb::server_cmd(
                 v,

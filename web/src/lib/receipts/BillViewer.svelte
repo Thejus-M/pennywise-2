@@ -435,7 +435,7 @@
 </script>
 
 <svelte:window onkeydown={keys} />
-<input bind:this={fileEl} type="file" accept="image/*" hidden onchange={(e) => addShot(e.currentTarget.files)} />
+<input bind:this={fileEl} type="file" accept="image/*,application/pdf" hidden onchange={(e) => addShot(e.currentTarget.files)} />
 
 {#snippet mainAction()}
 	{#if waiting && !guess && (needsLink(receipt) || kind.waits)}
