@@ -89,6 +89,8 @@ def _card(ch: Channel, context, page, full: bool = False) -> int:
 
     tile: dict = {}
     card_page = card_yono.open_card(context, page, lambda s, m: ch.send("progress", stage="card", msg=m), tile)
+    if tile and not card_yono.one_card(card_page):
+        tile = {}
     try:
         # First fetch (or "read all history again"): every older statement too.
         read = card.read_card(card_page, lambda s, m: ch.send("progress", stage="card", msg=m), full=full)

@@ -19,8 +19,9 @@ from typing import Any, TextIO
 PROTOCOL = 1
 
 
-class Cancelled(Exception):
-    """The user pressed cancel, or the server closed stdin."""
+class Cancelled(BaseException):
+    """The user pressed cancel, or the server closed stdin. It comes one time only, so no
+    `except Exception` may take it."""
 
 
 class Channel:

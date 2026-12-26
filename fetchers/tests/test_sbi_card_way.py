@@ -95,12 +95,21 @@ def test_the_limit_is_behind_the_eye_of_the_tile(page):
     page.evaluate("h => { window.HOME = h; home(); }", hidden)
     tile, said = {}, []
     card_yono.open_card(page.context, page, lambda s, m: said.append(m), tile)
-    assert tile == {"available_limit": "₹ 9,300.00", "total_outstanding": "₹ 700.00", "credit_limit_total": "₹ 10,000.00"}
+    assert tile == {"available_limit": "₹ 9,300.00", "total_outstanding": "₹ 700.00"}
     assert "Showing the limit of the SBI card…" in said
     assert "My Credit Card" in page.locator("body").inner_text(), "and the card opens as before"
 
 
 def test_the_tile_gives_no_limit_that_it_does_not_say():
-    assert "credit_limit_total" not in card_yono.tile_figures("Total Available Limit ₹ 9,250.00 Total O/S: ₹ 700.00")
+    assert "credit_limit_total" not in card_yono.tile_figures("Total Available Limit ₹ 8,300.00 Total O/S: ₹ 700.00"), \
+        "a waiting payment of ₹1,000 would make a wrong limit look exact"
     assert card_yono.tile_figures("Total Available Limit ₹XXXX.xx Total O/S: ₹XXXX.xx") == {}
     assert "total_outstanding" not in card_yono.tile_figures("Total Available Limit ₹ 9,300.00 Total O/S: ₹ 700.00 CR")
+
+
+def test_two_cards_share_the_tile_so_it_gives_no_limit(page):
+    face = "<div class=cc-card>XXXX XXXX XXXX %s<br>₹ 700.00<br>05 NOV 2026</div>"
+    page.set_content(face % "4321" + face % "4321")
+    assert card_yono.one_card(page), "a carousel can hold the same card twice"
+    page.set_content(face % "4321" + face % "8765")
+    assert not card_yono.one_card(page)

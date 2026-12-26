@@ -2918,3 +2918,23 @@ async fn a_late_code_of_a_stopped_bank_goes_to_nobody() {
     let j = t.job_now(&boss, &axis).await;
     assert_eq!(j["status"], json!("need_otp"), "{j}");
 }
+
+/// The same when the other bank starts only after the stop: a new round does not forget the old code.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_code_is_not_for_a_bank_that_starts_after_the_stop() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let axis = t.add_bank(&boss, "axis").await;
+    let sbi = t.add_bank(&boss, "sbi").await;
+    t.fetch_many(&boss, &[&sbi]).await;
+    let s = t.job_at(&boss, &sbi, "need_otp", 1).await;
+    let url = format!("/api/v1/jobs/{}/cancel", s["id"].as_str().unwrap());
+    t.call("POST", &url, &boss, Some(json!({}))).await;
+    t.job_at(&boss, &sbi, "cancelled", 1).await;
+    t.fetch_many(&boss, &[&axis]).await;
+    t.job_at(&boss, &axis, "need_otp", 1).await;
+    t.put("clip", "123456");
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    let j = t.job_now(&boss, &axis).await;
+    assert_eq!(j["status"], json!("need_otp"), "{j}");
+}

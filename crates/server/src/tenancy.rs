@@ -40,6 +40,7 @@ pub(crate) struct Entry {
     changes: std::sync::atomic::AtomicU64,
     /// Long lists as they were worked out last. They go with a change and with the lock.
     kept: Mutex<Kept>,
+    turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     last_used: Mutex<Instant>,
 }
 
@@ -76,6 +77,23 @@ const READERS: usize = 4;
 /// Some lists know the day, so none is kept for long.
 const KEEP: Duration = Duration::from_secs(300);
 const KEEP_LISTS: usize = 32;
+
+/// Goes with the work on a list and keeps it when it is done, also when nobody waits any more.
+struct Keep {
+    entry: Arc<Entry>,
+    /// What `changes` said before the list was read.
+    at: u64,
+    key: String,
+    _turn: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Keep {
+    fn done<T: Send + Sync + 'static>(self, list: T) -> Arc<T> {
+        let list = Arc::new(list);
+        self.entry.keep(self.at, self.key, list.clone());
+        list
+    }
+}
 
 impl Entry {
     /// The first reader that is free.
@@ -159,6 +177,34 @@ impl Entry {
             .flatten()
     }
 
+    /// One works a list out and the others wait for it. The turn goes with the work: a page that
+    /// gave up and asks again finds the list, or joins the work, and does not start it a second time.
+    async fn once<T, R, W>(self: &Arc<Self>, key: String, run: R) -> ApiResult<Arc<T>>
+    where
+        T: Send + Sync + 'static,
+        R: FnOnce(Keep) -> W,
+        W: Future<Output = ApiResult<Arc<T>>>,
+    {
+        let turn = self.turn(&key).lock_owned().await;
+        if let Some(list) = self.kept(&key) {
+            return Ok(list);
+        }
+        run(Keep {
+            at: self.changes(),
+            entry: self.clone(),
+            key,
+            _turn: turn,
+        })
+        .await
+    }
+
+    /// Whose turn it is to work out this list.
+    fn turn(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut t = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
+        t.retain(|_, m| Arc::strong_count(m) > 1);
+        t.entry(key.to_string()).or_default().clone()
+    }
+
     /// `at`: what `changes` said before the list was read.
     fn keep(&self, at: u64, key: String, list: Arc<dyn std::any::Any + Send + Sync>) {
         let mut k = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -233,6 +279,7 @@ impl Registry {
                     free: Default::default(),
                     changes: Default::default(),
                     kept: Default::default(),
+                    turns: Default::default(),
                     last_used: Mutex::new(Instant::now()),
                 })
             });
@@ -716,10 +763,9 @@ impl UserDb {
             }
             return Ok(list);
         }
-        let at = self.entry.changes();
-        let list = Arc::new(self.read(f).await?);
-        self.entry.keep(at, key, list.clone());
-        Ok(list)
+        self.entry
+            .once(key, |keep| self.read(move |v| Ok(keep.done(f(v)?))))
+            .await
     }
 
     /// Rebuild this vault's calendar feed.
@@ -981,6 +1027,43 @@ impl UserDb {
 mod tests {
     use super::*;
 
+    fn empty() -> Entry {
+        Entry {
+            vault: Mutex::new(None),
+            readers: Default::default(),
+            queue: Default::default(),
+            free: Default::default(),
+            changes: Default::default(),
+            kept: Default::default(),
+            turns: Default::default(),
+            last_used: Mutex::new(Instant::now()),
+        }
+    }
+
+    /// The page gave up while the list was worked out, and asks again: the work ran one time.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_list_that_was_given_up_is_kept_and_not_worked_out_again() {
+        let e = Arc::new(empty());
+        let ran = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ask = |e: Arc<Entry>, ran: Arc<std::sync::atomic::AtomicUsize>| async move {
+            e.once("n".into(), |keep| async move {
+                tokio::task::spawn_blocking(move || {
+                    ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(300));
+                    Ok(keep.done(7))
+                })
+                .await?
+            })
+            .await
+        };
+        let first = tokio::spawn(ask(e.clone(), ran.clone()));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        first.abort();
+        let (a, b) = tokio::join!(ask(e.clone(), ran.clone()), ask(e.clone(), ran.clone()));
+        assert_eq!((*a.unwrap(), *b.unwrap()), (7, 7));
+        assert_eq!(ran.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
     /// A page that asked and went away: its question must not be worked out before the others.
     #[test]
     fn a_read_that_nobody_waits_for_is_dropped() {
@@ -998,15 +1081,7 @@ mod tests {
     /// not kept after it.
     #[test]
     fn a_kept_list_is_never_older_than_the_vault() {
-        let e = Entry {
-            vault: Mutex::new(None),
-            readers: Default::default(),
-            queue: Default::default(),
-            free: Default::default(),
-            changes: Default::default(),
-            kept: Default::default(),
-            last_used: Mutex::new(Instant::now()),
-        };
+        let e = empty();
         let put = |at: u64, n: i32| e.keep(at, "n".into(), Arc::new(n));
         put(e.changes(), 1);
         assert_eq!(e.kept::<i32>("n").as_deref(), Some(&1));
@@ -1038,6 +1113,7 @@ mod tests {
             free: Default::default(),
             changes: Default::default(),
             kept: Default::default(),
+            turns: Default::default(),
             last_used: Mutex::new(Instant::now()),
         };
         e.keep(e.changes(), "n".into(), Arc::new(1));
@@ -1057,15 +1133,7 @@ mod tests {
     /// More lists at once than readers: each waits for the first free one.
     #[test]
     fn many_lists_at_once_all_get_a_reader() {
-        let e = Arc::new(Entry {
-            vault: Mutex::new(None),
-            readers: Default::default(),
-            queue: Default::default(),
-            free: Default::default(),
-            changes: Default::default(),
-            kept: Default::default(),
-            last_used: Mutex::new(Instant::now()),
-        });
+        let e = Arc::new(empty());
         let all: Vec<_> = (0..20)
             .map(|_| {
                 let e = e.clone();
