@@ -1624,9 +1624,10 @@ fn attach(conn: &Connection, bills: &mut [BillView]) -> crate::Result<()> {
         let (main, photo): (String, _) = row?;
         posters.entry(main).or_insert(photo);
     }
+    let mut fills = None;
     for b in bills {
         b.pages = pages.remove(&b.id).unwrap_or_default();
-        b.facts = crate::bill_kind::facts(conn, b)?;
+        b.facts = crate::bill_kind::facts(conn, b, &mut fills)?;
         (b.poster, b.poster_v) = posters.remove(&b.id).unzip();
         let items = if b.pages.is_empty() {
             &mut alone

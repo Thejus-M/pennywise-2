@@ -64,7 +64,7 @@ in conversation and the bugs found on the way.
 | B7 | Two payments of the same amount alone were linked as a transfer | Fixed (amount alone is only a suggestion) |
 | B8 | A card name alone was taken as a sure card bill payment | Fixed |
 | B9 | The live server's PID file held the shell's PID, not the server's | Fixed |
-| B10 | Stopping the server hangs while a browser keeps the live-update stream open | To fix |
+| B10 | Stopping the server hangs while a browser keeps the live-update stream open | Fixed (stops in a few ms; checked 2026-12-26) |
 | B11 | "Your vault is locked" kept coming: live restarts during use and during a fetch | Fixed: restarts wait for a running fetch; the feed opens the unlock sheet; plain text in place of the raw error |
 | B12 | HDFC savings history stopped near the end of November | Fixed (statement page, financial years) |
 | B13 | HDFC custom dates typed in the wrong form (DD-MM-YYYY wanted) and appended to old text | Fixed |
