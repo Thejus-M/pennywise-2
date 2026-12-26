@@ -110,8 +110,21 @@
 	}
 	const current = $derived(store.openId ? store.transactions.find((t: any) => t.id === store.openId) : null);
 	const filtered = $derived(store.filterCount > 0 || !!store.filter.q);
+	let searching = $state(false);
 	/** A search looks through all months: a bar that marks one month would say something else. */
-	const months = $derived(store.oneMonth || !filtered);
+	const months = $derived((store.oneMonth || !filtered) && !searching);
+	/** On a phone the search has the room as soon as it is tapped. After it, the bar waits until the tap that
+	 *  ended the search is over: a row must not move under the finger. */
+	$effect(() => {
+		const el = searchEl;
+		if (!el || store.wide) return;
+		let end: ReturnType<typeof setTimeout>;
+		const on = () => (clearTimeout(end), (searching = true));
+		const off = () => (end = setTimeout(() => (searching = false), 400));
+		el.addEventListener('focus', on);
+		el.addEventListener('blur', off);
+		return () => (clearTimeout(end), (searching = false), el.removeEventListener('focus', on), el.removeEventListener('blur', off));
+	});
 	const summed = $derived(filtered || store.oneMonth);
 	// Opened without a filter: one month. After the saved filter and the payments are in.
 	$effect(() => {

@@ -9,6 +9,7 @@
 	import { store } from '#lib/store.svelte.ts';
 	import { glide, press, fadeQuick, sheet as sheetIn } from '#lib/motion.ts';
 	import { toggleAmounts } from '#lib/prefs.ts';
+	import { onKeyboard } from '#lib/keyboard.ts';
 
 	const tabs = [
 		{ href: '/', label: 'Home', icon: 'M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z' },
@@ -42,6 +43,9 @@
 		}
 		goto(href, { replaceState: true });
 	}
+	/** While you type, the bar leaves its room to the page. */
+	let typing = $state(false);
+	$effect(() => onKeyboard((open) => (typing = open)));
 	const hidden = $derived(amounts.hidden);
 	$effect(() => {
 		page.url.pathname;
@@ -78,7 +82,7 @@
 	</div>
 {/if}
 
-<nav class="tabbar" aria-label="Main" use:glide={{ active: '.on .pill', radius: '15px' }} use:publishHeight>
+<nav class="tabbar" class:typing aria-label="Main" use:glide={{ active: '.on .pill', radius: '15px' }} use:publishHeight>
 	{#each tabs as t (t.href)}
 		<a href={t.href} onclick={(e) => leave(e, t.href)} class:on={current(t.href)} aria-current={current(t.href) ? 'page' : undefined} use:press>
 			<span class="pill">
@@ -241,8 +245,9 @@
 		position: static;
 		margin-left: auto;
 	}
-	/* A phone held sideways: the name beside the icon, three columns in the sheet. */
-	@media (max-height: 480px) {
+	.tabbar.typing { display: none; }
+	/* A phone held sideways: the name beside the icon, three columns in the sheet. Only with the width for it. */
+	@media (max-height: 480px) and (min-width: 560px) {
 		.tabbar { padding: 2px 4px calc(2px + env(safe-area-inset-bottom)); }
 		.tabbar a, .tabbar button { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; padding: 0; }
 		.pill { width: 44px; }

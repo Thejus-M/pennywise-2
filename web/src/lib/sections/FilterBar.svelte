@@ -115,7 +115,7 @@
 					(document.querySelector('[data-row]') as HTMLElement | null)?.focus();
 				}
 			}}
-			placeholder="Search merchant or note"
+			placeholder="Name or note"
 			type="search"
 			enterkeyhint="search"
 		/>
@@ -245,6 +245,8 @@
 	input[type='search']:focus {
 		background: rgb(var(--fg-rgb) / 0.12);
 		border-color: var(--accent);
+		outline: none; /* one ring, not two */
+		box-shadow: 0 0 0 1px var(--accent);
 	}
 	input[type='search']::-webkit-search-cancel-button {
 		display: none;
