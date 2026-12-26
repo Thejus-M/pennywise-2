@@ -17,7 +17,7 @@
 
 	let { card: c, link = false, wide = false }: { card: any; /** On Home: a tap goes to the Bills page. */ link?: boolean; /** Room for the figures side by side. */ wide?: boolean } = $props();
 	const TONE: Record<string, string> = { debit: 'var(--debit)', credit: 'var(--credit)', pending: 'var(--pending)' };
-	const v = $derived(billView(c, M.isBillPaid(c, store.bills[c.last4]), store.today));
+	const v = $derived(billView(c, M.isBillPaid(c, store.bills[c.accountId]), store.today));
 	const next = $derived(nextBill(c));
 	const line = $derived(rowLine(c, v));
 	const tone = $derived(TONE[v.bill.tone] ?? 'var(--fg)');
@@ -25,7 +25,7 @@
 	/** "₹3.00 of ₹1,200.00 paid" on a part-paid bill. */
 	const partly = $derived(payLine(c, v).find((x) => / of ₹.* paid$/.test(x)) ?? '');
 	const flag = $derived(differenceText(c) ? `the payments differ from ${c.bank}` : unreadText(c) ? 'a newer bill is not read yet' : '');
-	const marked = $derived(!!store.bills[c.last4]?.markedPaid);
+	const marked = $derived(!!store.bills[c.accountId]?.markedPaid);
 	// In the row already.
 	const SAID = new Set(['Status', 'New spend this cycle', 'Left to pay', 'In credit']);
 	const facts = $derived([...billDays(c), ...billDetails(c, store.creditPools)].filter((r) => !SAID.has(r.k)));
@@ -62,7 +62,7 @@
 					{#if c.p2?.fetchedAt}<div><dt>Last fetched</dt><dd>{ago(c.p2.fetchedAt, store.now)}</dd></div>{/if}
 				</dl>
 				<div class="acts">
-					{#if canMarkPaid(c, store.bills[c.last4])}<Button small kind={marked ? 'quiet' : 'tonal'} icon={marked ? 'undo' : 'check'} disabled={store.offline} onclick={() => store.setBillPaid(c.last4, !marked)}>{marked ? 'Mark as unpaid' : 'Mark as paid'}</Button>{/if}
+					{#if canMarkPaid(c, store.bills[c.accountId])}<Button small kind={marked ? 'quiet' : 'tonal'} icon={marked ? 'undo' : 'check'} disabled={store.offline} onclick={() => store.setBillPaid(c.accountId, !marked)}>{marked ? 'Mark as unpaid' : 'Mark as paid'}</Button>{/if}
 					<CardDays card={c} label={c.billingDay ? 'Change bill days' : 'Set bill days'} />
 				</div>
 			</div>

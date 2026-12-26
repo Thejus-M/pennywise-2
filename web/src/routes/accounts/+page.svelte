@@ -164,7 +164,7 @@
 						<li><span>Savings ••{a.last4} <AccountLock accountId={a.accountId} />{@render since(b, a.accountId)}</span><span class="num">{rupees(a.balance)}</span></li>
 						<li class="spark-line"><span class="sub">90 days</span><Sparkline accountId={a.accountId} width={180} /></li>
 					{/each}
-					{#each cardsOf(b.txdb) as c (c.last4)}
+					{#each cardsOf(b.txdb) as c (c.accountId)}
 						{@const p = M.billParts(c)}
 						{@const owed = paisa(c.p2?.owed)}
 						<li>
