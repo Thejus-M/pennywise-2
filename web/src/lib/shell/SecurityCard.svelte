@@ -79,7 +79,7 @@
 		fingerSays = '';
 		try {
 			const r = await finger.unlock(me!.username);
-			fingerSays = r === 'open' ? 'It works. This finger check opens the vault.' : r === 'gone' ? 'It does not work any more. Turn it on again.' : 'The finger check stopped or took too long. Try again.';
+			fingerSays = r === 'open' ? 'It works. This finger check opens the vault.' : r === 'gone' ? 'It does not work any more. Turn it on again.' : r === 'offline' ? 'Pennywise does not answer now. This finger check opens the data saved on this device.' : r === 'nothing' ? 'Pennywise does not answer now. Try again when it is back.' : 'The finger check stopped or took too long. Try again.';
 			fingerOn = !!finger.saved(me!.username);
 		} catch (e) {
 			fingerSays = (e as Error).message;

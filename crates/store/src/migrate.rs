@@ -52,6 +52,7 @@ const MAIN: &[&str] = &[
     include_str!("../migrations/main/0035_recount.sql"),
     include_str!("../migrations/main/0036_refund_rules.sql"),
     include_str!("../migrations/main/0037_split_refunds.sql"),
+    include_str!("../migrations/main/0038_split_refunds_again.sql"),
 ];
 const BLOBS: &[&str] = &[
     include_str!("../migrations/blobs/0001_blobs.sql"),

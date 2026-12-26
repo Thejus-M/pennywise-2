@@ -340,8 +340,8 @@ fn unlisted(
         .prepare_cached(
             "SELECT c.booked_on, c.amount_minor FROM txn c WHERE c.account_id = ?1 AND c.amount_minor > 0 \
              AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.status <> 'void' \
-             AND NOT EXISTS (SELECT 1 FROM transfer_link m WHERE m.in_txn_id = c.id \
-               AND m.deleted_at IS NULL AND m.state = 'linked') ORDER BY c.booked_on, c.id",
+             AND NOT EXISTS (SELECT 1 FROM transfer_link m JOIN txn o ON o.id = m.out_txn_id WHERE m.in_txn_id = c.id \
+               AND m.deleted_at IS NULL AND m.state = 'linked' AND o.status <> 'void') ORDER BY c.booked_on, c.id",
         )?
         .query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<std::result::Result<_, _>>()?;
@@ -1232,7 +1232,10 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
             let left = (amount - paid).max(0);
             let days_left = Date::parse(&due).map(|d| today.days_until(d)).unwrap_or(0);
             // What is left of a bill goes into the next one: that one is paid, so this one is too.
-            let settled = marked || c.statements.last().is_some_and(|n| n.state == "paid");
+            let settled = marked
+                || c.statements
+                    .last()
+                    .is_some_and(|n| n.state == "paid" || n.state == "in_credit");
             let state = if amount <= 0 {
                 "in_credit"
             } else if left == 0 || settled {

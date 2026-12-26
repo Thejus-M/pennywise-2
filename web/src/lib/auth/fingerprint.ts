@@ -4,7 +4,7 @@
 // password and the two-step code still guard the account. The phone's authenticator holds a
 // secret that comes out only after the finger check (WebAuthn, the PRF extension). The server
 // keeps the vault's key wrapped by that secret, and not the secret.
-import { P2Error, p2, setCsrf } from '#lib/p2/client.ts';
+import { noAnswer, onNoSession, P2Error, p2, setCsrf } from '#lib/p2/client.ts';
 import * as device from '#lib/device.ts';
 
 type Saved = { user: string; id: string; salt: string };
@@ -146,6 +146,7 @@ export async function turnOn(user: string, password: string): Promise<boolean> {
 	const id = url(made.rawId);
 	await p2('/auth/fingerprint', { body: { password, id, prf: secret } });
 	keep({ user, id, salt: b64(salt) });
+	loggedIn(user);
 	await device.addFinger(user, password, secret);
 	return true;
 }
@@ -159,6 +160,8 @@ export function loggedOut() {
 		/* storage is blocked: then nothing is saved here either */
 	}
 }
+// Logged out from another device, or by the server: whichever request hears it first.
+onNoSession(loggedOut);
 /** This user is logged in, so their finger works again. The finger of another user stays out. */
 export function loggedIn(user: string) {
 	try {
@@ -194,7 +197,7 @@ export async function unlock(user: string, session?: () => Promise<string | null
 	try {
 		r = await p2('/auth/fingerprint/unlock', { body: { id: s.id, prf }, timeout: 10_000 });
 	} catch (e) {
-		if (e instanceof P2Error) throw e; // the server refused
+		if (e instanceof P2Error && !noAnswer(e.status)) throw e; // the server refused
 		return alone();
 	}
 	if (r.unlocked) {

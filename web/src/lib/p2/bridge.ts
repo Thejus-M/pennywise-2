@@ -381,10 +381,15 @@ export class BridgeEvents {
 
 /** A log out that did not reach the server: its session is still open there. */
 const LOGOUT = 'pw.logout';
+/** The log out counts here from now on, also when the server does not hear it. */
+export function logOutHere() {
+	save(LOGOUT, '1');
+	loggedOut();
+}
 /** True when the server knows that the user is gone. */
-async function endSession(): Promise<boolean> {
+async function endSession(wait = 6000): Promise<boolean> {
 	try {
-		await p2('/auth/logout', { body: {}, timeout: 6000 });
+		await p2('/auth/logout', { body: {}, timeout: wait });
 	} catch (e) {
 		// "Log in first" says the same: there is no session.
 		if (!(e instanceof P2Error && e.status === 401)) return false;
@@ -432,16 +437,20 @@ export function openedOffline() {
 
 /** The user of this browser's session when the server locked the vault, else ''. Null: the server did not answer. */
 export async function lockedUser(wait = 6000): Promise<string | null> {
-	if (load(LOGOUT)) return ''; // logged out here: only the password opens
+	if (loggedOutHere()) return ''; // only the password opens
 	try {
 		const s = await p2('/auth/session', { timeout: wait });
 		if (s.unlocked || otherThanShown(String(s.username ?? ''))) return '';
 		setCsrf(s.csrf);
+		// The old session of a log out that the server did not hear, before the saved data was opened.
+		if (load(LOGOUT)) {
+			if (!(await endSession(wait))) return null;
+			loggedOut();
+			return '';
+		}
 		return String(s.username ?? '');
 	} catch (e) {
-		if (!(e instanceof P2Error && e.status === 401)) return null;
-		loggedOut(); // also from another device
-		return '';
+		return e instanceof P2Error && e.status === 401 ? '' : null;
 	}
 }
 /** The vault opened without the login form: old reads go. */
@@ -508,8 +517,7 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	if (path === '/session') return session();
 	if (path === '/login') return login(body);
 	if (path === '/logout') {
-		loggedOut();
-		save(LOGOUT, '1');
+		logOutHere();
 		await endSession();
 		views = snap = null;
 		forgetViews();

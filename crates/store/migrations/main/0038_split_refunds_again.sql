@@ -1,0 +1,3 @@
+-- pw:rebuild
+-- Vault main.db, migration 38: no new table. Money back on a purchase split by hand now also follows
+-- a part with no category or with another sign (2026-12-26), so the lines are worked out once again.
