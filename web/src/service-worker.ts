@@ -20,7 +20,7 @@ sw.addEventListener('install', (event) => {
 		(async () => {
 			const c = await caches.open(CACHE);
 			// All or nothing: a half build would break the app offline. On a failure the old one stays.
-			await c.addAll([new Request('/', { cache: 'no-store' }), ...immutable.map((f) => '/' + f.path.replace(/^\//, ''))]);
+			await c.addAll([new Request('/', { cache: 'no-store' }), ...immutable.filter((f) => !f.path.endsWith('.onnx') && !/ort-wasm/.test(f.path)).map((f) => '/' + f.path.replace(/^\//, ''))]);
 			await Promise.all(EXTRA.map((f) => c.add(f).catch(() => undefined)));
 			await sw.skipWaiting();
 		})()
@@ -31,8 +31,9 @@ sw.addEventListener('activate', (event) => {
 	event.waitUntil(
 		(async () => {
 			// An open page of the build before this one still asks for its files: that cache stays.
-			const old = (await caches.keys()).filter((k) => k !== CACHE);
-			const before = old.filter((k) => k.startsWith('pw-app-')).at(-1);
+			// The bill reader's models are another cache (lib/read/here.ts): they stay.
+			const old = (await caches.keys()).filter((k) => k.startsWith('pw-app-') && k !== CACHE);
+			const before = old.at(-1);
 			for (const k of old) if (k !== before) await caches.delete(k);
 			await sw.clients.claim();
 		})()

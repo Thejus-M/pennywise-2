@@ -18,6 +18,7 @@
 	import BillGrid from '#lib/receipts/BillGrid.svelte';
 	import ReceiptRow from '#lib/receipts/ReceiptRow.svelte';
 	import ReceiptPeek from '#lib/receipts/ReceiptPeek.svelte';
+	import WaitingBills from '#lib/receipts/WaitingBills.svelte';
 	import ReceiptFilters from '#lib/receipts/ReceiptFilters.svelte';
 	import SameOrder from '#lib/receipts/SameOrder.svelte';
 	import { deliveryOf } from '#lib/receipts/delivery.ts';
@@ -104,7 +105,6 @@
 	}
 	const pick = () => fileEl?.click();
 	/** A photo that waits is only here: its removal asks once more. */
-	let sureGone = $state(false);
 	let dropping = $state(false);
 	function drop(e: DragEvent) {
 		if (!e.dataTransfer?.types.includes('Files')) return;
@@ -150,18 +150,7 @@
 		<p class="note">Photos are saved, but the receipt reader is not set up on this PC, so nothing is read yet. You can still link a bill by hand.</p>
 	{/if}
 
-	{#if store.outbox.length}
-		{@const bad = store.outbox.filter((x) => x.error)}
-		<section class="note waits" aria-label="Photos that wait">
-			<Icon name="clock" size={18} />
-			<div>
-				<b>{store.outbox.length} {store.outbox.length === 1 ? 'photo waits' : 'photos wait'} on this device</b>
-				<p>{bad.length ? `The server did not take ${bad.length === 1 ? 'one' : bad.length} of them: ${bad[0].error}` : 'They go to the server by themselves when it answers.'}</p>
-			</div>
-			{#if bad.length}<Button onclick={() => { if (!sureGone) return void (sureGone = true); sureGone = false; void store.dropWaiting(bad[0].id); }}>{sureGone ? 'Yes, delete the photo' : 'Remove'}</Button>{/if}
-			<Button onclick={() => void store.sendOutbox(true)}>Send now</Button>
-		</section>
-	{/if}
+	{#if store.outbox.length}<WaitingBills />{/if}
 	{#if store.snap && !store.receipts.length && !store.failed.includes('bills')}
 		<section class="first">
 			<Icon name="receipt" size={40} />
@@ -221,10 +210,6 @@
 	@media (min-width: 600px) { .page:not(.wide) { max-width: 860px; } }
 	.page > :global(*) { min-width: 0; }
 	.note { margin: 0; font-size: 13px; color: var(--dim-2); }
-	.waits { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 12px 14px; border-radius: var(--radius-card); background: var(--surface); }
-	.waits > div { flex: 1 1 200px; }
-	.waits b { color: var(--fg); font-size: 14px; }
-	.waits p { margin: 2px 0 0; }
 	.first { display: grid; justify-items: center; gap: 16px; padding: 56px 24px; text-align: center; color: var(--dim-2); }
 	.first p { margin: 0; max-width: 34ch; font-size: 15px; color: var(--fg); }
 

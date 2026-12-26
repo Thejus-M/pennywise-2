@@ -1636,6 +1636,12 @@ class Store {
 		}
 		if (sent) this.toast(`${sent === 1 ? 'The photo that waited is' : `${sent} photos that waited are`} saved. Reading now.`, 'credit');
 	}
+	/** The user picked the payment of a photo that waits; '' takes it off. */
+	async linkWaiting(id: string, txn: string): Promise<boolean> {
+		if (this.sendingOut || !this.outbox.some((x) => x.id === id)) return false;
+		await device.linkOut(id, txn);
+		return true;
+	}
 	async dropWaiting(id: string) {
 		await device.dropOut(id);
 		await this.readOutbox();

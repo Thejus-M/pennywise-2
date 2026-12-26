@@ -22,3 +22,6 @@ Thumbs.db
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# The models that read a bill on the device: scripts/get-read-models.sh
+/static/read/

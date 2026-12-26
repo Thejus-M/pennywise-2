@@ -76,6 +76,7 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Card due dates in your calendar', section: 'calendar', words: 'feed google iphone reminder subscribe ics link bill' },
 	{ name: 'Install the app', section: 'app', words: 'home screen icon pwa phone window' },
 	{ name: 'Saved for offline use', section: 'app', words: 'no internet photos cache storage' },
+	{ name: 'Read bills on this device', section: 'app', at: 'read-here', words: 'offline no server photo pdf ocr phone local transcribe scan text' },
 	{ name: 'Change the password', section: 'security', at: 'password', words: 'login pin secret' },
 	{ name: 'Lock after leaving the app', section: 'security', at: 'auto-lock', words: 'log out logout auto lock timeout close closing seconds minutes screen' },
 	{ name: 'Fingerprint', section: 'security', at: 'fingerprint', words: 'finger face biometric passkey unlock vault screen lock' },

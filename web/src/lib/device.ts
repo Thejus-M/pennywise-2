@@ -21,6 +21,7 @@ export const PHOTO_LIMIT = 200 * 1024 * 1024;
 const PHOTO = 'img:';
 /** Bill photos added with no server: they wait here until it has them. */
 const OUT = 'out:';
+const FIRST = 'first:';
 /** The names that the page saves (store.svelte.ts). */
 const SMALL = ['snapshot', 'savedAt', 'banks', 'about', 'pendingLinks', 'filter'];
 
@@ -339,7 +340,10 @@ export type Waiting = { id: string; name: string; type: string; lastModified: nu
 export async function keepOut(file: File, linkTo?: string): Promise<boolean> {
 	if (!me) return false;
 	const id = `${Date.now().toString(36)}-${crypto.randomUUID()}`;
-	const head = bytes(JSON.stringify({ id, name: file.name, type: file.type, lastModified: file.lastModified, linkTo } satisfies Waiting));
+	return write(id, file, { id, name: file.name, type: file.type, lastModified: file.lastModified, linkTo });
+}
+async function write(id: string, file: File, about: Waiting): Promise<boolean> {
+	const head = bytes(JSON.stringify(about));
 	const photo = new Uint8Array(await file.arrayBuffer());
 	const all = new Uint8Array(4 + head.length + photo.length);
 	new DataView(all.buffer).setUint32(0, head.length);
@@ -360,7 +364,18 @@ export async function outOf(id: string): Promise<{ about: Waiting; file: File } 
 		return null;
 	}
 }
-export const dropOut = (id: string) => drop(OUT + id);
+export async function dropOut(id: string): Promise<void> {
+	await drop(OUT + id);
+	await drop(FIRST + id);
+}
+/** The payment that the user picked for a waiting photo; '' takes it off. The server links it when the photo goes up. */
+export async function linkOut(id: string, txn: string): Promise<void> {
+	const p = await outOf(id);
+	if (p) await write(id, p.file, { ...p.about, linkTo: txn || undefined });
+}
+/** What this device read on a waiting photo (lib/read): a first look, encrypted like the photo. */
+export const getFirst = (id: string) => getSaved(FIRST + id);
+export const setFirst = (id: string, value: string) => setSaved(FIRST + id, value);
 /** The ids of the waiting photos, the oldest first. */
 export async function outIds(who = me): Promise<string[]> {
 	if (!who) return [];

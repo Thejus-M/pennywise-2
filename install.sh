@@ -78,6 +78,8 @@ build() {
 	(cd "$DIR" && mise install bun rust uv@latest)
 	say "Building the app"
 	with web bun install --frozen-lockfile
+	# Lets a phone read a bill with no server. The app works without it.
+	"$DIR/scripts/get-read-models.sh" || say "The reader for phones was not downloaded. Run this again later to get it."
 	with web bun run build
 	say "Building the server (the first time takes some minutes)"
 	with . env CARGO_BUILD_JOBS="${PENNYWISE_JOBS:-$jobs}" cargo build --release --locked
