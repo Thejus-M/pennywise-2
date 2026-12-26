@@ -1,6 +1,7 @@
 <script lang="ts">
 	// One open payment: beside the list on a PC, under its row on a phone. There is no edit mode: the name,
 	// the note and the category change where they stand, save at once and have Undo.
+	import { isPdf } from '#lib/pdf.ts';
 	import { goto } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
 	import { slide } from 'svelte/transition';
@@ -218,9 +219,9 @@
 		e.preventDefault();
 		dropping = false;
 		if (!canDrop) return;
-		const file = [...(e.dataTransfer?.files ?? [])].find((f) => /^image\/(jpeg|png|webp)$/.test(f.type));
+		const file = [...(e.dataTransfer?.files ?? [])].find((f) => /^image\/(jpeg|png|webp)$/.test(f.type) || isPdf(f));
 		if (file) void store.uploadReceipt(file, t.id);
-		else store.toast('Drop a JPEG, PNG or WebP photo of the bill.', 'debit');
+		else store.toast('Drop a JPEG, PNG or WebP photo, or a PDF, of the bill.', 'debit');
 	}
 
 	// ---- trip, delivery, copy ----------------------------------------------
@@ -285,7 +286,7 @@
 {#snippet quick()}
 	{#if out && !isLeg}
 		<Button small icon="camera" disabled={store.offline} onclick={() => fileEl?.click()}>{receipt ? 'Another photo' : 'Add a photo'}</Button>
-		<input bind:this={fileEl} type="file" accept="image/*" hidden onchange={onFile} />
+		<input bind:this={fileEl} type="file" accept="image/*,application/pdf" hidden onchange={onFile} />
 		{#if !split}<Button small icon="users" href="/split/{t.id}">Split</Button>{/if}
 	{/if}
 {/snippet}

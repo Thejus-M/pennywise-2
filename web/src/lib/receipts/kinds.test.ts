@@ -30,7 +30,7 @@ describe('kinds of bill photos', () => {
 	});
 	it('a salary slip is offered money in only', () => {
 		const txns = [{ id: 'in', amount: 100, date: '2026-12-01' }, { id: 'out', amount: -100, date: '2026-12-01' }];
-		const ids = (r: any) => linkCandidates({ ...r, total: 100, date: '2026-12-01' }, txns, new Set()).exact.map((c) => c.t.id);
+		const ids = (r: any) => linkCandidates({ ...r, total: 100, date: '2026-12-01' }, txns, new Set(), '2026-12-26').exact.map((c) => c.t.id);
 		expect(ids({ kind: 'salary' })).toEqual(['in']);
 		expect(ids(bill)).toEqual(['out']);
 	});

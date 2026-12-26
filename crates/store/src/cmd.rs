@@ -189,6 +189,8 @@ pub enum Command {
     BillDropCopies(crate::bill_copy::Drop),
     #[serde(rename = "bill.remove")]
     BillRemove(bill::BillId),
+    #[serde(rename = "bill.keep_one")]
+    BillKeepOne(bill::KeepOne),
     #[serde(rename = "bill.file")]
     BillFile(bill::File),
     #[serde(rename = "bill.plan")]
@@ -354,6 +356,7 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "bill.kind",
     "bill.unlink",
     "bill.remove",
+    "bill.keep_one",
     "bill.file",
     "bill.plan",
     "bill.join",
@@ -547,6 +550,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
             command::execute(db, meta, |tx| crate::bill_copy::drop_copies(tx, &a))
         }
         Command::BillRemove(a) => command::execute(db, meta, |tx| bill::remove(tx, &a)),
+        Command::BillKeepOne(a) => command::execute(db, meta, |tx| bill::keep_one(tx, &a)),
         Command::BillFile(a) => command::execute(db, meta, |tx| bill::file(tx, &a)),
         Command::BillPlan(a) => command::execute(db, meta, |tx| bill::plan(tx, &a)),
         Command::BillJoin(a) => command::execute(db, meta, |tx| bill_page::join(tx, &a)),
@@ -580,6 +584,29 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
 #[cfg(test)]
 mod client_tests {
     use super::*;
+
+    /// A button whose command is not on the list only fails when it is pressed.
+    #[test]
+    fn the_web_app_sends_only_commands_that_are_allowed() {
+        let web = include_str!("../../../web/src/lib/p2/writes.ts");
+        let mut n = 0;
+        for part in web.split("command").skip(1) {
+            let Some(name) = part
+                .strip_prefix("WithId('")
+                .or_else(|| part.strip_prefix("('"))
+                .and_then(|x| x.split('\'').next())
+                .filter(|x| x.contains('.'))
+            else {
+                continue;
+            };
+            n += 1;
+            assert!(
+                CLIENT_COMMANDS.contains(&name) || name == "account.create",
+                "{name} is not allowed"
+            );
+        }
+        assert!(n > 30, "only {n} commands found in writes.ts");
+    }
 
     #[test]
     fn only_a_credit_card_can_be_added_by_hand() {

@@ -1452,6 +1452,14 @@ async fn bills_upload_read_and_stay_private() {
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+    // The same page sent again (a PDF after a break) is not a second page.
+    let (st, r) = t
+        .upload(&anu, &format!("/api/v1/bills?page_of={id}"), jpeg.clone())
+        .await;
+    assert_eq!(
+        (st, &r["id"], &r["here"]),
+        (StatusCode::OK, &json!(page), &json!(true))
+    );
     assert_eq!(
         (&b["id"], &b["pages"][0]["id"]),
         (&json!(id), &json!(page)),

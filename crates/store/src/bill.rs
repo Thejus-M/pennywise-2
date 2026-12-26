@@ -1081,6 +1081,78 @@ pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
     Ok(json!({ "id": a.id }))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeepOne {
+    /// The bill that stays.
+    pub id: String,
+    /// The other photo of the same bill: it goes away.
+    pub drop: String,
+}
+
+/// `bill.keep_one`: two photos show one bill and the user wants only one. What
+/// the other one had and this one has not (its payment, category, note and
+/// split) moves here, so nothing that was set is lost. Undo brings both back.
+pub fn keep_one(tx: &Transaction, a: &KeepOne) -> R<Value> {
+    if a.id == a.drop {
+        return Err(rejected("choose two bills"));
+    }
+    whole_bill(tx, &a.id)?;
+    let (state, txn_now) = live_bill(tx, &a.id)?;
+    let (gone_state, gone_txn) = live_bill(tx, &a.drop)?;
+    for id in [&a.id, &a.drop] {
+        if in_locked_period(tx, id)? {
+            return Err(rejected("this bill's payment is in a locked period"));
+        }
+    }
+    let (mut d, old) = (bill_details(tx, &a.id)?, bill_details(tx, &a.drop)?);
+    if !d.is_object() {
+        d = json!({});
+    }
+    let count = |v: &Value| v["items"].as_array().map_or(0, Vec::len);
+    let mut moved = Vec::new();
+    if d["assign"].as_array().is_none_or(Vec::is_empty) && count(&d) == count(&old) {
+        moved.extend(["assign", "assign_whole", "assign_pending"]);
+    }
+    if !d["plan"].is_object() {
+        moved.push("plan");
+    }
+    for k in moved {
+        if !old[k].is_null() {
+            d[k] = old[k].clone();
+        }
+    }
+    tx.execute(
+        &format!("UPDATE bill SET details = ?2, updated_at = {NOW_SQL} WHERE id = ?1"),
+        params![a.id, d.to_string()],
+    )?;
+    remove(tx, &BillId { id: a.drop.clone() })?;
+    let linked = state == "linked";
+    // A bill that is on another payment stays there.
+    if let Some(txn) =
+        gone_txn.filter(|t| gone_state == "linked" && (!linked || txn_now.as_ref() == Some(t)))
+    {
+        // The split of the payment came from the other bill: it reads this one now.
+        tx.execute(
+            &format!(
+                "UPDATE split SET detail = json_set(detail, '$.by_bill', ?1), updated_at = {NOW_SQL} \
+                 WHERE txn_id = ?2 AND deleted_at IS NULL AND json_extract(detail, '$.by_bill') = ?3"
+            ),
+            params![a.id, txn, a.drop],
+        )?;
+        if !linked {
+            link(
+                tx,
+                &Link {
+                    id: a.id.clone(),
+                    txn_id: txn,
+                },
+            )?;
+        }
+    }
+    Ok(json!({ "id": a.id }))
+}
+
 // ------------------------------------------------- set before the payment
 
 /// What the user set on a bill, and what the photo file said, that a new read keeps.

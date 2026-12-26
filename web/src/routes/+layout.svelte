@@ -13,6 +13,7 @@
 	import { loggedOutHere } from '#lib/p2/bridge.ts';
 	import { install } from '#lib/install.svelte.ts';
 	import { applyPrefs, toggleAmounts } from '#lib/prefs.ts';
+	import PdfPassword from '#lib/receipts/PdfPassword.svelte';
 	import Toasts from '#lib/ui/Toasts.svelte';
 	import Login from '#lib/sections/Login.svelte';
 	import Rail from '#lib/shell/Rail.svelte';
@@ -258,6 +259,7 @@
 	<Login {onlogin} {note} />
 {/if}
 <Toasts />
+{#if store.pdfAsk}<PdfPassword />{/if}
 
 <style>
 	.app.wide {

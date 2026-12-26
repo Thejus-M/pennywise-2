@@ -18,6 +18,11 @@
 		big = '';
 		void (join ? store.joinBills(p.id, p.page_id) : store.notSameOrder(p.id, p.page_id));
 	}
+	function keep(r: any) {
+		if (!main || !page) return;
+		big = '';
+		void store.keepOneBill(r.id, r.id === main.id ? page.id : main.id);
+	}
 	const byId = $derived(new Map<string, any>(store.receipts.map((r: any) => [r.id, r])));
 	const pairs = $derived(store.sameOrder.filter((p) => byId.has(p.id) && byId.has(p.page_id)));
 	const p = $derived(pairs[0] ?? null);
@@ -43,10 +48,11 @@
 		</div>
 		<div class="pics">
 			{#each [main, page] as r, i (r.id)}
-				<button type="button" onclick={() => (big = store.wide ? 'both' : i ? 'two' : 'one')} aria-label="Make the photo big: {r.merchant || 'an unnamed shop'}, {rs(r.total)}">
+				<div class="pic"><button type="button" onclick={() => (big = store.wide ? 'both' : i ? 'two' : 'one')} aria-label="Make the photo big: {r.merchant || 'an unnamed shop'}, {rs(r.total)}">
 					<span class="ph">{#if r.storedPath}<img src={store.photoUrl(r.id)} alt="" loading="lazy" />{:else}<Icon name="receipt" size={24} />{/if}<i><Icon name="expand" size={16} /></i></span>
 					<b class="num">{rs(r.total)}</b><small>{facts(r)}</small>
 				</button>
+				<Button onclick={() => keep(r)}><Icon name="check" size={16} /> Keep only this</Button></div>
 			{/each}
 		</div>
 		<div class="acts">
@@ -62,6 +68,7 @@
 					<figure>
 						<figcaption><b class="num">{rs(r.total)}</b><small>{facts(r)}</small></figcaption>
 						{#if r.storedPath}<img src={store.photoUrl(r.id)} alt="The bill from {r.merchant || 'an unnamed shop'}" />{:else}<p>No photo is kept.</p>{/if}
+						<Button onclick={() => keep(r)}><Icon name="check" size={16} /> Keep only this</Button>
 					</figure>
 				{/each}
 			</div>
@@ -82,6 +89,7 @@
 	.ph i { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: rgb(0 0 0 / 0.65); color: #fff; }
 	.pics b { font-size: 15px; }
 	small { color: var(--dim-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.pic { display: grid; gap: 8px; align-content: space-between; min-width: 0; }
 	.acts { display: flex; gap: 8px; }
 	@media (max-width: 599px) { .acts :global(.b) { flex: 1; } }
 	.cmp { margin-top: 12px; display: grid; gap: 10px; }
