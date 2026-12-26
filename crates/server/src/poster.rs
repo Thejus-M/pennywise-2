@@ -5,6 +5,7 @@
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::tenancy::UserDb;
+use crate::tune::Out;
 use crate::vehicles::{encoded, get, get_here};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -72,6 +73,11 @@ async fn look(st: &AppState, db: &UserDb, id: String, a: Ask, only_sure: bool) -
     if a.auto && (has || !crate::tune::mine(db).await?.on("poster_auto")) {
         return Ok(json!({ "saved": has }));
     }
+    // Nothing goes out before the user said yes.
+    let pass = match crate::tune::out(db, "net_films").await {
+        Err(_) if a.auto => return Ok(json!({ "saved": false })),
+        p => p?,
+    };
     if kind != "movie" {
         return Err(ApiError::invalid("only a movie ticket has a poster"));
     }
@@ -81,9 +87,11 @@ async fn look(st: &AppState, db: &UserDb, id: String, a: Ask, only_sure: bool) -
         return Err(ApiError::invalid("type the name of the film first"));
     }
     let away = || ApiError::invalid("No poster source answered. Try again later.");
-    let mut films = from_media(&st.tune().text("poster_media"), name).await;
+    let mut films = from_media(pass, &st.tune().text("poster_media"), name).await;
     if films.is_empty() {
-        let raw = get(&search_url(name), 512 * 1024).await.ok_or_else(away)?;
+        let raw = get(pass, &search_url(name), 512 * 1024)
+            .await
+            .ok_or_else(away)?;
         let answer: Value = serde_json::from_slice(&raw).map_err(|_| away())?;
         films = self::films(&answer);
     }
@@ -98,7 +106,7 @@ async fn look(st: &AppState, db: &UserDb, id: String, a: Ask, only_sure: bool) -
         }
         let mut out = Vec::new();
         for f in &films {
-            if let Some(b) = get(&f.picture, 2 * 1024 * 1024).await
+            if let Some(b) = get(pass, &f.picture, 2 * 1024 * 1024).await
                 && let Some(mime) = crate::bills::sniff(&b)
             {
                 out.push(json!({ "title": f.title, "what": f.what, "mime": mime,
@@ -107,7 +115,9 @@ async fn look(st: &AppState, db: &UserDb, id: String, a: Ask, only_sure: bool) -
         }
         return Ok(json!({ "saved": false, "found": out }));
     };
-    let bytes = get(&f.picture, 2 * 1024 * 1024).await.ok_or_else(away)?;
+    let bytes = get(pass, &f.picture, 2 * 1024 * 1024)
+        .await
+        .ok_or_else(away)?;
     let mime = crate::bills::sniff(&bytes).ok_or_else(away)?;
     // The cutter does not have to look for a poster on the photo any more.
     let cut = crate::bills::cutter(st);
@@ -136,7 +146,7 @@ fn search_url(name: &str) -> String {
 }
 
 /// The films the media server on this computer knows by this name. None when it is off.
-async fn from_media(base: &str, name: &str) -> Vec<Film> {
+async fn from_media(pass: Out, base: &str, name: &str) -> Vec<Film> {
     if base.is_empty() {
         return Vec::new();
     }
@@ -146,7 +156,7 @@ async fn from_media(base: &str, name: &str) -> Vec<Film> {
         base.trim_end_matches('/'),
         encoded(name)
     );
-    get_here(&url, 512 * 1024)
+    get_here(pass, &url, 512 * 1024)
         .await
         .and_then(|raw| serde_json::from_slice(&raw).ok())
         .map(|v| tmdb_films(&v, name))

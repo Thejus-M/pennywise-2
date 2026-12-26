@@ -19,6 +19,17 @@
 	let on = true;
 	onDestroy(() => (on = false));
 
+	// The password was changed on another device: these open with the one from before.
+	let was = $state(''), wrong = $state(''), opening = $state(false), giveUp = $state(false);
+	async function openOld() {
+		if (!was || opening) return;
+		[opening, wrong] = [true, ''];
+		const ok = await device.openOld(was).catch(() => false);
+		[opening, was] = [false, ''];
+		if (!ok) return void (wrong = 'That password does not open them.');
+		await store.readOutbox();
+		void store.sendOutbox();
+	}
 	const bad = $derived(store.outbox.filter((x) => x.error).length);
 	const txn = (id: string | null | undefined) => (id ? store.transactions.find((t: any) => t.id === id) : null); // eslint-disable-line @typescript-eslint/no-explicit-any
 	const name = (t: any) => M.transactionDisplayName(t, store.merchantNames); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -47,9 +58,9 @@
 			const lines: string[] | null = kept ? JSON.parse(kept) : await readHere(p.file);
 			if (lines?.length) {
 				const paid = store.transactions.filter((t: any) => t.amount < 0 && !store.receiptsByTxn[t.id]?.length).map((t: any) => ({ id: t.id, date: t.date, amount: t.amount, name: name(t) })); // eslint-disable-line @typescript-eslint/no-explicit-any
-				first = guess(lines, isoDay(new Date(p.file.lastModified || Date.now()).toISOString()), paid);
+				first = guess(lines, isoDay(new Date(p.file.lastModified || Date.now()).toISOString()), paid, !row.pdf);
 				// Sent meanwhile: then nothing of it stays here.
-				if (!kept && store.outbox.some((x) => x.id === id)) await device.setFirst(id, JSON.stringify(lines));
+				if (!kept) await device.setFirst(id, JSON.stringify(lines));
 			}
 			rows[id] = { ...row, state: first && (first.total != null || first.shop || first.date) ? 'done' : 'none', first };
 		} catch {
@@ -66,6 +77,19 @@
 </script>
 
 <section class="waits" aria-label="Bills that wait">
+	{#if store.oldOut}
+		<form class="old" onsubmit={(e) => { e.preventDefault(); void openOld(); }}>
+			<b>{store.oldOut} {store.oldOut === 1 ? 'bill needs' : 'bills need'} your password from before</b>
+			<p>You changed the password on another device. The one from before opens {store.oldOut === 1 ? 'this bill' : 'these bills'}, one time.</p>
+			<input type="password" autocomplete="off" aria-label="Password from before" placeholder="Password from before" bind:value={was} />
+			{#if wrong}<p class="bad" role="alert">{wrong}</p>{/if}
+			<div class="acts">
+				<Button kind="main" type="submit" busy={opening} disabled={!was}>Open</Button>
+				<Button kind={giveUp ? 'danger' : 'quiet'} onclick={async () => { if (!giveUp) return void (giveUp = true); await device.dropOld(); await store.readOutbox(); }}>{giveUp ? 'Yes, delete them' : 'Delete them'}</Button>
+			</div>
+		</form>
+	{/if}
+	{#if store.outbox.length}
 	<header>
 		<Icon name="clock" size={18} />
 		<div>
@@ -96,12 +120,17 @@
 			</li>
 		{/each}
 	</ul>
+	{/if}
 	{#if !models && canRead() && Object.values(rows).some((r) => r.state === 'none')}
 		<p class="tip">This device can read photos too. Turn on <a href="/settings/app#read-here">Read bills on this device</a> while the server answers.</p>
 	{/if}
 </section>
 
 <style>
+	.old { display: grid; gap: 8px; padding-bottom: 12px; }
+	.old input { height: 48px; padding: 0 14px; border: 0; border-radius: var(--r-lg); background: var(--raised); color: var(--fg); font: inherit; font-size: 16px; }
+	.old input:focus { outline: none; box-shadow: 0 0 0 2px var(--focus); }
+	.acts { display: flex; gap: 8px; }
 	.waits { display: grid; gap: 4px; padding: 12px 14px; border-radius: var(--radius-card); background: var(--surface); font-size: 13px; color: var(--dim-2); }
 	header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
 	header > div { flex: 1 1 180px; }

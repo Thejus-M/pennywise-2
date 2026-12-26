@@ -4,6 +4,7 @@
 	import { untrack } from 'svelte';
 	import Icon, { type IconName } from '#lib/ui/Icon.svelte';
 	import IconBtn from '#lib/ui/IconBtn.svelte';
+	import { float } from '#lib/float.ts';
 	import { popIn } from '#lib/motion.ts';
 
 	export type MenuItem = { icon: IconName; label: string; run: () => void; ask?: string; danger?: boolean; disabled?: boolean };
@@ -54,7 +55,7 @@
 <div class="menu-host" bind:this={root} onkeydown={keys}>
 	<IconBtn {icon} {label} {disabled} tip={up ? 'top' : 'left'} on={open || undefined} onclick={toggle} />
 	{#if open}
-		<div class="menu" class:up role="menu" bind:this={menu} in:popIn={{ duration: 160, scale: 0.96 }}>
+		<div class="menu" class:up role="menu" bind:this={menu} use:float={{ up }} in:popIn={{ duration: 160, scale: 0.96 }}>
 			{#each items as m, i (m.label)}
 				<button type="button" role="menuitem" class:danger={m.danger} class:armed={armed === i} disabled={m.disabled} onclick={() => pick(m, i)}>
 					<Icon name={m.icon} size={17} /><span>{armed === i ? m.ask : m.label}</span>
@@ -66,8 +67,7 @@
 
 <style>
 	.menu-host { position: relative; flex: none; }
-	.menu { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: max-content; min-width: 210px; max-width: min(300px, 86vw); padding: 6px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev), inset 0 0 0 1px var(--hairline); transform-origin: top right; }
-	.menu.up { top: auto; bottom: calc(100% + 10px); transform-origin: bottom right; }
+	.menu { position: fixed; inset: auto; margin: 0; border: 0; color: inherit; overflow: visible; width: max-content; min-width: 210px; max-width: min(300px, 86vw); padding: 6px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev), inset 0 0 0 1px var(--hairline); }
 	.menu button { width: 100%; display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 8px 11px; border-radius: var(--r-md); font-size: 14px; font-weight: 600; text-align: left; }
 	.menu.up button { min-height: 46px; }
 	.menu button :global(svg) { color: var(--dim-2); }

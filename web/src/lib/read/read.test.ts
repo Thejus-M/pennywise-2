@@ -74,3 +74,14 @@ test('a rupee sign that was read as a digit is no part of the total', () => {
 	expect(guess(['Total 2153.00'], '2026-11-20').total).toBe(2153);
 	expect(guess(['Date 14/11/2026', 'Total 2153.00'], '2026-11-20', [{ id: 'p', date: '2026-11-14', amount: -153, name: 'X' }])).toMatchObject({ total: 153, payment: 'p' });
 });
+
+test('the sum of the bill: other figures of its line, and a rupee sign that was read', () => {
+	const total = (...l: string[]) => guess(l, '2026-12-20').total;
+	expect(total('Grand Total Rs.153.00')).toBe(153);
+	expect(total('Total 431.00 UPI Ref 998877')).toBe(431);
+	expect(total('Amount payable by 15 Dec 2026', '250.00')).toBe(250);
+	const paid = [{ id: 'p', date: '2026-12-14', amount: -153, name: 'X' }];
+	// A sign stands before it, or it is the text of a PDF: the first digit is real.
+	expect(guess(['Date 14/12/2026', 'Total ₹2153.00'], '2026-12-20', paid)).toMatchObject({ total: 2153, payment: null });
+	expect(guess(['Date 14/12/2026', 'Total 2153.00'], '2026-12-20', paid, false)).toMatchObject({ total: 2153, payment: null });
+});

@@ -5,7 +5,7 @@ export type Paid = { id: string; date: string; amount: number; name: string }; /
 export type Guess = { total: number | null; date: string | null; shop: string | null; payment: string | null };
 
 const MONEY = /(?:₹|rs\.?|inr)\s*[\d,]*\d(?:\.\d{1,2})?|\d[\d,]*\.\d{2}(?!\d)|(?<![\w.%])[%£¥]\d[\d,]*(?:\.\d{1,2})?/gi;
-const LOOSE = /(?:₹|rs\.?|inr)?\s*(?<![\d.])\d[\d,]*(?:\.\d{1,2})?(?![\d.]*[%\d])/gi;
+const LOOSE = /(?:₹|rs\.?|inr)?\s*(?<!\d|\d\.)\d[\d,]*(?:\.\d{1,2})?(?![\d.]*[%\d])/gi;
 /** The best word first. */
 const TOTAL = [
 	/grand\s*total/i, /\bg\.?\s*total/i, /net\s*(?:payable|amount|amt)/i, /(?:amount|total|bill)\s*(?:payable|paid|to pay)/i, /\bto\s*pay\b/i,
@@ -24,7 +24,10 @@ export function totals(lines: string[]): number[] {
 		lines.forEach((line, i) => {
 			const m = label.exec(line);
 			if (!m) return;
-			const own = found(line.slice(m.index + m[0].length), LOOSE);
+			// "Payable by 15 Dec 2026" and "431.00 UPI Ref 998877" name no other sum.
+			const rest = DATES.reduce((t, re) => t.replace(re, ' '), line.slice(m.index + m[0].length));
+			const money = found(rest, MONEY);
+			const own = money.length ? money : found(rest, LOOSE);
 			// The last figure of the line: a rate or a count comes before it.
 			if (own.length) return void here.push(own.at(-1)!);
 			for (const near of [lines[i + 1], lines[i + 2], lines[i - 1]]) {
@@ -83,11 +86,14 @@ const noSign = (v: number) => {
 	const t = v.toFixed(2);
 	return /^[2378][1-9]\d/.test(t) ? Number(t.slice(1)) : null;
 };
+/** The figures that stand somewhere with no sign before them. A sign that was read is no digit. */
+const bare = (lines: string[]) => new Set(lines.flatMap((l) => [...l.matchAll(LOOSE)].filter((m) => !/^(₹|rs|inr)/i.test(m[0].trim())).map((m) => value(m[0]))));
 /** The totals again, each without its false first digit when the rest of the bill says so. */
 function signs(lines: string[], sums: number[]): number[] {
 	const all = lines.flatMap((l) => found(l, LOOSE));
+	const free = bare(lines);
 	return [...new Set(sums.map((v) => {
-		const less = noSign(v);
+		const less = free.has(v) ? noSign(v) : null;
 		// Another figure (the sum before rounding, what was paid) is as good as the same, and nothing is near the big one.
 		const near = (x: number, by = 1) => all.some((y) => y !== v && Math.abs(y - x) < by);
 		return less != null && near(less) && !near(v, v / 50) ? less : v;
@@ -95,16 +101,20 @@ function signs(lines: string[], sums: number[]): number[] {
 }
 
 /** The payment of this bill: its exact amount is printed there and its day is near. */
-export function paymentOf(lines: string[], near: string, sums: number[], paid: Paid[], dated: boolean): Paid | null {
+export function paymentOf(lines: string[], near: string, sums: number[], paid: Paid[], dated: boolean, photo = true): Paid | null {
 	const text = plain(lines.join(' '));
 	const printed = new Set(lines.flatMap((l) => found(l, LOOSE)).map((v) => Math.round(v * 100)));
 	const top = Math.max(0, ...printed);
-	for (const v of sums) for (const x of [v, noSign(v)]) if (x) printed.add(Math.round(x * 100));
+	const free = bare(lines);
+	const less = (v: number) => (photo && free.has(v) ? noSign(v) : null);
+	for (const v of sums) for (const x of [v, less(v)]) if (x) printed.add(Math.round(x * 100));
 	const rate = (p: Paid) => {
 		const sum = Math.round(-p.amount * 100);
 		const off = Math.abs(day(p.date) - day(near));
 		if (sum <= 0 || off > (dated ? 5 : 45) || !printed.has(sum)) return -1;
-		const at = sums.findIndex((s) => [s, noSign(s)].some((x) => x != null && Math.round(x * 100) === sum));
+		const at = sums.findIndex((s) => [s, less(s)].some((x) => x != null && Math.round(x * 100) === sum));
+		// The bill names its total: a payment of another sum is not of this bill.
+		if (sums.length && at < 0) return -1;
 		const name = plain(p.name).slice(0, 6);
 		return (at === 0 ? 6 : at > 0 ? 4 : 0) + (name.length > 3 && text.includes(name) ? 4 : 0) + (sum >= 10000 && sum % 100 ? 2 : 0) + (sum === top ? 1 : 0) + (off <= 1 ? 2 : off <= 5 ? 1 : 0);
 	};
@@ -113,10 +123,12 @@ export function paymentOf(lines: string[], near: string, sums: number[], paid: P
 	return best.length && best[0].n > (best[1]?.n ?? -1) ? best[0].p : null;
 }
 
-/** `made`: the day of the photo or file. */
-export function guess(lines: string[], made: string, paid: Paid[] = []): Guess {
-	const sums = signs(lines, totals(lines));
+/** `made`: the day of the photo or file. `photo`: the letters were read from a picture, so one can be wrong. */
+export function guess(lines: string[], made: string, paid: Paid[] = [], photo = true): Guess {
+	const sums = photo ? signs(lines, totals(lines)) : totals(lines);
 	const date = dateOf(lines, made);
-	const pay = paymentOf(lines, date ?? made, sums, paid, !!date);
-	return { total: pay ? -pay.amount : (sums[0] ?? null), date, shop: shopOf(lines), payment: pay?.id ?? null };
+	const pay = paymentOf(lines, date ?? made, sums, paid, !!date, photo);
+	// The payment names the sum only when the bill does not, or when it is the total without a false first digit.
+	const total = pay && (!sums.length || noSign(sums[0]) === -pay.amount) ? -pay.amount : (sums[0] ?? null);
+	return { total, date, shop: shopOf(lines), payment: pay?.id ?? null };
 }

@@ -150,7 +150,7 @@
 		<p class="note">Photos are saved, but the receipt reader is not set up on this PC, so nothing is read yet. You can still link a bill by hand.</p>
 	{/if}
 
-	{#if store.outbox.length}<WaitingBills />{/if}
+	{#if store.outbox.length || store.oldOut}<WaitingBills />{/if}
 	{#if store.snap && !store.receipts.length && !store.failed.includes('bills')}
 		<section class="first">
 			<Icon name="receipt" size={40} />

@@ -150,7 +150,7 @@ pub(crate) fn is_page(url: &str) -> bool {
 }
 
 /// Every colour of the models that fit, each with the address of its picture.
-pub(crate) async fn find(model: &str, kind: &str) -> Vec<(Value, String)> {
+pub(crate) async fn find(pass: crate::tune::Out, model: &str, kind: &str) -> Vec<(Value, String)> {
     let sites: &[(&str, &str, &str)] = match kind {
         "car" => &[CARS],
         "bike" | "scooter" => &[BIKES],
@@ -162,7 +162,7 @@ pub(crate) async fn find(model: &str, kind: &str) -> Vec<(Value, String)> {
     for &(site, address, ending) in sites {
         for (maker, rest) in makers(&asked) {
             tries.spawn(async move {
-                let page = get(&format!("{address}{}{ending}/", slug(&maker)), PAGE).await?;
+                let page = get(pass, &format!("{address}{}{ending}/", slug(&maker)), PAGE).await?;
                 let fit = models(&String::from_utf8_lossy(&page), &maker, ending, &rest);
                 (!fit.is_empty()).then_some((order, site, address, ending, maker, fit))
             });
@@ -178,7 +178,7 @@ pub(crate) async fn find(model: &str, kind: &str) -> Vec<(Value, String)> {
     for (i, m) in fit.into_iter().enumerate() {
         let url = format!("{address}{maker}{ending}/{m}/colours/");
         pages.spawn(async move {
-            let html = get(&url, PAGE).await?;
+            let html = get(pass, &url, PAGE).await?;
             Some((i, m, url, colours(&String::from_utf8_lossy(&html))))
         });
     }
@@ -269,7 +269,7 @@ mod tests {
             ("Tata Nexon", "car"),
             ("Ola S1 Pro", ""),
         ] {
-            let got = find(model, kind).await;
+            let got = find(crate::tune::Out::TEST, model, kind).await;
             let mut kinds: Vec<&str> = got.iter().filter_map(|g| g.0["what"].as_str()).collect();
             kinds.dedup();
             println!("{model}: {} pictures, {kinds:?}", got.len());

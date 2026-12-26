@@ -2479,9 +2479,14 @@ async fn two_banks_fetch_together_and_a_code_reaches_only_its_own_bank() {
     let (a, s) = (a["id"].as_str().unwrap(), s["id"].as_str().unwrap());
     t.put("clip", "222222");
     tokio::time::sleep(Duration::from_millis(2500)).await;
-    assert_eq!(t.job_now(&boss, &axis).await["status"], json!("need_otp"));
-    assert_eq!(t.job_now(&boss, &sbi).await["status"], json!("need_otp"));
-    assert_eq!(t.answer(&boss, a, "222222", 1).await, StatusCode::OK);
+    for bank in [&axis, &sbi] {
+        // It is not lost: each bank offers it, and the user says which one it is for.
+        let j = t.job_now(&boss, bank).await;
+        assert_eq!(j["status"], json!("need_otp"));
+        assert_eq!(j["need"]["copied"], json!("22"), "{j}");
+        assert!(!j.to_string().contains("222222"));
+    }
+    assert_eq!(t.answer(&boss, a, "copied", 1).await, StatusCode::OK);
     t.job_at(&boss, &axis, "running", 1).await;
     // A second question from Axis: two banks wait again, and a copied code goes to nobody.
     t.put("axis-ask", "");
@@ -2897,6 +2902,52 @@ async fn a_list_gets_a_small_copy_of_a_photo() {
     t.signup(&boss, "ravi", "ravi-long-password-1").await;
     let ravi = t.login("ravi", "ravi-long-password-1").await;
     assert_eq!(get(&ravi).await.0, StatusCode::NOT_FOUND);
+}
+
+/// Two banks ask at once, and the whole SMS is copied: its bank gets the code, the other one never does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copied_sms_goes_to_the_bank_that_it_names() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let axis = t.add_bank(&boss, "axis").await;
+    let sbi = t.add_bank(&boss, "sbi").await;
+    t.fetch_many(&boss, &[&axis, &sbi]).await;
+    t.job_at(&boss, &axis, "need_otp", 1).await;
+    t.job_at(&boss, &sbi, "need_otp", 1).await;
+    t.put(
+        "clip",
+        "222222 is the OTP for your Axis Bank login. Do not share it.",
+    );
+    t.job_at(&boss, &axis, "running", 1).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let j = t.job_now(&boss, &sbi).await;
+    assert_eq!(j["status"], json!("need_otp"));
+    assert_eq!(j["need"].get("copied"), None, "{j}");
+    t.put("clip", "Dear customer, 123456 is your State Bank OTP.");
+    t.job_at(&boss, &sbi, "done", 1).await;
+}
+
+/// Nothing goes out before this person turned the module on.
+#[tokio::test]
+async fn a_module_that_asks_the_internet_is_off_until_the_user_says_yes() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let r = t.call("GET", "/api/v1/tune", &boss, None).await;
+    let all = r.body["settings"].as_array().unwrap();
+    let modules: Vec<_> = all
+        .iter()
+        .filter(|s| s["kind"] == json!("module"))
+        .collect();
+    assert!(modules.len() == 2 && modules.iter().all(|m| m["value"].is_null()));
+    let ask = Some(json!({"model": "Demo Car", "kind": "car"}));
+    for value in [Value::Null, json!(false)] {
+        let set = Some(json!({"key": "net_vehicles", "value": value}));
+        t.call("POST", "/api/v1/tune", &boss, set).await;
+        let url = "/api/v1/vehicles/lookup";
+        let r = t.call("POST", url, &boss, ask.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+        assert!(r.raw.contains("nothing was sent"), "{}", r.raw);
+    }
 }
 
 /// SBI is stopped while it waits for its code. The SMS of SBI comes after that and is copied: it is not for Axis.

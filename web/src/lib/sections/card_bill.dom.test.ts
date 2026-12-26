@@ -18,3 +18,7 @@ test('a paid card bill with no card here says so', () => {
 	expect(row({ transferCard: true, transferOther: 'HDFC', transferTo: '2222' })).toMatch(/to HDFC ••2222\. card bill$/);
 	expect(row({})).toMatch(/to Other bank\. one side$/);
 });
+
+test('money to UPI Lite names UPI Lite, and waits for no other bank', () => {
+	expect(row({ transferLite: true })).toMatch(/to UPI Lite\. top-up$/);
+});
