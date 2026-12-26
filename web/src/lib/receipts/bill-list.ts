@@ -131,13 +131,22 @@ export function dateNote(bill: string, txn: string): string {
 }
 
 export type Candidate = { t: Any; diff: number; days: number | null; taken: boolean };
-/** Payments this bill could be for: `exact`, the same amount on any day (the nearest on top); `same`, the rest
- *  of the bill's day; `near`, the rest up to 5 days away. A bill with two dates counts from the nearer one. */
-export function linkCandidates(r: Any, txns: Any[], taken: Set<string>): { exact: Candidate[]; same: Candidate[]; near: Candidate[] } {
+/** Three months: a payment further away from the bill is shown only when asked for. */
+export const RECENT_DAYS = 92;
+/** Days from the bill to a payment; a bill with two dates counts from the nearer one, null with none. */
+function daysToBill(r: Any, t: Any): number | null {
+	const dates = [r.date, r.days?.printed, r.days?.photo].filter(Boolean);
+	return dates.map((d) => daysFrom(d, t.date)).filter((n): n is number => n != null).sort((a, b) => Math.abs(a) - Math.abs(b))[0] ?? null;
+}
+/** Is the payment within three months of the bill (of today, for a bill with no date)? */
+export const isRecent = (r: Any, t: Any, today: string) => Math.abs(daysToBill(r, t) ?? daysFrom(today, t.date) ?? 0) <= RECENT_DAYS;
+
+/** Payments this bill could be for: `exact`, the same amount within three months (the nearest on top); `older`,
+ *  the same amount further away; `same`, the rest of the bill's day; `near`, the rest up to 5 days away. */
+export function linkCandidates(r: Any, txns: Any[], taken: Set<string>, today: string): { exact: Candidate[]; older: Candidate[]; same: Candidate[]; near: Candidate[] } {
 	const total = Math.abs(Number(r.total) || 0);
 	const sign = kindOf(r).income ? 1 : -1;
-	const dates = [r.date, r.days?.printed, r.days?.photo].filter(Boolean);
-	const from = (t: Any) => dates.map((d) => daysFrom(d, t.date)).filter((n): n is number => n != null).sort((a, b) => Math.abs(a) - Math.abs(b))[0] ?? null;
+	const from = (t: Any) => daysToBill(r, t);
 	const all: Candidate[] = txns
 		.filter((t) => t.amount * sign > 0 && !t.transferId && !t.transferSelf)
 		.map((t) => ({ t, diff: r2(Math.abs(Math.abs(t.amount) - total)), days: from(t), taken: taken.has(t.id) }));
@@ -146,8 +155,10 @@ export function linkCandidates(r: Any, txns: Any[], taken: Set<string>): { exact
 	const byFit = (a: Candidate, b: Candidate) => free(a, b) || a.diff - b.diff || byDay(a, b);
 	const fits = (c: Candidate) => total > 0 && c.diff < 0.5;
 	const rest = all.filter((c) => !fits(c));
+	const equal = all.filter(fits).sort((a, b) => free(a, b) || byDay(a, b));
 	return {
-		exact: all.filter(fits).sort((a, b) => free(a, b) || byDay(a, b)).slice(0, 12),
+		exact: equal.filter((c) => isRecent(r, c.t, today)).slice(0, 12),
+		older: equal.filter((c) => !isRecent(r, c.t, today)).slice(0, 24),
 		same: rest.filter((c) => c.days === 0).sort(byFit),
 		near: rest.filter((c) => c.days !== 0 && c.days !== null && Math.abs(c.days) <= 5).sort(byFit)
 	};

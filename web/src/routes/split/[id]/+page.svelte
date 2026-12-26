@@ -280,7 +280,7 @@
 
 {#snippet avatars(list: string[], max: number)}
 	<span class="stack">
-		{#each list.slice(0, list.length > max ? max - 1 : max) as n (n)}<span class="av sm" style="--c:{color(n)}" title={n}>{ini(n)}</span>{/each}
+		{#each list.slice(0, list.length > max ? max - 1 : max) as n (n)}<span class="av sm" style="--c:{color(n)}" title={n}>{n === 'You' ? 'Y' : ini(n)}</span>{/each}
 		{#if list.length > max}<span class="av sm more">+{list.length - max + 1}</span>{/if}
 	</span>
 {/snippet}
