@@ -153,15 +153,16 @@ export async function addFinger(name: string, password: string, secret: string):
 		/* storage is blocked */
 	}
 }
-/** The finger opened the vault: open the data saved here as well. */
-export async function enterFinger(name: string, secret: string): Promise<void> {
-	if (!safePlace()) return;
+/** The finger opens the data saved here: beside the vault, or alone with no server. */
+export async function enterFinger(name: string, secret: string): Promise<boolean> {
+	if (!safePlace()) return false;
 	try {
 		const u = await getUser(name);
 		const raw = await unwrapKey(u?.finger, secret, name);
 		if (raw) await use({ ...u!, key: await usable(raw) });
+		return !!raw;
 	} catch {
-		/* storage is blocked */
+		return false; // storage is blocked
 	}
 }
 

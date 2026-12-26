@@ -308,32 +308,15 @@ fn lists_late(conn: &Connection, account_id: &str) -> crate::Result<bool> {
         .query_row([account_id], |r| r.get(0))?)
 }
 
-/// What a starting balance holds already.
-struct Held {
-    /// The day its figure was read.
-    day: String,
-    /// The figure: what the card owed then.
-    total: i64,
-    /// The figure was this much below the purchases that the card's list showed.
-    less: i64,
-}
-
-impl Held {
-    fn has(&self, on: &str, amount: i64) -> bool {
-        // On the day itself the figure tells: with this payment off it is below the payment, or
-        // below the list by as much.
-        on < self.day.as_str() || (on == self.day && (amount > self.total || self.less >= amount))
-    }
-}
-
 /// The payments of this card's bills from other accounts (id, day, amount) that have no line on the
-/// card, less those that `held` has. The card can show one with no link to it: one such line stands
-/// for one payment.
+/// card. The card can show one with no link to it: one such line stands for one payment. `held`: the
+/// day of the figure behind the starting balance. A payment up to then goes with a line up to then
+/// first, so a later payment keeps its own line.
 fn unlisted(
     conn: &Connection,
     account_id: &str,
     went: &std::collections::HashMap<String, crate::transfer::Went>,
-    held: Option<&Held>,
+    held: Option<&str>,
 ) -> crate::Result<Vec<(String, String, i64)>> {
     let ids: Vec<&String> = went
         .iter()
@@ -362,32 +345,25 @@ fn unlisted(
         )?
         .query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<std::result::Result<_, _>>()?;
-    // Both in the order of their days, and each payment takes the first line it fits: no other
-    // way gives more pairs.
     let near = |a: &str, b: &str| {
         Date::parse(a)
             .zip(Date::parse(b))
             .is_some_and(|(a, b)| a.days_until(b).abs() <= 3)
     };
-    // Those that the figure holds have only the lines from before it.
-    if let Some(h) = held {
+    // Both in the order of their days, and each payment takes the first line it fits: no other
+    // way gives more pairs.
+    let mut pair = |of: &dyn Fn(&str) -> bool, line: &dyn Fn(&str) -> bool| {
         out.retain(|(_, day, amount)| {
-            let has = h.has(day, *amount);
-            if has {
-                let line = lines
-                    .iter()
-                    .position(|(on, m)| m == amount && near(day, on) && *on <= h.day);
-                line.map(|i| lines.remove(i));
-            }
-            !has
+            let fit = |(on, m): &(String, i64)| m == amount && near(day, on) && line(on);
+            let at = of(day).then(|| lines.iter().position(fit)).flatten();
+            at.map(|i| lines.remove(i)).is_none()
         });
+    };
+    if let Some(h) = held {
+        pair(&|day| day <= h, &|on| on <= h);
+        pair(&|day| day > h, &|_| true);
     }
-    out.retain(|(_, day, amount)| {
-        let line = lines
-            .iter()
-            .position(|(on, m)| m == amount && near(day, on));
-        line.map(|i| lines.remove(i)).is_none()
-    });
+    pair(&|_| true, &|_| true);
     Ok(out)
 }
 
@@ -401,9 +377,9 @@ fn paid_elsewhere(
     // The first total made the starting balance (or the one the user took later): it had every
     // payment up to then.
     let anew = state.and_then(|s| s.opened_by.clone());
-    let first: Option<(String, i64)> = conn
+    let first: Option<(String, i64, String)> = conn
         .query_row(
-            "SELECT date(created_at, 'localtime'), -amount_minor FROM balance_reading \
+            "SELECT date(created_at, 'localtime'), -amount_minor, created_at FROM balance_reading \
              WHERE account_id = ?1 AND deleted_at IS NULL AND (?2 IS NULL OR (as_of = ?2 AND created_at = ?3)) \
              ORDER BY created_at, as_of LIMIT 1",
             params![
@@ -411,27 +387,76 @@ fn paid_elsewhere(
                 anew.as_ref().map(|a| &a.0),
                 anew.as_ref().map(|a| &a.1)
             ],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let Some((read_on, total)) = first else {
+    let Some((read_on, total, at)) = first else {
         return Ok(0); // No figure of the bank yet: the starting balance holds nothing to compare.
     };
-    let first_on = state.and_then(|s| s.first_on.clone());
     let day = match &anew {
         Some((as_of, _)) => state
             .and_then(|s| s.opened_on.clone())
-            .unwrap_or_else(|| as_of.clone().max(first_on.unwrap_or(read_on))),
-        None => first_on.unwrap_or(read_on),
+            .unwrap_or_else(|| as_of.clone().max(read_on)),
+        None => state.and_then(|s| s.first_on.clone()).unwrap_or(read_on),
     };
-    let less = conn.query_row(
+    let left = unlisted(conn, account_id, &crate::transfer::went(conn)?, Some(&day))?;
+    let sum = |l: &[(String, String, i64)]| l.iter().map(|(.., m)| m).sum::<i64>();
+    let (early, late): (Vec<_>, Vec<_>) = left.into_iter().partition(|(_, on, _)| *on <= day);
+    // The bank takes days to count a payment, so those of the last days can be in the figure or not.
+    let from = Date::parse(&day)
+        .and_then(|d| d.add_days(-crate::opening::UNSETTLED_DAYS))
+        .map(|d| d.to_string())
+        .unwrap_or_default();
+    let mut open: Vec<_> = early.into_iter().filter(|(_, on, _)| *on >= from).collect();
+    if open.is_empty() {
+        return Ok(sum(&late));
+    }
+    open.drain(..open.len().saturating_sub(6)); // each doubles the ways to look at
+
+    // A later total of the bank tells: it agrees to the rupee with some of them off, or with none.
+    let later: Vec<(String, String, i64, String)> = conn
+        .prepare_cached(
+            "SELECT as_of, created_at, -amount_minor, date(created_at, 'localtime') FROM balance_reading \
+             WHERE account_id = ?1 AND deleted_at IS NULL AND created_at > ?2 ORDER BY created_at DESC LIMIT 12",
+        )?
+        .query_map(params![account_id, at], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    for (as_of, at, bank, on) in later {
+        let list = -crate::opening::balance_when(conn, account_id, &as_of, &at)?;
+        let known: i64 = late
+            .iter()
+            .filter(|(_, d, _)| *d <= on)
+            .map(|(.., m)| m)
+            .sum();
+        let off = (0..1usize << open.len())
+            .map(|pick| {
+                let some = open.iter().enumerate().filter(|(i, _)| pick >> i & 1 == 1);
+                some.map(|(_, (.., m))| m).sum::<i64>()
+            })
+            .find(|off| (list - known - off - bank).abs() < rule::GAP_FROM_MINOR);
+        if let Some(off) = off {
+            return Ok(sum(&late) + off);
+        }
+    }
+
+    // No total tells yet. Before the day: the figure has it. On the day: it has it when it is below
+    // the payment, or still so much below the list.
+    let mut less: i64 = conn.query_row(
         "SELECT opening_minor FROM account WHERE id = ?1",
         [account_id],
         |r| r.get(0),
     )?;
-    let held = Held { day, total, less };
-    let left = unlisted(conn, account_id, &crate::transfer::went(conn)?, Some(&held))?;
-    Ok(left.into_iter().map(|(.., amount)| amount).sum())
+    let mut off = 0;
+    for (_, on, amount) in &open {
+        if *on < day || less >= *amount {
+            less -= amount;
+        } else if amount - total < rule::GAP_FROM_MINOR {
+            off += amount;
+        }
+    }
+    Ok(sum(&late) + off)
 }
 
 /// `balance` for any account: another kind than a card keeps its ledger.
