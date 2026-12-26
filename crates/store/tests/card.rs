@@ -2722,6 +2722,23 @@ fn a_late_payment_leaves_the_next_bill_open() {
     ];
     both.sort();
     assert_eq!(bill_payments(&v), both);
+    // What was left of November went into December's bill, and that one is paid.
+    let c = v.cards("2026-12-19").remove(0);
+    let states: Vec<&str> = c.statements.iter().map(|s| s.state.as_str()).collect();
+    assert_eq!(states, ["paid", "paid"]);
+}
+
+/// The second payment was there already when the first one is removed.
+#[test]
+fn a_removed_payment_leaves_its_bill_to_the_other_at_once() {
+    let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+    let a = v.pay(&bank, "2026-12-11", 4_321_00, BY_APP, "");
+    let b = v.pay(&bank, "2026-12-13", 4_321_00, AGAIN, "");
+    assert_eq!(bill_payments(&v), [a.as_str()]);
+    let (cmd, _) = v.run("txn.void", json!({ "id": a })).unwrap();
+    let live: Vec<String> = bill_payments(&v).into_iter().filter(|i| *i != a).collect();
+    assert_eq!(live, [b]);
+    v.run("undo", json!({ "target": cmd })).unwrap();
 }
 
 const WITH_LINE: Lines = &[

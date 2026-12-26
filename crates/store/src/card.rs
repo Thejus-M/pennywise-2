@@ -1231,9 +1231,11 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
             let paid: i64 = payments.iter().map(|p| p.amount_minor).sum();
             let left = (amount - paid).max(0);
             let days_left = Date::parse(&due).map(|d| today.days_until(d)).unwrap_or(0);
+            // What is left of a bill goes into the next one: that one is paid, so this one is too.
+            let settled = marked || c.statements.last().is_some_and(|n| n.state == "paid");
             let state = if amount <= 0 {
                 "in_credit"
-            } else if left == 0 || marked {
+            } else if left == 0 || settled {
                 "paid"
             } else if days_left < 0 {
                 "overdue"
@@ -1250,7 +1252,7 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
                 min_due_minor: min_due,
                 paid_marked: marked,
                 paid_minor: paid,
-                left_minor: if marked { 0 } else { left },
+                left_minor: if settled { 0 } else { left },
                 state: state.into(),
                 days_left,
                 payments,
