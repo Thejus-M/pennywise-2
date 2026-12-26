@@ -65,14 +65,22 @@ describe('what a bill saved and taxed', () => {
 describe('linking', () => {
 	const t = (id: string, date: string, amount: number, x: object = {}) => ({ id, date, amount, ...x });
 	it('the same amount first on any day, then the day, then the days around it', () => {
-		const c = linkCandidates(bill(), [t('a', '2026-12-09', -90), t('b', '2026-12-09', -100), t('c', '2026-12-11', -100), t('d', '2026-12-20', -100), t('e', '2026-12-09', 100), t('f', '2026-12-09', -100, { transferId: 'x' })], new Set(['b']));
+		const c = linkCandidates(bill(), [t('a', '2026-12-09', -90), t('b', '2026-12-09', -100), t('c', '2026-12-11', -100), t('d', '2026-12-20', -100), t('e', '2026-12-09', 100), t('f', '2026-12-09', -100, { transferId: 'x' })], new Set(['b']), '2026-12-26');
 		expect(c.exact.map((x) => x.t.id)).toEqual(['c', 'd', 'b']);
 		expect(c.same.map((x) => x.t.id)).toEqual(['a']);
 		expect(c.near).toEqual([]);
 		// No date on the bill: the same amount still shows, the newest first.
-		expect(linkCandidates(bill({ date: '' }), [t('a', '2026-11-09', -100), t('b', '2026-12-09', -100), t('c', '2026-12-09', -7)], new Set()).exact.map((x) => x.t.id)).toEqual(['b', 'a']);
+		expect(linkCandidates(bill({ date: '' }), [t('a', '2026-11-09', -100), t('b', '2026-12-09', -100), t('c', '2026-12-09', -7)], new Set(), '2026-12-26').exact.map((x) => x.t.id)).toEqual(['b', 'a']);
 		// The day of the photo counts too.
-		expect(linkCandidates(bill({ days: { printed: '2026-12-09', photo: '2026-12-20', from: '', file: false } }), [t('a', '2026-12-20', -7)], new Set()).same.map((x) => x.t.id)).toEqual(['a']);
+		expect(linkCandidates(bill({ days: { printed: '2026-12-09', photo: '2026-12-20', from: '', file: false } }), [t('a', '2026-12-20', -7)], new Set(), '2026-12-26').same.map((x) => x.t.id)).toEqual(['a']);
+	});
+	it('keeps to three months around the bill, and holds the older ones back', () => {
+		const all = [t('a', '2026-10-01', -100), t('b', '2026-08-01', -100), t('c', '2025-12-09', -100)];
+		const c = linkCandidates(bill(), all, new Set(), '2026-12-26');
+		expect([c.exact.map((x) => x.t.id), c.older.map((x) => x.t.id)]).toEqual([['a'], ['b', 'c']]);
+		// An old bill finds the payments of its own time; one with no date, those of the last three months.
+		expect(linkCandidates(bill({ date: '2026-07-30' }), all, new Set(), '2026-12-26').exact.map((x) => x.t.id)).toEqual(['b', 'a']);
+		expect(linkCandidates(bill({ date: '' }), all, new Set(), '2026-12-26').exact.map((x) => x.t.id)).toEqual(['a']);
 	});
 	it('says how far away a payment is', () => {
 		expect(dateNote('2026-12-09', '2026-12-09')).toBe('');
