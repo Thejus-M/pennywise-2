@@ -260,6 +260,17 @@ fn is_card_state(tbl: &str, row_key: &str) -> bool {
     tbl == "setting" && row_key.contains("card.state.")
 }
 
+/// Another link is on one of the payments of this one by now.
+fn newer_link(tx: &Transaction, row: Option<&Value>) -> Result<bool, CmdError> {
+    let of = |n: &str| row.and_then(|r| r[n].as_str());
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM transfer_link WHERE deleted_at IS NULL AND id IS NOT ?1 \
+         AND (out_txn_id IN (?2, ?3) OR in_txn_id IN (?2, ?3)))",
+        params![of("id"), of("out_txn_id"), of("in_txn_id")],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdError> {
     execute(db, meta, |tx| {
         let status: Option<(String, String)> = tx
@@ -330,6 +341,7 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
         }
 
         let mut undone = 0;
+        let mut found_again = false;
         for c in changes.iter().rev() {
             if c.last_op == "delete" {
                 return Err(CmdError::Rejected("a purge cannot be undone".into()));
@@ -353,6 +365,16 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                 .map(serde_json::from_str)
                 .transpose()?;
             let now: Option<Value> = current.as_deref().map(serde_json::from_str).transpose()?;
+            // A transfer that the app found by itself is no choice of the user, and a later fetch
+            // may have found it anew: that one stays, and the scan below looks at it again.
+            if c.tbl == "transfer_link"
+                && expected.as_ref().is_some_and(|r| r["source"] == "auto")
+                && (now != expected || newer_link(tx, expected.as_ref())?)
+            {
+                found_again = true;
+                undone += 1;
+                continue;
+            }
             if now != expected && !same_row(&now, &expected) {
                 // What a card's page said last is written again by each fetch. It is no
                 // choice of the user, so it cannot stand in the way of an undo.
@@ -472,6 +494,9 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
         }
         if undone == 0 {
             return Err(CmdError::Rejected("it is in use, so it stays".into()));
+        }
+        if found_again {
+            crate::transfer::scan(tx)?;
         }
         if changes
             .iter()

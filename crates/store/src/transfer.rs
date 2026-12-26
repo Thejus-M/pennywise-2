@@ -168,24 +168,6 @@ pub fn scan(tx: &Transaction) -> R<Value> {
             })
         })?
         .collect::<Result<_, _>>()?;
-    // Which bill the user's own answers paid: none, when it is "not a transfer" or another card.
-    let mut ruled: HashMap<String, Option<String>> =
-        decided.iter().map(|id| (id.clone(), None)).collect();
-    for (id, w) in went(tx)? {
-        if let Some(card) = ruled.get_mut(&id) {
-            *card = w.account_id;
-        }
-    }
-    let pairs: Vec<(String, String)> = tx
-        .prepare(
-            "SELECT l.out_txn_id, i.account_id FROM transfer_link l JOIN txn i ON i.id = l.in_txn_id \
-             WHERE l.deleted_at IS NULL AND l.source = 'user' AND l.state = 'linked'",
-        )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    for (out, account) in pairs {
-        ruled.insert(out, Some(account));
-    }
     let mut taken: HashSet<String> = decided;
     autos.retain(|a| {
         let keep = hidden.contains(&a.out) || a.inn.as_ref().is_some_and(|i| hidden.contains(i));
@@ -196,6 +178,33 @@ pub fn scan(tx: &Transaction) -> R<Value> {
         !keep
     });
 
+    // Bills that are paid already: by the user's word, or by a payment of a locked account.
+    let settled = |id: &String| taken.contains(id) || hidden.contains(id);
+    let mut paid = Vec::new();
+    let to_card: HashMap<String, String> = went(tx)?
+        .into_iter()
+        .filter_map(|(id, w)| Some((id, w.account_id?)))
+        .collect();
+    let rows: Vec<(String, String, i64, Option<String>)> = tx
+        .prepare(
+            "SELECT o.id, o.booked_on, -o.amount_minor, i.account_id FROM transfer_link l \
+             JOIN txn o ON o.id = l.out_txn_id LEFT JOIN txn i ON i.id = l.in_txn_id \
+             WHERE l.deleted_at IS NULL AND l.state = 'linked' ORDER BY o.booked_on, o.id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, day, amount, pair) in rows {
+        if settled(&id)
+            && let Some(day) = Date::parse(&day)
+            && let Some(card) = pair.or_else(|| to_card.get(&id).cloned())
+        {
+            paid.push((card, day, amount));
+        }
+    }
+    let ruled = core::Ruled {
+        ids: taken.clone(),
+        paid,
+    };
     let found: Vec<core::Found> = core::detect_with(&txns, &cards(tx)?, &ruled)
         .into_iter()
         .filter(|f| {

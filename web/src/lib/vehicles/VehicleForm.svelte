@@ -31,8 +31,11 @@
 
 	async function look() {
 		[looking, error, found] = [true, '', null];
+		const asked = model.trim() + kind;
 		try {
-			found = await store.lookUpVehicle(model.trim(), kind);
+			const got = await store.lookUpVehicle(model.trim(), kind);
+			// Another model or kind by now: these pictures are not of it.
+			if (asked === model.trim() + kind) found = got;
 		} catch (e) {
 			error = (e as Error).message;
 		}

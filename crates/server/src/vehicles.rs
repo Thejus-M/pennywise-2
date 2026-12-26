@@ -133,6 +133,7 @@ pub async fn lookup(_db: UserDb, Json(q): Json<Lookup>) -> ApiResult<Json<Value>
     if model.is_empty() || model.chars().count() > 80 || model.chars().any(char::is_control) {
         return Err(ApiError::invalid("type the model first"));
     }
+    let start = std::time::Instant::now();
     let away = || ApiError::invalid("No site answered. Try again, or add your own photo.");
     // Wikipedia has one picture and the text of a model; Commons has more pictures of it.
     let json = |raw: Option<Vec<u8>>| raw.and_then(|r| serde_json::from_slice::<Value>(&r).ok());
@@ -162,6 +163,10 @@ pub async fn lookup(_db: UserDb, Json(q): Json<Lookup>) -> ApiResult<Json<Value>
     // A few at a time: kind to the sites, and still quick.
     let mut out = Vec::new();
     for some in all.chunks(8) {
+        // The page waits 70 seconds: what is here by then is better than nothing.
+        if start.elapsed() > Duration::from_secs(45) {
+            break;
+        }
         let mut set = tokio::task::JoinSet::new();
         for (i, (page, picture)) in some.iter().cloned().enumerate() {
             set.spawn(async move {

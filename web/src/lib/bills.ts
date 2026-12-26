@@ -57,7 +57,7 @@ export function billDays(c: any): { k: string; v: string }[] {
 export function billDetails(c: any, pools: any[]): { k: string; v: string }[] {
 	const parts = M.billParts(c);
 	const p = c.p2 ?? {};
-	const pool = pools.find((p: any) => (p.members ?? []).some((m: any) => (m.last4 ?? m) === c.last4));
+	const pool = pools.find((p: any) => (p.members ?? []).some((m: any) => m.accountId === c.accountId));
 	const rows = [
 		{ k: 'Bill amount', v: parts.hasBreakdown ? fmtMoney(c.last_statement_amount) : '' },
 		{ k: 'Minimum due', v: parts.payNow > 0 ? fmtMoney(c.minimum_due || '') : '' },

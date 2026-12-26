@@ -463,7 +463,7 @@ export function buildSnapshot(v: Views): Any {
 		if (!a || a.archived) continue;
 		const { overview, markedPaid } = cardOverview(c, a, bankOf(a));
 		cardOverviews.push(overview);
-		if (markedPaid) bills[c.last4] = { markedPaid: true };
+		if (markedPaid) bills[c.account_id] = { markedPaid: true };
 	}
 	const balanceChecks = checksOf(accountList, v.cards.cards ?? []);
 

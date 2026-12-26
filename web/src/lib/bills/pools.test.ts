@@ -1,14 +1,13 @@
 import { expect, test } from 'vitest';
-import * as M from '#lib/model/widget.js';
-import { limitPools } from './pools.ts';
+import { limitTotal } from './pools.ts';
 
 const c = (bank: string, last4: string, limit: string, owed: string, available = '') => ({ accountId: bank + last4, bank, last4, credit_limit_total: limit, total_outstanding: owed, available_limit: available });
-const total = (l: any[]) => M.creditLimitTotal(limitPools(l));
+const total = limitTotal;
 
 test('two cards share a limit and the third has its own: the shared one counts once', () => {
 	const t = total([c('HDFC', '1111', '₹1,00,000.00', '₹20,000.00', '₹50,000.00'), c('HDFC', '2222', '₹1,00,000.00', '₹30,000.00', '₹50,000.00'), c('HDFC', '3333', '₹50,000.00', '₹1,000.00', '₹49,000.00')]);
 	expect([t.limit, t.used, t.available, t.pools.length]).toEqual([150000, 51000, 99000, 2]);
-	expect(new Set(t.pools.map((p: any) => p.label)).size).toBe(2);
+	expect(new Set(t.pools.map((p: any) => p.key)).size).toBe(2);
 });
 
 test('two SBI cards with the same limit have two limits', () => {
@@ -18,9 +17,22 @@ test('two SBI cards with the same limit have two limits', () => {
 });
 
 test('owed above the limit is said as such', () => {
-	expect(limitPools([c('SBI', '1111', '₹1,00,000.00', '₹1,20,000.00')])[0]).toMatchObject({ over: 20000, used: 120000 });
+	expect(total([c('SBI', '1111', '₹1,00,000.00', '₹1,20,000.00')]).pools[0]).toMatchObject({ over: 20000, used: 120000 });
 });
 
 test('two banks with the same last digits both count', () => {
-	expect(total([c('HDFC', '1111', '₹1,00,000.00', '₹20,000.00'), c('SBI', '1111', '₹50,000.00', '₹30,000.00')]).limit).toBe(150000);
+	const t = total([c('HDFC', '1111', '₹1,00,000.00', '₹20,000.00'), c('SBI', '1111', '₹50,000.00', '₹30,000.00')]);
+	expect([t.limit, t.cards.map((x: any) => [x.accountId, x.last4, x.amount])]).toEqual([150000, [['HDFC1111', '1111', 20000], ['SBI1111', '1111', 30000]]]);
+});
+
+test('a shared limit stays one when the bank tells its rest at two times, or for one card only', () => {
+	for (const rest of ['₹49,000.00', '']) {
+		const t = total([c('HDFC', '1111', '₹1,00,000.00', '₹20,000.00', '₹50,000.00'), c('HDFC', '2222', '₹1,00,000.00', '₹30,000.00', rest)]);
+		expect([t.limit, t.used]).toEqual([100000, 50000]);
+	}
+});
+
+test('two cards that each tell their own rest have two limits', () => {
+	const t = total([c('ICICI', '1111', '₹1,00,000.00', '₹20,000.00', '₹80,000.00'), c('ICICI', '2222', '₹1,00,000.00', '₹60,000.00', '₹40,000.00')]);
+	expect([t.limit, t.used]).toEqual([200000, 80000]);
 });

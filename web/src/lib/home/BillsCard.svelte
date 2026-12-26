@@ -27,7 +27,7 @@
 		</thead>
 		<tbody>
 			{#each store.cardList as c (c.accountId)}
-				{@const v = billView(c, M.isBillPaid(c, store.bills[c.last4]), store.today)}
+				{@const v = billView(c, M.isBillPaid(c, store.bills[c.accountId]), store.today)}
 				{@const d = days(c.dueDate)}
 				<tr class="click" onclick={() => goto('/bills')} title={tidy(v.line2)}>
 					<td><span class="card-cell">{#if c.network}<NetworkMark network={c.network} size={12} />{:else}<BankMark bank={c.bank} size={12} />{/if}<a class="name" href="/bills" onclick={(e) => e.stopPropagation()}>{String(c.bank).toUpperCase()} <span class="sub">••{c.last4}</span></a></span></td>
@@ -40,7 +40,7 @@
 		</tbody>
 	</table>
 	{/if}
-	{#each differ as c (c.last4)}
+	{#each differ as c (c.accountId)}
 		<p class="differs"><a href="/bills">{String(c.bank).toUpperCase()} ••{c.last4}: {differenceText(c)}</a></p>
 	{/each}
 	<Limits brief />

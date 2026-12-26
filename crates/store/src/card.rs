@@ -163,6 +163,9 @@ pub struct State {
     /// not the first one: the first total ICICI prints, or a figure the user accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) opened_by: Option<(String, String)>,
+    /// The day of the first fetch of this card: its total made the starting balance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_on: Option<String>,
     /// The page did not print the closing day of its bill.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     closes_unprinted: bool,
@@ -298,8 +301,9 @@ fn lists_late(conn: &Connection, account_id: &str) -> crate::Result<bool> {
 }
 
 /// Every bill of the card that another account paid and that has no line on the card, of any
-/// month: the card's own list still counts those purchases as owed.
-fn paid_elsewhere(conn: &Connection, account_id: &str, opened: &str) -> crate::Result<i64> {
+/// month: the card's own list still counts those purchases as owed. Up to `held` the starting
+/// balance has them.
+fn paid_elsewhere(conn: &Connection, account_id: &str, held: &str) -> crate::Result<i64> {
     let ids: Vec<String> = crate::transfer::went(conn)?
         .into_iter()
         .filter(|(_, w)| w.account_id.as_deref() == Some(account_id))
@@ -309,14 +313,17 @@ fn paid_elsewhere(conn: &Connection, account_id: &str, opened: &str) -> crate::R
         .prepare_cached(
             "SELECT coalesce(sum(-t.amount_minor), 0) FROM txn t \
              JOIN transfer_link l ON l.out_txn_id = t.id AND l.deleted_at IS NULL AND l.state = 'linked' \
-             WHERE t.id IN (SELECT value FROM json_each(?2)) AND t.booked_on >= ?3 AND t.status <> 'void' \
-             AND NOT EXISTS (SELECT 1 FROM txn c WHERE c.account_id = ?1 AND c.amount_minor = -t.amount_minor \
+             WHERE t.id IN (SELECT value FROM json_each(?2)) AND t.booked_on > ?3 AND t.status <> 'void' \
+             AND (SELECT count(*) FROM txn c WHERE c.account_id = ?1 AND c.amount_minor = -t.amount_minor \
                AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.status <> 'void' \
                AND NOT EXISTS (SELECT 1 FROM transfer_link m WHERE m.in_txn_id = c.id \
                  AND m.deleted_at IS NULL AND m.state = 'linked') \
-               AND abs(julianday(c.booked_on) - julianday(t.booked_on)) <= 3)",
+               AND abs(julianday(c.booked_on) - julianday(t.booked_on)) <= 3) \
+                         < (SELECT count(*) FROM txn p WHERE p.id IN (SELECT value FROM json_each(?2)) \
+                           AND p.amount_minor = t.amount_minor AND abs(julianday(p.booked_on) - julianday(t.booked_on)) <= 3 \
+                           AND (p.booked_on, p.id) <= (t.booked_on, t.id))",
         )?
-        .query_row(params![account_id, serde_json::to_string(&ids)?, opened], |r| r.get(0))?)
+        .query_row(params![account_id, serde_json::to_string(&ids)?, held], |r| r.get(0))?)
 }
 
 /// `balance` for any account: another kind than a card keeps its ledger.
@@ -647,6 +654,10 @@ pub(crate) fn keep_read(
             .as_ref()
             .map(|b| b.unsure.clone())
             .unwrap_or_default(),
+        first_on: match &before {
+            Some(b) => b.first_on.clone(),
+            None => tx.query_row("SELECT date(?1, 'localtime')", [fetched_at], |x| x.get(0))?,
+        },
         opened_by: before.as_ref().and_then(|b| b.opened_by.clone()),
         closes_unprinted: unprinted,
         closes_worked_out: worked_out,
@@ -1072,11 +1083,14 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
                    OR (EXISTS (SELECT 1 FROM transfer_link l WHERE l.out_txn_id = t.id AND l.deleted_at IS NULL \
                          AND l.state = 'linked' AND l.kind = 'card_bill' AND l.in_txn_id IS NULL \
                          AND t.id IN (SELECT value FROM json_each(?4))) \
-                       AND NOT EXISTS (SELECT 1 FROM txn c WHERE c.account_id = ?1 AND c.amount_minor = -t.amount_minor \
+                       AND (SELECT count(*) FROM txn c WHERE c.account_id = ?1 AND c.amount_minor = -t.amount_minor \
                          AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.status <> 'void' \
                          AND NOT EXISTS (SELECT 1 FROM transfer_link m WHERE m.in_txn_id = c.id \
                            AND m.deleted_at IS NULL AND m.state = 'linked') \
-                         AND abs(julianday(c.booked_on) - julianday(t.booked_on)) <= 3))) \
+                         AND abs(julianday(c.booked_on) - julianday(t.booked_on)) <= 3) \
+                         < (SELECT count(*) FROM txn p WHERE p.id IN (SELECT value FROM json_each(?4)) \
+                           AND p.amount_minor = t.amount_minor AND abs(julianday(p.booked_on) - julianday(t.booked_on)) <= 3 \
+                           AND (p.booked_on, p.id) <= (t.booked_on, t.id)))) \
                  ORDER BY t.booked_on",
             )?;
             let payments: Vec<Payment> = ps
@@ -1166,6 +1180,7 @@ pub(crate) fn demo_page(
         gap_since: None,
         had_total: true,
         opened_by: None,
+        first_on: None,
         closes_unprinted: false,
         closes_worked_out: false,
         unsure: Vec::new(),
@@ -1271,7 +1286,18 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
     };
     // SBI's total and its list of payments do not change on the same day: the larger one counts.
     let owed = if gap.is_some() && late {
-        owed.max(-ledger - paid_elsewhere(conn, &c.account_id, &opened)?)
+        // The starting balance came from the first total, which had every payment up to then.
+        let first: Option<String> = conn.query_row(
+            "SELECT min(as_of) FROM balance_reading WHERE account_id = ?1 AND deleted_at IS NULL",
+            [&c.account_id],
+            |r| r.get(0),
+        )?;
+        let known = state.as_ref().and_then(|s| s.first_on.clone());
+        let again = state
+            .as_ref()
+            .and_then(|s| Some(s.opened_by.as_ref()?.0.clone()));
+        let held = known.or(first).max(again).unwrap_or(opened);
+        owed.max(-ledger - paid_elsewhere(conn, &c.account_id, &held)?)
     } else {
         owed
     };
