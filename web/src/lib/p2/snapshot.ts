@@ -143,7 +143,9 @@ const IFSC_BANKS: Record<string, string> = {
 	KVBL: 'Karur Vysya', IDFB: 'IDFC First', AIRP: 'Airtel Payments', PYTM: 'Paytm Payments', JIOP: 'Jio Payments'
 };
 const otherBank = (text: string): string => {
-	const m = /\b([A-Z]{4})0[A-Z0-9]{6}\b/.exec(String(text || '').toUpperCase());
+	const up = String(text || '').toUpperCase();
+	// The whole bank code; or its four letters after the name, as SBI writes them ("UPI/DR/ref/NAME/HDFC/...").
+	const m = /\b([A-Z]{4})0[A-Z0-9]{6}\b/.exec(up) ?? /\bUPI\/(?:DR|CR|P2A|P2M)\/\d+\/[^/]*\/([A-Z]{4})[A-Z]*\b/.exec(up);
 	return (m && IFSC_BANKS[m[1]]) || '';
 };
 const bankOf = (a: Any) => String(a?.institution || a?.name || 'Other').toUpperCase();
@@ -358,7 +360,13 @@ export function buildSnapshot(v: Views): Any {
 		else if (r.transfer?.state === 'linked' && !r.transfer.peer_account_id) {
 			t.transferSelf = true;
 			t.transferOther = otherBank(r.text);
-			if (r.transfer.kind === 'card_bill') t.transferCard = true;
+			if (r.transfer.kind === 'card_bill') {
+				// The text names the app's bank, never the card's: only the server knows the card.
+				const w = r.transfer.went;
+				t.transferCard = true;
+				t.transferOther = w?.bank ? String(w.bank).toUpperCase() : '';
+				t.transferTo = w?.last4 ?? '';
+			}
 		}
 		if (r.refund === 'linked' || r.refund === 'suggested') {
 			// Only a match that counts takes the money out of the income: a question does not.

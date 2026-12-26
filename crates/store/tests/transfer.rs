@@ -663,3 +663,62 @@ fn old_guesses_go_and_undo_brings_them_back() {
     );
     v.healthy();
 }
+
+/// A card bill paid through a shopping app, with the card not fetched since.
+#[test]
+fn a_bill_paid_in_an_app_is_a_card_bill_and_names_the_card() {
+    let mut v = vault();
+    let (_, c) = v
+        .run(
+            "account.create",
+            json!({ "name": "HDFC Demo Card", "kind": "credit_card", "last4": "2222", "opening_date": "2026-11-01" }),
+        )
+        .unwrap();
+    let card = c["id"].as_str().unwrap().to_string();
+    v.run(
+        "card.statement_set",
+        json!({ "account_id": card, "closes_on": "2026-12-01", "due_on": "2026-12-20", "amount_minor": 4_320_40 }),
+    )
+    .unwrap();
+    let pay = "UPI/DR/123456789012/AMAZON PAY/YESB/demo/a";
+    let shop = "UPI/DR/123456789013/AMAZON PAY/YESB/demo/b";
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line("2026-12-10", -4_321_00, pay, 50_000_00, 0),
+                line("2026-12-11", -650_00, shop, 49_350_00, 0),
+            ],
+            49_350_00,
+            "2026-12-11",
+        ),
+    )
+    .unwrap();
+    let l = v.link_of(pay).unwrap();
+    assert_eq!((l.1.as_str(), l.2.as_str()), ("card_bill", "linked"));
+    assert!(v.link_of(shop).is_none(), "shopping stays shopping");
+    let id = v.txn_id(pay);
+    let w = pennywise_store::transfer::went(&v.v.main).unwrap();
+    assert_eq!(
+        (w[&id].bank.as_deref(), w[&id].last4.as_deref()),
+        (Some("hdfc"), Some("2222"))
+    );
+    let today = pennywise_core::calendar::Date::parse("2026-12-12").unwrap();
+    let bill = &pennywise_store::card::cards(&v.v.main, today).unwrap()[0].statements[0];
+    assert_eq!((bill.state.as_str(), bill.payments.len()), ("paid", 1));
+    // The user's note says it too, and one undo takes both back.
+    let (cmd, _) = v
+        .run(
+            "txn.note",
+            json!({ "id": v.txn_id(shop), "note": "HDFC card bill" }),
+        )
+        .unwrap();
+    assert_eq!(v.link_of(shop).unwrap().1, "card_bill");
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert!(v.link_of(shop).is_none());
+    v.healthy();
+}

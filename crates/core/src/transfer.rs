@@ -41,6 +41,8 @@ pub struct Tx {
     pub day: Date,
     pub amount_minor: i64,
     pub text: String,
+    /// What the user wrote about it.
+    pub note: String,
     /// The account's bank in lower case (`sbi`, `hdfc`, ...), when known.
     pub bank: Option<String>,
     /// The account is a credit card.
@@ -50,6 +52,133 @@ pub struct Tx {
     /// The user decided about it in another way (a category, a flow, lines):
     /// only the widget's rules look at it.
     pub decided: bool,
+}
+
+/// A credit card of the user, and the bills it asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Card {
+    pub account_id: String,
+    pub bank: Option<String>,
+    pub last4: Option<String>,
+    /// First day, last day and amount of each bill: a payment in these days can be for it.
+    pub bills: Vec<(Date, Date, i64)>,
+}
+
+/// Apps and pages where people pay a card bill. Their name alone proves nothing: they sell and
+/// recharge too.
+const BILL_APPS: &[&str] = &[
+    "AMAZON",
+    "AMAZONPAY",
+    "BILLPAY",
+    "BILLDESK",
+    "BBPS",
+    "CRED",
+    "CREDCLUB",
+    "PHONEPE",
+    "PAYTM",
+    "GPAY",
+    "GOOGLE",
+    "GOOGLEPAY",
+    "MOBIKWIK",
+    "FREECHARGE",
+    "CHEQ",
+];
+fn by_app(key: &str) -> bool {
+    key.split(' ').any(|w| BILL_APPS.contains(&w))
+}
+
+/// Does the note say that a card bill was paid? 3: it says so. 2: it only names a credit card.
+fn note_says(note: &str, app: bool) -> Option<u8> {
+    let key = text_key(note);
+    let has = |l: &[&str]| key.split(' ').any(|w| l.contains(&w));
+    let card = key.contains("CREDIT CARD") || has(&["CC", "CREDITCARD"]);
+    let bill = has(&[
+        "BILL",
+        "BILLS",
+        "PAYMENT",
+        "REPAYMENT",
+        "DUE",
+        "DUES",
+        "OUTSTANDING",
+    ]);
+    // A plain "card" can be a birthday card: then the bank or the app must say more.
+    let some = card || (has(&["CARD"]) && (app || bank_in(note).is_some()));
+    match (some, bill) {
+        (true, true) => Some(3),
+        _ if card => Some(if app { 3 } else { 2 }),
+        _ => None,
+    }
+}
+
+pub fn note_names_a_card(note: &str) -> bool {
+    note_says(note, true).is_some()
+}
+
+/// The bank that a note names.
+fn bank_in(note: &str) -> Option<&'static str> {
+    let key = text_key(note);
+    let has = |w: &str| key.split(' ').any(|x| x == w);
+    [
+        ("HDFC", "hdfc"),
+        ("SBI", "sbi"),
+        ("AXIS", "axis"),
+        ("ICICI", "icici"),
+    ]
+    .into_iter()
+    .find(|(w, _)| has(w))
+    .map(|(_, b)| b)
+}
+
+/// This payment is a bill of the card to the paisa, or rounded up to the next rupee.
+fn pays(c: &Card, day: Date, out_minor: i64) -> bool {
+    c.bills.iter().any(|(from, to, bill)| {
+        *bill >= 100_00 && day >= *from && day <= *to && (0..100).contains(&(out_minor - bill))
+    })
+}
+
+/// The card a bill payment went to, when the payment tells it: its last digits, the bank in the
+/// user's note, or the amount of a bill. `None` when two could be it.
+pub fn card_of<'a>(
+    text: &str,
+    note: &str,
+    day: Date,
+    amount_minor: i64,
+    cards: &'a [Card],
+) -> Option<&'a Card> {
+    let only = |l: Vec<&'a Card>| (l.len() == 1).then(|| l[0]);
+    let words = text_key(&format!("{text} {note}"));
+    let named = |c: &&Card| {
+        c.last4.as_deref().is_some_and(|l| {
+            l.len() == 4
+                && words
+                    .split(' ')
+                    .any(|w| w == l || (w.starts_with('X') && w.ends_with(l)))
+        })
+    };
+    let hit = only(cards.iter().filter(named).collect());
+    if hit.is_some() {
+        return hit;
+    }
+    let of_bank: Vec<&Card> = match bank_in(note) {
+        Some(b) => cards
+            .iter()
+            .filter(|c| c.bank.as_deref() == Some(b))
+            .collect(),
+        None => cards.iter().collect(),
+    };
+    if bank_in(note).is_some() && of_bank.len() == 1 {
+        return only(of_bank);
+    }
+    only(
+        of_bank
+            .into_iter()
+            .filter(|c| pays(c, day, -amount_minor))
+            .collect(),
+    )
+}
+/// The bank of the card, when the note names it and no card here is it.
+pub fn card_bank(note: &str) -> Option<&'static str> {
+    bank_in(note)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -433,6 +562,12 @@ fn detect_sure(txns: &[Tx], out: &mut Vec<Found>, used: &mut HashSet<String>) {
 
 /// Every transfer the payments show. A payment is in at most one finding.
 pub fn detect(txns: &[Tx]) -> Vec<Found> {
+    detect_with(txns, &[])
+}
+
+/// [`detect`], with the user's cards: a payment to a bill app of exactly an open bill's amount
+/// is that bill.
+pub fn detect_with(txns: &[Tx], cards: &[Card]) -> Vec<Found> {
     let mut out = Vec::new();
     let mut used = HashSet::new();
     detect_sure(txns, &mut out, &mut used);
@@ -493,7 +628,14 @@ pub fn detect(txns: &[Tx]) -> Vec<Found> {
         let found = if is_upi_lite(&key) {
             Some((Kind::UpiLite, 3))
         } else {
-            card_bill(&key).map(|c| (Kind::CardBill, c))
+            let app = by_app(&key);
+            let due = app && cards.iter().any(|c| pays(c, o.day, -o.amount_minor));
+            // "BILLPAY" alone says nothing: it is a power bill now and then.
+            [card_bill(&key), note_says(&o.note, app), due.then_some(3)]
+                .into_iter()
+                .flatten()
+                .max()
+                .map(|c| (Kind::CardBill, c))
         };
         if let Some((kind, certainty)) = found {
             used.insert(o.id.clone());
@@ -522,6 +664,7 @@ mod tests {
             day: Date::parse(day).unwrap(),
             amount_minor: amt,
             text: text.into(),
+            note: String::new(),
             bank: None,
             credit: false,
             marked: None,
@@ -591,6 +734,63 @@ mod tests {
     fn a_card_name_alone_is_not_sure() {
         let f = detect(&[t("a", "sbi", "2026-12-01", -800_00, "POS SBI CARD ZARA")]);
         assert_eq!((f[0].kind, f[0].certainty), (Kind::CardBill, 2));
+    }
+
+    #[test]
+    fn a_card_bill_paid_through_an_app() {
+        let day = |d: &str| Date::parse(d).unwrap();
+        let card = |id: &str, bank: &str, last4: &str, bill: i64| Card {
+            account_id: id.into(),
+            bank: Some(bank.into()),
+            last4: Some(last4.into()),
+            bills: vec![(day("2026-12-05"), day("2027-01-05"), bill)],
+        };
+        let cards = [
+            card("h", "hdfc", "1111", 4_320_40),
+            card("i", "icici", "2222", 900_00),
+        ];
+        let app = "UPI/DR/123456789012/AMAZON PAY/YESB/x/y";
+        let one = |amt: i64, text: &str, note: &str| {
+            let mut p = t("a", "sbi", "2026-12-20", amt, text);
+            p.note = note.into();
+            let c = card_of(text, note, p.day, amt, &cards).map(|c| c.account_id.clone());
+            (
+                detect_with(&[p], &cards)
+                    .first()
+                    .map(|f| (f.kind, f.certainty)),
+                c,
+            )
+        };
+        let sure = Some((Kind::CardBill, 3));
+        // The bill to the paisa, or rounded up to the rupee.
+        assert_eq!(one(-4_320_40, app, ""), (sure, Some("h".into())));
+        assert_eq!(one(-4_321_00, app, ""), (sure, Some("h".into())));
+        // Shopping stays shopping, and the amount alone at a shop proves nothing.
+        assert_eq!(one(-4_322_00, app, "new shoes"), (None, None));
+        assert_eq!(one(-900_00, "UPI/DR/1/RAVI STORES/SBIN/x", "").0, None);
+        // The user's own words, with the bank or without it.
+        assert_eq!(
+            one(-50_00, app, "ICICI card bill"),
+            (sure, Some("i".into()))
+        );
+        assert_eq!(one(-50_00, app, "credit card"), (sure, None));
+        assert_eq!(
+            one(-50_00, "UPI/DR/1/RAVI/SBIN/x", "birthday card bill").0,
+            None
+        );
+        assert_eq!(
+            one(-50_00, "UPI/DR/1/RAVI/SBIN/x", "cc bill 2222"),
+            (sure, Some("i".into()))
+        );
+        // A bill page alone can be a power bill.
+        assert_eq!(
+            one(-1_500_00, "UPI/DR/1/AXIS B/UTIB/BILLPAY.a/x", "").0,
+            None
+        );
+        // What the user decided stays.
+        let mut p = t("a", "sbi", "2026-12-20", -4_320_40, app);
+        p.decided = true;
+        assert!(detect_with(&[p], &cards).is_empty());
     }
 
     #[test]
