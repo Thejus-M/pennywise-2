@@ -17,6 +17,7 @@
 	import { untrack } from 'svelte';
 	import { money } from '#lib/format.ts';
 	import { leaveGuard } from '#lib/leave.ts';
+	import { load as kept, save as keep } from '#lib/local.ts';
 	import { openTransaction } from '#lib/open.ts';
 	import { store, M } from '#lib/store.svelte.ts';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -115,6 +116,18 @@
 	function setLine(i: number, people: string[]) {
 		draft = { ...draft, items: draft.items.map((x, k) => (k === i ? { ...x, people: [...people], mode: 'even' as S.Mode, values: {} } : x)) };
 	}
+
+	// ---- the two views: on a phone items or people, on a PC a list or a table
+	let tab = $state<'items' | 'people'>('items');
+	let table = $state(kept('pw.splitTable') === '1');
+	/** Split item by item among people: only then there is something to switch. */
+	const byItem = $derived(!solo && !draft.whole && draft.people.length > 0);
+	const asTable = $derived(store.wide && table && byItem && !clubbing);
+	const setTable = (on: boolean) => keep('pw.splitTable', (table = on) ? '1' : null);
+	/** A line that nobody has stays with me. */
+	const cell = (tk: S.Tick, l: S.Row, n: string) => (n === 'You' && !tk.people.length ? l.amount : lineShare(tk, l, n));
+	/** What the lines do not explain: tax and charges, and a total typed by hand. */
+	const restOf = (n: string) => totalOf(n) - rws.reduce((a, l, i) => a + (draft.items[i] ? cell(draft.items[i], l, n) : 0), 0);
 
 	// A person picked in the top row lights up their lines.
 	let focusP = $state<string | null>(null);
@@ -314,12 +327,42 @@
 		{#if paidBack.length}<p class="note" role="status">{paidBack.join(', ')} already paid back. To change this split, first press Undo next to {paidBack.length > 1 ? 'their names' : 'that name'} on the payment.</p>{/if}
 		{#if importNote}<p class="note">{importNote}</p>{/if}
 
-		<div class="grid">
+		<div class="grid" class:tabled={asTable}>
 			<div class="left">
 				{#if draft.people.length && !paidBack.length}
 					<div class="card howcard"><SplitHow whole={draft.whole ?? null} people={draft.people} {paid} items={!solo} {color} onpick={(w) => (draft = S.setWhole(draft, w))} /></div>
 				{/if}
-			{#if !(solo && draft.people.length && !paidBack.length)}
+				{#if byItem}
+					{#if store.wide}<div class="views"><Segment label="View" value={asTable ? 'table' : 'list'} onpick={(v: string) => setTable(v === 'table')} options={[{ id: 'list', label: 'List' }, { id: 'table', label: 'Table' }]} /></div>
+					{:else}<Segment full label="View" value={tab} onpick={(v: string) => (tab = v as typeof tab)} options={[{ id: 'items', label: `Items ${rws.length}` }, { id: 'people', label: `People ${order.length}` }]} />{/if}
+				{/if}
+			{#if asTable}
+				<section class="card tablecard" aria-label="Bill lines">
+					<table>
+						<thead><tr><th scope="col" class="it">Item</th>{#each order as n (n)}<th scope="col" class:on={focusP === n} title={n}><span class="av" style="--c:{color(n)}">{ini(n)}</span><span class="tn">{n === 'You' ? 'You' : n.split(' ')[0]}</span></th>{/each}<th scope="col" class="tt">Amount</th></tr></thead>
+						<tbody>
+							{#each rws as l, i (l.line)}
+								{@const tk = draft.items[i]}
+								{#if tk}
+									<tr class:bad={st?.lines[l.line]}>
+										<th scope="row" class="it"><button onclick={() => openLine(i)} title="How {l.description} is shared">{l.description}{#if S.qtyText(l)}<span class="q">&nbsp;{S.qtyText(l).trim()}</span>{/if}{#if st?.lines[l.line]}<span class="lbad">{st.lines[l.line]}</span>{/if}</button></th>
+										{#each order as n (n)}
+											{@const v = cell(tk, l, n)}
+											{@const has = tk.people.includes(n) || v > 0}
+											<td class:on={focusP === n}><button class="cell" class:has style="--c:{color(n)}" aria-pressed={has} aria-label="{n}, {l.description}: {has ? r(v) : 'not in it'}" disabled={paidBack.length > 0} onclick={() => (draft = S.toggle(draft, l.line, n))}>{has ? r(v) : '–'}</button></td>
+										{/each}
+										<td class="tt">{r(l.amount)}</td>
+									</tr>
+								{/if}
+							{/each}
+							{#if res && order.some((n) => Math.abs(restOf(n)) >= 0.01)}
+								<tr class="soft"><th scope="row" class="it">{Object.keys(draft.overrides).length ? 'Tax, charges, typed totals' : 'Tax and charges'}</th>{#each order as n (n)}<td class:on={focusP === n}>{r(restOf(n))}</td>{/each}<td class="tt">{r(paid - rws.reduce((a, l) => a + l.amount, 0))}</td></tr>
+							{/if}
+						</tbody>
+						<tfoot><tr><th scope="row" class="it">Total</th>{#each order as n (n)}<td class:on={focusP === n}>{#if n === 'You'}{r(totalOf(n))}{:else}<button class="tot-b" onclick={() => openPerson(n)}>{r(totalOf(n))}</button>{/if}</td>{/each}<td class="tt">{r(paid)}</td></tr></tfoot>
+					</table>
+				</section>
+			{:else if !(solo && draft.people.length && !paidBack.length) && (store.wide || !byItem || tab === 'items')}
 			<section class="card" aria-label="Bill lines">
 				{#if lines.length > 1 && !draft.whole}
 					<div class="clubbar">
@@ -369,6 +412,7 @@
 			{/if}
 			</div>
 
+			{#if store.wide || !byItem || tab === 'people'}
 			<aside class="card summary" aria-label="Summary">
 				<h2>Who owes what</h2>
 				{#if res}
@@ -376,7 +420,7 @@
 						{#each order as n (n)}
 							{@const sv = saved[n]}
 							<li class:on={focusP === n}>
-								<button class="srow" onclick={() => (n === 'You' ? (focusP = focusP === n ? null : n) : openPerson(n))}>
+								<button class="srow" onclick={() => (n === 'You' ? ((focusP = focusP === n ? null : n), (tab = 'items')) : openPerson(n))}>
 									<span class="av" style="--c:{color(n)}">{ini(n)}</span>
 									<span class="sn">{n === 'You' ? 'You' : n}
 										<span class="hint">{n === 'You' ? 'your part' : sv?.settled ? 'paid back' : sv ? 'owes you' : 'new'}{draft.overrides[n] !== undefined ? ` · typed, lines say ${r(res.computed[n] ?? 0)}` : ''}</span>
@@ -396,6 +440,7 @@
 					{/if}
 				{/if}
 			</aside>
+			{/if}
 		</div>
 
 		{#if res && !store.wide}
@@ -530,6 +575,7 @@
 	.tk.on { border-color: transparent; background: var(--accent); color: var(--on-accent, #1a1204); }
 	.page { display: block; }
 	.page.wide { max-width: 1240px; }
+	@media (min-width: 1600px) { .page.wide { max-width: 1480px; } }
 	.page:not(.wide) { max-width: 560px; padding-bottom: 110px; }
 	button, label, input { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 	svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -565,6 +611,31 @@
 
 	.grid { display: grid; gap: 12px; margin-top: 8px; }
 	.wide .grid { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
+	/* The table takes the whole width; the summary goes below it. */
+	.wide .grid.tabled { grid-template-columns: minmax(0, 1fr); }
+	.tabled .summary { position: static; justify-self: end; width: 320px; }
+	.tabled .sum-list, .tabled h2 { display: none; }
+	.views { justify-self: start; }
+	.card.tablecard { padding: 0; overflow-x: auto; }
+	table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+	th, td { padding: 0 8px; height: 44px; text-align: right; border-top: 1px solid var(--sep); font-variant-numeric: tabular-nums; white-space: nowrap; }
+	thead th { height: 64px; border-top: 0; font-weight: 600; color: var(--dim-1); }
+	thead .av { margin-left: auto; }
+	.tn { display: block; margin-top: 3px; max-width: 84px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+	td { font-family: var(--mono); font-weight: 600; }
+	th.it { position: sticky; left: 0; z-index: 1; min-width: 180px; max-width: 320px; text-align: left; background: var(--surface); font-weight: 600; }
+	.tt { position: sticky; right: 0; z-index: 1; background: var(--surface); }
+	td.tt { font-weight: 700; }
+	th.it button { width: 100%; min-height: 40px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+	th.it .lbad { display: block; }
+	td.on, th.on { background: var(--row-selected); }
+	.cell, .tot-b { min-width: 72px; min-height: 34px; padding: 0 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--dim-3); font: inherit; text-align: right; cursor: pointer; }
+	.cell.has { background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--fg); }
+	@media (hover: hover) { .cell:not(:disabled):hover { box-shadow: inset 0 0 0 1.5px var(--c); } .tot-b:hover { background: var(--fill-hover); } }
+	.cell:disabled { cursor: default; }
+	.soft th, .soft td { color: var(--dim-1); font-weight: 400; }
+	tfoot th, tfoot td, .tot-b { color: var(--fg); font-weight: 700; font-size: 14px; }
+	tr.bad th.it { box-shadow: inset 3px 0 0 var(--debit); }
 	.card { padding: 6px 8px 8px; }
 	.summary { padding: 12px 12px 14px; }
 	.wide .summary { position: sticky; top: 16px; }
