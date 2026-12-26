@@ -25,6 +25,14 @@ function shared(cards: any[]): boolean {
 	return Math.max(...rests) - Math.min(...rests) <= limit * 0.1;
 }
 
+/** The limit of a card whose bank shows only what is left of it (SBI): that and what is owed, up to the next
+ *  whole thousand, because a payment that waits is taken off the rest and is not owed yet. In paise. */
+export function limitFromRest(available: number | null | undefined, owed: number): number | null {
+	if (available == null || available < 0) return null;
+	const sum = available + Math.max(0, owed);
+	return sum > 0 ? Math.ceil(sum / 100_000) * 100_000 : null;
+}
+
 function groups(cards: any[]): any[][] {
 	const equal: any[][] = [];
 	for (const c of cards) {

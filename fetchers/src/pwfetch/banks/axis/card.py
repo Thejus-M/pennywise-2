@@ -106,6 +106,19 @@ def rounded_figure(text: str) -> tuple[int, int] | None:
     return (-value if m.group(1) == "-" else value), step
 
 
+def headline_limit(lines: list[str]) -> int | None:
+    """The card's total limit from the headline "Available Limit ₹4.9K /₹60K", in paise. A limit is a whole number
+    of thousands, so unlike the other figures of the headline this one is not rounded."""
+    at = next((i for i, ln in enumerate(lines) if ln.lower().startswith("available limit")), None)
+    if at is None:
+        return None
+    m = re.search(r"/\s*₹\s*([\d,]+(?:\.\d+)?)\s*(K|L|Cr)?\b", " ".join(lines[at: at + 5]).replace("\xa0", " "), re.I)
+    if not m:
+        return None
+    unit = {"": 100, "K": 100_000, "L": 10_000_000, "CR": 1_000_000_000}[(m.group(2) or "").upper()]
+    return int(Decimal(m.group(1).replace(",", "")) * unit) or None
+
+
 def owed_from_rows(overview: dict, rows: list[dict], announced: int | None) -> tuple[int | None, str]:
     """(what is owed, "") as the net sum of the card's payments, else (None, why not).
 
@@ -141,6 +154,7 @@ def parse_overview(lines: list[str]) -> dict:
             out[key] = _value_after(lines, label, info)
     else:  # the headline shows rounded figures ("₹9.99K"): not used as money
         out.update(unbilled=None, outstanding=None, available=None, limit=None)
+    out["limit"] = out["limit"] or headline_limit(lines)
     head = next((i for i, ln in enumerate(lines) if ln == "Total Outstanding"), None)
     out["outstanding_rounded"] = None
     if head is not None and (info is None or head < info):

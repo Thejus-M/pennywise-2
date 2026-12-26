@@ -53,3 +53,11 @@ test('a shared limit stays one when the page of one card is older', () => {
 	const t = total([c('HDFC', '1111', '₹1,00,000.00', '₹20,000.00', '₹70,000.00'), c('HDFC', '2222', '₹1,00,000.00', '₹30,000.00', '₹50,000.00')]);
 	expect(t.limit).toBe(100000);
 });
+
+test('a bank that shows only the rest: the limit is worked out, up to the next thousand', async () => {
+	const { limitFromRest } = await import('./pools.ts');
+	expect(limitFromRest(930_000, 70_000)).toBe(1_000_000);
+	expect(limitFromRest(925_000, 70_000)).toBe(1_000_000);
+	expect(limitFromRest(1_000_000, -5_000)).toBe(1_000_000);
+	expect(limitFromRest(null, 70_000)).toBeNull();
+});

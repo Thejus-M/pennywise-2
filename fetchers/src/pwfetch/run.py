@@ -87,11 +87,14 @@ def _savings(ch: Channel, page, window_from: str | None) -> int:
 def _card(ch: Channel, context, page, full: bool = False) -> int:
     from .banks.sbi import card, card_yono
 
-    card_page = card_yono.open_card(context, page, lambda s, m: ch.send("progress", stage="card", msg=m))
+    tile: dict = {}
+    card_page = card_yono.open_card(context, page, lambda s, m: ch.send("progress", stage="card", msg=m), tile)
     try:
         # First fetch (or "read all history again"): every older statement too.
         read = card.read_card(card_page, lambda s, m: ch.send("progress", stage="card", msg=m), full=full)
         screen.keep(card_page, "Card")
+        # The card page prints no limit; the tile of the home page does.
+        read.overview.update({k: v for k, v in tile.items() if not read.overview.get(k)})
     finally:
         if card_page is not page:
             with suppress(Exception):
