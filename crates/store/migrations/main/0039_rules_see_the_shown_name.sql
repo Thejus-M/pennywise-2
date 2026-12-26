@@ -1,0 +1,3 @@
+-- pw:rebuild
+-- A rule on a name now finds the name that the screen shows. Work out every payment again, so that the
+-- rules reach the payments they missed. No fact changes.

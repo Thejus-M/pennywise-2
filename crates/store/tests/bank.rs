@@ -338,7 +338,7 @@ fn migration_17_widens_the_banks_and_keeps_every_row() {
 
     let v = Vault::open(dir.path(), &id, &dek).unwrap();
     assert!(!v.versions().unwrap().pending());
-    assert_eq!(migrate::version(&v.main).unwrap(), 38);
+    assert_eq!(migrate::version(&v.main).unwrap(), 39);
     for (q, n) in before {
         assert_eq!(count(&v.main, q), n, "{q}");
     }
@@ -879,5 +879,88 @@ fn a_category_pick_on_a_split_payment_reaches_my_part() {
         part(&t),
         Some(cats[0].clone()),
         "undo puts the bill's category back"
+    );
+}
+
+#[test]
+fn a_rule_finds_the_name_on_the_screen_in_the_payments_that_come_later() {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "hdfc" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let first = line(
+        "2026-12-01",
+        -50_00,
+        "UPI-RAVI M-ravi.m@okaxis-UTIB0000001-412345678900-UPI",
+        200_00,
+        0,
+    );
+    t.import(&conn, &read(vec![first], 200_00, "2026-12-01"))
+        .unwrap();
+    let cat = |t: &V, key: &str| -> String {
+        t.v.main
+            .query_row("SELECT id FROM category WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let friend = cat(&t, "people.split_paid");
+    // A rule above that only marks as reviewed stops nothing.
+    t.run(
+        "rule.add",
+        json!({ "name": "Money out", "cond": { "direction": "out" }, "act": { "reviewed": true } }),
+    )
+    .unwrap();
+    // Written from what the screen says, for payments from now on.
+    let (_, rule) = t.run(
+        "rule.add",
+        json!({ "name": "Ravi", "from_now": true, "cond": { "payee_contains": ["Ravi  M"] }, "act": { "category_id": friend } }),
+    )
+    .unwrap();
+    let next = vec![
+        line(
+            "2026-12-01",
+            -50_00,
+            "UPI-RAVI M-ravi.m@okaxis-UTIB0000001-412345678900-UPI",
+            200_00,
+            0,
+        ),
+        line(
+            "2026-12-02",
+            -60_00,
+            "UPI-RAVI M-ravi.m@okaxis-UTIB0000001-412345678901-UPI",
+            140_00,
+            1,
+        ),
+    ];
+    t.import(&conn, &read(next, 140_00, "2026-12-02")).unwrap();
+    let got = |t: &V, reference: &str| -> (String, bool, String) {
+        t.v.main
+            .query_row(
+                "SELECT d.cat_source, d.reviewed, coalesce(h.rule_id, '') FROM d_txn d JOIN txn x ON x.id = d.txn_id \
+                 LEFT JOIN d_rule_hit h ON h.txn_id = x.id WHERE x.text LIKE ?1",
+                [format!("%{reference}%")],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+    };
+    let new = got(&t, "412345678901");
+    assert_eq!(
+        (new.0.as_str(), new.1, new.2.as_str()),
+        ("custom", true, rule["id"].as_str().unwrap())
+    );
+    assert_ne!(
+        got(&t, "412345678900").0,
+        "custom",
+        "it was here before the rule"
+    );
+    let draft: pennywise_core::rule::Rule = serde_json::from_value(
+        json!({ "cond": { "payee_contains": ["ravi m"] }, "act": { "category_id": friend } }),
+    )
+    .unwrap();
+    assert_eq!(
+        pennywise_store::rule::preview(&t.v.main, &draft)
+            .unwrap()
+            .matches,
+        2
     );
 }

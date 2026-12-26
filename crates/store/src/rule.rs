@@ -213,6 +213,26 @@ pub fn move_by(tx: &Transaction, a: &Move) -> R<Value> {
     Ok(json!({ "id": a.id }))
 }
 
+/// Every name a payment has for a rule, one on each line. The one on the screen is among them: the
+/// user writes the rule from what the screen says.
+pub(crate) fn names(institution: &str, text: &str, payee: &[Option<&str>]) -> String {
+    let bank = pennywise_core::display::bank_code(institution);
+    let shown = pennywise_core::display::shown(bank, text).name;
+    let read = pennywise_core::payee::parse(text).map(|p| p.name);
+    let mut all: Vec<&str> = Vec::new();
+    for n in payee
+        .iter()
+        .copied()
+        .chain([shown.as_deref(), read.as_deref()])
+        .flatten()
+    {
+        if !n.is_empty() && !all.contains(&n) {
+            all.push(n);
+        }
+    }
+    all.join("\n")
+}
+
 /// Enabled rules in the user's order, with their ids. A row that cannot be read is skipped.
 pub fn load(conn: &Connection) -> rusqlite::Result<Vec<(String, Rule)>> {
     let mut st = conn.prepare(
@@ -317,7 +337,9 @@ pub fn preview(conn: &Connection, rule: &Rule) -> R<Preview> {
          coalesce((SELECT p.name FROM txn_user u JOIN payee p ON p.id = u.payee_id \
                    WHERE u.txn_id = t.id AND u.deleted_at IS NULL), ''), \
          EXISTS (SELECT 1 FROM txn_user u WHERE u.txn_id = t.id AND u.deleted_at IS NULL AND u.category_id IS NOT NULL), \
-         (SELECT d.category_id FROM d_txn d WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1) \
+         (SELECT d.category_id FROM d_txn d WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1), \
+         (SELECT coalesce(a.institution, a.name) FROM account a WHERE a.id = t.account_id), \
+         (SELECT p.name FROM d_txn d JOIN payee p ON p.id = d.payee_id WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1) \
          FROM txn t WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
          ORDER BY t.booked_on DESC, t.id DESC",
     )?;
@@ -337,17 +359,13 @@ pub fn preview(conn: &Connection, rule: &Rule) -> R<Preview> {
             r.get::<_, String>(6)?,
             r.get::<_, bool>(7)?,
             r.get::<_, Option<String>>(8)?,
+            r.get::<_, String>(9)?,
+            r.get::<_, Option<String>>(10)?,
         ))
     })?;
     for row in rows {
-        let (id, account, amount, text, rail, on, payee, hand, cat) = row?;
-        let payee = if payee.is_empty() {
-            pennywise_core::payee::parse(&text)
-                .map(|p| p.name)
-                .unwrap_or_default()
-        } else {
-            payee
-        };
+        let (id, account, amount, text, rail, on, payee, hand, cat, bank, known) = row?;
+        let payee = names(&bank, &text, &[Some(&payee), known.as_deref()]);
         let note: String = conn
             .query_row(
                 "SELECT coalesce(note, '') FROM txn_user WHERE txn_id = ?1 AND deleted_at IS NULL",
