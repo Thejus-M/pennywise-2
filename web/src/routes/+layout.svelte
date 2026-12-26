@@ -10,7 +10,7 @@
 	import * as autolock from '#lib/autolock.ts';
 	import * as finger from '#lib/auth/fingerprint.ts';
 	import * as device from '#lib/device.ts';
-	import { loggedOutHere } from '#lib/p2/bridge.ts';
+	import { logOutHere, loggedOutHere } from '#lib/p2/bridge.ts';
 	import { install } from '#lib/install.svelte.ts';
 	import { applyPrefs, toggleAmounts } from '#lib/prefs.ts';
 	import PdfPassword from '#lib/receipts/PdfPassword.svelte';
@@ -145,6 +145,7 @@
 	/** The app was left for longer than the user allows: lock, or end the session. */
 	async function shut() {
 		if (autolock.choice().how === 'out') {
+			logOutHere();
 			await autolock.lockNow();
 			await api.post('/logout').catch(() => null);
 		} else await autolock.lockNow();
@@ -205,6 +206,7 @@
 		watchLeaving();
 		let saved = await device.openDevice();
 		if (late) {
+			if (autolock.choice().how === 'out') logOutHere();
 			// The session check below gives the token that the lock needs.
 			await device.lock();
 			saved = null;

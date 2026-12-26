@@ -331,7 +331,13 @@ fn fill(d: &Value) -> core::Fill {
 
 /// What this kind works out to, for the screen: the sums of a salary slip, and
 /// the kilometres and their cost since the fill before this one.
-pub(crate) fn facts(conn: &Connection, b: &crate::bill::BillView) -> crate::Result<Value> {
+///
+/// `fills` is filled at the first petrol payment and serves all bills of one list.
+pub(crate) fn facts(
+    conn: &Connection,
+    b: &crate::bill::BillView,
+    fills: &mut Option<Vec<FuelPhoto>>,
+) -> crate::Result<Value> {
     let Some(d) = &b.details else {
         return Ok(Value::Null);
     };
@@ -363,7 +369,11 @@ pub(crate) fn facts(conn: &Connection, b: &crate::bill::BillView) -> crate::Resu
             let Some(t) = &b.txn else {
                 return Ok(Value::Null);
             };
-            fill_facts(conn, t, kind, d)?
+            let all = match fills {
+                Some(f) => f,
+                None => fills.insert(fuel_photos(conn)?),
+            };
+            fill_facts(all, t, kind, d)
         }
         _ => Value::Null,
     })
@@ -377,74 +387,93 @@ fn litres_ml(d: &Value) -> Option<i64> {
     (q > 0.0 && q < 500.0).then(|| (q * 1_000.0).round() as i64)
 }
 
+/// A photo of a fill that is linked to a payment: the dashboard, the pump's slip or both.
+pub(crate) struct FuelPhoto {
+    txn: String,
+    booked_on: String,
+    vehicle: Option<String>,
+    dash: bool,
+    slip: bool,
+    details: Value,
+}
+
+/// Every one of them, the oldest photo first. The details of all bills are read for this, so a
+/// list does it one time and not for each fill.
+fn fuel_photos(conn: &Connection) -> crate::Result<Vec<FuelPhoto>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT o.txn_id, t.booked_on, {}, coalesce(json_extract(o.details, '$.kind') = 'petrol', 0) AS dash, \
+             coalesce(json_type(o.details, '$.fuel') = 'object', 0) AS slip, o.details \
+             FROM bill o JOIN txn t ON t.id = o.txn_id \
+             WHERE o.deleted_at IS NULL AND o.link_state = 'linked' AND (dash OR slip) ORDER BY o.created_at, o.id",
+            crate::vehicle::OF_TXN
+        ))?
+        .query_map([], |r| {
+            Ok(FuelPhoto {
+                txn: r.get(0)?,
+                booked_on: r.get(1)?,
+                vehicle: r.get(2)?,
+                dash: r.get(3)?,
+                slip: r.get(4)?,
+                details: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or(Value::Null),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// One fill from its two photos, the dashboard and the pump's slip, on the same
 /// payment: what the other photo knows, and the km since the fill before.
-fn fill_facts(conn: &Connection, t: &Value, kind: Kind, d: &Value) -> crate::Result<Value> {
-    let parse = |s: Option<String>| -> Value {
-        s.and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or(Value::Null)
-    };
-    let id = t["id"].as_str();
-    let other = |txn: Option<&str>, dash: bool| -> crate::Result<Value> {
-        let row: Option<String> = conn
-            .prepare_cached(
-                "SELECT details FROM bill WHERE txn_id = ?1 AND deleted_at IS NULL AND link_state = 'linked' \
-                 AND CASE WHEN ?2 THEN json_extract(details, '$.kind') = 'petrol' \
-                  ELSE json_type(details, '$.fuel') = 'object' END ORDER BY created_at, id LIMIT 1",
-            )?
-            .query_row(params![txn, dash], |r| r.get(0))
-            .optional()?;
-        Ok(parse(row))
-    };
+fn fill_facts(all: &[FuelPhoto], t: &Value, kind: Kind, d: &Value) -> Value {
+    let id = t["id"].as_str().unwrap_or_default();
+    let day = t["booked_on"].as_str().unwrap_or_default();
+    let dash_of = |txn: &str| all.iter().find(|f| f.dash && f.txn == txn);
+    let slip_of = |txn: &str| all.iter().find(|f| f.slip && f.txn == txn);
+    let details = |f: Option<&FuelPhoto>| f.map_or(Value::Null, |f| f.details.clone());
     let (dash, slip) = if kind == Kind::Petrol {
-        (d.clone(), other(id, false)?)
+        (d.clone(), details(slip_of(id)))
     } else {
-        (other(id, true)?, d.clone())
+        (details(dash_of(id)), d.clone())
     };
     let paid = -t["amount_minor"].as_i64().unwrap_or(0);
     // The car's fill says nothing about the scooter: only fills of the same vehicle are compared.
     // Fills with no vehicle are compared among each other, as before there were vehicles.
-    let mine = crate::vehicle::OF_TXN;
-    let vehicle: Option<String> = conn
-        .prepare_cached(&format!("SELECT {mine} FROM txn t WHERE t.id = ?1"))?
-        .query_row([id], |r| r.get(0))
-        .optional()?
-        .flatten();
-    let last: Option<(String, String, String)> = conn
-        .prepare_cached(&format!(
-            "SELECT o.details, t.booked_on, t.id FROM bill o JOIN txn t ON t.id = o.txn_id \
-             WHERE o.deleted_at IS NULL AND o.link_state = 'linked' AND json_extract(o.details, '$.kind') = 'petrol' \
-             AND o.txn_id <> ?1 AND t.booked_on < ?2 AND {mine} IS ?3 ORDER BY t.booked_on DESC, o.created_at DESC LIMIT 1",
-        ))?
-        .query_row(params![id, t["booked_on"].as_str(), vehicle], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    let vehicle = all
+        .iter()
+        .find(|f| f.txn == id)
+        .and_then(|f| f.vehicle.as_deref());
+    // The newest day, and on one day the newest photo (they are in that order).
+    let last = all
+        .iter()
+        .filter(|f| {
+            f.dash && f.txn != id && f.booked_on.as_str() < day && f.vehicle.as_deref() == vehicle
         })
-        .optional()?;
+        .max_by(|a, b| a.booked_on.cmp(&b.booked_on));
     let mut since = Value::Null;
-    if let Some((o, on, last_txn)) = last {
-        let o = parse(Some(o));
-        if let Some((tenths, per_km)) = core::since_last(fill(&dash), fill(&o), paid) {
+    if let Some(last) = last {
+        let (o, on) = (&last.details, last.booked_on.as_str());
+        if let Some((tenths, per_km)) = core::since_last(fill(&dash), fill(o), paid) {
             let bars = |d: &Value| d["trip"]["fuel_bars"].as_i64();
             // A fill in between with no dashboard photo, or with no vehicle yet: its litres are
             // missing, so nothing is said.
-            let between: bool = conn
-                .prepare_cached(&format!(
-                    "SELECT count(*) > 0 FROM bill o JOIN txn t ON t.id = o.txn_id \
-                     WHERE o.deleted_at IS NULL AND o.link_state = 'linked' AND json_type(o.details, '$.fuel') = 'object' \
-                     AND o.txn_id NOT IN (?1, ?2) AND t.booked_on BETWEEN ?3 AND ?4 AND ({mine} IS ?5 OR {mine} IS NULL)",
-                ))?
-                .query_row(params![id, last_txn, on, t["booked_on"].as_str(), vehicle], |r| r.get(0))?;
-            let each = litres_ml(&other(Some(&last_txn), false)?)
+            let between = all.iter().any(|f| {
+                f.slip
+                    && f.txn != id
+                    && f.txn != last.txn
+                    && (on..=day).contains(&f.booked_on.as_str())
+                    && (f.vehicle.is_none() || f.vehicle.as_deref() == vehicle)
+            });
+            let each = slip_of(&last.txn)
+                .and_then(|f| litres_ml(&f.details))
                 .filter(|_| !between)
-                .and_then(|ml| core::per_litre(tenths, ml, bars(&dash), bars(&o)));
+                .and_then(|ml| core::per_litre(tenths, ml, bars(&dash), bars(o)));
             since = json!({ "on": on, "km_tenths": tenths, "per_km_minor": per_km, "km_per_litre_tenths": each });
         }
     }
-    Ok(json!({
+    json!({
         "since": since,
         "litres_ml": litres_ml(&slip),
         "rate": slip["items"][0]["rate"].as_f64().filter(|_| slip["fuel"].is_object()),
         "trip_tenths": dash["trip"]["trip_tenths"],
         "fuel_bars": dash["trip"]["fuel_bars"],
-    }))
+    })
 }

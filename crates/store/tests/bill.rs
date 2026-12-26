@@ -5297,3 +5297,54 @@ fn money_back_on_a_payment_split_by_hand_goes_to_each_category() {
     );
     assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
 }
+
+/// The refund is the whole purchase, so each category comes to 0.
+#[test]
+fn a_whole_refund_of_a_hand_split_leaves_nothing_in_any_category() {
+    for what in ["signs", "nocat", "flow", "one"] {
+        let mut v = bill_vault();
+        let (third, back) = refunded_bill(&mut v);
+        let c: Vec<String> =
+            v.v.main
+                .prepare("SELECT id FROM category WHERE deleted_at IS NULL AND flow_default = 'expense' ORDER BY id LIMIT 3")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+        let two = |a: &str, x: Option<&String>, b: &str, y: Option<&String>| json!([{ "amount": a, "category_id": x }, { "amount": b, "category_id": y }]);
+        let lines = match what {
+            "signs" => two("-180", Some(&c[0]), "30", Some(&c[1])),
+            "nocat" => two("-100", Some(&c[0]), "-50", None),
+            "one" => two("-100", Some(&c[0]), "-50", Some(&c[0])),
+            _ => two("-100", Some(&c[0]), "-50", Some(&c[1])),
+        };
+        if what == "nocat" {
+            v.run(
+                "txn.categorise",
+                json!({ "id": third, "category_id": c[2] }),
+            )
+            .unwrap();
+        }
+        if what == "flow" {
+            v.run(
+                "txn.categorise",
+                json!({ "id": third, "category_id": c[2], "flow": "expense" }),
+            )
+            .unwrap();
+        }
+        v.run("alloc.set", json!({ "txn_id": third, "lines": lines }))
+            .unwrap();
+        let left: i64 =
+            v.v.main
+                .query_row(
+                    "SELECT coalesce(sum(abs(s)), 0) FROM (SELECT sum(amount_minor) s FROM d_txn \
+                     WHERE txn_id IN (?1, ?2) GROUP BY category_id)",
+                    [&third, &back],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        assert_eq!(left, 0, "{what}");
+        assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
+    }
+}
