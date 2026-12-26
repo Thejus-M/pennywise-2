@@ -688,17 +688,14 @@ pub fn detect_with(txns: &[Tx], cards: &[Card], ruled: &Ruled) -> Vec<Found> {
         }
         fit
     };
-    // It pays one of them, the newest that is closed. What the bank's page calls the last payment (a few days
+    // It pays one of them, the oldest. What the bank's page calls the last payment (a few days
     // long) is the same bill once more.
     let claim = |paid: &mut HashSet<(usize, usize)>, fit: &[((usize, usize), Date, i64)]| {
         let short = |(n, k): (usize, usize)| {
             let (from, to, _) = cards[n].bills[k];
             from.days_until(to) <= 5
         };
-        if let Some((one, ..)) = fit
-            .iter()
-            .min_by_key(|(k, to, _)| (short(*k), std::cmp::Reverse(*to), *k))
-        {
+        if let Some((one, ..)) = fit.iter().min_by_key(|(k, to, _)| (short(*k), *to, *k)) {
             paid.insert(*one);
             paid.extend(
                 fit.iter()
@@ -707,17 +704,41 @@ pub fn detect_with(txns: &[Tx], cards: &[Card], ruled: &Ruled) -> Vec<Found> {
             );
         }
     };
-    let lines = txns
-        .iter()
-        .filter(|t| t.credit && t.amount_minor > 0 && used.contains(&t.id))
-        .map(|t| (&t.account_id, t.day, t.amount_minor));
-    for (card, day, out) in ruled.paid.iter().map(|(c, d, m)| (c, *d, *m)).chain(lines) {
-        let fit = open_bills(&paid, day, out, Some(card));
-        claim(&mut paid, &fit);
-    }
     let names = |t: &Tx| {
         card_of(&t.text, &t.note, t.day, t.amount_minor, cards).map(|c| c.account_id.as_str())
     };
+    let lines = txns
+        .iter()
+        .filter(|t| t.credit && t.amount_minor > 0 && used.contains(&t.id))
+        .map(|t| (t.account_id.as_str(), t.day, t.amount_minor));
+    let mut settled: Vec<(&str, Date, i64)> = ruled
+        .paid
+        .iter()
+        .map(|(c, d, m)| (c.as_str(), *d, *m))
+        .chain(lines)
+        .collect();
+    settled.sort_by_key(|(_, day, _)| *day);
+    for (card, day, out) in settled {
+        let fit = open_bills(&paid, day, out, Some(card));
+        // A bill that an earlier payment of its own pays is left to that one, if there is another.
+        let own = |(n, k): (usize, usize)| {
+            let (from, to, bill) = cards[n].bills[k];
+            txns.iter().any(|t| {
+                let bill_words = || card_bill(&text_key(&t.text)) == Some(3);
+                t.day < day
+                    && t.day >= from
+                    && t.day <= to
+                    && (0..100).contains(&(-t.amount_minor - bill))
+                    && !t.credit
+                    && !used.contains(&t.id)
+                    && !ruled.ids.contains(&t.id)
+                    && (by_app(&t.text) || bill_words())
+                    && names(t).is_none_or(|a| a == cards[n].account_id)
+            })
+        };
+        let free: Vec<_> = fit.iter().filter(|f| !own(f.0)).copied().collect();
+        claim(&mut paid, if free.is_empty() { &fit } else { &free });
+    }
 
     // The narration or the user says it is a move: exactly one equal payment in
     // another account must fit, and fit only this one.

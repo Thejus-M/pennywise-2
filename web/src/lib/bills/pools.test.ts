@@ -36,3 +36,14 @@ test('two cards that each tell their own rest have two limits', () => {
 	const t = total([c('ICICI', '1111', '₹1,00,000.00', '₹20,000.00', '₹80,000.00'), c('ICICI', '2222', '₹1,00,000.00', '₹60,000.00', '₹40,000.00')]);
 	expect([t.limit, t.used]).toEqual([200000, 80000]);
 });
+
+test('two equal limits stay two when one card owes nothing, is paid since, or has a spend that waits', () => {
+	for (const [a, b, used] of [
+		[['₹20,000.00', '₹80,000.00'], ['₹0.00', '₹1,00,000.00'], 20000],
+		[['₹20,000.00', '₹80,000.00'], ['₹10,000.00', '₹40,000.00'], 80000],
+		[['₹20,000.00', '₹75,000.00'], ['₹60,000.00', '₹40,000.00'], 85000]
+	] as any[]) {
+		const t = total([c('ICICI', '1111', '₹1,00,000.00', a[0], a[1]), c('ICICI', '2222', '₹1,00,000.00', b[0], b[1])]);
+		expect([t.limit, t.used]).toEqual([200000, used]);
+	}
+});
