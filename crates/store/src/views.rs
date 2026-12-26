@@ -266,6 +266,9 @@ pub struct TransferTag {
     pub source: String,
     /// The other side's account, when the other side is a payment we hold.
     pub peer_account_id: Option<String>,
+    /// A card bill whose card side is not here: the card it went to, as far as the payment tells.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub went: Option<crate::transfer::Went>,
 }
 
 fn like(q: &str) -> String {
@@ -359,6 +362,7 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
          ORDER BY t.booked_on DESC, t.id DESC LIMIT ?9"
         .replace("DUP", &crate::refund::copies_of_t_sql())
         .replace("LOCKFREE", crate::lock::NOT_LOCKED);
+    let went = crate::transfer::went(conn)?;
     let mut st = conn.prepare_cached(&sql)?;
     let rows = st
         .query_map(
@@ -400,6 +404,7 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
                     to_review: r.get(12)?,
                     transfer: match r.get::<_, Option<String>>(13)? {
                         Some(id) => Some(TransferTag {
+                            went: went.get(&r.get::<_, String>(0)?).cloned(),
                             id,
                             kind: r.get(14)?,
                             state: r.get(15)?,

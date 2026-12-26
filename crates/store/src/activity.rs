@@ -169,6 +169,7 @@ fn words(name: &str) -> Option<&'static str> {
         "bill.drop_totals" => "Cleaned up the items of a bill",
         "bill.repair_items" => "Repaired the items of a bill",
         "bill.relink" => "Linked bills to their payments again",
+        "transfer.card_scan" => "Looked again for paid card bills",
         "bill.link_scan" => "Looked again for the payments of bills",
         "bill.guess_scan" => "Checked receipts against payments",
         "delivery.set" => "Answered \u{201c}Received it?\u{201d}",

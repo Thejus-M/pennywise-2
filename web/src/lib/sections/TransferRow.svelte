@@ -15,7 +15,7 @@
 	const open = $derived(store.openId === x.id);
 	const amount = $derived(Math.abs(x.out?.amount ?? x.in?.amount ?? 0));
 	const fee = $derived(x.out?.transferFee ?? 0);
-	const pill = (t: any) => (t.ghost ? (cardBill ? 'Credit card' : t.bank || 'Other bank') : M.accountChipText(t, store.cardOverviews, store.accountNames));
+	const pill = (t: any) => (t.ghost ? (cardBill ? [t.bank, 'card', x.real?.transferTo && '••' + x.real.transferTo].filter(Boolean).join(' ').replace(/^card/, 'Credit card') : t.bank || 'Other bank') : M.accountChipText(t, store.cardOverviews, store.accountNames));
 	const legs = $derived([x.out, x.in].filter((l: any) => l && !l.ghost));
 	const missing = $derived((x.out?.ghost ? x.out : x.in)?.bank);
 	/** How the two sides were matched, in the widget's few words. */

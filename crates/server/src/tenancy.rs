@@ -279,6 +279,7 @@ fn after_unlock(st: &AppState, vault_id: String) {
             "bill.drop_totals",
             "bill.relink",
             "bill.link_scan",
+            "transfer.card_scan",
         ] {
             run(name, &mut |v| {
                 let done = v.main.query_row(

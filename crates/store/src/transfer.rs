@@ -101,7 +101,8 @@ pub fn scan(tx: &Transaction) -> R<Value> {
          lower(coalesce(a.institution, '') || ' ' || a.name), a.kind = 'credit_card', \
          (SELECT c.key FROM category c WHERE c.id = u.category_id), \
          u.category_id IS NOT NULL OR u.flow IS NOT NULL \
-           OR EXISTS (SELECT 1 FROM txn_alloc x WHERE x.txn_id = t.id AND x.deleted_at IS NULL) \
+           OR EXISTS (SELECT 1 FROM txn_alloc x WHERE x.txn_id = t.id AND x.deleted_at IS NULL), \
+         coalesce(u.note, '') \
          FROM txn t JOIN account a ON a.id = t.account_id \
          LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
          WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status IN ('settled', 'pending') \
@@ -130,6 +131,7 @@ pub fn scan(tx: &Transaction) -> R<Value> {
                         _ => None,
                     },
                     decided: r.get(9)?,
+                    note: r.get(10)?,
                 })
             }))
         })?
@@ -172,7 +174,7 @@ pub fn scan(tx: &Transaction) -> R<Value> {
         !keep
     });
 
-    let found: Vec<core::Found> = core::detect(&txns)
+    let found: Vec<core::Found> = core::detect_with(&txns, &cards(tx)?)
         .into_iter()
         .filter(|f| {
             !taken.contains(&f.out_id) && f.in_id.as_ref().is_none_or(|i| !taken.contains(i))
@@ -231,6 +233,96 @@ pub fn scan(tx: &Transaction) -> R<Value> {
         )?;
     }
     Ok(json!({ "linked": linked, "suggested": suggested, "removed": removed }))
+}
+
+/// The user's cards with the bills of the last months, for [`core::card_of`]. A bill can be paid from
+/// the day it closes to two weeks after its due day.
+pub fn cards(conn: &Connection) -> crate::Result<Vec<core::Card>> {
+    let mut out: Vec<core::Card> = conn
+        .prepare_cached(
+            "SELECT id, lower(coalesce(institution, '') || ' ' || name), last4 FROM account \
+             WHERE kind = 'credit_card' AND deleted_at IS NULL AND archived_at IS NULL ORDER BY id",
+        )?
+        .query_map([], |r| {
+            Ok(core::Card {
+                account_id: r.get(0)?,
+                bank: bank_of(&r.get::<_, String>(1)?),
+                last4: r.get(2)?,
+                bills: Vec::new(),
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut st = conn.prepare_cached(
+        "SELECT closes_on, due_on, amount_minor FROM card_statement \
+         WHERE account_id = ?1 AND deleted_at IS NULL ORDER BY closes_on DESC LIMIT 12",
+    )?;
+    for c in &mut out {
+        c.bills = st
+            .query_map([&c.account_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter_map(|(from, due, amount)| {
+                Some((
+                    Date::parse(&from)?,
+                    Date::parse(&due)?.add_days(14)?,
+                    amount,
+                ))
+            })
+            .collect();
+    }
+    Ok(out)
+}
+
+/// Where a card bill went whose card side is not here: the card, or only its bank.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Went {
+    pub account_id: Option<String>,
+    pub bank: Option<String>,
+    pub last4: Option<String>,
+}
+
+/// Every linked card bill with one side, and where it went as far as the payment tells.
+pub fn went(conn: &Connection) -> crate::Result<HashMap<String, Went>> {
+    type Row = (String, String, String, i64, String);
+    let rows: Vec<Row> = conn
+        .prepare_cached(
+            "SELECT t.id, t.text, coalesce(u.note, ''), t.amount_minor, t.booked_on FROM transfer_link l \
+             JOIN txn t ON t.id = l.out_txn_id AND t.deleted_at IS NULL AND t.merged_into IS NULL \
+             LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
+             WHERE l.deleted_at IS NULL AND l.kind = 'card_bill' AND l.state <> 'rejected' AND l.in_txn_id IS NULL",
+        )?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    if rows.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let cards = cards(conn)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, text, note, amount, day)| {
+            let day = Date::parse(&day)?;
+            let w = match core::card_of(&text, &note, day, amount, &cards) {
+                Some(c) => Went {
+                    account_id: Some(c.account_id.clone()),
+                    bank: c.bank.clone(),
+                    last4: c.last4.clone(),
+                },
+                None => Went {
+                    bank: Some(core::card_bank(&note)?.into()),
+                    ..Default::default()
+                },
+            };
+            Some((id, w))
+        })
+        .collect())
 }
 
 /// The bank of an account, from its bank name and its own name.
