@@ -1005,6 +1005,10 @@ p {
 	}
 }
 
+/* A sideways finger on a page does nothing: without this the browser takes it for "back". The phone's own
+   back gesture from the edge still works. */
+html, body { overscroll-behavior-x: none; }
+
 /* Hold to confirm: a fill grows left to right under the label. */
 .holdable { position: relative; overflow: hidden; --hold: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .holdable::after {

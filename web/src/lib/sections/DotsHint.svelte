@@ -11,7 +11,7 @@
 	<span class="dots" aria-hidden="true"><i></i><i></i></span>
 	<span>These dots say if both sides are here.</span>
 	<Button small kind="quiet" onclick={() => (open = true)}>What they mean</Button>
-	<IconBtn icon="close" label="Hide this hint" onclick={() => seen(HINT_DOTS)} />
+	<IconBtn icon="close" label="Hide this hint" tip="left" onclick={() => seen(HINT_DOTS)} />
 </aside>
 {#if open}<MatchHelp onclose={() => (open = false)} />{/if}
 
