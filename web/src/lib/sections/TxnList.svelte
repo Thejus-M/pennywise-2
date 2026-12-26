@@ -14,7 +14,7 @@
 	import TransferRow from './TransferRow.svelte';
 	import DotsHint from './DotsHint.svelte';
 	import Tip from '#lib/ui/Tip.svelte';
-	import { HINT_DOTS, wasSeen } from '#lib/tips.ts';
+	import { HINT_DOTS, wasSeen } from '#lib/tips.svelte.ts';
 	import PendingRow from './PendingRow.svelte';
 	import { withPending } from '#lib/pending.ts';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -121,8 +121,7 @@
 		});
 	});
 
-	let hintOff = $state(wasSeen(HINT_DOTS));
-	const hintAt = $derived(hintOff ? null : rows.find((r: any) => r.isTransfer)?.id);
+	const hintAt = $derived(wasSeen(HINT_DOTS) ? null : rows.find((r: any) => r.isTransfer)?.id);
 
 	/** The day of the topmost row, once its own title has scrolled away: it stays at the top. */
 	const pin = $derived.by(() => {
@@ -163,7 +162,7 @@
 						{#if Math.round(r.sectionTotal * 100) !== 0}<span class="num"><Odometer value={r.sectionTotal} currency={r.sectionCurrency} signed /></span>{/if}
 					</div>
 				{/if}
-				{#if r.isPending}<PendingRow p={r} />{:else if r.isTransfer}<TransferRow x={r} />{#if r.id === hintAt}<DotsHint onclose={() => (hintOff = true)} />{/if}{:else}<TxnRow t={r} />{/if}
+				{#if r.isPending}<PendingRow p={r} />{:else if r.isTransfer}<TransferRow x={r} />{#if r.id === hintAt}<DotsHint />{/if}{:else}<TxnRow t={r} />{/if}
 			</div>
 		{/if}
 	{/each}

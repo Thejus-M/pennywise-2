@@ -3,7 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { expect, test } from 'vitest';
 import TransferRow from '#lib/sections/TransferRow.svelte';
 import { M, store } from '#lib/store.svelte.ts';
-import { HINT_DOTS, TIPS, tipAt, wasSeen } from '#lib/tips.ts';
+import { HINT_DOTS, TIPS, tipAt, wasSeen } from '#lib/tips.svelte.ts';
 
 test('a tap on the dots explains them, and does not press the row', () => {
 	localStorage.clear();
@@ -18,8 +18,9 @@ test('a tap on the dots explains them, and does not press the row', () => {
 	expect(store.openId, 'the row stays closed').toBeFalsy();
 	expect(document.querySelector('[role=dialog]')!.textContent).toContain('What the dots mean');
 	expect(document.querySelector('li.here')!.textContent).toContain('Card bill');
-	expect(wasSeen(HINT_DOTS)).toBe(true);
 	void unmount(app);
+	flushSync();
+	expect(wasSeen(HINT_DOTS)).toBe(true);
 	document.body.innerHTML = '';
 });
 test('the tips take turns', () => {

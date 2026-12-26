@@ -1,9 +1,10 @@
 <script lang="ts">
 	// What the dots on a transfer mean. The line of the transfer that was tapped is marked.
+	import { onDestroy } from 'svelte';
 	import Sheet from './Sheet.svelte';
-	import { HINT_DOTS, seen } from '#lib/tips.ts';
+	import { HINT_DOTS, seen } from '#lib/tips.svelte.ts';
 	let { on = 0, of = 3, onclose }: { on?: number; of?: 2 | 3; onclose: () => void } = $props();
-	seen(HINT_DOTS);
+	onDestroy(() => seen(HINT_DOTS));
 	const LINES: { on: number; of: 2 | 3; head: string; text: string }[] = [
 		{ on: 3, of: 3, head: 'Very sure', text: 'Both accounts show the same reference number, or you linked them.' },
 		{ on: 2, of: 3, head: 'Fairly sure', text: 'The same amount, close days, and your own name on it.' },

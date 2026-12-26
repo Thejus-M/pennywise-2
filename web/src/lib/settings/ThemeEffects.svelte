@@ -35,7 +35,7 @@
 		const layer = { old: a, new: b };
 		const last = playEffect(id, { w, h, x: w - 21, y: 19, dark: !dark, fx, move: (l, frames, ms) => layer[l].animate(frames, { duration: ms, fill: 'forwards' }) });
 		await last.finished.catch(() => undefined);
-		if (mine !== run) return;
+		if (mine !== run || !a || !b || !fx) return; // played again, or the page is left
 		// The small page is the new look now: the next one goes back.
 		dark = !dark;
 		b.style.visibility = 'hidden';
