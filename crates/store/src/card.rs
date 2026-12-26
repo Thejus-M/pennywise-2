@@ -163,6 +163,9 @@ pub struct State {
     /// not the first one: the first total ICICI prints, or a figure the user accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) opened_by: Option<(String, String)>,
+    /// The day that figure was read: SBI's own day is only the one of its newest row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opened_on: Option<String>,
     /// The day of the first fetch of this card: its total made the starting balance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     first_on: Option<String>,
@@ -207,6 +210,7 @@ pub(crate) fn undo_state(now: &str, old: Option<&str>, after: Option<&str>) -> R
     // A figure taken after the command (`card.accept_bank`) keeps its place.
     if after.opened_by != old.opened_by {
         now.opened_by = old.opened_by;
+        now.opened_on = old.opened_on;
     }
     // A difference that only a later fetch showed has the day of that fetch.
     now.gap_since = old.gap_since.or_else(|| {
@@ -214,6 +218,10 @@ pub(crate) fn undo_state(now: &str, old: Option<&str>, after: Option<&str>) -> R
         (now.as_of > old.as_of).then(|| since.unwrap_or_else(|| now.as_of.clone()))
     });
     Ok(serde_json::to_string(&now)?)
+}
+
+fn local_day(conn: &Connection, at: &str) -> crate::Result<Option<String>> {
+    Ok(conn.query_row("SELECT date(?1, 'localtime')", [at], |r| r.get(0))?)
 }
 
 /// The newest reading of a day, as `opened_by` keeps it.
@@ -300,12 +308,32 @@ fn lists_late(conn: &Connection, account_id: &str) -> crate::Result<bool> {
         .query_row([account_id], |r| r.get(0))?)
 }
 
+/// What a starting balance holds already.
+struct Held {
+    /// The day its figure was read.
+    day: String,
+    /// The figure: what the card owed then.
+    total: i64,
+    /// The figure was this much below the purchases that the card's list showed.
+    less: i64,
+}
+
+impl Held {
+    fn has(&self, on: &str, amount: i64) -> bool {
+        // On the day itself the figure tells: with this payment off it is below the payment, or
+        // below the list by as much.
+        on < self.day.as_str() || (on == self.day && (amount > self.total || self.less >= amount))
+    }
+}
+
 /// The payments of this card's bills from other accounts (id, day, amount) that have no line on the
-/// card. The card can show one with no link to it: one such line stands for one payment.
+/// card, less those that `held` has. The card can show one with no link to it: one such line stands
+/// for one payment.
 fn unlisted(
     conn: &Connection,
     account_id: &str,
     went: &std::collections::HashMap<String, crate::transfer::Went>,
+    held: Option<&Held>,
 ) -> crate::Result<Vec<(String, String, i64)>> {
     let ids: Vec<&String> = went
         .iter()
@@ -341,6 +369,19 @@ fn unlisted(
             .zip(Date::parse(b))
             .is_some_and(|(a, b)| a.days_until(b).abs() <= 3)
     };
+    // Those that the figure holds have only the lines from before it.
+    if let Some(h) = held {
+        out.retain(|(_, day, amount)| {
+            let has = h.has(day, *amount);
+            if has {
+                let line = lines
+                    .iter()
+                    .position(|(on, m)| m == amount && near(day, on) && *on <= h.day);
+                line.map(|i| lines.remove(i));
+            }
+            !has
+        });
+    }
     out.retain(|(_, day, amount)| {
         let line = lines
             .iter()
@@ -376,18 +417,21 @@ fn paid_elsewhere(
     let Some((read_on, total)) = first else {
         return Ok(0); // No figure of the bank yet: the starting balance holds nothing to compare.
     };
-    let day = match (&anew, state.and_then(|s| s.first_on.clone())) {
-        (Some((as_of, _)), _) => as_of.clone(),
-        (None, Some(on)) => on,
-        (None, None) => read_on,
+    let first_on = state.and_then(|s| s.first_on.clone());
+    let day = match &anew {
+        Some((as_of, _)) => state
+            .and_then(|s| s.opened_on.clone())
+            .unwrap_or_else(|| as_of.clone().max(first_on.unwrap_or(read_on))),
+        None => first_on.unwrap_or(read_on),
     };
-    let left = unlisted(conn, account_id, &crate::transfer::went(conn)?)?;
-    Ok(left
-        .into_iter()
-        // On the day itself: a total below the payment shows that it was off already.
-        .filter(|(_, on, amount)| *on > day || (*on == day && *amount <= total))
-        .map(|(.., amount)| amount)
-        .sum())
+    let less = conn.query_row(
+        "SELECT opening_minor FROM account WHERE id = ?1",
+        [account_id],
+        |r| r.get(0),
+    )?;
+    let held = Held { day, total, less };
+    let left = unlisted(conn, account_id, &crate::transfer::went(conn)?, Some(&held))?;
+    Ok(left.into_iter().map(|(.., amount)| amount).sum())
 }
 
 /// `balance` for any account: another kind than a card keeps its ledger.
@@ -720,12 +764,11 @@ pub(crate) fn keep_read(
             .unwrap_or_default(),
         first_on: match &before {
             Some(b) => b.first_on.clone(),
-            None if is_new => {
-                tx.query_row("SELECT date(?1, 'localtime')", [fetched_at], |x| x.get(0))?
-            }
+            None if is_new => local_day(tx, fetched_at)?,
             None => None,
         },
         opened_by: before.as_ref().and_then(|b| b.opened_by.clone()),
+        opened_on: before.as_ref().and_then(|b| b.opened_on.clone()),
         closes_unprinted: unprinted,
         closes_worked_out: worked_out,
     };
@@ -765,6 +808,7 @@ pub(crate) fn keep_read(
         )?;
         shift_opening(tx, account_id, opening - more)?;
         s.opened_by = reading_of(tx, account_id, as_of)?;
+        s.opened_on = local_day(tx, fetched_at)?;
         opening_set = true;
     }
     if opening_set {
@@ -969,6 +1013,7 @@ pub fn accept_bank(tx: &Transaction, a: &AccountId) -> R<Value> {
     page.unsure.clear();
     page.gap_since = None;
     page.opened_by = reading_of(tx, &a.account_id, &page.as_of)?;
+    page.opened_on = local_day(tx, &page.fetched_at)?;
     save_state(tx, &a.account_id, &page)?;
     Ok(json!({ "account_id": a.account_id }))
 }
@@ -1105,7 +1150,7 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
     let went = crate::transfer::went(conn)?;
     for c in &mut out {
         // Bills paid to this card whose card side no fetch has read yet.
-        let mine: Vec<String> = unlisted(conn, &c.account_id, &went)?
+        let mine: Vec<String> = unlisted(conn, &c.account_id, &went, None)?
             .into_iter()
             .map(|(id, ..)| id)
             .collect();
@@ -1236,6 +1281,7 @@ pub(crate) fn demo_page(
         gap_since: None,
         had_total: true,
         opened_by: None,
+        opened_on: None,
         first_on: None,
         closes_unprinted: false,
         closes_worked_out: false,

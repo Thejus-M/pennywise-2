@@ -2776,3 +2776,80 @@ fn undo_of_an_answer_gets_the_line_of_the_card_back() {
     with_line(&mut v);
     v.run("undo", json!({ "target": cmd })).unwrap();
 }
+
+/// The starting balance holds each payment up to the hour its figure was read, and no later one.
+/// SBI's own day of the figure is only the one of its newest row.
+#[test]
+fn an_sbi_figure_the_user_took_holds_the_payments_before_it() {
+    let bag = ("2026-12-10", -900_00, "BAG");
+    let mut v = vault("sbi");
+    let bank = savings(&mut v);
+    v.pay(&bank, "2026-11-15", 2_000_00, "SBI CARD PAYMENT", "");
+    sbi_page(
+        &mut v,
+        "2026-11-20",
+        "2026-11-05",
+        &[BOOTS],
+        3_000_00,
+        PAGE_NOV,
+    );
+    v.pay(&bank, "2026-12-08", 1_000_00, "SBI CARD PAYMENT", "");
+    sbi_page(
+        &mut v,
+        "2026-12-09",
+        "2026-11-05",
+        &[BOOTS],
+        2_100_00,
+        PAGE_NOV,
+    );
+    let id = v.cards("2026-12-09")[0].account_id.clone();
+    v.run("card.accept_bank", json!({ "account_id": id }))
+        .unwrap();
+    let list = &[BOOTS, bag];
+    sbi_page(&mut v, "2026-12-11", "2026-12-10", list, 2_100_00, PAGE_NOV);
+    assert_eq!(v.first("2026-12-11").0, 3_000_00);
+}
+
+/// Paid in the morning, first fetch at noon, and more is owed than that payment.
+#[test]
+fn an_sbi_payment_of_the_first_day_that_the_total_has() {
+    let tv = ("2026-11-20", -8_000_00, "TV");
+    let mut v = vault("sbi");
+    let bank = savings(&mut v);
+    v.pay(&bank, "2026-11-25", 5_000_00, "SBI CARD PAYMENT", "");
+    sbi_page(
+        &mut v,
+        "2026-11-25",
+        "2026-11-20",
+        &[BOOTS, tv],
+        8_000_00,
+        PAGE_NOV,
+    );
+    let list = &[BOOTS, tv, ("2026-11-27", -900_00, "BAG")];
+    sbi_page(&mut v, "2026-11-28", "2026-11-27", list, 8_000_00, PAGE_NOV);
+    assert_eq!(v.first("2026-11-28").0, 8_900_00);
+}
+
+/// The line of a later payment is not for one that the first total had already.
+#[test]
+fn a_line_is_not_for_a_payment_the_first_total_had() {
+    let mut v = vault("sbi");
+    let bank = savings(&mut v);
+    v.pay(&bank, "2026-11-24", 2_000_00, "SBI CARD PAYMENT", "");
+    sbi_page(
+        &mut v,
+        "2026-11-25",
+        "2026-11-05",
+        &[BOOTS],
+        3_000_00,
+        PAGE_NOV,
+    );
+    v.pay(&bank, "2026-11-27", 2_000_00, "SBI CARD PAYMENT", "");
+    let list = &[
+        BOOTS,
+        ("2026-11-27", 2_000_00, "PAYMENT RECEIVED"),
+        ("2026-11-27", -900_00, "BAG"),
+    ];
+    sbi_page(&mut v, "2026-11-28", "2026-11-27", list, 1_000_00, PAGE_NOV);
+    assert_eq!(v.first("2026-11-28").0, 1_900_00);
+}
