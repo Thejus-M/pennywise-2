@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 import time
+from decimal import Decimal
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
@@ -53,12 +54,48 @@ NOT_LINKED_TEXT = re.compile(r"do you have a SBI credit card|link now", re.I)
 OPEN_TIMEOUT_S = 90
 # The home page: the tile of the credit cards, and the house that leads there from any other page.
 TILE = "app-relationship-cards .credit-card:has(.title:text-matches('^\\s*credit cards?\\s*$', 'i'))"
+OPEN_POLLS = 24
 HOME = "img.overview_back_button_home:visible, img.home-icon:visible"
 CARD_COMPONENT = "app-cc-landing-page, app-credit-cards"
 
 
-def _from_home(page: Page, say) -> bool:
-    """The home page, down to the CREDIT CARDS tile, and a click on it. False: no such tile."""
+SHOW = "img[alt='Show' i]"
+_TILE_FIGURES = (("available_limit", re.compile(r"available\s+limit\s*:?\s*₹\s*([\d,]+\.\d\d)(?!\s*(?:cr|dr)\b)", re.I)),
+                 ("total_outstanding", re.compile(r"total\s+o/s\s*:?\s*₹\s*([\d,]+\.\d\d)(?!\s*(?:cr|dr)\b)", re.I)))
+
+
+def tile_figures(text: str) -> dict:
+    """"Total Available Limit ₹ 5,000.00 Total O/S: ₹ 700.00" of the tile. The two together are the card's whole
+    limit; a payment that waits is in neither, so only a whole number of thousands is taken for it."""
+    out = {key: "₹ " + m.group(1) for key, m in ((k, r.search(text or "")) for k, r in _TILE_FIGURES) if m}
+    if len(out) == 2:
+        total = sum(Decimal(v[2:].replace(",", "")) for v in out.values())
+        if total and total % 1000 == 0:
+            out["credit_limit_total"] = f"₹ {total:,.2f}"
+    return out
+
+
+def _read_tile(page: Page, tile, say) -> dict:
+    """The figures of the tile. They are hidden ("₹XXXX.xx") until its eye is clicked."""
+    try:
+        got = tile_figures(tile.inner_text(timeout=3000))
+        if got or not tile.locator(SHOW).count():
+            return got
+        say("Showing the limit of the SBI card…")
+        tile.locator(SHOW).first.click(timeout=5000)
+        for _ in range(16):
+            page.wait_for_timeout(500)
+            got = tile_figures(tile.inner_text(timeout=3000))
+            if len(got) >= 2:
+                break
+        return got
+    except PlaywrightError:
+        return {}
+
+
+def _from_home(page: Page, say, figures: dict | None = None) -> bool:
+    """The home page, down to the CREDIT CARDS tile, and a click on it. False: no such tile.
+    `figures` gets what the tile says of the limit."""
     tile = page.locator(TILE).first
     try:
         if not tile.count():
@@ -71,13 +108,19 @@ def _from_home(page: Page, say) -> bool:
         popups.dismiss(page)
         tile.scroll_into_view_if_needed(timeout=8000)
         page.wait_for_timeout(800)
+        if figures is not None:
+            figures.update(_read_tile(page, tile, say))
     except PlaywrightError:
         return False
+    pages = len(page.context.pages)
     for part in (".card-content", "a:has-text('View Details')"):
         try:
             tile.locator(part).first.click(timeout=8000)
-            page.locator(CARD_COMPONENT).first.wait_for(state="attached", timeout=12000)
-            return True
+            for _ in range(OPEN_POLLS):
+                # YONO's own card page, or the card site: in a new tab or in this one.
+                if len(page.context.pages) > pages or CARD_HOST.search(page.url) or page.locator(CARD_COMPONENT).count():
+                    return True
+                page.wait_for_timeout(500)
         except PlaywrightError:
             continue
     return False
@@ -188,7 +231,7 @@ def _settle(page: Page) -> None:
     page.wait_for_timeout(2500)
 
 
-def open_card(context, page: Page, on_status=None) -> Page:
+def open_card(context, page: Page, on_status=None, figures: dict | None = None) -> Page:
     """Click through to the card and return the page it is on — the same one,
     or the tab YONO opened for it. Raises when the link isn't there."""
     popups.dismiss(page)
@@ -196,7 +239,7 @@ def open_card(context, page: Page, on_status=None) -> Page:
         on_status("reading-transactions", "Opening the SBI credit card…")
     before = set(context.pages)
     with keep_new_pages(context):
-        if _from_home(page, lambda m: on_status and on_status("reading-transactions", m)):
+        if _from_home(page, lambda m: on_status and on_status("reading-transactions", m), figures):
             pass
         elif not _open_cards_menu(page):
             raise FetchError("YONO's Cards menu wasn't there, so the credit card couldn't be opened "

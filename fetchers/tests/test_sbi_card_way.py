@@ -63,3 +63,44 @@ def test_the_words_of_the_bank_are_in_the_error_without_numbers(page, monkeypatc
     with pytest.raises(FetchError) as e:
         card.read_card(page)
     assert "Sorry! You cannot avail this service. Ref ••••••" in e.value.message
+
+
+def test_an_empty_list_without_a_word_from_sbi_ends_nothing(page, monkeypatch):
+    """No payment in this period: what comes next looks at the other periods."""
+    monkeypatch.setattr(card, "LIST_WAIT_MS", 400)
+    monkeypatch.setattr(card, "LIST_TRIES", 2)
+    show(page, "home", good=99, box=False)
+    card_yono.open_card(page.context, page)
+    said = []
+    assert card.open_transactions(page, lambda s, m: said.append(m)) is True
+    assert said[-1].startswith("The list of the SBI card stayed empty")
+
+
+def test_the_tile_may_open_the_card_site_in_this_tab(page, monkeypatch):
+    monkeypatch.setattr(card_yono, "OPEN_POLLS", 6)
+    show(page, "home")
+    monkeypatch.setattr(card_yono, "CARD_HOST", __import__("re").compile("card-site"))
+    page.evaluate("window.card = () => { location.hash = 'card-site'; }")
+    assert card_yono._from_home(page, lambda m: None) is True
+
+
+EYE = """<img alt=Show tabindex=0 style="width:9px;height:9px" onclick="setTimeout(() => {
+ document.querySelector('.now').textContent='₹ 9,300.00'; document.querySelector('.owed').textContent='₹ 700.00' }, 700)">"""
+
+
+def test_the_limit_is_behind_the_eye_of_the_tile(page):
+    show(page, "home")
+    hidden = HOME.replace("CREDIT CARDS</span>", "CREDIT CARDS</span>" + EYE).replace(
+        "<p>₹ 5,000.00</p>", "<p class=now>₹XXXX.xx</p><span>Total O/S:</span> <span class=owed>₹XXXX.xx</span>")
+    page.evaluate("h => { window.HOME = h; home(); }", hidden)
+    tile, said = {}, []
+    card_yono.open_card(page.context, page, lambda s, m: said.append(m), tile)
+    assert tile == {"available_limit": "₹ 9,300.00", "total_outstanding": "₹ 700.00", "credit_limit_total": "₹ 10,000.00"}
+    assert "Showing the limit of the SBI card…" in said
+    assert "My Credit Card" in page.locator("body").inner_text(), "and the card opens as before"
+
+
+def test_the_tile_gives_no_limit_that_it_does_not_say():
+    assert "credit_limit_total" not in card_yono.tile_figures("Total Available Limit ₹ 9,250.00 Total O/S: ₹ 700.00")
+    assert card_yono.tile_figures("Total Available Limit ₹XXXX.xx Total O/S: ₹XXXX.xx") == {}
+    assert "total_outstanding" not in card_yono.tile_figures("Total Available Limit ₹ 9,300.00 Total O/S: ₹ 700.00 CR")

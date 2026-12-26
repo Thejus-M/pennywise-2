@@ -303,7 +303,7 @@ def test_the_card_message_carries_the_bill_dates(monkeypatch):
     row = SimpleNamespace(iso="2026-11-20", description="TEST SHOP", amount=-10.0, raw_amount="10.00")
     overview = {"total_outstanding": "₹ 500.00", "last_statement_amount": "₹ 400.00", "minimum_due": "₹ 100.00",
                 "due_text": "Due on 21 Nov 2026", "billed_on": "2026-11-01", "payment_status": "AMOUNT DUE"}
-    monkeypatch.setattr(card_yono, "open_card", lambda _c, page, _s: page)
+    monkeypatch.setattr(card_yono, "open_card", lambda _c, page, _s, _tile: page)
     monkeypatch.setattr(card, "read_card", lambda *_a, **_k: SimpleNamespace(
         last4="1234", network="", billed=[row], unbilled=[], overview=overview))
     sent = []

@@ -233,3 +233,13 @@ def test_the_drawer_that_opens_empty_is_waited_for(page):
         "</body>", "<script>setInterval(() => { const v = document.querySelectorAll('.credit-limit-info__table-value');"
         " if (v[1] && !window.f) { window.f = 1; setTimeout(() => v[1].textContent = '₹ 4,930.00', 2500); } }, 100)</script></body>"))
     assert card.read_overview(QuietCh(), page)["outstanding"] == 493000
+
+
+def test_the_whole_limit_stands_in_the_headline_when_the_drawer_stays_shut():
+    said = ["••1234", "Total Outstanding", "₹1.28K", "Available Limit", "₹58.7K", "/₹60K", "Card details"]
+    o = card.parse_overview(said)
+    assert o["limit"] == 6_000_000 and o["available"] is None, "the rounded rest is not money to keep"
+    assert card.headline_limit(["Available Limit", "₹1.1L", "/₹1.5L"]) == 15_000_000
+    assert card.headline_limit(["Available Limit", "₹58.7K", "Card details"]) is None
+    exact = said + ["Credit Limit Information", "Credit Limit", "₹ 61,000.00"]
+    assert card.parse_overview(exact)["limit"] == 6_100_000, "the exact figure comes first"
