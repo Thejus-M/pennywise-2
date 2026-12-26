@@ -7,6 +7,7 @@ protocol in `docs/PROTOCOL.md` and never touch a database.
 uv sync
 uv run pytest
 uv run playwright install chromium   # once
+uv run patchright install chromium   # once, for Axis
 uv run python -m pwfetch.run         # the server runs this; hello comes on stdin
 ```
 

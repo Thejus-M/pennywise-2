@@ -36,7 +36,7 @@ a private, encrypted vault: nobody else can read it, not even the admin.
 
 ## Install
 
-One line in a terminal, on Linux or in WSL on Windows:
+One line in a terminal on **Linux**:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Thejus-M/pennywise-2/main/install.sh | sh
@@ -49,6 +49,16 @@ It puts everything in `~/pennywise`, builds the server, and asks for your first 
 ~/pennywise/start.sh
 ```
 
+On **Windows** 10 or 11, one line in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/Thejus-M/pennywise-2/main/install.ps1 | iex
+```
+
+It runs Pennywise inside WSL, the Linux that Windows brings itself, because bank pages open in a Linux sandbox. If
+WSL is off, it turns it on; Windows may then ask for one restart, after which you run the line again. At the end
+"Pennywise" is in the Start menu: it starts the server and opens the page.
+
 Run the same line again to update. Your data in `~/pennywise/data` stays as it is.
 
 ### Only a look, with made-up data
@@ -58,7 +68,7 @@ curl -fsSL https://raw.githubusercontent.com/Thejus-M/pennywise-2/main/install.s
 ~/pennywise/start.sh --demo
 ```
 
-The login page offers the demo account. Its data is built again at each start. Or open the
+On Windows: `$env:PENNYWISE_DEMO = 1`, then the PowerShell line above. The login page offers the demo account. Its data is built again at each start. Or open the
 [demo in your browser](https://thejus-m.github.io/pennywise-2/), with nothing to install.
 
 ## Run it for yourself
@@ -76,7 +86,7 @@ By hand, without the installer: tools come from [`mise`](https://mise.jdx.dev) (
 ```sh
 (cd web && bun install && bun run build)      # the server holds the web app
 cargo build --release
-(cd fetchers && uv sync && uv run playwright install chromium)
+(cd fetchers && uv sync && uv run playwright install chromium && uv run patchright install chromium)
 (cd readers && uv sync)
 ./target/release/pw --data ./data init
 ./target/release/pw --data ./data user add yourname --admin   # prints a recovery code: keep it
