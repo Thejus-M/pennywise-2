@@ -109,3 +109,51 @@ def test_a_failed_login_shows_the_page_but_never_what_was_typed_or_a_code(view):
         for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) n++;
         return n; }""", sent[0]["jpeg_b64"])
     assert reds == 0
+
+
+def test_every_change_of_the_page_is_kept_after_the_login_only(view, monkeypatch):
+    page, sent = view
+    monkeypatch.setattr(screen, "CHANGE_GAP_S", 0.0)
+    v = screen._view(page)
+    seen = []
+
+    def turn(html, new=True):
+        page.set_content(html)
+        v["new"] = new
+        sent.clear()
+        screen.changed(page)
+        seen.append(len(sent))
+
+    turn("<title>Accounts</title><h1>One</h1>")  # before the login
+    screen.logged_in(page, "Demo")
+    turn("<title>Accounts</title><h1>One</h1> 10:20:31")
+    assert sent[0]["keep"] == "Accounts"
+    turn("<title>Accounts</title><h1>One</h1> 10:20:59")  # only the clock
+    turn("<h1>Two</h1>", new=False)  # the browser saw no change
+    turn("<h1>Two</h1>")
+    turn("<p>Please enter the OTP that we sent</p><input name=a>")
+    screen.asked()
+    turn("<h1>Three</h1>")  # the bank asks something
+    assert screen._ASKED, "a picture must not say that the question is over"
+    screen.logged_in(page, "Demo")
+    turn("<h1>Three</h1>")
+    v["n"] = screen.CHANGES
+    turn("<h1>Four</h1>")
+    assert seen == [0, 1, 0, 0, 1, 0, 0, 1, 0]
+
+
+def test_a_wait_of_the_fetch_looks_at_the_page_and_its_live_view_says_it_is_new(page, monkeypatch):
+    monkeypatch.setattr(screen, "CHANGE_GAP_S", 0.0)
+    monkeypatch.setattr(type(page), "wait_for_timeout", type(page).wait_for_timeout)
+    sent = []
+    page.set_content("<title>Demo bank</title><h1>Start</h1>")
+    screen.attach(page, lambda t, **f: sent.append({"t": t, **f}))
+    try:
+        screen.logged_in(page, "Demo")
+        page.evaluate("document.querySelector('h1').textContent = 'Savings'")
+        for _ in range(20):
+            page.wait_for_timeout(100)
+        kept = [m for m in sent if m.get("keep")]
+        assert len(kept) == 1 and kept[0]["keep"] == "Demo bank"
+    finally:
+        screen._VIEWS.clear()

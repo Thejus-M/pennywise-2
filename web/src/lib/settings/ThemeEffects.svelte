@@ -61,8 +61,8 @@
 	<span class="gone">{night ? 'Dark' : 'Light'}</span>
 {/snippet}
 
-<div class="effects" id="theme-effect">
-	<div class="head"><b>Theme effect</b><small>How the page changes when you press the sun or the moon. Tap one to use it.</small></div>
+<details class="effects" id="theme-effect">
+	<summary><span class="head"><b>Theme effect</b><small>How the page changes with the sun or the moon</small></span><span class="now">{about.label}</span></summary>
 	<div class="try">
 		<div class="stage" bind:this={stage} aria-hidden="true">
 			<div class="look" class:night={dark} bind:this={a}>{@render page(dark)}</div>
@@ -81,12 +81,18 @@
 			</div>
 		</div>
 	</div>
-</div>
+</details>
 
 <style>
-	.effects { display: grid; gap: 12px; padding: 14px 16px; border-top: 1px solid var(--sep); }
-	.head { display: grid; gap: 2px; }
-	.head b { font-size: 15px; font-weight: 600; }
+	summary { display: flex; align-items: center; gap: 12px; min-height: 52px; cursor: pointer; list-style: none; }
+	summary::-webkit-details-marker { display: none; }
+	summary::after { content: ''; flex: none; width: 7px; height: 7px; margin: -4px 4px 0 0; border: solid var(--dim-2); border-width: 0 2px 2px 0; rotate: 45deg; }
+	details[open] > summary::after { rotate: 225deg; margin-top: 4px; }
+	.now { font-size: 13px; color: var(--dim-2); }
+	details[open] .now { display: none; }
+	.try { padding-top: 12px; }
+	.head { flex: 1; min-width: 0; display: grid; gap: 2px; }
+	.head b { font-size: 14px; font-weight: 600; }
 	.head small { font-size: 13px; color: var(--dim-2); }
 	.try { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 16px; align-items: start; }
 	.stage { position: relative; height: 236px; overflow: hidden; border-radius: 18px; box-shadow: 0 0 0 1px var(--hairline); isolation: isolate; }

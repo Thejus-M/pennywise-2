@@ -1,4 +1,4 @@
-//! Settings, Advanced: the models that read a person's bills, how long to wait for them, where posters
+//! Settings: the models that read a person's bills, how long to wait for them, where posters
 //! come from. Each person sets their own; they are in their vault (`own_set`). What concerns the whole
 //! server is for an admin only, in one small file (`tune.json`) beside `system.db`. Only what differs
 //! from the default is written.
@@ -29,31 +29,39 @@ enum Is {
 }
 use Is::*;
 
-struct Spec(&'static str, &'static str, &'static str, &'static str, Is);
+/// Its key, its place, its name, its help, its value.
+struct Spec(&'static str, Place, &'static str, &'static str, Is);
 
-const AI: &str = "AI models";
-const PIC: &str = "Pictures";
-const BANK: &str = "Banks";
-const SERVER: &str = "This server, for everybody";
+/// The page of Settings, and the group on it.
+type Place = (&'static str, &'static str);
+const ALONE: Place = ("ai", "What it does by itself");
+const HOME: Place = ("ai", "Home server");
+const HERE: Place = ("ai", "This computer");
+const CODES: Place = ("banks", "Codes from the bank");
+const SERVER: Place = ("server", "For everybody on this server");
+
+/// Seldom changed: folded under "Fine tuning" of its group.
+#[rustfmt::skip]
+const FINE: &[&str] = &["ai_photo_models", "ai_wait", "ai_quiet", "ai_think", "ai_keep", "ai_width", "ai_minutes", "fetch_minutes", "poster_media"];
 
 #[rustfmt::skip]
 const SPECS: &[Spec] = &[
-    Spec("ai_home", AI, "Use the home server first", "When it does not answer, this computer does the work.", Switch(true)),
-    Spec("home_url", AI, "Address of the home server", "An address in your own network. Another address needs its key again.", Home("url", false)),
-    Spec("home_key", AI, "Key of the home server", "It is saved, but never shown again.", Home("key", true)),
-    Spec("ai_photo_models", AI, "Home models that may read photos", "The start of the model's name. Others see photos too, but read bills badly.", Text("qwen3.5")),
-    Spec("ai_wait", AI, "Wait for a busy home server", "After this time, this computer does the work. From 10 minutes on, a photo also waits while the server has a model that sees no photos.", Number(3, 0, 90, "min")),
-    Spec("ai_quiet", AI, "Home server must be idle for", "So that a job between two steps of another program does not disturb it.", Number(20, 0, 120, "s")),
-    Spec("ai_local", AI, "Use this computer when the home server is away", "Off: a photo stays unread until you press Read again.", Switch(true)),
-    Spec("ai_model", AI, "Model on this computer", "A model that Ollama has here, and that sees photos.", Text("gemma4:e2b")),
-    Spec("ai_think", AI, "The model on this computer thinks first", "More exact, but much slower. The home server never thinks first: it was as good without.", Switch(true)),
-    Spec("ai_keep", AI, "Keep the model loaded for", "The next photo starts sooner. It uses memory meanwhile.", Number(30, 0, 240, "min")),
-    Spec("ai_width", AI, "Width of a photo for the model", "Wider: small print is easier to read, and it takes longer.", Number(896, 448, 1600, "px")),
-    Spec("ai_minutes", AI, "Longest time for one photo", "Then the photo counts as not read. The wait for the home server comes on top.", Number(45, 5, 120, "min")),
-    Spec("ai_auto", AI, "Suggest categories by itself", "After a bank fetch. Off: only when you ask.", Switch(true)),
-    Spec("poster_auto", PIC, "Find film posters by itself", "Only the name of the film goes out.", Switch(true)),
-    Spec("item_cut", PIC, "Cut product photos out of bills by itself", "Off: only with \"Cut product photos again\" on a bill.", Switch(true)),
-    Spec("otp_clipboard", BANK, "Take bank codes from this computer's clipboard", "Only during your own fetch, and only when the bank's own setting allows it too.", Switch(true)),
+    Spec("ai_auto", ALONE, "Suggest categories", "After a bank fetch. Off: only when you ask.", Switch(true)),
+    Spec("poster_auto", ALONE, "Find film posters", "Only the name of the film goes out.", Switch(true)),
+    Spec("item_cut", ALONE, "Cut product photos out of bills", "Off: only with \"Cut product photos again\" on a bill.", Switch(true)),
+    Spec("ai_home", HOME, "Use the home server first", "When it does not answer, this computer does the work.", Switch(true)),
+    Spec("home_url", HOME, "Address of the home server", "An address in your own network. Another address needs its key again.", Home("url", false)),
+    Spec("home_key", HOME, "Key of the home server", "It is saved, but never shown again.", Home("key", true)),
+    Spec("ai_photo_models", HOME, "Home models that may read photos", "The start of the model's name. Others see photos too, but read bills badly.", Text("qwen3.5")),
+    Spec("ai_wait", HOME, "Wait for a busy home server", "After this time, this computer does the work. From 10 minutes on, a photo also waits while the server has a model that sees no photos.", Number(3, 0, 90, "min")),
+    Spec("ai_quiet", HOME, "Home server must be idle for", "So that a job between two steps of another program does not disturb it.", Number(20, 0, 120, "s")),
+    Spec("ai_local", HERE, "Use this computer when the home server is away", "Off: a photo stays unread until you press Read again.", Switch(true)),
+    Spec("ai_model", HERE, "Model on this computer", "A model that Ollama has here, and that sees photos.", Text("gemma4:e2b")),
+    Spec("ai_think", HERE, "The model on this computer thinks first", "More exact, but much slower. The home server never thinks first: it was as good without.", Switch(true)),
+    Spec("ai_keep", HERE, "Keep the model loaded for", "The next photo starts sooner. It uses memory meanwhile.", Number(30, 0, 240, "min")),
+    Spec("ai_width", HERE, "Width of a photo for the model", "Wider: small print is easier to read, and it takes longer.", Number(896, 448, 1600, "px")),
+    Spec("ai_minutes", HERE, "Longest time for one photo", "Then the photo counts as not read. The wait for the home server comes on top.", Number(45, 5, 120, "min")),
+    Spec("otp_clipboard", CODES, "Take bank codes from this computer's clipboard", "For all banks, only during your own fetch. Each bank also has a switch of its own.", Switch(true)),
     Spec("fetch_minutes", SERVER, "Longest time for one bank fetch", "", Number(45, 5, 120, "min")),
     Spec("poster_media", SERVER, "Media server for posters", "A program on this computer that knows films. Empty: Wikipedia only.", Text("")),
     Spec("widget_import", SERVER, "Bring bills from the old Pennywise", "Each time you unlock, when the widget has new ones.", Switch(true)),
@@ -63,9 +71,9 @@ const SPECS: &[Spec] = &[
 /// What the program fixes. Shown, so that it is no secret; a change needs a new version.
 #[rustfmt::skip]
 const FIXED: &[(&str, &str)] = &[
-    ("Banks fetched at the same time", "3"),
+    ("Banks fetched at the same time", "5, while there is memory"),
     ("Photos read at the same time", "1"),
-    ("Fetch records kept for each bank", "10, with up to 16 pictures each"),
+    ("Fetch records kept for each bank", "10, with up to 60 pictures each"),
     ("Largest photo of a bill", "12 MB"),
     ("Photos saved on a device for offline use", "200 MB"),
     ("Shortest password", "12 characters"),
@@ -170,7 +178,7 @@ impl Set {
             .filter(|s| admin || s.1 != SERVER)
             .map(|s| {
                 let set = if s.1 == SERVER { everybody } else { self };
-                let mut v = json!({ "key": s.0, "group": s.1, "name": s.2, "help": s.3,
+                let mut v = json!({ "key": s.0, "page": s.1.0, "group": s.1.1, "fine": FINE.contains(&s.0), "name": s.2, "help": s.3,
                     "value": set.get(s.0), "default": default_of(s) });
                 match s.4 {
                     Switch(_) => v["kind"] = json!("switch"),

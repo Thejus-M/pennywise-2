@@ -29,11 +29,14 @@
 		if (!at) return;
 		await tick();
 		let el = document.getElementById(at);
-		if (!el) {
-			await new Promise((ok) => setTimeout(ok, 500)); // the section still loads its data
+		// The section may still load its data.
+		for (let i = 0; !el && i < 12; i++) {
+			await new Promise((ok) => setTimeout(ok, 150));
 			el = document.getElementById(at);
 		}
 		if (!el) return;
+		const fold = el.closest('details') ?? el.querySelector('details');
+		if (fold) fold.open = true;
 		el.scrollIntoView({ block: 'center' });
 		el.classList.add('found');
 		setTimeout(() => el.classList.remove('found'), 1600);

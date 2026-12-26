@@ -2,24 +2,32 @@
 // the page and Ctrl+K read this one list.
 import type { IconName } from '#lib/ui/Icon.svelte';
 
-export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'calendar' | 'app' | 'security' | 'people' | 'about' | 'pages' | 'records' | 'advanced' | 'developer';
-export type Section = { id: SectionId; name: string; icon: IconName; only?: 'admin' | 'developer'; /** Not in the list: only a search or a link leads to it. */ quiet?: boolean; /** The section that leads to it. */ under?: SectionId };
+export type SectionId = 'look' | 'banks' | 'rules' | 'cleanup' | 'ai' | 'times' | 'calendar' | 'app' | 'security' | 'people' | 'server' | 'about' | 'pages' | 'records' | 'developer';
+export const GROUPS = ['This device', 'Money', 'Bills and AI', 'Server', 'More'] as const;
+export type Section = { id: SectionId; name: string; icon: IconName; group: (typeof GROUPS)[number]; /** One line under the name. */ help: string; only?: 'admin' | 'developer'; /** Not in the list: only a search or a link leads to it. */ quiet?: boolean; /** The section that leads to it. */ under?: SectionId };
 export const SECTIONS: Section[] = [
-	{ id: 'look', name: 'Look', icon: 'eye' },
-	{ id: 'banks', name: 'Banks', icon: 'bank' },
-	{ id: 'rules', name: 'Rules', icon: 'rule' },
-	{ id: 'cleanup', name: 'Clean up', icon: 'sparkle' },
-	{ id: 'ai', name: 'Local AI', icon: 'clock' },
-	{ id: 'calendar', name: 'Calendar', icon: 'calendar' },
-	{ id: 'app', name: 'App and offline', icon: 'phone' },
-	{ id: 'security', name: 'Security', icon: 'lock' },
-	{ id: 'people', name: 'People', icon: 'users', only: 'admin' },
-	{ id: 'advanced', name: 'Advanced', icon: 'grid' },
-	{ id: 'about', name: 'Privacy and about', icon: 'info' },
-	{ id: 'pages', name: 'More pages', icon: 'layers' },
-	{ id: 'records', name: 'Fetch records', icon: 'clock', quiet: true, under: 'about' },
-	{ id: 'developer', name: 'Developer', icon: 'hash', only: 'developer' }
+	{ id: 'look', name: 'Look', icon: 'eye', group: 'This device', help: 'Theme, colour, text size' },
+	{ id: 'security', name: 'Security', icon: 'lock', group: 'This device', help: 'Password, fingerprint, lock' },
+	{ id: 'app', name: 'App and offline', icon: 'phone', group: 'This device', help: 'Install, saved data' },
+	{ id: 'banks', name: 'Banks', icon: 'bank', group: 'Money', help: 'Logins, codes, fetch records' },
+	{ id: 'rules', name: 'Rules', icon: 'rule', group: 'Money', help: 'Categories by themselves' },
+	{ id: 'cleanup', name: 'Clean up', icon: 'join', group: 'Money', help: 'Saved twice, transfers' },
+	{ id: 'calendar', name: 'Calendar', icon: 'calendar', group: 'Money', help: 'Card due dates' },
+	{ id: 'ai', name: 'AI and pictures', icon: 'sparkle', group: 'Bills and AI', help: 'What reads your bills' },
+	{ id: 'people', name: 'People', icon: 'users', group: 'Server', help: 'Invite, turn off a login', only: 'admin' },
+	{ id: 'server', name: 'This server', icon: 'store', group: 'Server', help: 'Values for everybody', only: 'admin' },
+	{ id: 'pages', name: 'More pages', icon: 'layers', group: 'More', help: 'Items, People, Vehicles, Activity' },
+	{ id: 'about', name: 'Privacy and about', icon: 'info', group: 'More', help: 'What leaves this PC, limits, version' },
+	{ id: 'developer', name: 'Developer', icon: 'hash', group: 'More', help: 'For the owner', only: 'developer' },
+	{ id: 'records', name: 'Fetch records', icon: 'clock', group: 'Money', help: '', quiet: true, under: 'banks' },
+	{ id: 'times', name: 'How long the AI takes', icon: 'clock', group: 'Bills and AI', help: '', quiet: true, under: 'ai' }
 ];
+/** Settings had a page "Advanced": where each of its values is now. */
+export const fromAdvanced = (hash: string) => {
+	const at = hash.replace(/^#/, '');
+	const s = SETTINGS.find((x) => x.at === at);
+	return `/settings/${s?.section ?? 'ai'}${s ? '#' + at : ''}`;
+};
 
 /** Pages that are used now and then: they are here and in Ctrl+K, not in the side bar. */
 export const PAGES: { href: string; name: string; icon: IconName; help: string; words: string }[] = [
@@ -58,13 +66,13 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Fetch records', section: 'records', words: 'fetch log error failed what happened steps pictures photos bank page history' },
 	{ name: 'Remove a bank', section: 'banks', words: 'delete disconnect forget login' },
 	{ name: 'Read the credit card too', section: 'banks', words: 'axis card' },
-	{ name: "Paste the code from this PC's clipboard", section: 'banks', words: 'otp sms copy' },
+	{ name: 'Paste the code for one bank', section: 'banks', words: 'sms this bank only' },
 	{ name: 'Tell me to fetch after', section: 'banks', at: 'fetch-after', words: 'stale old remind reminder days grey dot' },
 	{ name: 'Rules', section: 'rules', words: 'automatic category payee when then sort' },
 	{ name: 'Add a rule', section: 'rules', at: 'add-rule', words: 'new automatic category trip reviewed' },
 	{ name: 'Payments saved twice', section: 'cleanup', at: 'copies', words: 'duplicate copy double same fix' },
 	{ name: 'Find transfers', section: 'cleanup', at: 'transfers', words: 'own accounts moved money between' },
-	{ name: 'How long the AI takes', section: 'ai', at: 'usual', words: 'time seconds minutes model llm gemma ollama speed slow list log reader generate' },
+	{ name: 'How long the AI takes', section: 'times', at: 'usual', words: 'time seconds minutes model llm gemma ollama speed slow list log reader generate' },
 	{ name: 'Card due dates in your calendar', section: 'calendar', words: 'feed google iphone reminder subscribe ics link bill' },
 	{ name: 'Install the app', section: 'app', words: 'home screen icon pwa phone window' },
 	{ name: 'Saved for offline use', section: 'app', words: 'no internet photos cache storage' },
@@ -73,14 +81,20 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Fingerprint', section: 'security', at: 'fingerprint', words: 'finger face biometric passkey unlock vault screen lock' },
 	{ name: 'Two-step codes', section: 'security', at: 'two-step', words: '2fa totp otp authenticator backup codes' },
 	{ name: 'Sign out other devices', section: 'security', at: 'devices', words: 'lost phone sessions log out logout everywhere' },
-	{ name: 'Home server for the AI', section: 'advanced', at: 'ai_home', words: 'llm model llama qwen address key url server wait busy' },
-	{ name: 'Model on this computer', section: 'advanced', at: 'ai_model', words: 'llm ollama gemma think local ai width time' },
-	{ name: 'Film posters', section: 'advanced', at: 'poster_auto', words: 'movie poster media server wikipedia picture' },
-	{ name: 'Cut product photos', section: 'advanced', at: 'item_cut', words: 'item pictures crop bill' },
-	{ name: 'Longest bank fetch', section: 'advanced', at: 'fetch_minutes', words: 'time limit timeout' },
-	{ name: 'Bills from the old Pennywise', section: 'advanced', at: 'widget_import', words: 'widget import receipts' },
-	{ name: 'Lock an unused vault', section: 'advanced', at: 'lock_minutes', words: 'idle timeout server minutes' },
-	{ name: 'Fixed limits', section: 'advanced', at: 'fixed', words: 'limit maximum days refund transfer photo size attempts' },
+	{ name: 'Home server for the AI', section: 'ai', at: 'ai_home', words: 'llm model llama qwen address key url server wait busy' },
+	{ name: 'Model on this computer', section: 'ai', at: 'ai_model', words: 'llm ollama gemma think local ai width time' },
+	{ name: 'Film posters', section: 'ai', at: 'poster_auto', words: 'movie poster media server wikipedia picture' },
+	{ name: 'Cut product photos', section: 'ai', at: 'item_cut', words: 'item pictures crop bill' },
+	{ name: 'Longest bank fetch', section: 'server', at: 'fetch_minutes', words: 'time limit timeout' },
+	{ name: 'Bills from the old Pennywise', section: 'server', at: 'widget_import', words: 'widget import receipts' },
+	{ name: 'Lock an unused vault', section: 'server', at: 'lock_minutes', words: 'idle timeout server minutes' },
+	{ name: 'Suggest categories', section: 'ai', at: 'ai_auto', words: 'llm ai guess automatic category by itself' },
+	{ name: 'Ask the AI again', section: 'ai', words: 'categories guess better model' },
+	{ name: 'Width of a photo for the AI', section: 'ai', at: 'ai_width', words: 'fine tuning resolution pixel size bill' },
+	{ name: 'Wait for a busy home server', section: 'ai', at: 'ai_wait', words: 'fine tuning minutes llm queue' },
+	{ name: 'Codes from the clipboard', section: 'banks', at: 'otp_clipboard', words: 'otp paste copy sms code' },
+	{ name: 'Media server for posters', section: 'server', at: 'poster_media', words: 'fine tuning film movie kodi library' },
+	{ name: 'Fixed limits', section: 'about', at: 'fixed', words: 'limit maximum days refund transfer photo size attempts' },
 	{ name: 'Invite someone', section: 'people', at: 'invite', words: 'new user family link person add' },
 	{ name: 'Turn off a login', section: 'people', words: 'disable block user' },
 	{ name: "Erase a person's data", section: 'people', words: 'delete clear wipe' },

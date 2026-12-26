@@ -37,7 +37,7 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 
 from . import config
-from ..guard import dump
+from ..guard import FetchError, dump, mask_digits
 
 # A figure is money only when it carries a currency mark or two decimals.
 # Without that rule the "2026" of "05 NOV 2026" reads as ₹2,026.
@@ -521,7 +521,56 @@ def _click_text(page: Page, pattern: re.Pattern) -> bool:
     return False
 
 
-def open_transactions(page: Page) -> bool:
+# YONO's own card pages. The list is a component of its own, which SBI fills some seconds after the
+# page opens, or never: then the page stays without it, or shows an error box over it. A click on the
+# card asks for it again.
+YONO_CARD = "app-credit-cards, app-cc-landing-page"
+YONO_LIST = "app-cc-transaction-history"
+YONO_ROWS = "app-transaction-columns table tbody tr"
+YONO_FACE = ".cc-card.active:visible"
+YONO_ERROR = "app-error-pop-up:visible"
+LIST_TRIES = 3
+LIST_WAIT_MS = 20000
+
+
+def _yono_list(page: Page, on_status=None) -> None:
+    """Click the card, then its transactions, and wait until the list is there."""
+    say = lambda m: on_status and on_status("reading-transactions", m)  # noqa: E731
+    said = ""
+    for n in range(1, LIST_TRIES + 1):
+        face = page.locator(YONO_FACE).first
+        if face.count():
+            with suppress(PlaywrightError):
+                face.scroll_into_view_if_needed(timeout=5000)
+                face.click(timeout=8000)
+                page.wait_for_timeout(1000)
+        if not page.locator(YONO_LIST).count():
+            say("Opening the transactions of the SBI card…")
+            _click_text(page, TRANSACTIONS_LINK)
+        say(f"Waiting for the list of the SBI card{f' (try {n} of {LIST_TRIES})' if n > 1 else ''}…")
+        with suppress(PlaywrightError):
+            page.locator(f"{YONO_ROWS}, {YONO_ERROR}").first.wait_for(state="visible", timeout=LIST_WAIT_MS)
+        box = page.locator(YONO_ERROR).first
+        if box.count():
+            said = mask_digits(_clean(box.inner_text(timeout=3000)))[:120]
+            say(f"SBI said: {said}")
+            with suppress(PlaywrightError):
+                box.locator("button:visible").first.click(timeout=5000)
+            page.wait_for_timeout(3000 * n)
+            continue
+        if page.locator(YONO_ROWS).count():
+            page.wait_for_timeout(1000)
+            return
+    if said:
+        raise FetchError(f"SBI did not show the card's transactions, {LIST_TRIES} times. SBI said: \"{said}\"")
+    raise FetchError(f"SBI opened the card, but its list of transactions did not come, {LIST_TRIES} times. "
+                     f"Try again later (page saved to output/{dump(page, config.OUTPUT_DIR, 'card-list')}).")
+
+
+def open_transactions(page: Page, on_status=None) -> bool:
+    if page.locator(YONO_CARD).count():
+        _yono_list(page, on_status)
+        return True
     return _click_text(page, TRANSACTIONS_LINK)
 
 
@@ -775,7 +824,7 @@ def read_card(page: Page, on_status=None, full: bool = False) -> Card:
 
     if on_status:
         on_status("reading-transactions", "Reading the credit card's transactions…")
-    open_transactions(page)
+    open_transactions(page, on_status)
     if not card.last4:
         card.last4 = summary_from_text(page.locator("body").inner_text()).get("last4", "")
 

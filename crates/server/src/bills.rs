@@ -294,6 +294,11 @@ pub async fn upload(
         })
         .await?;
     db.changed().await;
+    if new {
+        // The small copy is ready before the list asks for it.
+        let (db, id) = (db.clone(), id.clone());
+        tokio::spawn(async move { small_photo(db, Path(id)).await.map(drop) });
+    }
     if new && q.read != Some(0) {
         spawn_read(st, db, id.clone());
     }
@@ -418,10 +423,86 @@ pub async fn photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
     let (mime, bytes) = db
         .read(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
         .await?;
+    Ok(picture(&mime, bytes))
+}
+
+/// `GET /api/v1/bills/{id}/photo/small`: the photo for a list. It is made one time and kept in the vault.
+pub async fn small_photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
+    let id2 = id.clone();
+    let (blob, jpeg) = db
+        .read(move |v| bill::small_photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found))
+        .await?;
+    if let Some(j) = jpeg.as_ref().filter(|j| !j.is_empty()) {
+        return Ok(picture("image/jpeg", j.clone()));
+    }
+    let (mime, bytes) = db
+        .read(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
+        .await?;
+    if jpeg.is_some() {
+        return Ok(picture(&mime, bytes));
+    }
+    // A big photo takes tens of MB while it is open: two at a time.
+    static TWO: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _turn = TWO.acquire().await;
+    let (bytes, small) = tokio::task::spawn_blocking(move || {
+        let s = smaller(&bytes);
+        (bytes, s)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let keep = small.clone().unwrap_or_default();
+    // The answer does not wait for a save that is running.
+    tokio::spawn(async move {
+        let _ = db
+            .aside(move |v| Ok(bill::put_small(&v.blobs, &blob, &keep)?))
+            .await;
+    });
+    Ok(match small {
+        Some(j) => picture("image/jpeg", j),
+        None => picture(&mime, bytes),
+    })
+}
+
+/// The widest and the highest a small copy may be: a tile of a phone with a sharp screen.
+const SMALL: (u32, u32) = (480, 960);
+
+/// A smaller JPEG of a photo, the right way up. None: it does not open, or it is small already.
+fn smaller(photo: &[u8]) -> Option<Vec<u8>> {
+    use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+    if photo.len() < 60_000 {
+        return None;
+    }
+    let mut r = ImageReader::new(std::io::Cursor::new(photo))
+        .with_guessed_format()
+        .ok()?;
+    // A small file can say that it is huge.
+    let mut most = Limits::default();
+    most.max_image_width = Some(20_000);
+    most.max_image_height = Some(20_000);
+    most.max_alloc = Some(256 * 1024 * 1024);
+    r.limits(most);
+    let mut d = r.into_decoder().ok()?;
+    let turn = d.orientation().ok()?;
+    let mut i = DynamicImage::from_decoder(d).ok()?;
+    i.apply_orientation(turn);
+    let i = if i.width() > SMALL.0 || i.height() > SMALL.1 {
+        i.thumbnail(SMALL.0, SMALL.1)
+    } else {
+        i
+    };
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80)
+        .encode_image(&i.into_rgb8())
+        .ok()?;
+    (out.len() < photo.len()).then_some(out)
+}
+
+/// The photo of a bill never changes, so the browser may keep it for a day.
+fn picture(mime: &str, bytes: Vec<u8>) -> Response {
     let mut h = HeaderMap::new();
     h.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("image/jpeg")),
+        HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("image/jpeg")),
     );
     h.insert(
         header::CACHE_CONTROL,
@@ -431,7 +512,7 @@ pub async fn photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    Ok((h, bytes).into_response())
+    (h, bytes).into_response()
 }
 
 /// `GET /api/v1/bills/{id}/photo/info`: size, camera and time taken.
@@ -1384,4 +1465,28 @@ pub(crate) async fn run_reader(
     let _ = child.start_kill();
     let _ = child.wait().await;
     out.unwrap_or_else(|_| Err("reading the bill took too long".into()))
+}
+
+#[cfg(test)]
+mod small_tests {
+    use super::*;
+
+    #[test]
+    fn a_small_copy_is_small_and_a_bad_photo_gives_none() {
+        // Noise, so that the file is as big as a real photo.
+        let mut n = 7u32;
+        let i = image::RgbImage::from_fn(1500, 3000, |_, _| {
+            n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            image::Rgb([(n >> 16) as u8, (n >> 20) as u8, (n >> 24) as u8])
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        i.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let s = smaller(&png).unwrap();
+        let back = image::load_from_memory(&s).unwrap();
+        assert_eq!((back.width(), back.height()), (480, 960));
+        assert!(s.len() * 4 < png.len());
+        assert!(smaller(&png[..70_000]).is_none());
+        assert!(smaller(&[0xFF; 80_000]).is_none());
+    }
 }

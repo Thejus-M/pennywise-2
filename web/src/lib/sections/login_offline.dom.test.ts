@@ -68,9 +68,59 @@ test('logged out from another device: the finger check that hears it is the last
 	globalThis.fetch = vi.fn(async () => json({ error: 'unauthenticated', message: 'log in first' }, 401)) as any;
 	await expect(finger.unlock('anu')).rejects.toThrow();
 	globalThis.fetch = none;
-	expect(await finger.unlock('anu')).toBe('nothing');
+	expect(await finger.unlock('anu')).toBe('out');
 	expect(opens).not.toHaveBeenCalled();
 	opens.mockRestore();
+});
+
+test('another window logged out: the button that still stands here opens nothing', async () => {
+	const opens = vi.spyOn(device, 'enterFinger').mockResolvedValue(true);
+	const asked: string[] = [];
+	globalThis.fetch = vi.fn(async (u: any) => {
+		asked.push(String(u));
+		return json(/session/.test(String(u)) ? { unlocked: false, username: 'anu', csrf: 'x' } : { unlocked: true });
+	}) as any;
+	(navigator.credentials.get as any).mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'NotAllowedError' }));
+	const onlogin = vi.fn();
+	const app = mount(Login, { target: document.body, props: { onlogin } });
+	await settle();
+	const b = [...document.querySelectorAll('button')].find((x) => /fingerprint/i.test(x.textContent ?? ''))!;
+	expect(b).toBeTruthy();
+	logOutHere();
+	b.click();
+	await settle();
+	expect(asked.some((u) => /fingerprint\/unlock/.test(u))).toBe(false);
+	expect(onlogin).not.toHaveBeenCalled();
+	expect(opens).not.toHaveBeenCalled();
+	unmount(app);
+	opens.mockRestore();
+});
+
+test('the right password ends the log out also when the next answer does not come', async () => {
+	finger.loggedOut();
+	const enters = vi.spyOn(device, 'enter').mockResolvedValue(undefined as any);
+	let logged = false;
+	globalThis.fetch = vi.fn(async (u: any) => {
+		if (/auth\/login/.test(String(u))) return (logged = true), json({ username: 'anu', csrf: 'x', unlocked: true });
+		if (logged && /session/.test(String(u))) throw new TypeError('no network');
+		return json({ error: 'unauthenticated', message: 'log in first' }, 401);
+	}) as any;
+	const onlogin = vi.fn();
+	const app = mount(Login, { target: document.body, props: { onlogin } });
+	await settle();
+	const [u, p] = document.querySelectorAll('input');
+	for (const [el, v] of [[u, 'Anu'], [p, 'pw']] as const) {
+		el.value = v;
+		el.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+	flushSync();
+	document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+	await settle();
+	expect(onlogin).toHaveBeenCalled();
+	expect(finger.offlineUser()).toBe('anu');
+	expect(enters).toHaveBeenCalledWith('anu', 'pw');
+	unmount(app);
+	enters.mockRestore();
 });
 
 test('only the proxy answers (502): the finger and the password open the saved data', async () => {

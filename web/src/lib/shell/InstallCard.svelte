@@ -18,7 +18,7 @@
 </script>
 
 <section class="card">
-	<h2>App on this device</h2>
+	<h3>App on this device</h3>
 	{#if install.inApp}
 		<p class="cap">You use the installed app.</p>
 	{:else if install.done}
@@ -38,7 +38,9 @@
 	{:else}
 		<p class="cap">Open the browser menu and choose "Install app" or "Install pennywise". If it says "Open in pennywise", it is installed already.</p>
 	{/if}
-	<h3 class="sub-h">Saved for offline use</h3>
+</section>
+<section class="card" id="saved">
+	<h3>Saved for offline use</h3>
 	{#if device.ready()}
 		<p class="cap">{store.cachedAt ? `Your payments, saved ${ago(store.cachedAt, store.now)}` : 'Nothing yet'}{photos ? `, and ${photos} ${photos === 1 ? 'photo' : 'photos'}` : ''}. All of it is encrypted. After a log out, only your password opens it, also when the server is off.</p>
 	{:else if way === 'safe'}
@@ -49,9 +51,7 @@
 </section>
 
 <style>
-	.card { padding: 16px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--hairline); display: grid; gap: 10px; justify-items: start; scroll-margin-top: 16px; }
-	h2 { margin: 0; font-size: 15px; font-weight: 700; }
-	h3 { margin: 6px 0 0; font-size: 13px; font-weight: 650; color: var(--dim-1); }
-	p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--dim-1); overflow-wrap: anywhere; }
+	.card { justify-items: start; }
+	p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--dim-1); overflow-wrap: anywhere; }
 	a { color: var(--accent-text); }
 </style>

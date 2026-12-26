@@ -16,6 +16,7 @@
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import SettingRow from '#lib/settings/SettingRow.svelte';
+	import { tune } from '#lib/settings/tune.svelte.ts';
 
 	const NAMES: Record<string, string> = { sbi: 'SBI', hdfc: 'HDFC', icici: 'ICICI', axis: 'Axis', indmoney: 'INDmoney' };
 	const QR = ['hdfc', 'icici'];
@@ -238,7 +239,8 @@
 {/snippet}
 
 {#snippet pasteBox(on: boolean, set: (on: boolean) => void)}
-	<Switch label="Paste the OTP from this PC's clipboard" hint="When the bank asks for a code and one of the right length is copied here, it is sent by itself." checked={on} onchange={set} />
+	{@const off = tune.value('otp_clipboard') === false}
+	<Switch label="Take the code from this PC's clipboard" hint={off ? 'Off for all banks: see Codes from the bank, below.' : 'When this bank asks for a code and one of the right length is copied here, it is sent by itself.'} checked={on && !off} disabled={off} onchange={set} />
 {/snippet}
 
 {#snippet sbiAnswers(saved: string[])}

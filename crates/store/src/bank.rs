@@ -259,7 +259,7 @@ pub struct FetchLog<'a> {
 
 /// Keep one fetch in the log. blobs.db refuses deletes, so the log is a ring
 /// of `LOG_KEPT` slots per bank: the newest fetch overwrites the oldest.
-pub fn log_fetch(blobs: &Connection, connector_id: &str, l: &FetchLog) -> crate::Result<()> {
+pub fn log_fetch(blobs: &Connection, connector_id: &str, l: &FetchLog) -> crate::Result<i64> {
     let seq: i64 = blobs.query_row(
         "SELECT coalesce(max(seq), 0) + 1 FROM fetch_log WHERE connector_id = ?1",
         [connector_id],
@@ -285,7 +285,8 @@ pub fn log_fetch(blobs: &Connection, connector_id: &str, l: &FetchLog) -> crate:
             l.result.map(Value::to_string),
         ],
     )?;
-    Ok(())
+    empty_photos(blobs, connector_id, Some(seq % LOG_KEPT))?;
+    Ok(seq)
 }
 
 /// One picture of the bank's page after the login, for the fetch log.
@@ -297,32 +298,30 @@ pub struct FetchPhoto {
 }
 
 /// Most pictures kept of one fetch, and the largest one.
-pub const PHOTOS_KEPT: usize = 16;
+pub const PHOTOS_KEPT: usize = 60;
 pub const MAX_PHOTO: usize = 600 * 1024;
 
-/// Keep the pictures of the newest fetch of a bank (call it right after `log_fetch`).
-/// Every picture place of its slot is written, so nothing of the older fetch stays.
-pub fn save_photos(
+/// Keep some pictures of the fetch `seq`, the first of them at place `from`. `log_fetch` emptied its slot.
+pub fn add_photos(
     blobs: &Connection,
     connector_id: &str,
+    seq: i64,
+    from: usize,
     photos: &[FetchPhoto],
 ) -> crate::Result<()> {
-    let seq: i64 = blobs.query_row(
-        "SELECT coalesce(max(seq), 0) FROM fetch_log WHERE connector_id = ?1",
-        [connector_id],
-        |r| r.get(0),
-    )?;
-    let slot = seq % LOG_KEPT;
-    empty_photos(blobs, connector_id, Some(slot))?;
-    for (n, p) in photos.iter().take(PHOTOS_KEPT).enumerate() {
-        blobs.execute(
+    let one = blobs.unchecked_transaction()?;
+    for (n, p) in photos.iter().enumerate().map(|(n, p)| (from + n, p)) {
+        if n >= PHOTOS_KEPT {
+            break;
+        }
+        one.execute(
             "INSERT INTO fetch_photo (connector_id, slot, n, seq, taken_at, step, jpeg) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
              ON CONFLICT (connector_id, slot, n) DO UPDATE SET seq = excluded.seq, \
                taken_at = excluded.taken_at, step = excluded.step, jpeg = excluded.jpeg",
             params![
                 connector_id,
-                slot,
+                seq % LOG_KEPT,
                 n as i64,
                 seq,
                 p.taken_at,
@@ -331,6 +330,7 @@ pub fn save_photos(
             ],
         )?;
     }
+    one.commit()?;
     Ok(())
 }
 

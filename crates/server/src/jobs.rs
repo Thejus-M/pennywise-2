@@ -2,10 +2,11 @@
 //! for one user, relays its OTP and CAPTCHA questions and its login QR codes,
 //! and commits what it read as one `import.commit` command.
 //!
-//! - One job per bank at a time; several banks of one user run together. The
-//!   logins go one after the other (one person, one phone, and codes expire):
-//!   the next bank starts when the one before says `logged_in`, or ends. At
-//!   most `SEATS` browsers run on this PC. The web app polls the jobs' state.
+//! - One job per bank at a time; several banks run together, their logins
+//!   too (the owner's order of 2026-12-26). A code goes to a bank by itself only
+//!   when no other bank can be the one that sent it. At most `SEATS` browsers run
+//!   on this PC, and one more starts only while there is memory for it. The web
+//!   app polls the jobs' state.
 //! - The bank login goes only in the `hello` line on the fetcher's stdin; the
 //!   fetcher runs with a cleared environment and no secret in argv.
 //! - The fetcher's stderr (its own log) is read and dropped: it can hold bank
@@ -29,10 +30,13 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::mpsc;
 
-/// Browsers that run at the same time on this PC (each takes about 1 GB).
-const SEATS: usize = 3;
+/// Browsers that run at the same time on this PC: one for each bank there is.
+const SEATS: usize = 5;
+/// What a browser takes, and how long it needs to take it.
+const SEAT_MB: u64 = 900;
+const SEAT_GROWS: Duration = Duration::from_secs(10);
 /// How long a stopped fetcher may take to leave the bank by itself.
 const STOP_WAIT: Duration = Duration::from_secs(10);
 /// How long a finished fetch waits for a locked vault, so a logout during the
@@ -61,7 +65,7 @@ pub struct JobView {
     pub kind: &'static str,
     pub connector_id: String,
     /// waiting, running, need_otp, need_input, qr, saving, done, failed, cancelled.
-    /// `waiting`: another bank logs in first, or no browser is free.
+    /// `waiting`: this PC has no memory for one more browser yet.
     /// `qr`: the fetcher shows a login QR code (`need.png_b64`, `need.expires_at`)
     /// and waits for the user to scan it with the bank's app. Nothing is sent
     /// back; the status returns to `running` with the fetcher's next message.
@@ -133,6 +137,18 @@ impl Job {
             ));
         }
     }
+    /// One click of the fetcher. The same one again and again (Next, Next) is one line, and the last
+    /// lines of the log stay free for the steps.
+    fn note_detail(&self, msg: &str) {
+        let full = {
+            let g = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+            let last = g.last().and_then(|l| l.get(9..));
+            g.len() >= LOG_STEPS - 100 || last.is_some_and(|l| msg.starts_with(l))
+        };
+        if !full {
+            self.note(msg);
+        }
+    }
     /// A picture for the fetch log. Only after the login, and not while the bank asks something:
     /// the fetcher marks no such page, and this side does not trust it alone. `failed`: the page a
     /// failed fetch stopped on, a login page too; the fetcher covers what was typed and every code.
@@ -201,47 +217,78 @@ impl Job {
     }
 }
 
+/// The browsers of this PC: how many run, and when the newest ones started.
+#[derive(Default)]
+struct Seats(Mutex<(usize, Vec<std::time::Instant>)>);
+
+struct Seat(Arc<Seats>);
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner).0 -= 1;
+    }
+}
+
+/// May one more browser start? `growing`: those that started just now and do not have all their
+/// memory yet. The first one always may.
+fn may_start(running: usize, growing: usize, free_mb: Option<u64>) -> bool {
+    running == 0
+        || (running < SEATS && free_mb.is_none_or(|mb| mb >= SEAT_MB * (growing as u64 + 1)))
+}
+
+/// Memory that programs can still get, in MB.
+fn free_mb() -> Option<u64> {
+    let all = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = all.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    Some(
+        line.trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse::<u64>()
+            .ok()?
+            / 1024,
+    )
+}
+
+impl Seats {
+    async fn take(self: &Arc<Self>) -> Seat {
+        loop {
+            {
+                let mut g = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+                g.1.retain(|t| t.elapsed() < SEAT_GROWS);
+                if may_start(g.0, g.1.len(), free_mb()) {
+                    g.0 += 1;
+                    g.1.push(std::time::Instant::now());
+                    return Seat(self.clone());
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+}
+
 /// The jobs of one vault: the last one of each bank, in the order they started.
+#[derive(Default)]
 struct VaultJobs {
     jobs: Vec<Arc<Job>>,
-    /// One login at a time.
-    login: Arc<Semaphore>,
     sent: Arc<Mutex<HashSet<String>>>,
 }
 
-impl Default for VaultJobs {
-    fn default() -> Self {
-        VaultJobs {
-            jobs: Vec::new(),
-            login: Arc::new(Semaphore::new(1)),
-            sent: Default::default(),
-        }
-    }
-}
-
+#[derive(Default)]
 pub struct Jobs {
     by_vault: Mutex<HashMap<String, VaultJobs>>,
-    seats: Arc<Semaphore>,
-}
-
-impl Default for Jobs {
-    fn default() -> Self {
-        Jobs {
-            by_vault: Default::default(),
-            seats: Arc::new(Semaphore::new(SEATS)),
-        }
-    }
+    seats: Arc<Seats>,
 }
 
 impl Jobs {
-    fn gate(&self, vault_id: &str) -> Arc<Semaphore> {
-        let mut g = self.by_vault.lock().unwrap_or_else(PoisonError::into_inner);
-        g.entry(vault_id.to_string()).or_default().login.clone()
-    }
-    /// How many banks of this vault wait for a one-time code now.
-    fn want_code(&self, vault_id: &str) -> usize {
-        let all = self.of(vault_id);
-        all.iter().filter(|j| j.view().status == "need_otp").count()
+    /// Can a code that comes now be for another bank than this one? One that asks for a code, or that
+    /// logs in: its code can be on the phone before its page asks. A QR login sends none.
+    fn code_of_another(&self, vault_id: &str, job: &Arc<Job>) -> bool {
+        self.of(vault_id).iter().any(|j| {
+            let v = j.view();
+            !Arc::ptr_eq(j, job)
+                && (v.status == "need_otp" || (v.status == "running" && !v.logged_in))
+        })
     }
     fn of(&self, vault_id: &str) -> Vec<Arc<Job>> {
         self.by_vault
@@ -607,28 +654,13 @@ fn follow(
 ) -> JobView {
     let view = job.view();
     let state = state.clone();
-    // In the queue now, not when the task first runs: the banks log in in the order asked for.
-    let mut queue = Box::pin(state.inner.jobs.gate(db.vault_id()).acquire_owned());
-    let mut first = std::future::Future::poll(
-        queue.as_mut(),
-        &mut std::task::Context::from_waker(std::task::Waker::noop()),
-    );
     tokio::spawn(async move {
-        let turn = async {
-            let login = match std::mem::replace(&mut first, std::task::Poll::Pending) {
-                std::task::Poll::Ready(p) => p,
-                std::task::Poll::Pending => queue.await,
-            }
-            .ok()?;
-            let seat = state.inner.jobs.seats.clone().acquire_owned().await.ok()?;
-            Some((login, seat))
-        };
         let turn = tokio::select! {
             biased;
             _ = job.stop.notified() => None,
-            t = turn => t,
+            s = state.inner.jobs.seats.take() => Some(s),
         };
-        let Some((login, _seat)) = turn.filter(|_| !job.abandoned.load(Ordering::Relaxed)) else {
+        let Some(_seat) = turn.filter(|_| !job.abandoned.load(Ordering::Relaxed)) else {
             job.set(|v| {
                 v.status = "cancelled";
                 v.error = Some("Fetch cancelled.".into());
@@ -672,16 +704,13 @@ fn follow(
             let mut sink = [0u8; 8192];
             while matches!(stderr.read(&mut sink).await, Ok(n) if n > 0) {}
         });
-        let ctx = Reading {
-            others: (state.clone(), db.vault_id().to_string()),
-            login: Mutex::new(Some(login)),
-        };
+        let others = (state.clone(), db.vault_id().to_string());
         let stopped = async {
             job.stop.notified().await;
             tokio::time::sleep(STOP_WAIT).await;
         };
         let outcome = tokio::select! {
-            o = tokio::time::timeout(limit, read_lines(&job, stdout, &ctx)) => o,
+            o = tokio::time::timeout(limit, read_lines(&job, stdout, &others)) => o,
             () = stopped => {
                 job.set(|v| {
                     v.status = "cancelled";
@@ -693,8 +722,7 @@ fn follow(
         };
         let _ = child.start_kill();
         let _ = child.wait().await;
-        // The next bank may log in while this one is saved.
-        drop(ctx);
+        // Another bank may start while this one is saved.
         drop(_seat);
         match outcome {
             Err(_) => job.set(|v| {
@@ -702,7 +730,10 @@ fn follow(
                 v.error = Some("The fetch took too long and was stopped.".into());
             }),
             Ok(Err(msg)) => job.set(|v| {
-                if !v.finished() {
+                if !v.finished() && job.stopping.load(Ordering::Relaxed) {
+                    v.status = "cancelled";
+                    v.error = Some("Fetch cancelled.".into());
+                } else if !v.finished() {
                     v.status = "failed";
                     v.error = Some(msg);
                 }
@@ -713,12 +744,6 @@ fn follow(
         save_log(&db, &job).await;
     });
     view
-}
-
-/// What the reading of one fetcher holds: the login turn, until it is logged in.
-struct Reading {
-    others: (AppState, String),
-    login: Mutex<Option<OwnedSemaphorePermit>>,
 }
 
 fn get_str(m: &Value, k: &str) -> Result<String, String> {
@@ -754,7 +779,7 @@ fn read_card<'a>(read: &'a mut Read, m: &Value) -> Result<&'a mut ReadCard, Stri
 async fn read_lines(
     job: &Arc<Job>,
     stdout: tokio::process::ChildStdout,
-    ctx: &Reading,
+    others: &(AppState, String),
 ) -> Result<(Read, Option<Vec<u8>>), String> {
     let mut reader = BufReader::new(stdout);
     let mut read = Read::default();
@@ -873,13 +898,18 @@ async fn read_lines(
             }
             "progress" => {
                 let msg = get_str(&m, "msg")?;
-                job.note(&msg);
+                if m.get("detail").and_then(Value::as_bool) == Some(true) {
+                    // A click or a field: for the log, and for the panel once the login is over (during
+                    // the login the panel waits for a step that is new).
+                    job.note_detail(&msg);
+                    if !job.view().logged_in {
+                        continue;
+                    }
+                } else {
+                    job.note(&msg);
+                }
                 if m.get("logged_in").and_then(Value::as_bool) == Some(true) {
                     job.set(|v| v.logged_in = true);
-                    ctx.login
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take();
                 }
                 job.set(|v| {
                     v.progress.push(msg.chars().take(200).collect());
@@ -903,7 +933,7 @@ async fn read_lines(
                 if let Some(argv) = job.clipboard.clone() {
                     let digits = m.get("digits").and_then(Value::as_u64).unwrap_or(6) as usize;
                     tokio::spawn(otp_from_clipboard(
-                        ctx.others.clone(),
+                        others.clone(),
                         job.clone(),
                         argv,
                         asks,
@@ -974,14 +1004,16 @@ async fn read_lines(
                     .and_then(Value::as_str)
                     .unwrap_or("The fetch failed.")
                     .to_string();
+                // The user stopped it: whatever broke in the fetcher after that is no failure.
+                let stopped = code == "cancelled" || job.stopping.load(Ordering::Relaxed);
                 job.set(|v| {
-                    v.status = if code == "cancelled" {
-                        "cancelled"
-                    } else {
-                        "failed"
-                    };
+                    v.status = if stopped { "cancelled" } else { "failed" };
                     v.need = None;
-                    v.error = Some(msg.chars().take(300).collect());
+                    v.error = Some(if stopped {
+                        "Fetch cancelled.".into()
+                    } else {
+                        msg.chars().take(300).collect()
+                    });
                 });
                 return Err(msg);
             }
@@ -1113,13 +1145,14 @@ async fn save_log(db: &UserDb, job: &Arc<Job>) {
         photos
     };
     let open = db.reopened().unwrap_or_else(|| db.clone());
+    let id = cid.clone();
     let r = open
         .with(move |x| {
             // The bank was removed while it was fetched: nobody could see or empty this.
             if bank::connector_bank(&x.main, &cid)?.is_none() {
-                return Ok(());
+                return Ok(None);
             }
-            bank::log_fetch(
+            let seq = bank::log_fetch(
                 &x.blobs,
                 &cid,
                 &bank::FetchLog {
@@ -1133,13 +1166,32 @@ async fn save_log(db: &UserDb, job: &Arc<Job>) {
                     result: result.as_ref(),
                 },
             )?;
-            Ok(bank::save_photos(&x.blobs, &cid, &photos)?)
+            Ok(Some(seq))
         })
         .await;
-    if r.is_err() {
-        tracing::warn!("the fetch log was not saved");
+    let seq = match r {
+        Ok(Some(seq)) => seq,
+        Ok(None) => return,
+        Err(_) => return tracing::warn!("the fetch log was not saved"),
+    };
+    // A few at a time: the app does not wait behind all of them.
+    for (at, some) in photos.chunks(PHOTOS_AT_ONCE).enumerate() {
+        let (cid, some) = (id.clone(), some.to_vec());
+        let open = db.reopened().unwrap_or_else(|| db.clone());
+        let r = open
+            .aside(move |x| {
+                if bank::connector_bank(&x.main, &cid)?.is_some() {
+                    bank::add_photos(&x.blobs, &cid, seq, at * PHOTOS_AT_ONCE, &some)?;
+                }
+                Ok(())
+            })
+            .await;
+        if r.is_err() {
+            return tracing::warn!("the pictures of a fetch were not saved");
+        }
     }
 }
+const PHOTOS_AT_ONCE: usize = 5;
 
 /// UTC now as RFC 3339, without a date crate.
 fn chrono_like_now() -> String {
@@ -1181,9 +1233,9 @@ async fn clipboard(argv: &[String]) -> String {
 
 /// While the bank waits for an OTP, a code of exactly `digits` digits copied
 /// on this PC after the fetch began (by hand or by an SMS-to-clipboard tool) is
-/// sent as the answer. A code that was sent before is not sent again. While two
-/// banks wait for a code nobody knows whose it is: the user types it, and what
-/// was copied in that time is never taken by itself. The code is never logged.
+/// sent as the answer. A code that was sent before is not sent again. While another
+/// bank waits for a code or logs in, nobody knows whose it is: the user types it, and
+/// what was copied in that time is never taken by itself. The code is never logged.
 async fn otp_from_clipboard(
     (state, vault): (AppState, String),
     job: Arc<Job>,
@@ -1197,7 +1249,7 @@ async fn otp_from_clipboard(
             return;
         }
         let clip = clipboard(&argv).await;
-        if state.inner.jobs.want_code(&vault) > 1 {
+        if state.inner.jobs.code_of_another(&vault, &job) {
             job.sent
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -1369,4 +1421,21 @@ pub async fn save_legacy_lines(
     }
     crate::guess::by_itself(state, &db);
     Ok(o.result)
+}
+
+#[cfg(test)]
+mod seat_tests {
+    use super::may_start;
+
+    #[test]
+    fn all_banks_start_together_while_there_is_memory() {
+        assert!((0..5).all(|n| may_start(n, n, Some(8000))));
+        assert!(!may_start(5, 0, Some(8000)), "one browser for each bank");
+        assert!(may_start(0, 0, Some(100)), "one always starts");
+        assert!(!may_start(1, 0, Some(800)));
+        // The one that started just now still takes its part.
+        assert!(!may_start(1, 1, Some(1200)));
+        assert!(may_start(1, 0, Some(1200)));
+        assert!(may_start(2, 2, None), "not Linux: nobody knows");
+    }
 }

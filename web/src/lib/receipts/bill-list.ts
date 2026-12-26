@@ -136,10 +136,11 @@ export const AROUND = [5, 15, 31, 92];
 /** A payment with the same amount this far from the bill still counts as near it. */
 const FAR = 92;
 /** A total and what was paid can differ: a tip, a delivery fee, a coupon. */
-const alike = (total: number) => Math.max(20, total * 0.15);
-/** Days from the bill to a payment; a bill with two dates counts from the nearer one, null with none. */
+const alike = (total: number) => Math.max(Math.min(20, total * 0.5), total * 0.15);
+/** Days from the bill to a payment; null with no date. Two dates and no choice yet: the nearer one counts.
+ *  After the choice only the bill's own date does, so an old bill is not beside the payments of today. */
 function daysToBill(r: Any, t: Any): number | null {
-	const dates = [r.date, r.days?.printed, r.days?.photo].filter(Boolean);
+	const dates = (r.days && !r.days.from ? [r.date, r.days.printed, r.days.photo] : [r.date]).filter(Boolean);
 	return dates.map((d) => daysFrom(d, t.date)).filter((n): n is number => n != null).sort((a, b) => Math.abs(a) - Math.abs(b))[0] ?? null;
 }
 /** How far a payment is from the bill's time, however old the bill is; a bill with no date counts from today. */
@@ -161,15 +162,19 @@ export function linkCandidates(r: Any, txns: Any[], taken: Set<string>, today: s
 	const isAlike = (c: Row) => total > 0 && !fits(c) && c.diff <= alike(total) && c.off <= 31;
 	const score = (c: Row) => c.diff / alike(total) + c.off / 31;
 	const equal = all.filter(fits).sort((a, b) => free(a, b) || byDay(a, b));
-	const rest = all.filter((c) => !fits(c) && !isAlike(c)).sort((a, b) => byDay(a, b));
+	const close = all.filter(isAlike).sort((a, b) => free(a, b) || score(a) - score(b)).slice(0, 8);
+	const exact = equal.filter((c) => c.off <= FAR).slice(0, 12);
+	// What no other list shows is still here, by its day: a payment never goes away.
+	const shown = new Set([...exact, ...close]);
+	const rest = all.filter((c) => !shown.has(c) && !(fits(c) && c.off > FAR)).sort((a, b) => byDay(a, b));
 	const near = rest.filter((c) => c.off <= around);
 	const next = AROUND.find((n) => n > around && rest.some((c) => c.off > around && c.off <= n));
 	return {
-		exact: equal.filter((c) => c.off <= FAR).slice(0, 12),
-		alike: all.filter(isAlike).sort((a, b) => free(a, b) || score(a) - score(b)).slice(0, 8),
+		exact,
+		alike: close,
 		near,
 		more: next ? rest.filter((c) => c.off > around && c.off <= next).length : 0,
-		far: equal.filter((c) => c.off > FAR).slice(0, 24)
+		far: equal.filter((c) => c.off > FAR)
 	};
 }
 /** What a search finds, in any month: the nearest to the bill's own date on top. */

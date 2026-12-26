@@ -60,6 +60,39 @@ pub fn photo(
         .optional()?)
 }
 
+/// The small copy of a bill's photo: (the photo's id, the JPEG). No JPEG: not made yet. An empty one:
+/// the photo itself serves.
+pub fn small_photo(
+    main: &Connection,
+    blobs: &Connection,
+    bill_id: &str,
+) -> crate::Result<Option<(String, Option<Vec<u8>>)>> {
+    let blob: Option<String> = main
+        .query_row(
+            "SELECT blob_id FROM bill WHERE id = ?1 AND deleted_at IS NULL",
+            [bill_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(blob) = blob else { return Ok(None) };
+    let jpeg = blobs
+        .query_row(
+            "SELECT jpeg FROM blob_small WHERE blob_id = ?1",
+            [&blob],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(Some((blob, jpeg)))
+}
+
+pub fn put_small(blobs: &Connection, blob_id: &str, jpeg: &[u8]) -> crate::Result<()> {
+    blobs.execute(
+        "INSERT INTO blob_small (blob_id, jpeg) VALUES (?1, ?2) ON CONFLICT (blob_id) DO NOTHING",
+        params![blob_id, jpeg],
+    )?;
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Add {

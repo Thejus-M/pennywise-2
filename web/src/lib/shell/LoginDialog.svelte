@@ -9,14 +9,15 @@
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import CodeBoxes from '#lib/ui/CodeBoxes.svelte';
+	import Segment from '#lib/ui/Segment.svelte';
 
-	// One bank at a time. A second bank that asks waits until this one has its answer: its question
-	// must not empty a half-typed code, nor take it.
+	// One bank at a time. A second bank that asks must not empty a half-typed code, nor take it: its
+	// name stands above, and a tap goes to it.
 	let who = $state('');
 	const asks = (f: { stage: string }) => f.stage === 'otp-needed' || f.stage === 'qr-ready';
 	const status = $derived(store.fetchingNow.find((f) => f.bank === who) ?? null);
 	const runBank = $derived(status ? store.banks.find((b) => b.id === who) : undefined);
-	const others = $derived(store.fetchingNow.filter((f) => f.bank !== who && asks(f)).length);
+	const asking = $derived(store.fetchingNow.filter((f) => f.bank === who || asks(f)));
 	$effect.pre(() => {
 		if (status && (asks(status) || waiting)) return;
 		who = store.fetchingNow.find(asks)?.bank ?? '';
@@ -107,6 +108,11 @@
 		const why = await store.answerBank(value, { job: status?.job ?? '', asks: ask.n });
 		if (why) [sentFor, failed, fails] = ['', why, fails + 1];
 	}
+	function turnTo(bank: string) {
+		if (bank === who) return;
+		who = bank;
+		[text, sentFor, answered, failed] = ['', '', null, ''];
+	}
 	function resend() {
 		void send('resend');
 		again = 30;
@@ -122,6 +128,9 @@
 			<h2 id="login-title">{title}</h2>
 			<button type="button" class="x" aria-label="Stop {label}" onclick={() => (stopping = true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
 		</header>
+		{#if asking.length > 1}
+			<div class="who"><Segment full label="Bank that asks" value={who} onpick={turnTo} options={asking.map((f) => ({ id: f.bank, label: store.bankLabel(f.bank) }))} /></div>
+		{/if}
 		{#if stopping}
 			<p class="lead">Stop {label}? Nothing of it is saved until it is done. The other banks go on.</p>
 			<footer>
@@ -158,7 +167,6 @@
 				<Button kind="quiet" onclick={() => (stopping = true)}>Stop the fetch</Button>
 			</footer>
 		{/if}
-		{#if others}<p class="next" role="status">{others === 1 ? 'Another bank asks' : `${others} banks ask`} after this one.</p>{/if}
 	{/if}
 </dialog>
 
@@ -192,7 +200,7 @@
 	.out { color: var(--accent-text); font-size: 14px; font-weight: 700; min-height: 32px; }
 	.state { min-height: 20px; font-size: 13px; color: var(--dim-2); }
 	.state.bad { color: var(--debit); }
-	.next { margin: 4px 0 6px; color: var(--dim-2); font-size: 13px; }
+	.who { margin: 4px 0 8px; }
 	.qr { display: grid; place-items: center; padding: 16px; border-radius: var(--r-lg); background: #fff; margin-top: 8px; }
 	.qr img { width: min(260px, 70vw); image-rendering: pixelated; }
 	footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 4px -8px 0; }

@@ -3,7 +3,7 @@ import { PAGES, SECTIONS, wayTo } from './index.ts';
 
 const say = (p: string) => wayTo(p).map((s) => s.name).join(' > ');
 test('every page that is not in the menu says where it is', () => {
-	expect(say('/settings/records')).toBe('Settings > Privacy and about');
+	expect(say('/settings/records')).toBe('Settings > Banks');
 	expect(say('/settings/look')).toBe('Settings');
 	expect(say('/people/x1')).toBe('Settings > More pages > People');
 	expect(say('/trips/x1')).toBe('Trips');

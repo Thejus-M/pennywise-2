@@ -302,7 +302,7 @@
 			<ul class="bills">
 				{#each listed as c (c.r.id)}
 					<li><button type="button" onclick={() => { linking = allBills = false; void store.linkReceipt(c.r.id, t.id); }}>
-						{#if c.r.thumbPath || c.r.storedPath}<img src={store.photoUrl(c.r.id)} alt="" loading="lazy" />{/if}
+						{#if c.r.thumbPath || c.r.storedPath}<img src={store.smallPhotoUrl(c.r.id)} alt="" loading="lazy" />{/if}
 						<span class="mi"><b>{c.r.merchant || kindOf(c.r).label}</b><span class="dim small">{c.r.date ? M.formatDate(c.r.date) : ''}</span></span>
 						<span class="num">₹{M.formatGrouped(Math.abs(Number(c.r.total) || 0))}</span>
 					</button></li>

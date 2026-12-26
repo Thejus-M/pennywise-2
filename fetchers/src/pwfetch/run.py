@@ -13,7 +13,7 @@ Banks (`hello.connector`):
   `oauth`), then a token kept in `session_state` (the portfolio as balances).
 """
 from __future__ import annotations
-from . import screen
+from . import screen, steps
 
 import base64
 import shutil
@@ -256,7 +256,9 @@ def main() -> int:
         if bank not in BANK_NAMES:
             ch.send("error", code="unsupported", msg="Pennywise cannot fetch from this bank.")
             return 2
-        result = _runner(bank)(ch, hello, workdir)
+        fetch = _runner(bank)
+        steps.tell(ch.send)
+        result = fetch(ch, hello, workdir)
         ch.send("end", ok=True, **result)
         return 0
     except BaseException as exc:  # noqa: BLE001 - every failure ends as one error line

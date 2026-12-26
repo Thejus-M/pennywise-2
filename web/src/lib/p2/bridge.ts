@@ -718,6 +718,8 @@ export async function cropBill(id: string): Promise<{ found: number; lines: numb
 
 /** Where a bill's photo is (Pennywise 1 used /api/receipts/{id}/image). */
 export let billPhoto = (id: string) => `/api/v1/bills/${encodeURIComponent(id)}/photo`;
+/** A small copy of it, for lists. */
+export let smallPhoto = (id: string) => billPhoto(id) + '/small';
 export function setBillPhoto(f: (id: string) => string) {
-	billPhoto = f;
+	billPhoto = smallPhoto = f;
 }

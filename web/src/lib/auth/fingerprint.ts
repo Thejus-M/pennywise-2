@@ -170,6 +170,14 @@ export function loggedIn(user: string) {
 		/* storage is blocked */
 	}
 }
+/** A log out in any window of this browser counts until the next login with the password. */
+export function isOut(): boolean {
+	try {
+		return !!localStorage.getItem(OUT);
+	} catch {
+		return false;
+	}
+}
 /** The user whose saved data the finger may open with no server, else ''. */
 export function offlineUser(): string {
 	try {
@@ -185,8 +193,11 @@ export function offlineUser(): string {
 export async function unlock(user: string, session?: () => Promise<string | null>): Promise<'open' | 'offline' | 'nothing' | 'out' | 'stopped' | 'gone'> {
 	const s = saved(user);
 	if (!s) return 'gone';
+	// Another window logged out: this page still shows the button from before.
+	if (isOut()) return 'out';
 	const prf = await ask(raw(s.id), raw(s.salt));
 	if (!prf) return 'stopped';
+	if (isOut()) return 'out';
 	const alone = async () => (offlineUser() === user && (await device.enterFinger(user, prf)) ? 'offline' : 'nothing');
 	if (session) {
 		const now = await session();

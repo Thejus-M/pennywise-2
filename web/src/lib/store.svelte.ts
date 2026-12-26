@@ -6,7 +6,7 @@ import { money } from './format.ts';
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
 import { moreChips, moreFilter, removeMore } from '#lib/more-filters.ts';
-import { type Fetching, BridgeEvents, invalidate, uploadBill, billPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
+import { type Fetching, BridgeEvents, invalidate, uploadBill, billPhoto, smallPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { answered, answerText, type Answer, type Delivery, type Target } from './receipts/delivery.ts';
 import { kindOf, mainBill, needsLink, type KindId } from './receipts/kinds.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
@@ -704,7 +704,7 @@ class Store {
 		this.dockOpen = true;
 	}
 
-	/** Every bank that is set up, together: the logins one after the other, the reading at the same time. */
+	/** Every bank that is set up, together, the logins too. */
 	fetchAll(full = false) {
 		const ids = this.banks.filter((b) => b.configured && b.installed).map((b) => b.id);
 		if (ids.length === 0) {
@@ -1477,6 +1477,10 @@ class Store {
 	/** Where a receipt's photo is shown from. */
 	photoUrl(id: string): string {
 		return billPhoto(id);
+	}
+	/** For lists and small tiles: the photo itself can have many MB. */
+	smallPhotoUrl(id: string): string {
+		return smallPhoto(id);
 	}
 	/** Where one item's photo is shown from (`line` counts from 1, as the items do). */
 	/** The film's poster, cut out of a ticket's photo: the picture number that no item has. */

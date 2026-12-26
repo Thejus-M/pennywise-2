@@ -192,6 +192,7 @@
 </script>
 
 <section class="card">
+	<h3>Log in</h3>
 	<SettingRow id="password" name="Password" help={me ? `For ${me.username}` : ''}>
 		<Button onclick={() => ((pwOpen = !pwOpen), (pwBad = ''))}>{pwOpen ? 'Cancel' : 'Change'}</Button>
 	</SettingRow>
@@ -222,6 +223,9 @@
 		{/if}
 	{/if}
 
+</section>
+<section class="card">
+	<h3>Lock</h3>
 	<SettingRow id="lock-now" name="Lock now" help={fingerOn ? 'Lock: your finger opens it again. Log out: the password is needed once.' : 'Your password opens it again.'}>
 		<Button icon="lock" onclick={lockHere}>Lock now</Button><Button kind="quiet" onclick={logOut}>Log out</Button>
 	</SettingRow>
@@ -237,6 +241,9 @@
 		</SettingRow>
 	{/if}
 
+</section>
+<section class="card">
+	<h3>More protection</h3>
 	<SettingRow id="two-step" name="Two-step codes" help={me?.totp ? 'On. A login also needs a code from your phone.' : 'Off. With it, a login also needs a code from your phone.'}>
 		{#if me?.totp}
 			<Button onclick={() => (offOpen = !offOpen)}>{offOpen ? 'Cancel' : 'Turn off'}</Button>

@@ -91,7 +91,7 @@
 	let share = $state<number>(Math.min(0.75, Math.max(0.2, Number(saved.share) || 0.45)));
 	const showBill = () => { if (tab === 'photo') tab = 'bill'; };
 	$effect(() => {
-		localStorage.setItem(KEY, JSON.stringify({ w: Math.round(paneW), folded, both: tab === 'both', share }));
+		localStorage.setItem(KEY, JSON.stringify({ w: Math.round(paneW), folded, both: tab === 'both' || bothAfter, share }));
 	});
 	const widest = () => Math.max(300, innerWidth - 460);
 	function drag(e: PointerEvent) {
@@ -125,6 +125,7 @@
 		el.addEventListener('pointercancel', up);
 	}
 	function shareKey(e: KeyboardEvent) {
+		if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.stopPropagation(); // not the next bill
 		if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
 		e.preventDefault();
 		share = Math.min(0.75, Math.max(0.2, share + (e.key === 'ArrowUp' ? -0.05 : 0.05)));
@@ -198,8 +199,17 @@
 			void toggleInfo();
 		}
 	}
-	/** The pickers open at the top of the bill. */
+	/** The pickers open at the top of the bill, with all the room; "Both" comes back when they close. */
+	let bothAfter = false;
+	$effect(() => {
+		if (linking || joining) return;
+		untrack(() => {
+			if (bothAfter && tab === 'bill') tab = 'both';
+			bothAfter = false;
+		});
+	});
 	function toTop() {
+		if (tab === 'both') [tab, bothAfter] = ['bill', true];
 		showBill();
 		if (folded === 'bill') folded = '';
 		body?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -473,7 +483,7 @@
 	{#if min}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<aside class="mini" aria-label="Open bill" style="transform: translate({cx}px, {cy}px)" onpointerdown={cardDrag} in:rise={{ y: 16, duration: 220 }}>
-			{#if hasPhoto}<img src={store.photoUrl(receipt.id)} alt="" draggable="false" />{:else}<CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} size={40} />{/if}
+			{#if hasPhoto}<img src={store.smallPhotoUrl(receipt.id)} alt="" draggable="false" />{:else}<CatAvatar category={cat.category} sub={cat.subcategory} amount={-1} size={40} />{/if}
 			<span class="mt"><b>{title}</b><span class="num">{rs(receipt.total)}</span></span>
 			<IconBtn icon="expand" label="Open the bill again" tip="top" onclick={restore} />
 			<IconBtn icon="close" label="Close" tip="left" onclick={close} />
@@ -689,12 +699,17 @@
 	.viewer:not(.wide) .panes { grid-row: 3; }
 	.wide .panes { grid-template-columns: min(var(--pw), max(300px, 100vw - 460px)) 9px minmax(0, 1fr); }
 	.wide .panes.fold-photo, .wide .panes.fold-bill, .wide .panes.nophoto { grid-template-columns: minmax(0, 1fr); }
-	.panes.both { grid-template-rows: var(--ph) 22px minmax(0, 1fr); }
+	.panes.both { grid-template-rows: minmax(120px, var(--ph)) 28px minmax(0, 1fr); }
+	/* The keyboard is open, or the phone lies on its side: no room for two. The bill is what is worked on. */
+	@media (max-height: 460px) {
+		.panes.both { grid-template-rows: minmax(0, 1fr); }
+		.panes.both > .photo-pane, .panes.both > .grip { display: none; }
+	}
 	.photo-pane { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 	.grip { position: relative; cursor: col-resize; touch-action: none; }
 	.grip::after { content: ''; position: absolute; inset: 0 4px; background: var(--sep); transition: background-color var(--t-fast) var(--ease-out); }
 	.grip.flat { cursor: row-resize; }
-	.grip.flat::after { inset: 9px auto auto 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: var(--dim-3); }
+	.grip.flat::after { inset: 12px auto auto 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: var(--dim-3); }
 	.grip:focus-visible::after { background: var(--accent); }
 	@media (hover: hover) { .grip:hover::after { background: var(--accent); } }
 	.bill-pane { container-type: inline-size; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
