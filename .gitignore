@@ -8,6 +8,7 @@
 *.sqlite
 *.sqlite3
 /data/
+/demo-data/
 /vaults/
 /backups/
 .env
