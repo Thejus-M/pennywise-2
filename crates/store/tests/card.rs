@@ -2625,3 +2625,154 @@ fn undo_of_a_link_leaves_a_later_answer() {
             .unwrap();
     assert_eq!((left, state.as_str()), (y, "linked"));
 }
+
+const PAGE_NOV: (i64, &str, &str) = (5_000_00, "2026-11-12", "2026-12-10");
+const BOOTS: (&str, i64, &str) = ("2026-11-05", -5_000_00, "SHOES");
+
+/// An SBI card with a bill of ₹5,000, and savings to pay it from.
+fn sbi_bill(first: &str) -> (V, String) {
+    let mut v = vault("sbi");
+    let bank = savings(&mut v);
+    sbi_page(&mut v, first, "2026-11-05", &[BOOTS], 5_000_00, PAGE_NOV);
+    (v, bank)
+}
+
+/// Only a sure payment takes the card's line: a guess must not make the bill look paid.
+#[test]
+fn a_guess_does_not_take_the_line_of_the_card() {
+    let (mut v, bank) = sbi_bill("2026-11-20");
+    v.pay(
+        &bank,
+        "2026-12-07",
+        2_500_00,
+        "NETBANKING TRANSFER",
+        "credit card",
+    );
+    v.pay(&bank, "2026-12-08", 2_500_00, "SBI CARD PAYMENT", "");
+    let list = &[BOOTS, ("2026-12-08", 2_500_00, "PAYMENT RECEIVED")];
+    sbi_page(&mut v, "2026-12-10", "2026-12-08", list, 2_500_00, PAGE_NOV);
+    let c = v.cards("2026-12-12").remove(0);
+    let b = &c.statements[0];
+    assert_eq!((b.left_minor, b.state.as_str()), (2_500_00, "overdue"));
+    assert_eq!(c.parts.owed_minor, 2_500_00);
+}
+
+/// One line between two payments, near to both: it stands for one of them.
+#[test]
+fn a_line_near_two_payments_stands_for_one() {
+    let (mut v, bank) = sbi_bill("2026-11-20");
+    v.pay(&bank, "2026-12-04", 2_000_00, "SBI CARD PAYMENT", "");
+    v.pay(&bank, "2026-12-08", 2_000_00, "SBI CARD PAYMENT", "");
+    let list = &[BOOTS, ("2026-12-06", 2_000_00, "PAYMENT RECEIVED")];
+    sbi_page(&mut v, "2026-12-10", "2026-12-06", list, 1_000_00, PAGE_NOV);
+    let c = v.cards("2026-12-10").remove(0);
+    assert_eq!(
+        (c.parts.owed_minor, c.parts.left_minor),
+        (1_000_00, 1_000_00)
+    );
+}
+
+/// The card is added and its bill paid on the same day, or a vault from before `first_on`.
+#[test]
+fn an_sbi_bill_paid_on_the_day_of_the_first_fetch() {
+    for old in [false, true] {
+        let (mut v, bank) = sbi_bill("2026-11-25");
+        if old {
+            for q in [
+                "UPDATE setting SET deleted_at = '2026-11-25' WHERE key LIKE 'card.state.%'",
+                "UPDATE balance_reading SET created_at = '2026-11-25T08:00:00.000Z'",
+            ] {
+                v.v.main.execute(q, []).unwrap();
+            }
+        }
+        v.pay(&bank, "2026-11-25", 5_000_00, "SBI CARD PAYMENT", "");
+        sbi_page(&mut v, "2026-11-28", "2026-11-05", &[BOOTS], 0, PAGE_NOV);
+        assert_eq!(v.first("2026-11-28").0, 0, "old {old}");
+        const DEC: (i64, &str, &str) = (100_00, "2026-12-12", "2027-01-01");
+        let list = &[BOOTS, ("2026-12-14", -900_00, "BAG")];
+        sbi_page(&mut v, "2026-12-15", "2026-12-14", list, 900_00, DEC);
+        assert_eq!(v.first("2026-12-15").0, 900_00, "old {old}");
+    }
+}
+
+/// A payment that is taken out pays no bill any more.
+#[test]
+fn a_bill_of_a_removed_payment_is_open_for_the_next() {
+    let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+    let card = v.cards("2026-12-05")[0].account_id.clone();
+    let a = v.pay(&bank, "2026-12-11", 4_321_00, BY_APP, "");
+    let args = json!({ "out_txn_id": a, "kind": "card_bill", "card_id": card });
+    v.run("transfer.link", args).unwrap();
+    v.run("txn.void", json!({ "id": a })).unwrap();
+    v.pay(&bank, "2026-12-13", 4_321_00, AGAIN, "");
+    let c = v.cards("2026-12-14").remove(0);
+    assert_eq!(c.statements[0].state, "paid");
+}
+
+/// November's bill is paid late and December's in time: each payment has its bill.
+#[test]
+fn a_late_payment_leaves_the_next_bill_open() {
+    let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+    let card = v.cards("2026-12-05")[0].account_id.clone();
+    let nov = json!({ "account_id": card, "closes_on": "2026-11-01", "due_on": "2026-11-21", "amount_minor": 4_320_40 });
+    v.run("card.statement_set", nov).unwrap();
+    let mut both = vec![
+        v.pay(&bank, "2026-12-02", 4_321_00, BY_APP, ""),
+        v.pay(&bank, "2026-12-18", 4_321_00, AGAIN, ""),
+    ];
+    both.sort();
+    assert_eq!(bill_payments(&v), both);
+}
+
+const WITH_LINE: Lines = &[
+    ("2026-11-20", -4_320_40, "SHOES"),
+    ("2026-12-13", 4_321_00, "PAYMENT RECEIVED BBPS"),
+];
+
+fn with_line(v: &mut V) {
+    let read = Card {
+        ext_ref: ONE,
+        lines: WITH_LINE,
+        owed: -60,
+        page: None,
+    };
+    v.fetch("2026-12-14", &[read]);
+}
+
+/// The answer can be taken back when the app gave the card's line to another payment, and when a
+/// fetch put that line to the answer itself.
+#[test]
+fn undo_of_an_answer_gets_the_line_of_the_card_back() {
+    let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+    let a = v.pay(&bank, "2026-12-12", 4_321_00, "NETBANKING TRANSFER", "");
+    with_line(&mut v);
+    let line: String =
+        v.v.main
+            .query_row("SELECT id FROM txn WHERE amount_minor = 432100", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let pair = json!({ "out_txn_id": a, "in_txn_id": line, "kind": "card_bill" });
+    v.run("transfer.link", pair).unwrap();
+    let away = json!({ "out_txn_id": a, "kind": "card_bill", "card_id": "" });
+    let (cmd, _) = v.run("transfer.link", away).unwrap();
+    v.pay(&bank, "2026-12-13", 4_321_00, AGAIN, "");
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    let out: String =
+        v.v.main
+            .query_row(
+                "SELECT out_txn_id FROM transfer_link WHERE deleted_at IS NULL AND in_txn_id = ?1",
+                [&line],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(out, a);
+
+    let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+    let card = v.cards("2026-12-05")[0].account_id.clone();
+    let a = v.pay(&bank, "2026-12-12", 4_321_00, "NETBANKING TRANSFER", "");
+    let args = json!({ "out_txn_id": a, "kind": "card_bill", "card_id": card });
+    let (cmd, _) = v.run("transfer.link", args).unwrap();
+    with_line(&mut v);
+    v.run("undo", json!({ "target": cmd })).unwrap();
+}

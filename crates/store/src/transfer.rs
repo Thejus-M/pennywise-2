@@ -189,7 +189,8 @@ pub fn scan(tx: &Transaction) -> R<Value> {
         .prepare(
             "SELECT o.id, o.booked_on, -o.amount_minor, i.account_id FROM transfer_link l \
              JOIN txn o ON o.id = l.out_txn_id LEFT JOIN txn i ON i.id = l.in_txn_id \
-             WHERE l.deleted_at IS NULL AND l.state = 'linked' ORDER BY o.booked_on, o.id",
+             WHERE l.deleted_at IS NULL AND l.state = 'linked' AND o.deleted_at IS NULL \
+             AND o.merged_into IS NULL AND o.status IN ('settled', 'pending') ORDER BY o.booked_on, o.id",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<Result<_, _>>()?;
@@ -334,7 +335,7 @@ pub fn went(conn: &Connection) -> crate::Result<HashMap<String, Went>> {
     let rows: Vec<Row> = conn
         .prepare_cached(
             "SELECT t.id, t.text, coalesce(u.note, ''), t.amount_minor, t.booked_on FROM transfer_link l \
-             JOIN txn t ON t.id = l.out_txn_id AND t.deleted_at IS NULL AND t.merged_into IS NULL \
+             JOIN txn t ON t.id = l.out_txn_id AND t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
              LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
              WHERE l.deleted_at IS NULL AND l.kind = 'card_bill' AND l.state <> 'rejected' AND l.in_txn_id IS NULL",
         )?
