@@ -25,7 +25,12 @@
 		const mine = ++run;
 		for (const el of [a, b, fx]) for (const m of el.getAnimations({ subtree: true })) m.cancel();
 		fx.replaceChildren();
-		if (id === 'none' || still) return void (dark = !dark);
+		if (id === 'none' || still) {
+			playing = false; // it can stop another effect half way
+			b.style.visibility = 'hidden';
+			dark = !dark;
+			return;
+		}
 		playing = true;
 		const [w, h] = [stage.clientWidth, stage.clientHeight];
 		const top = OLD_ON_TOP.has(id);

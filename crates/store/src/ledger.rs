@@ -738,14 +738,20 @@ pub fn txn_note(tx: &Transaction, a: &TxnNote) -> R<Value> {
     txn(tx, &a.id)?;
     let note = opt_text(&Some(a.note.clone()), "note", 1000)?;
     ensure_user(tx, &a.id)?;
+    let before: Option<String> = tx.query_row(
+        "SELECT note FROM txn_user WHERE txn_id = ?1",
+        [&a.id],
+        |r| r.get(0),
+    )?;
     tx.execute(
         &format!("UPDATE txn_user SET note = ?2, updated_at = {NOW_SQL} WHERE txn_id = ?1"),
         params![a.id, note],
     )?;
-    // "HDFC card bill": the note can say what the payment is.
-    if note
-        .as_deref()
-        .is_some_and(pennywise_core::transfer::note_names_a_card)
+    // "HDFC card bill": the note can say what the payment is, or say it no longer.
+    if [&before, &note]
+        .into_iter()
+        .flatten()
+        .any(|n| pennywise_core::transfer::note_names_a_card(n))
     {
         crate::transfer::scan(tx)?;
     }

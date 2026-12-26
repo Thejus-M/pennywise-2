@@ -11,7 +11,7 @@ export const seen = (key: string) => {
 
 /** Each says one thing that the screens do not say by themselves. */
 export const TIPS = [
-	'The dots on a transfer say how sure the match is. Tap them to see what each one means.',
+	'A card bill has two dots: one for the bank payment, one for the card. Tap them to see more.',
 	'A card bill paid in an app counts as a transfer. Write “HDFC card bill” in its note when the app does not see it.',
 	'Paid for friends? Open the payment and tap Split. The part of each friend is not your spending.',
 	'No photo at hand? A screenshot of the order works as a bill too.',

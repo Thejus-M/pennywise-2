@@ -1,14 +1,15 @@
 <script lang="ts">
-	// How sure the app is that the two sides of a transfer belong together. A tap says what the dots mean.
+	// Three dots: how sure the two sides of a transfer belong together. A card bill has two, one for
+	// each side: the bank payment, then the card. A tap says what the dots mean.
 	import MatchHelp from './MatchHelp.svelte';
-	let { on, of = 3, word = '' }: { on: number; /** A card bill has two at most: a card never shows the reference number. */ of?: 2 | 3; word?: string } = $props();
+	let { lit, word = '' }: { /** Which dots are lit. Two of them: a card bill. */ lit: boolean[]; word?: string } = $props();
 	let open = $state(false);
 </script>
 
-<button type="button" class="pips" aria-label="How sure is this match: {word}. What do the dots mean?" title="What do the dots mean?" onclick={(e) => { e.stopPropagation(); open = true; }} onkeydown={(e) => e.stopPropagation()}>
-	{#each Array(of) as _, i (i)}<i class:on={i < on}></i>{/each}
+<button type="button" class="pips" aria-label="Match: {word}. What do the dots mean?" title="What do the dots mean?" onclick={(e) => { e.stopPropagation(); open = true; }} onkeydown={(e) => e.stopPropagation()}>
+	{#each lit as on, i (i)}<i class:on></i>{/each}
 </button>
-{#if open}<MatchHelp {on} {of} onclose={() => (open = false)} />{/if}
+{#if open}<MatchHelp {lit} onclose={() => (open = false)} />{/if}
 
 <style>
 	.pips { position: relative; display: inline-flex; gap: 3px; padding: 4px 0; border: 0; background: none; color: inherit; cursor: pointer; }

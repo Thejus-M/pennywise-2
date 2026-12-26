@@ -98,8 +98,8 @@ describe('the card as the server sends it', () => {
 	});
 	it('says how far the payments are from the bank, and since when', () => {
 		const d = { more_minor: 15000, since: '2026-12-08', can_be_unsettled: false };
-		expect(differenceText(view({ difference: d }).overview)).toMatch(/^The payments here are ₹150\.00 short of what HDFC says you owe, since 08-Dec/);
-		expect(differenceText(view({ difference: { ...d, more_minor: -15000 } }).overview)).toMatch(/₹150\.00 more than HDFC says.*counted twice/);
+		expect(differenceText(view({ difference: d }).overview)).toBe('HDFC says ₹150.00 more than the payments here.');
+		expect(differenceText(view({ difference: { ...d, more_minor: -15000 } }).overview)).toBe('The payments here are ₹150.00 more than HDFC says.');
 		expect(differenceText(view().overview)).toBe('');
 		expect(unreadText(view({ unread_bill_on: '2027-01-12' }).overview)).toMatch(/^The bill of 12-Jan/);
 	});

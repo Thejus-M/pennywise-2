@@ -83,8 +83,15 @@ const BILL_APPS: &[&str] = &[
     "FREECHARGE",
     "CHEQ",
 ];
-fn by_app(key: &str) -> bool {
-    key.split(' ').any(|w| BILL_APPS.contains(&w))
+/// Paid to one of these apps. A shop's own UPI address ("paytm.s1x@pty") names the app too: it does not count.
+fn by_app(text: &str) -> bool {
+    let named: Vec<&str> = text
+        .split(['/', '-', ' '])
+        .filter(|w| !w.contains('@') && !(w.contains('.') && w.bytes().any(|b| b.is_ascii_digit())))
+        .collect();
+    text_key(&named.join(" "))
+        .split(' ')
+        .any(|w| BILL_APPS.contains(&w))
 }
 
 /// Does the note say that a card bill was paid? 3: it says so. 2: it only names a credit card.
@@ -101,8 +108,36 @@ fn note_says(note: &str, app: bool) -> Option<u8> {
         "DUES",
         "OUTSTANDING",
     ]);
-    // A plain "card" can be a birthday card: then the bank or the app must say more.
-    let some = card || (has(&["CARD"]) && (app || bank_in(note).is_some()));
+    // A plain "card" can be a gift card or a SIM card: then the bank or the app must say more.
+    let other = has(&[
+        "GIFT",
+        "SIM",
+        "METRO",
+        "DEBIT",
+        "BIRTHDAY",
+        "GREETING",
+        "WEDDING",
+        "INVITATION",
+        "ID",
+        "IDENTITY",
+        "PAN",
+        "AADHAAR",
+        "RATION",
+        "LIBRARY",
+        "VISITING",
+        "BUSINESS",
+        "MEMORY",
+        "SD",
+        "TRAVEL",
+        "PREPAID",
+        "FOREX",
+        "BUS",
+        "MEMBERSHIP",
+        "FASTAG",
+        "GAME",
+        "REPORT",
+    ]);
+    let some = card || (has(&["CARD"]) && !other && (app || bank_in(note).is_some()));
     match (some, bill) {
         (true, true) => Some(3),
         _ if card => Some(if app { 3 } else { 2 }),
@@ -179,6 +214,26 @@ pub fn card_of<'a>(
 /// The bank of the card, when the note names it and no card here is it.
 pub fn card_bank(note: &str) -> Option<&'static str> {
     bank_in(note)
+}
+
+/// The payment names the card of a bank ("ICICI CARD"), in the narration or in the note.
+pub fn names_another_bank(text: &str, note: &str, bank: Option<&str>) -> bool {
+    let key = text_key(text);
+    let said = [
+        ("HDFC CARD", "hdfc"),
+        ("SBI CARD", "sbi"),
+        ("SBICARD", "sbi"),
+        ("ICICI CARD", "icici"),
+        ("AXIS CARD", "axis"),
+        ("AMEX", "amex"),
+    ]
+    .into_iter()
+    .find(|(w, _)| key.contains(w))
+    .map(|(_, b)| b);
+    [bank_in(note), said]
+        .into_iter()
+        .flatten()
+        .any(|b| Some(b) != bank)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -571,6 +626,35 @@ pub fn detect_with(txns: &[Tx], cards: &[Card]) -> Vec<Found> {
     let mut out = Vec::new();
     let mut used = HashSet::new();
     detect_sure(txns, &mut out, &mut used);
+    // One bill is paid by one payment: also by one whose card side is here already.
+    let mut paid: HashSet<(usize, usize)> = HashSet::new();
+    let bills_of = |day: Date, out_minor: i64| {
+        cards
+            .iter()
+            .enumerate()
+            .flat_map(move |(n, c)| {
+                c.bills
+                    .iter()
+                    .enumerate()
+                    .map(move |(k, b)| ((n, k), c, *b))
+            })
+            .filter(move |(_, _, (from, to, bill))| {
+                *bill >= 10_000
+                    && day >= *from
+                    && day <= *to
+                    && (0..100).contains(&(out_minor - bill))
+            })
+    };
+    for t in txns
+        .iter()
+        .filter(|t| t.credit && t.amount_minor > 0 && used.contains(&t.id))
+    {
+        paid.extend(
+            bills_of(t.day, t.amount_minor)
+                .filter(|(_, c, _)| c.account_id == t.account_id)
+                .map(|(k, ..)| k),
+        );
+    }
 
     // The narration or the user says it is a move: exactly one equal payment in
     // another account must fit, and fit only this one.
@@ -625,18 +709,16 @@ pub fn detect_with(txns: &[Tx], cards: &[Card]) -> Vec<Found> {
         if o.amount_minor >= 0 || !o.decided || o.credit || used.contains(&o.id) {
             continue;
         }
-        let app = by_app(&text_key(&o.text));
+        let app = by_app(&o.text);
+        let free: Vec<_> = bills_of(o.day, -o.amount_minor)
+            .filter(|(k, ..)| !paid.contains(k))
+            .collect();
         let exact = app
-            && cards.iter().any(|c| {
-                c.bills.iter().any(|(from, to, b)| {
-                    *b == -o.amount_minor
-                        && *b >= 100_000
-                        && b % 1_000 != 0
-                        && o.day >= *from
-                        && o.day <= *to
-                })
-            });
+            && free
+                .iter()
+                .any(|(_, _, (_, _, b))| *b == -o.amount_minor && *b >= 100_000 && b % 1_000 != 0);
         if exact || note_says(&o.note, app) == Some(3) {
+            paid.extend(free.iter().map(|(k, ..)| *k));
             sure(&mut out, &mut used, o, None, Kind::CardBill);
         }
     }
@@ -650,14 +732,24 @@ pub fn detect_with(txns: &[Tx], cards: &[Card]) -> Vec<Found> {
         let found = if is_upi_lite(&key) {
             Some((Kind::UpiLite, 3))
         } else {
-            let app = by_app(&key);
-            let due = app && cards.iter().any(|c| pays(c, o.day, -o.amount_minor));
+            let app = by_app(&o.text);
+            let free: Vec<_> = bills_of(o.day, -o.amount_minor)
+                .filter(|(k, ..)| app && !paid.contains(k))
+                .collect();
+            // A round sum can be anything: then the bill is only a suggestion.
+            let due = free
+                .iter()
+                .map(|(_, _, (_, _, b))| if b % 1_000 == 0 { 2 } else { 3 })
+                .max();
             // "BILLPAY" alone says nothing: it is a power bill now and then.
-            [card_bill(&key), note_says(&o.note, app), due.then_some(3)]
+            let sure = [card_bill(&key), note_says(&o.note, app), due]
                 .into_iter()
                 .flatten()
-                .max()
-                .map(|c| (Kind::CardBill, c))
+                .max();
+            if sure == Some(3) {
+                paid.extend(free.iter().map(|(k, ..)| *k));
+            }
+            sure.map(|c| (Kind::CardBill, c))
         };
         if let Some((kind, certainty)) = found {
             used.insert(o.id.clone());
@@ -756,6 +848,40 @@ mod tests {
     fn a_card_name_alone_is_not_sure() {
         let f = detect(&[t("a", "sbi", "2026-12-01", -800_00, "POS SBI CARD ZARA")]);
         assert_eq!((f[0].kind, f[0].certainty), (Kind::CardBill, 2));
+    }
+
+    #[test]
+    fn a_purchase_is_not_a_card_bill() {
+        let day = |d: &str| Date::parse(d).unwrap();
+        let cards = [Card {
+            account_id: "c".into(),
+            bank: Some("hdfc".into()),
+            last4: Some("2222".into()),
+            bills: vec![
+                (day("2026-12-01"), day("2026-12-30"), 500_00),
+                (day("2026-12-01"), day("2026-12-30"), 4_320_40),
+            ],
+        }];
+        let app = "UPI/DR/123456789012/AMAZON PAY/YESB/x";
+        let mut gift = t("g", "sbi", "2026-12-08", -1_000_00, app);
+        gift.note = "Gift card payment".into();
+        gift.decided = true;
+        assert!(detect_with(&[gift], &cards).is_empty());
+        // A round sum is only a suggestion, and a shop's address is not the app.
+        let round = t("r", "sbi", "2026-12-08", -500_00, app);
+        let shop = t(
+            "s",
+            "sbi",
+            "2026-12-10",
+            -500_00,
+            "UPI/DR/123456789013/TEA STALL/YESB/paytm.s1x9",
+        );
+        let f = detect_with(&[round, shop], &cards);
+        assert_eq!((f.len(), f[0].out_id.as_str(), f[0].certainty), (1, "r", 2));
+        // One bill is paid once.
+        let bill = |id: &str, d: &str| t(id, "sbi", d, -4_321_00, app);
+        let f = detect_with(&[bill("a", "2026-12-08"), bill("b", "2026-12-10")], &cards);
+        assert_eq!((f.len(), f[0].out_id.as_str(), f[0].certainty), (1, "a", 3));
     }
 
     #[test]

@@ -128,7 +128,7 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 		}
 		case 'card-bill':
 			// The payment paid the bill of a card; pos[1] is the card, when the user knows it.
-			return (await commandDone('transfer.link', { out_txn_id: pos[0], kind: 'card_bill', card_id: pos[1] || null })).cmd;
+			return (await commandDone('transfer.link', { out_txn_id: pos[0], kind: 'card_bill', card_id: pos[1] ?? '' })).cmd;
 		case 'transfer-split': {
 			const t = txnOf(ctx, pos[0]);
 			const link = t?.p2?.transferLink;

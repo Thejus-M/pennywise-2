@@ -9,7 +9,7 @@
 
 <aside class="hint" aria-label="About the dots">
 	<span class="dots" aria-hidden="true"><i></i><i></i></span>
-	<span>These dots say how sure the match is.</span>
+	<span>These dots say if both sides are here.</span>
 	<Button small kind="quiet" onclick={() => (open = true)}>What they mean</Button>
 	<IconBtn icon="close" label="Hide this hint" onclick={() => seen(HINT_DOTS)} />
 </aside>

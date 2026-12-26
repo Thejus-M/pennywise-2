@@ -14,6 +14,10 @@
 	const cardBill = $derived(!!x.oneSided && !!x.real?.transferCard);
 	const kind = $derived(cardBill ? 'card' : M.transferKind(x));
 	const meta = $derived(M.transferMeta(kind) ?? { tag: '', pips: 0, tone: 'accent', certainty: '' });
+	/** A side on a credit card makes it a card bill: one dot for the bank, one for the card. */
+	const ofCard = $derived(cardBill || [x.out, x.in].some((l: any) => l && !l.ghost && l.accountType === 'credit'));
+	const lit = $derived(ofCard ? [!!x.out && !x.out.ghost, !!x.in && !x.in.ghost] : [1, 2, 3].map((n) => n <= meta.pips));
+	const certainty = $derived(!ofCard ? meta.certainty : lit[0] && lit[1] ? 'both sides are here' : lit[0] ? 'the card is not fetched yet' : 'the bank is not fetched yet');
 	const open = $derived(store.openId === x.id);
 	let choosing = $state(false);
 	const amount = $derived(Math.abs(x.out?.amount ?? x.in?.amount ?? 0));
@@ -68,9 +72,9 @@
 		<span class="flow">{@render side(x.out)}<span class="arrow" aria-label="to"><Icon name="arrow" size={16} /></span>{@render side(x.in)}</span>
 		<span class="end">
 			<span class="amt">{short(amount)}</span>
-			<span class="how" class:amber={meta.tone === 'amber'} title={meta.certainty ? `Match: ${meta.certainty}` : ''}>
+			<span class="how" class:amber={meta.tone === 'amber'} title={certainty ? `Match: ${certainty}` : ''}>
 				{#if fee > 0}<span title="Bank charge, counted as spending">+{short(fee)} fee</span>{/if}
-				{tag}{#if meta.pips}<MatchDots on={meta.pips} of={kind === 'card' ? 2 : 3} word={meta.certainty} />{/if}
+				{tag}{#if meta.pips}<MatchDots {lit} word={certainty} />{/if}
 				{#if x.isNew}<b>new</b>{/if}
 			</span>
 		</span>
@@ -86,7 +90,7 @@
 					</div>
 				{/each}
 			</div>
-			<p class="dim">Not counted as spending or income{meta.certainty ? ` · match: ${meta.certainty}` : ''}.</p>
+			<p class="dim">Not counted as spending or income{certainty ? ` · match: ${certainty}` : ''}.</p>
 			{#if fee > 0}<p class="dim">The bank charged <span class="num">₹{M.formatGrouped(fee)}</span> on this transfer. That part counts as spending, under Bank &amp; Card Fees.</p>{/if}
 			{#if cardBill}
 				{#if choosing}<CardChoice id={x.real.id} onclose={() => (choosing = false)} />
