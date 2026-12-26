@@ -653,6 +653,112 @@ fn a_waiting_bill_follows_a_merge_of_names() {
     v.healthy();
 }
 
+/// Bills added before their payments: one amount each, and how far the bank's day is.
+#[test]
+fn a_bill_finds_the_same_amount_on_the_nearest_day() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let bill = |v: &mut V, date: Value, total: f64, taken: Option<&str>| -> String {
+        let blob = format!("{:064x}", (total * 100.0) as u64);
+        let (_, r) = v
+            .run(
+                "bill.add",
+                json!({ "blob_id": blob, "mime": "image/jpeg", "taken": taken }),
+            )
+            .unwrap();
+        let id = r["id"].as_str().unwrap().to_string();
+        v.run(
+            "bill.read",
+            json!({ "id": id, "merchant": null, "date": date, "total": total, "details": {} }),
+        )
+        .unwrap();
+        id
+    };
+    let four = bill(&mut v, json!("2026-12-05"), 401.0, None);
+    let shot = bill(
+        &mut v,
+        json!("2026-10-09"),
+        402.0,
+        Some("2026-12-09 13:10:00"),
+    );
+    let far = bill(&mut v, json!("2026-11-20"), 403.0, None);
+    let none = bill(&mut v, json!("2026-12-09"), 999.0, None);
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line("2026-12-09", -401_00, KIRANA, 99_599_00, 0),
+                line("2026-12-09", -402_00, KIRANA, 99_197_00, 0),
+                line("2026-12-09", -403_00, KIRANA, 98_794_00, 0),
+            ],
+            98_794_00,
+            "2026-12-09",
+        ),
+    )
+    .unwrap();
+    assert_eq!(bill_state(&v, &four).0, "linked", "four days apart");
+    assert_eq!(bill_state(&v, &shot).0, "linked", "the day of the photo");
+    assert_eq!(bill_state(&v, &far).0, "suggested", "the only such amount");
+    assert_ne!(bill_state(&v, &none).0, "linked");
+    let why = pennywise_store::bill::why_waiting(&v.v.main).unwrap();
+    assert!(
+        why.contains(&("bill, suggested".into(), 1)),
+        "the log says why: {why:?}"
+    );
+    // A second look changes nothing.
+    assert_eq!(v.run("bill.link_scan", json!({})).unwrap().1["linked"], 0);
+    v.healthy();
+}
+
+#[test]
+fn one_item_by_percent_waits_for_the_payment() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let id = add_bill(&mut v, None);
+    v.run(
+        "bill.read",
+        json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+                "details": { "items": [
+                    { "description": "Dal", "qty": 1, "amount": 201.0 },
+                    { "description": "Soap", "qty": 1, "amount": 201.0 } ] } }),
+    )
+    .unwrap();
+    let pick = |mode: &str, me: f64, asha: f64| {
+        json!({ "id": id, "items": [{ "line": 0, "people": ["Asha"], "mode": mode,
+                "values": { "You": me, "Asha": asha } }] })
+    };
+    for bad in [
+        pick("percent", 50.0, 20.0),
+        pick("amount", 50.0, 20.0),
+        pick("shares", 0.0, 0.0),
+        pick("percent", 120.0, -20.0),
+    ] {
+        assert!(v.run("bill.assign", bad).is_err());
+    }
+    v.run("bill.assign", pick("shares", 1.0, 3.0)).unwrap();
+    v.run("bill.assign", pick("amount", 1.0, 200.0)).unwrap();
+    v.run("bill.assign", pick("percent", 25.0, 75.0)).unwrap();
+    v.import(
+        &conn,
+        &read(
+            vec![line("2026-12-09", -402_00, KIRANA, 99_598_00, 0)],
+            99_598_00,
+            "2026-12-09",
+        ),
+    )
+    .unwrap();
+    let p = pennywise_store::split::people(&v.v.main).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!((p[0].name.as_str(), p[0].owes_minor), ("Asha", 150_75));
+    v.healthy();
+}
+
 #[test]
 fn a_bill_set_before_its_payment_comes_carries_over() {
     let mut v = vault();
@@ -4955,6 +5061,11 @@ fn two_orders_that_look_alike_both_stay() {
     use pennywise_store::bill_copy::read_apart;
     assert!(read_apart(&v.v.main, &a, &b).unwrap(), "the user is asked");
     assert!(!read_apart(&v.v.main, &a, &new).unwrap());
+    // Many pairs in one look: the same answers, in the same order.
+    use pennywise_store::bill_copy::{all_read_apart, why_both};
+    let pairs = [(&a, &new), (&a, &b)].map(|(x, y)| (x.clone(), y.clone()));
+    assert_eq!(all_read_apart(&v.v.main, &pairs).unwrap(), [false, true]);
+    assert_eq!(why_both(&v.v.main, &a, &b).unwrap(), "two orders");
 }
 
 /// The same photo on two payments is the user's choice; an unlinked copy of a linked one is not.

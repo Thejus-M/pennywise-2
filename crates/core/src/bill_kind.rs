@@ -51,8 +51,8 @@ fn pick(t: &Txn, sure: bool) -> Option<Pick> {
 pub const BOOK_AHEAD: i64 = 120;
 
 /// The payment of a UPI screen: the bank text holds its 12-digit id and the
-/// amount is the same. Without that proof the only payment of that amount on
-/// that day is sure when the screen shows no id, else suggested.
+/// amount is the same. Without that proof the payment of that amount on the
+/// nearest day is sure, unless its bank text has another id: then it is suggested.
 pub fn upi(
     total_minor: i64,
     day: Option<Date>,
@@ -69,14 +69,12 @@ pub fn upi(
         return pick(t, true);
     }
     let day = day?;
-    let near: Vec<&&Txn> = same
-        .iter()
-        .filter(|t| day.days_until(t.day).abs() <= 1)
-        .collect();
-    match near.as_slice() {
-        [one] => pick(one, reference.is_none() && one.day == day),
-        _ => None,
-    }
+    let near = crate::bill::nearest_exact(total_minor, day, 1, same.into_iter())?;
+    let other_id = near
+        .words
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|w| w.len() == 12);
+    pick(near, reference.is_none() || !other_id)
 }
 
 /// Words a ticket seller's payment has in the bank text.

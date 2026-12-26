@@ -460,7 +460,10 @@ pub(crate) fn put_link(
     Ok(state)
 }
 
-/// Rank the payments for one read bill: link a sure one, else suggest the best.
+/// The payment of one read bill: the same amount on the nearest day is linked,
+/// else the best guess is suggested. A bill whose date finds nothing is tried
+/// with the day its photo was taken, and last its exact amount on any day
+/// within [`WIDE_DAYS`] is suggested.
 fn link_one(
     tx: &Transaction,
     id: &str,
@@ -469,47 +472,114 @@ fn link_one(
     merchant: Option<String>,
     rejected_txn: Option<String>,
 ) -> R<&'static str> {
-    let b = core::Bill {
+    let d = bill_details(tx, id)?;
+    let mut b = core::Bill {
         total_minor: total,
         day,
         merchant,
-        fuel: tx.query_row(
-            "SELECT coalesce(json_type(details, '$.fuel') = 'object', 0) FROM bill WHERE id = ?1",
-            [id],
-            |r| r.get(0),
-        )?,
+        fuel: d["fuel"].is_object(),
     };
-    let txns = candidates(tx, day)?
+    // A camera clock that was never set says nothing.
+    let date = |k: &str| {
+        d[k].as_str()
+            .and_then(|t| t.get(..10))
+            .filter(|t| *t >= "2015")
+            .and_then(Date::parse)
+    };
+    let mut days: Vec<Date> = Vec::new();
+    for x in [day, date("printed_on"), date("taken")]
         .into_iter()
-        .filter(|t| Some(&t.txn.id) != rejected_txn.as_ref())
-        .collect::<Vec<_>>();
-    // Pennywise 1's strict rules first (only payments with no bill, not transfers).
-    let free: Vec<core::Txn> = txns
-        .iter()
-        .filter(|t| t.free)
-        .map(|t| t.txn.clone())
-        .collect();
-    if let Some((t, how)) = core::strict_pick(&b, &free) {
-        tx.execute(
-            &format!(
-                "UPDATE bill SET link_state = 'linked', txn_id = ?2, certainty = 3, source = 'auto', \
-                 details = json_set(coalesce(details, '{{}}'), '$.linked_by', ?3), updated_at = {NOW_SQL} \
-                 WHERE id = ?1"
-            ),
-            params![id, t, how],
-        )?;
-        after_link(tx, id)?;
-        return Ok("linked");
+        .flatten()
+    {
+        if !days.contains(&x) {
+            days.push(x);
+        }
     }
+    let look = |day: Option<Date>, around: i64| -> R<Vec<Cand>> {
+        let mut c = candidates(tx, day, around)?;
+        c.retain(|t| Some(&t.txn.id) != rejected_txn.as_ref());
+        Ok(c)
+    };
+    let free = |c: &[Cand]| -> Vec<core::Txn> {
+        c.iter().filter(|t| t.free).map(|t| t.txn.clone()).collect()
+    };
+    // Pennywise 1's strict rules first (only payments with no bill, not transfers).
+    let mut seen = None;
+    for x in &days {
+        let txns = look(Some(*x), core::MAX_DAYS)?;
+        b.day = Some(*x);
+        if let Some((t, how)) = core::strict_pick(&b, &free(&txns)) {
+            tx.execute(
+                &format!(
+                    "UPDATE bill SET link_state = 'linked', txn_id = ?2, certainty = 3, source = 'auto', \
+                     details = json_set(coalesce(details, '{{}}'), '$.linked_by', ?3), updated_at = {NOW_SQL} \
+                     WHERE id = ?1"
+                ),
+                params![id, t, how],
+            )?;
+            after_link(tx, id)?;
+            return Ok("linked");
+        }
+        seen.get_or_insert(txns);
+    }
+    b.day = days.first().copied();
+    let txns = match seen {
+        Some(t) => t,
+        None => look(None, 0)?,
+    };
     let txns: Vec<core::Txn> = txns.into_iter().map(|t| t.txn).collect();
     let ranked = core::rank(&b, &txns);
     if let Some(t) = core::auto_pick(&ranked) {
-        put_link(tx, id, "linked", Some((t, 3)))
-    } else if let Some((t, s)) = ranked.first() {
-        put_link(tx, id, "suggested", Some((t, core::certainty(*s).into())))
-    } else {
-        put_link(tx, id, "none", None)
+        return put_link(tx, id, "linked", Some((t, 3)));
     }
+    let exact = |t: &str| {
+        txns.iter()
+            .any(|x| x.id == t && -x.amount_minor == b.total_minor)
+    };
+    if let Some((t, s)) = ranked.first()
+        && exact(t)
+    {
+        return put_link(tx, id, "suggested", Some((t, core::certainty(*s).into())));
+    }
+    // The exact amount further away says more than another amount near by.
+    for x in &days {
+        let far = free(&look(Some(*x), WIDE_DAYS)?);
+        if let Some(t) = core::nearest_exact(total, *x, WIDE_DAYS, far.iter()) {
+            return put_link(tx, id, "suggested", Some((&t.id, 1)));
+        }
+    }
+    match ranked.first() {
+        Some((t, s)) => put_link(tx, id, "suggested", Some((t, core::certainty(*s).into()))),
+        None => put_link(tx, id, "none", None),
+    }
+}
+
+/// How far from its day a bill's exact amount is still worth a question.
+const WIDE_DAYS: i64 = 60;
+
+/// Why bills still wait for a payment: how many of each reason, for the log.
+/// No amount, name or id is in it.
+pub fn why_waiting(conn: &Connection) -> crate::Result<Vec<(String, i64)>> {
+    let same = "FROM txn t WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
+                AND t.amount_minor = -b.total_minor";
+    let mut st = conn.prepare(&format!(
+        "SELECT kind || ', ' || why, count(*) FROM (SELECT coalesce(json_extract(b.details, '$.kind'), 'bill') kind, CASE \
+          WHEN b.total_minor IS NULL THEN 'no total' \
+          WHEN b.link_state = 'suggested' THEN 'suggested' \
+          WHEN b.link_state = 'rejected' THEN 'the user said no' \
+          WHEN NOT EXISTS (SELECT 1 {same}) THEN 'no payment of this amount' \
+          WHEN b.bill_on IS NULL THEN 'no date' \
+          WHEN NOT EXISTS (SELECT 1 {same} AND abs(julianday(t.booked_on) - julianday(b.bill_on)) <= 5) THEN 'the amount only on far days' \
+          WHEN NOT EXISTS (SELECT 1 {same} AND abs(julianday(t.booked_on) - julianday(b.bill_on)) <= 5 \
+            AND NOT EXISTS (SELECT 1 FROM bill o WHERE o.txn_id = t.id AND o.link_state = 'linked' AND o.deleted_at IS NULL)) THEN 'the payment has a bill' \
+          ELSE 'other' END why \
+         FROM bill b WHERE b.deleted_at IS NULL AND b.state = 'read' AND b.link_state <> 'linked' AND b.filed_as IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = b.id AND p.deleted_at IS NULL)) \
+         GROUP BY 1 ORDER BY 2 DESC"
+    ))?;
+    Ok(st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?)
 }
 
 /// After new payments arrive: bills read before their payment came in find
@@ -539,12 +609,12 @@ struct Cand {
     free: bool,
 }
 
-/// Money out near the bill's day (the last 30 days when the bill has none).
-fn candidates(tx: &Transaction, day: Option<Date>) -> R<Vec<Cand>> {
+/// Money out up to `around` days from the bill's day (the last 30 days when the bill has none).
+fn candidates(tx: &Transaction, day: Option<Date>, around: i64) -> R<Vec<Cand>> {
     let (from, to) = match day {
         Some(d) => (
-            d.add_days(-core::MAX_DAYS).map(|d| d.to_string()),
-            d.add_days(core::MAX_DAYS).map(|d| d.to_string()),
+            d.add_days(-around).map(|d| d.to_string()),
+            d.add_days(around).map(|d| d.to_string()),
         ),
         None => (None, None),
     };

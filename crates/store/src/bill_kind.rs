@@ -93,6 +93,12 @@ pub fn relink(tx: &Transaction) -> R<Value> {
     Ok(json!({ "linked": given.len() }))
 }
 
+/// `bill.link_scan` (once, at unlock): the rules for finding a payment got
+/// better, so every bill that still waits is looked at again.
+pub fn link_scan(tx: &Transaction) -> R<Value> {
+    Ok(json!({ "linked": crate::bill::scan(tx)? }))
+}
+
 /// The kind the user picked, for the reader.
 pub fn chosen(conn: &Connection, id: &str) -> crate::Result<Option<String>> {
     Ok(conn
@@ -164,6 +170,9 @@ pub(crate) fn find(
     match kind {
         Kind::Bill => Ok(None),
         Kind::Upi => {
+            // A screenshot with no date on it was taken on the day of the payment.
+            let shot = d["taken"].as_str().and_then(|t| t.get(..10));
+            let day = day.or(shot.and_then(Date::parse));
             let (Some(total), Some((from, to))) =
                 (total, day.and_then(|d| around(d, core::NEAR, core::NEAR)))
             else {

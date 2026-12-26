@@ -131,17 +131,25 @@ export function dateNote(bill: string, txn: string): string {
 }
 
 export type Candidate = { t: Any; diff: number; days: number | null; taken: boolean };
-/** Payments this bill could be for: the same day first (nearest amount on top), then up to 3 days away. */
-export function linkCandidates(r: Any, txns: Any[], taken: Set<string>): { same: Candidate[]; near: Candidate[] } {
+/** Payments this bill could be for: `exact`, the same amount on any day (the nearest on top); `same`, the rest
+ *  of the bill's day; `near`, the rest up to 5 days away. A bill with two dates counts from the nearer one. */
+export function linkCandidates(r: Any, txns: Any[], taken: Set<string>): { exact: Candidate[]; same: Candidate[]; near: Candidate[] } {
 	const total = Math.abs(Number(r.total) || 0);
 	const sign = kindOf(r).income ? 1 : -1;
+	const dates = [r.date, r.days?.printed, r.days?.photo].filter(Boolean);
+	const from = (t: Any) => dates.map((d) => daysFrom(d, t.date)).filter((n): n is number => n != null).sort((a, b) => Math.abs(a) - Math.abs(b))[0] ?? null;
 	const all: Candidate[] = txns
 		.filter((t) => t.amount * sign > 0 && !t.transferId && !t.transferSelf)
-		.map((t) => ({ t, diff: r2(Math.abs(Math.abs(t.amount) - total)), days: r.date ? daysFrom(r.date, t.date) : null, taken: taken.has(t.id) }));
-	const byFit = (a: Candidate, b: Candidate) => Number(a.taken) - Number(b.taken) || a.diff - b.diff || Math.abs(a.days ?? 99) - Math.abs(b.days ?? 99);
+		.map((t) => ({ t, diff: r2(Math.abs(Math.abs(t.amount) - total)), days: from(t), taken: taken.has(t.id) }));
+	const free = (a: Candidate, b: Candidate) => Number(a.taken) - Number(b.taken);
+	const byDay = (a: Candidate, b: Candidate) => Math.abs(a.days ?? 9999) - Math.abs(b.days ?? 9999) || String(b.t.date).localeCompare(String(a.t.date));
+	const byFit = (a: Candidate, b: Candidate) => free(a, b) || a.diff - b.diff || byDay(a, b);
+	const fits = (c: Candidate) => total > 0 && c.diff < 0.5;
+	const rest = all.filter((c) => !fits(c));
 	return {
-		same: all.filter((c) => c.days === 0).sort(byFit),
-		near: all.filter((c) => c.days !== 0 && c.days !== null && Math.abs(c.days) <= 3).sort(byFit)
+		exact: all.filter(fits).sort((a, b) => free(a, b) || byDay(a, b)).slice(0, 12),
+		same: rest.filter((c) => c.days === 0).sort(byFit),
+		near: rest.filter((c) => c.days !== 0 && c.days !== null && Math.abs(c.days) <= 5).sort(byFit)
 	};
 }
 
