@@ -2983,3 +2983,52 @@ fn a_payment_on_its_way_when_the_user_took_the_figure() {
         assert_eq!(v.first("2026-12-11").0, 3_100_00);
     }
 }
+
+#[test]
+fn a_removed_payment_that_the_user_linked_gives_its_line_back() {
+    let mut v = vault("sbi");
+    let bank = savings(&mut v);
+    sbi_page(
+        &mut v,
+        "2026-11-20",
+        "2026-11-05",
+        &[BOOTS],
+        5_000_00,
+        PAGE_NOV,
+    );
+    let a = v.pay(&bank, "2026-12-08", 2_000_00, "SBI CARD PAYMENT", "");
+    let got = ("2026-12-08", 2_000_00, "PAYMENT RECEIVED");
+    sbi_page(
+        &mut v,
+        "2026-12-10",
+        "2026-12-08",
+        &[BOOTS, got],
+        3_000_00,
+        PAGE_NOV,
+    );
+    let id = link_of(&v, &a);
+    v.run(
+        "transfer.set_kind",
+        json!({ "id": id, "kind": "card_bill" }),
+    )
+    .unwrap();
+    v.pay(&bank, "2026-12-09", 2_000_00, "SBI CARD PAYMENT AGAIN", "");
+    v.run("txn.void", json!({ "id": a })).unwrap();
+    let list = &[BOOTS, got, ("2026-12-11", -900_00, "BAG")];
+    sbi_page(&mut v, "2026-12-12", "2026-12-11", list, 3_000_00, PAGE_NOV);
+    assert_eq!(v.first("2026-12-12").0, 3_900_00);
+}
+
+#[test]
+fn a_next_bill_of_nothing_settles_the_one_before() {
+    let (mut v, _) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+    let card = v.cards("2026-12-05")[0].account_id.clone();
+    for amount in [0i64, -50_00] {
+        v.run(
+            "card.statement_set",
+            json!({ "account_id": card, "closes_on": "2027-01-01", "due_on": "2027-01-20", "amount_minor": amount }),
+        )
+        .unwrap();
+        assert_eq!(v.cards("2027-01-05")[0].statements[1].state, "paid");
+    }
+}

@@ -26,6 +26,12 @@ export function setTransport(t: typeof transport) {
 	transport = t;
 }
 
+/** Nothing answered, or only the proxy in front of a server that is down. */
+export const noAnswer = (status?: number) => status !== undefined && [0, 502, 503, 504].includes(status);
+/** The server says that this browser has no session (a wrong password has another code). */
+let noSession: () => void = () => undefined;
+export const onNoSession = (f: () => void) => (noSession = f);
+
 /** A PC out of reach often hangs and does not fail: no read waits longer than this. */
 export const READ_WAIT = 20_000;
 
@@ -51,6 +57,7 @@ export async function p2<T = any>(path: string, opts: { method?: string; body?: 
 		return {};
 	});
 	if (!res.ok) {
+		if (data.error === 'unauthenticated') noSession();
 		const text = res.status === 423 ? 'Unlock the vault first.' : (data.message ?? res.statusText);
 		throw new P2Error(res.status, data.error ?? 'error', text);
 	}

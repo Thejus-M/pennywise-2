@@ -4,7 +4,7 @@
 	import { replay } from '#lib/motion.ts';
 	import { demoAvailable, demoLogin, lockedUser, openedOffline, recover, unlockedHere } from '#lib/p2/bridge.ts';
 	import * as device from '#lib/device.ts';
-	import { p2 } from '#lib/p2/client.ts';
+	import { noAnswer, p2 } from '#lib/p2/client.ts';
 	import { onMount } from 'svelte';
 	import RecoveryCode from '#lib/auth/RecoveryCode.svelte';
 	import { codeFrom } from '#lib/shell/ask.ts';
@@ -59,7 +59,8 @@
 		if (user && finger.saved(user)) {
 			fingerLater = false;
 			locked = username = user;
-			void byFinger(true);
+			// A tap can be asking already.
+			if (!busy) void byFinger(true);
 		} else fingerLater = !unsure && !!finger.saved();
 	}
 	let unsure = $state(false);
@@ -204,7 +205,7 @@
 			await api.post('/login', { username, password, ...(totp ? { totp } : {}) });
 			await signedIn(password);
 		} catch (err) {
-			if (mode === 'login' && (err as { status?: number }).status === 0) {
+			if (mode === 'login' && noAnswer((err as { status?: number }).status)) {
 				// The server does not answer: the data saved on this device opens with the same password.
 				const r = await device.enterOffline(username, password);
 				if (r === 'open') {
