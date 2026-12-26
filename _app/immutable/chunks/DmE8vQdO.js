@@ -1,0 +1,1 @@
+import{r as e}from"./BKK0Gkxt.js";import{t}from"./C2ua373f.js";function n(n){t.showTransaction(n),demoPath()!==`/transactions`&&e(`/transactions`)}export{n as t};
