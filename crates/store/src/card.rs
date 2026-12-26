@@ -297,6 +297,28 @@ fn lists_late(conn: &Connection, account_id: &str) -> crate::Result<bool> {
         .query_row([account_id], |r| r.get(0))?)
 }
 
+/// Every bill of the card that another account paid and that has no line on the card, of any
+/// month: the card's own list still counts those purchases as owed.
+fn paid_elsewhere(conn: &Connection, account_id: &str, opened: &str) -> crate::Result<i64> {
+    let ids: Vec<String> = crate::transfer::went(conn)?
+        .into_iter()
+        .filter(|(_, w)| w.account_id.as_deref() == Some(account_id))
+        .map(|(id, _)| id)
+        .collect();
+    Ok(conn
+        .prepare_cached(
+            "SELECT coalesce(sum(-t.amount_minor), 0) FROM txn t \
+             JOIN transfer_link l ON l.out_txn_id = t.id AND l.deleted_at IS NULL AND l.state = 'linked' \
+             WHERE t.id IN (SELECT value FROM json_each(?2)) AND t.booked_on >= ?3 AND t.status <> 'void' \
+             AND NOT EXISTS (SELECT 1 FROM txn c WHERE c.account_id = ?1 AND c.amount_minor = -t.amount_minor \
+               AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.status <> 'void' \
+               AND NOT EXISTS (SELECT 1 FROM transfer_link m WHERE m.in_txn_id = c.id \
+                 AND m.deleted_at IS NULL AND m.state = 'linked') \
+               AND abs(julianday(c.booked_on) - julianday(t.booked_on)) <= 3)",
+        )?
+        .query_row(params![account_id, serde_json::to_string(&ids)?, opened], |r| r.get(0))?)
+}
+
 /// `balance` for any account: another kind than a card keeps its ledger.
 pub fn balance_of(
     conn: &Connection,
@@ -1195,41 +1217,51 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         _ => 0,
     };
     // Paid from another account after the page, and the card has no line of it yet.
-    let (not_on_card, from_elsewhere): (i64, i64) = match newest {
+    let opened: String = conn.query_row(
+        "SELECT opening_date FROM account WHERE id = ?1",
+        [&c.account_id],
+        |r| r.get(0),
+    )?;
+    let late = lists_late(conn, &c.account_id)?;
+    // SBI's total is of the hour it was read, and its own day only the one of the newest row.
+    let read_on: Option<String> = match state.as_ref().filter(|_| late && reading_on.is_some()) {
+        Some(s) => conn.query_row("SELECT date(?1, 'localtime')", [&s.fetched_at], |r| {
+            r.get(0)
+        })?,
+        None => None,
+    };
+    let not_on_card: i64 = match newest {
         Some(b) => {
             let mut own = conn.prepare_cached("SELECT account_id = ?2 FROM txn WHERE id = ?1")?;
-            let opened: String = conn.query_row(
-                "SELECT opening_date FROM account WHERE id = ?1",
-                [&c.account_id],
-                |r| r.get(0),
-            )?;
             // With no figure of the bank, the starting balance knows what came before it.
-            let on = reading_on.as_ref().unwrap_or(&opened);
+            let on = reading_on.as_ref().max(read_on.as_ref()).unwrap_or(&opened);
             // Paid on the day of the page itself: before the page was read, or after?
             let not_shown = |p: &Payment, so_far: i64| {
                 page.filter(|_| reading_on.is_some()).is_some_and(|g| {
                     let last = g.last_payment.map(i64::abs);
-                    let is_last = last.is_some_and(|l| (0..100).contains(&(p.amount_minor - l)));
+                    // The same amount a month ago is another payment.
+                    let near = str_day(&g.last_payment_on)
+                        .zip(Date::parse(&p.booked_on))
+                        .is_none_or(|(l, d)| l.days_until(d).abs() <= 4);
+                    let is_last =
+                        near && last.is_some_and(|l| (0..100).contains(&(p.amount_minor - l)));
                     let counted = g.figures.credits.is_some_and(|k| k >= so_far - 99);
                     (last.is_some() || g.figures.credits.is_some()) && !is_last && !counted
                 })
             };
-            let (mut sum, mut so_far, mut elsewhere) = (0, 0, 0);
+            let (mut sum, mut so_far) = (0, 0);
             for p in &b.payments {
                 so_far += p.amount_minor;
                 let after = p.booked_on > *on || (p.booked_on == *on && not_shown(p, so_far));
                 let own_line: bool =
                     own.query_row(params![p.txn_id, c.account_id], |r| r.get(0))?;
-                if !own_line {
-                    elsewhere += p.amount_minor;
-                }
                 if after && !own_line {
                     sum += p.amount_minor;
                 }
             }
-            (sum, elsewhere)
+            sum
         }
-        None => (0, 0),
+        None => 0,
     };
     // The card owes that much less: else a paid bill comes back as the "next" one. A bill
     // rounded up to the rupee leaves some paise: that is not money that the card holds.
@@ -1238,8 +1270,8 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         o => o,
     };
     // SBI's total and its list of payments do not change on the same day: the larger one counts.
-    let owed = if gap.is_some() && lists_late(conn, &c.account_id)? {
-        owed.max(-ledger - from_elsewhere)
+    let owed = if gap.is_some() && late {
+        owed.max(-ledger - paid_elsewhere(conn, &c.account_id, &opened)?)
     } else {
         owed
     };

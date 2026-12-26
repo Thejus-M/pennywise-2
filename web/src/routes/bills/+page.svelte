@@ -35,7 +35,7 @@
 				<h2 id="b-cards">Credit cards</h2>
 				<div class="box">
 				{#if store.wide}<div class="heads" aria-hidden="true"><span>Card</span><span class="n">Next bill</span><span class="p">To pay now</span></div>{/if}
-				<ul>{#each store.cardList as c (c.last4)}<BillRow card={c} wide={store.wide} />{/each}</ul>
+				<ul>{#each store.cardList as c (c.accountId)}<BillRow card={c} wide={store.wide} />{/each}</ul>
 				</div>
 			</section>
 			<section aria-labelledby="b-limits">

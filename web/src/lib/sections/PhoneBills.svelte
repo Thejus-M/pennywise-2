@@ -16,7 +16,7 @@
 			</div>
 			<a class="hit" href="/bills">Details</a>
 		</div>
-		<ul>{#each store.cardList as c (c.last4)}<BillRow card={c} link />{/each}</ul>
+		<ul>{#each store.cardList as c (c.accountId)}<BillRow card={c} link />{/each}</ul>
 		<div class="lim"><Limits brief /></div>
 	</section>
 {/if}
