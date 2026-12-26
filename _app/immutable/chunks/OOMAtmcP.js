@@ -1,0 +1,1 @@
+import{kt as e}from"./CbwWg-dJ.js";import{n as t}from"./CmhazhLb.js";var n=e({hidden:t()});typeof window<`u`&&window.addEventListener(`pw:amounts`,()=>n.hidden=t());export{n as t};

@@ -1,0 +1,1 @@
+import{n as e}from"./BKK0Gkxt.js";import{t}from"./C2ua373f.js";function n(n,r,i){let a=0,o=()=>n()?Date.now()-a<6e3?(a=0,!0):(a=Date.now(),t.toast(r,`debit`,void 0,i),!1):!0;return e(e=>{(e.willUnload?n():!o())&&e.cancel()}),o}export{n as t};

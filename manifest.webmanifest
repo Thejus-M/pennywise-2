@@ -1,0 +1,26 @@
+{
+	"id": "/",
+	"name": "pennywise",
+	"short_name": "pennywise",
+	"description": "Every bank and card transaction in one private place.",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
+	"display_override": ["window-controls-overlay", "standalone"],
+	"orientation": "portrait",
+	"background_color": "#0f1012",
+	"theme_color": "#0f1012",
+	"categories": ["finance", "productivity"],
+	"icons": [
+		{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+		{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+		{ "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+		{ "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+	],
+	"shortcuts": [
+		{ "name": "Transactions", "url": "/transactions", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+		{ "name": "Add a bill photo", "url": "/receipts", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+		{ "name": "Trips", "url": "/trips", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+		{ "name": "Bills", "url": "/bills", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+	]
+}
