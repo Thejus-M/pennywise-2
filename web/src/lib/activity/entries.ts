@@ -79,13 +79,6 @@ export function keepKeys(lines: Line[], was: Map<string, string>): Line[] {
 	});
 }
 
-/** What changed, for the one short line of a closed row: the most telling change, and how many more. */
-export function gistOf(changes: Change[]): { c: Change; more: number } | null {
-	const said = changes.filter((c) => c.label !== 'Review');
-	const list = said.length ? said : changes;
-	return list.length ? { c: list[0], more: list.length - 1 } : null;
-}
-
 /** The elements of a bill by the item they belong to; what is about the whole payment comes first. */
 export function byItem(changes: Change[]): { item: string; changes: Change[] }[] {
 	const out: { item: string; changes: Change[] }[] = [];

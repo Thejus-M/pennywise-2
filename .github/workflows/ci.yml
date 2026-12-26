@@ -5,6 +5,16 @@ on:
   pull_request:
 
 jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1 can read install.ps1
+        shell: powershell
+        run: |
+          $errors = $null; $tokens = $null
+          [void][Management.Automation.Language.Parser]::ParseFile("$pwd/install.ps1", [ref]$tokens, [ref]$errors)
+          if ($errors) { $errors; exit 1 }
   ci:
     runs-on: ubuntu-24.04
     steps:
@@ -14,6 +24,6 @@ jobs:
       - name: Install web deps
         run: cd web && bun install --frozen-lockfile
       - name: Install the test browser
-        run: cd fetchers && uv run playwright install --with-deps chromium
+        run: cd fetchers && uv run playwright install --with-deps chromium && uv run patchright install chromium
       - name: just ci
         run: just ci

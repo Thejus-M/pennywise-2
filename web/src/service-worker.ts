@@ -58,8 +58,9 @@ async function photo(event: FetchEvent, path: string): Promise<Response> {
 	event.waitUntil(net.then(() => undefined, () => undefined));
 	if (!hit)
 		return net.catch(async () => {
-			// No server, and only the full photo is saved.
-			const full = user && path.endsWith('/small') ? await device.getPhoto(path.slice(0, -'/small'.length), user) : null;
+			// No server, and only the other size of the photo is saved.
+			const other = !user ? null : path.endsWith('/small') ? path.slice(0, -'/small'.length) : /\/bills\/[^/]+\/photo$/.test(path) ? path + '/small' : null;
+			const full = user && other ? await device.getPhoto(other, user) : null;
 			return full ? new Response(full.data, { headers: { 'content-type': full.type, 'cache-control': 'no-store' } }) : Response.error();
 		});
 	// The saved picture of an item or a film shows at once; a newer one is saved meanwhile. "Log in" and

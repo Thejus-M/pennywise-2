@@ -9,6 +9,7 @@ import { p2, P2Error, setCsrf } from './client.ts';
 import { who } from '../device.ts';
 import { catIconName, seedIcons, spareIcons } from './catIcons.ts';
 import { billLines, itemDetail } from '../split/state.ts';
+import { limitFromRest } from '../bills/pools.ts';
 import { mainBill } from '../receipts/kinds.ts';
 
 type Any = any;
@@ -180,7 +181,9 @@ export function cardOverview(c: Any, a: Any, bank: string): { overview: Any; mar
 			statementDate: bill?.closes_on ?? '',
 			dueDate: bill?.due_on ?? '',
 			billingDay: c.statement_day ?? null,
-			credit_limit_total: c.limit_minor ? money(c.limit_minor) : '',
+			credit_limit_total: some(c.limit_minor || limitFromRest(page?.available_minor, c.owed_minor)),
+			/** The bank prints no total: the limit is worked out. */
+			limitAbout: !c.limit_minor,
 			available_limit: some(page?.available_minor),
 			last_payment_amount: some(page?.last_payment_minor ?? lastPay?.amount_minor),
 			last_payment_date: page?.last_payment_minor != null ? (page.last_payment_on ?? '') : (lastPay?.booked_on ?? ''),

@@ -157,3 +157,23 @@ def test_a_wait_of_the_fetch_looks_at_the_page_and_its_live_view_says_it_is_new(
         assert len(kept) == 1 and kept[0]["keep"] == "Demo bank"
     finally:
         screen._VIEWS.clear()
+
+
+def test_a_stop_while_a_picture_is_taken_ends_the_fetch():
+    """The stop is an exception that a signal raises at any line, one time only."""
+    from pwfetch.protocol import Cancelled
+
+    class Page:
+        url = "https://bank.example"
+        context = object()
+        frames = []
+
+        def screenshot(self, **kw):
+            raise Cancelled("cancelled")
+
+    page = Page()
+    view = {"page": page, "in": True, "new": True, "send": lambda *a, **kw: None}
+    screen._ASKED = False
+    with pytest.raises(Cancelled):
+        screen._shot(view, page, "Savings")
+    assert screen._shot(view, page, "Where it stopped", failed=True, ending=True) is False, "the log out still comes"

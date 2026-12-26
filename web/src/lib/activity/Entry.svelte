@@ -10,7 +10,9 @@
 	import { day, isoDay, time } from '#lib/format.ts';
 	import { openTransaction } from '#lib/open.ts';
 	import { store, M } from '#lib/store.svelte.ts';
-	import { byItem, canUndo as undoable, categoryOf, gistOf, iconFor, type Change, type Entry, type Item, type Line } from './entries.ts';
+	import Facts from './Facts.svelte';
+	import { canUndo as undoable, categoryOf, iconFor, type Entry, type Item, type Line } from './entries.ts';
+	import { gistOf, isCategory } from './facts.ts';
 
 	let { line, today, fresh = false, working = '', single = false, load, onundo, onhistory }: {
 		line: Line; /** The day of its group. */ today: string; /** It came while the page was open: it slides in. */ fresh?: boolean; working?: string;
@@ -60,35 +62,28 @@
 	const out = (amount: string) => /^[-−]/.test(amount);
 </script>
 
-{#snippet value(label: string, words: string, old = false, size = 20)}
-	{#if label === 'Category' && words !== 'Not set'}{@const c = categoryOf(words)}<span class="cat" class:old><CatAvatar category={c.category} sub={c.sub} amount={-1} {size} badge={false} /><span class="w">{c.sub || words}</span></span>
-	{:else}<span class="w" class:old>{words}</span>{/if}
+{#snippet short(g: NonNullable<typeof gist>)}
+	{@const s = g.say}
+	{#if isCategory(s)}{#if s.was}<span class="cat old">{@render cat(s.was)}</span><span class="sr-only"> is now </span><Icon name="arrow" size={12} />{/if}<span class="cat">{@render cat(s.text)}</span>
+	{:else}<Icon name={g.fact.icon} size={13} /><span class="w">{[s.text || g.fact.label, s.amount].filter(Boolean).join(' ')}</span>{/if}
+	{#if g.more}<span class="src">+{g.more}</span>{/if}
 {/snippet}
-{#snippet change(c: Change, short = false)}
-	{#if c.from !== null && c.to !== null}{#if short ? c.label !== 'Category' && c.label !== 'Note' : true}<span class="lab">{c.label}</span>{/if}{@render value(c.label, c.from, true, short ? 16 : 20)}<span class="sr-only"> is now </span><Icon name="arrow" size={12} />{@render value(c.label, c.to, false, short ? 16 : 20)}
-	{:else if short}<span class="w">{c.label === 'Note' || c.label === 'Review' ? '' : `${c.label}: `}{c.text}</span>
-	{:else}{#if c.label !== 'Review'}<span class="lab">{c.label}</span>{/if}<span class="w">{c.text}</span>{/if}
-{/snippet}
+{#snippet cat(words: string)}{@const c = categoryOf(words)}<CatAvatar category={c.category} sub={c.sub} amount={-1} size={16} badge={false} /><span class="w">{c.sub || words}</span>{/snippet}
 {#snippet undo(r: Entry)}
 	{#if undoable(r) && !store.offline}<Button small kind="quiet" busy={working === r.cmd_id} disabled={!!working && working !== r.cmd_id} label="Undo: {r.title}, {time(r.at)}" onclick={() => { if (!working) onundo(r.cmd_id); }}>Undo</Button>{/if}
 {/snippet}
-{#snippet elements(it: Item)}
-	{#each byItem(it.changes) as g (g.item)}
-		{#if g.item}<p class="item">{g.item}</p>{/if}
-		{#each g.changes as c, k (k)}<p class="chg" class:in-item={!!g.item}>{@render change(c)}</p>{/each}
-	{/each}
-{/snippet}
+{#snippet face(it: Item, t: any, size: number)}<CatAvatar category={t?.transferId ? '' : (t?.category ?? '')} sub={t?.subcategory} amount={out(it.amount) ? -1 : 1} transfer={!!(t?.transferId || t?.transferSelf)} parts={t?.categoryParts} {size} badge={false} />{/snippet}
 
 <li class:undone={e.undone} in:slide={{ duration: fresh && !reduced() ? 260 : 0, easing: quintOut }}>
 	<div class="in">
 		<button type="button" class="main" disabled={!opens} aria-expanded={opens ? open : undefined} onclick={tap}>
-			{#if one && !single}<span class="av"><CatAvatar category={pay?.transferId ? '' : (pay?.category ?? '')} sub={pay?.subcategory} amount={out(one.amount) ? -1 : 1} transfer={!!(pay?.transferId || pay?.transferSelf)} parts={pay?.categoryParts} size={36} badge={false} /></span>
+			{#if one && !single}<span class="av">{@render face(one, pay, 36)}</span>
 			{:else}<span class="av ic"><Icon name={icon} size={18} /></span>{/if}
 			<span class="txt">
 				<b>{one && !single ? name(one, pay) : line.title}</b>
 				<span class="sub">
 					{#if e.undone}<Icon name="undo" size={13} /><span class="w">Taken back</span>
-					{:else if gist}{@render change(gist.c, true)}{#if gist.more}<span class="src">+{gist.more}</span>{/if}
+					{:else if gist && !open}{@render short(gist)}
 					{:else if one && !single}<span class="w">{line.title}</span>
 					{:else if line.count > 1}<span class="w">{line.count} payments{e.source !== 'You' ? ` · ${e.source}` : ''}</span>
 					{:else}<span class="w">{e.source}</span>{/if}
@@ -102,17 +97,17 @@
 		{#if open}
 			<div class="more" transition:slide={{ duration: reduced() ? 0 : 200, easing: quintOut }}>
 				{#if one}
-					<p class="dim">{[single ? '' : line.title, e.source === 'You' || (single && !gist) ? '' : e.source].filter(Boolean).join(' · ')}</p>
-					{@render elements(one)}
+					<Facts changes={one.changes} />
 				{:else}
 					<ul class="pays">
 						{#each line.run as r (r.cmd_id)}{@const full = whole[r.cmd_id] ?? r}
 						{#each full.items as it (it.txn_id)}{@const t = payOf(it)}
 							<li><div class="pay"><button type="button" onclick={() => openTransaction(it.txn_id)}>
+								<span class="av">{@render face(it, t, 28)}</span>
 								<span class="txt"><b>{name(it, t)}</b><span class="sub">{[it.date && day(it.date), it.account].filter(Boolean).join(' · ')}</span></span>
 								<span class="num" class:debit={out(it.amount)} class:credit={!out(it.amount)}>{it.amount}</span>
 							</button>{#if several && full.items.length === 1 && !full.more}{@render undo(r)}{/if}</div>
-							{#if it.changes.length}<div class="el">{@render elements(it)}</div>{/if}</li>
+							{#if it.changes.length}<Facts changes={it.changes} />{/if}</li>
 						{/each}
 						<!-- Each change of a run has its own undo. -->
 						{#if full.more || (several && full.items.length > 1 && undoable(r))}<li class="undo">
@@ -129,8 +124,8 @@
 					<div class="acts">
 						{#if canUndo}<Button small kind="tonal" icon="undo" {busy} disabled={!!working && !busy} label="{act}: {e.title}{one ? ', ' + name(one, pay) : ''}" onclick={back}>{act}</Button>{/if}
 						{#if one && !single}
-							<Button small kind="quiet" onclick={() => openTransaction(one.txn_id)}>Open payment</Button>
-							{#if onhistory}<Button small kind="quiet" onclick={() => onhistory(one.txn_id)}>All its changes</Button>{/if}
+							<Button small kind="normal" icon="card" label="Open the payment {name(one, pay)}" onclick={() => openTransaction(one.txn_id)}>Open</Button>
+							{#if onhistory}<Button small kind="normal" icon="clock" label="All changes of {name(one, pay)}" onclick={() => onhistory(one.txn_id)}>History</Button>{/if}
 						{/if}
 					</div>
 				{/if}
@@ -152,7 +147,7 @@
 	b { font-size: 14.5px; font-weight: 600; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	/* The change stays on one line: the new value is the last to be cut. */
 	.sub { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--dim-1); font-size: 13px; line-height: 18px; white-space: nowrap; }
-	.sub :global(svg), .chg :global(svg) { flex: none; color: var(--dim-2); }
+	.sub :global(svg) { flex: none; color: var(--dim-2); }
 	.sub .w { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 	.sub .old { flex: 0 1.5 auto; }
 	.src { flex: none; padding: 0 6px; border-radius: 999px; background: var(--chip); font-size: 11.5px; }
@@ -161,26 +156,23 @@
 	.debit { color: var(--debit); }
 	.credit { color: var(--credit); }
 	time { color: var(--dim-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-	.more { display: grid; gap: 4px; padding: 2px 10px 10px 56px; }
+	/* An open change stands apart from the next one. */
+	li:has(.more):not(:last-child) { padding-bottom: 8px; }
+	.more { display: grid; gap: 8px; padding: 2px 10px 12px 56px; }
 	p { margin: 0; }
-	.chg { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; font-size: 13.5px; line-height: 20px; min-width: 0; }
-	.chg .w { min-width: 0; overflow-wrap: anywhere; }
-	.item { padding-top: 4px; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
-	.in-item { padding-left: 10px; }
 	.cat { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 	.old { color: var(--dim-2); }
-	.lab, .dim { color: var(--dim-2); font-size: 13px; }
-	.lab { flex: none; }
+	.dim { color: var(--dim-2); font-size: 13px; }
 	.dim:empty { display: none; }
-	.acts { display: flex; flex-wrap: wrap; gap: 4px 6px; padding-top: 4px; }
+	.acts { display: flex; flex-wrap: wrap; gap: 8px; }
 	.pays { margin: 0; padding: 0; }
 	.pay { display: flex; align-items: center; }
 	.pay > button:first-child { flex: 1; min-width: 0; }
-	.pays .pay > button:first-child { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 4px 8px; border-radius: var(--r-md); text-align: left; color: var(--fg); }
+	.pays .pay > button:first-child { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 4px 0; border-radius: var(--r-md); text-align: left; color: var(--fg); }
 	.pays b { font-size: 14px; }
-	.el { display: grid; gap: 2px; padding: 0 8px 6px; }
+	.pays { display: grid; gap: 8px; }
 	.undo { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 8px; }
 	.undone .main b { opacity: 0.6; text-decoration: line-through; text-decoration-thickness: 1px; }
-	.undone .chg { opacity: 0.6; }
-	@media (max-width: 599px) { .more { padding-left: 14px; } .pays { margin: 0 -6px; } }
+	.undone .more :global(.facts) { opacity: 0.6; }
+	@media (max-width: 599px) { .more { padding-left: 10px; } .acts > :global(*) { flex: 1; } }
 </style>

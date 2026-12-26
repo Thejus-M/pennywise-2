@@ -14,6 +14,7 @@
 	import CategoryPicker from '#lib/sections/CategoryPicker.svelte';
 	import { lineShares, personInitials, splitColor } from '#lib/split/maths.ts';
 	import PartPills from '#lib/split/PartPills.svelte';
+	import { itemParts } from '#lib/split/pills.ts';
 	import { wholeParts } from '#lib/split/state.ts';
 	import { buzz, collapse } from '#lib/motion.ts';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
@@ -152,12 +153,13 @@
 		buzz('tap');
 	}
 	const order = $derived<string[]>(['You', ...(split ? split.people.map((p: any) => p.person) : waitingPeople)]);
+	const splitParts = $derived(split ? itemParts(receipt, split) : {});
 	function parts(it: any): { name: string; amount: number }[] {
 		const amount = Number(it.amount) || 0;
-		if (split?.detail) return (lineShares(split.detail, it.line, amount) as any[]).filter((x) => x.amount > 0);
+		if (split) return [...(splitParts[it.line] ?? [])].sort((x, y) => order.indexOf(x.name) - order.indexOf(y.name));
 		// Shared with somebody: then each item says who had it, also one that is all mine.
 		const picks = Object.values(receipt.assign ?? {}) as any[];
-		if ((txn && !split) || !picks.some((a) => a.people?.length)) return [];
+		if (txn || !picks.some((a) => a.people?.length)) return [];
 		const a = receipt.assign?.[it.line];
 		if (!txn && receipt.assignWhole && amount > 0) {
 			const w = wholeParts(receipt.assignWhole, receipt.assignWhole.people, amount).amounts;

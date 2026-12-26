@@ -112,6 +112,7 @@ pub struct Job {
     /// The user stopped this fetch.
     stop: tokio::sync::Notify,
     stopping: AtomicBool,
+    ended: OnceLock<std::time::Instant>,
     /// The steps of this fetch with their time, kept in the fetch log at the
     /// end (the fetcher's own words for the user: never a secret).
     log: Mutex<Vec<String>>,
@@ -173,6 +174,9 @@ impl Job {
     fn set(&self, f: impl FnOnce(&mut JobView)) {
         let mut g = self.view.lock().unwrap_or_else(PoisonError::into_inner);
         f(&mut g);
+        if g.finished() {
+            let _ = self.ended.set(std::time::Instant::now());
+        }
     }
     /// Claim the open question, so that it gets one answer only (typed in two
     /// places, or typed and copied). `asks`: only that question.
@@ -216,6 +220,9 @@ impl Job {
             .clone()
     }
 }
+
+/// A bank's SMS can still come this long after its fetch ended.
+const LATE_CODE: Duration = Duration::from_secs(300);
 
 /// The browsers of this PC: how many run, and when the newest ones started.
 #[derive(Default)]
@@ -284,10 +291,15 @@ impl Jobs {
     /// Can a code that comes now be for another bank than this one? One that asks for a code, or that
     /// logs in: its code can be on the phone before its page asks. A QR login sends none.
     fn code_of_another(&self, vault_id: &str, job: &Arc<Job>) -> bool {
+        let mine = job.view().connector_id;
         self.of(vault_id).iter().any(|j| {
             let v = j.view();
+            // Ended before its login was done: its SMS can still come.
+            let late = !v.logged_in
+                && v.connector_id != mine
+                && j.ended.get().is_some_and(|t| t.elapsed() < LATE_CODE);
             !Arc::ptr_eq(j, job)
-                && (v.status == "need_otp" || (v.status == "running" && !v.logged_in))
+                && (late || v.status == "need_otp" || (v.status == "running" && !v.logged_in))
         })
     }
     fn of(&self, vault_id: &str) -> Vec<Arc<Job>> {
@@ -594,6 +606,7 @@ fn launch(
         photos: Mutex::new(Vec::new()),
         stop: tokio::sync::Notify::new(),
         stopping: AtomicBool::new(false),
+        ended: OnceLock::new(),
         log: Mutex::new(vec![format!(
             "{} Starting the {}…",
             chrono_like_now().get(11..19).unwrap_or_default(),
@@ -800,12 +813,14 @@ async fn read_lines(
         let m: Value = serde_json::from_str(&buf)
             .map_err(|_| "the fetcher sent a line that is not JSON".to_string())?;
         let t = m.get("t").and_then(Value::as_str).unwrap_or("");
+        // One click of the fetcher, for the log: no news about the login.
+        let detail = m.get("detail").and_then(Value::as_bool) == Some(true);
         let login_wait = t == "progress"
             && m.get("stage").and_then(Value::as_str) == Some("login")
             && m.get("msg")
                 .and_then(Value::as_str)
                 .is_some_and(|s| s.to_lowercase().contains("scan"));
-        if !matches!(t, "qr" | "hello" | "screen") && !login_wait {
+        if !matches!(t, "qr" | "hello" | "screen") && !login_wait && !detail {
             // A QR is on screen only until the fetcher says anything else
             // (the scan worked, or it gave up). "Scan the QR code…" is the
             // fetcher still waiting for the scan: the QR stays.
@@ -898,7 +913,7 @@ async fn read_lines(
             }
             "progress" => {
                 let msg = get_str(&m, "msg")?;
-                if m.get("detail").and_then(Value::as_bool) == Some(true) {
+                if detail {
                     // A click or a field: for the log, and for the panel once the login is over (during
                     // the login the panel waits for a step that is new).
                     job.note_detail(&msg);

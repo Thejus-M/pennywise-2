@@ -563,8 +563,8 @@ def _yono_list(page: Page, on_status=None) -> None:
             return
     if said:
         raise FetchError(f"SBI did not show the card's transactions, {LIST_TRIES} times. SBI said: \"{said}\"")
-    raise FetchError(f"SBI opened the card, but its list of transactions did not come, {LIST_TRIES} times. "
-                     f"Try again later (page saved to output/{dump(page, config.OUTPUT_DIR, 'card-list')}).")
+    # No word from SBI: there may be no payment in this period. What comes next looks at the other periods.
+    say(f"The list of the SBI card stayed empty, {LIST_TRIES} times.")
 
 
 def open_transactions(page: Page, on_status=None) -> bool:

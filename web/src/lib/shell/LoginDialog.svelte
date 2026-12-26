@@ -105,8 +105,11 @@
 		clearTimeout(patience);
 		patience = setTimeout(() => (tooLong = true), 20_000);
 		text = '';
+		const to = who;
 		const why = await store.answerBank(value, { job: status?.job ?? '', asks: ask.n });
-		if (why) [sentFor, failed, fails] = ['', why, fails + 1];
+		// Another bank is in front by now: this is not its error, and its half-typed code stays.
+		if (why && who !== to) store.toast(`${store.bankLabel(to)}: ${why}`, 'debit');
+		else if (why) [sentFor, failed, fails] = ['', why, fails + 1];
 	}
 	function turnTo(bank: string) {
 		if (bank === who) return;

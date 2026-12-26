@@ -26,6 +26,10 @@ class Tune {
 			this.failed = !this.all;
 		}
 	};
+	/** The row to show for a key: the values of the home server are away while it is off. */
+	rowOf(key: string): string {
+		return OF_HOME.includes(key) && this.value('ai_home') === false ? 'ai_home' : key;
+	}
 	value(key: string): Value | undefined {
 		return this.all?.settings.find((s) => s.key === key)?.value;
 	}

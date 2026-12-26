@@ -14,6 +14,7 @@
 	/** The same colour for a card on every bar. */
 	const hue = $derived(new Map<string, string>(cards.map((c: any, i: number) => [c.accountId, HUES[i % HUES.length]])));
 	const network = (m: any) => store.cardList.find((c: any) => c.accountId === m.accountId)?.network ?? '';
+	const about = (p: any) => p.members.some((m: any) => store.cardList.find((c: any) => c.accountId === m.accountId)?.limitAbout);
 	const unread = $derived(store.cardList.filter((c: any) => !hue.has(c.accountId)));
 	const width = (f: number) => `max(3px, ${Math.min(100, f * 100)}%)`;
 </script>
@@ -39,7 +40,7 @@
 					<b class="p" style="color: {tone(p.percent)}">{pct(p.percent)}</b>
 				</div>
 				<div class="bar" aria-hidden="true">{#each p.segments as s (s.accountId)}<i style="width: {width(s.fraction)}; background: {hue.get(s.accountId)}"></i>{/each}</div>
-				<small>{#if p.credit > 0}<span class="num">{r(p.credit)}</span> in credit, limit <span class="num">{r(p.limit)}</span>{:else}<span class="num">{r(p.used)}</span> of <span class="num">{r(p.limit)}</span>{#if p.over > 0}{' · '}over the limit{/if}{/if}{#if p.cards > 1}{' · '}one limit for {p.cards} cards{/if}</small>
+				<small>{#if p.credit > 0}<span class="num">{r(p.credit)}</span> in credit, limit <span class="num">{r(p.limit)}</span>{:else}<span class="num">{r(p.used)}</span> of {about(p) ? 'about ' : ''}<span class="num">{r(p.limit)}</span>{#if p.over > 0}{' · '}over the limit{/if}{/if}{#if p.cards > 1}{' · '}one limit for {p.cards} cards{/if}</small>
 			</div>
 		{/each}
 		{#each unread as c (c.accountId)}
