@@ -13,6 +13,7 @@ import time
 from playwright.sync_api import Page
 
 from . import config, human, popups
+from .. import guard
 from ..guard import (ActionNeeded, FetchError, PlaywrightError, PlaywrightTimeoutError, dump, fail,
                      first_line, read_otp)
 
@@ -113,6 +114,7 @@ def login(page: Page, login_to: str | None = None) -> None:
     human.pause(0.6, 1.6, page)
     if login_to:
         choose_login_to(page, login_to)
+    guard.login_sent()
     human.click(page.locator(LOGIN_BUTTON))
 
     outcome = _wait_any(page, {

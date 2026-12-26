@@ -227,6 +227,7 @@ def _enter_password_and_captcha(page: Page) -> None:
         # now is not this login's (see _enter_otp).
         global _clip_before_otp
         _clip_before_otp = re.sub(r"\s", "", read_clipboard())
+        guard.login_sent()
         page.locator(LOGIN_BUTTON).click()
 
         kind, text = _login_outcome(page)

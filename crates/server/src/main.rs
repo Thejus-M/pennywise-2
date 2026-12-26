@@ -228,7 +228,7 @@ async fn main() -> std::process::ExitCode {
         clipboard: if env("PW_OTP_CLIPBOARD").as_deref() == Some("0") {
             Vec::new()
         } else {
-            ["wl-paste", "--no-newline", "--type", "text/plain"]
+            ["wl-paste", "--no-newline", "--type", "text"]
                 .map(String::from)
                 .to_vec()
         },
