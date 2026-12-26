@@ -425,6 +425,23 @@
 		min-width: 96px;
 		text-align: right;
 	}
+	/* A very big screen: one line, in columns. The list keeps its width, so a name and its amount stay near. */
+	@media (min-width: 1680px) {
+		@container payments (min-width: 700px) {
+			.row.compact { min-height: 36px; padding-block: 2px; }
+			.row.compact .avw { height: 30px; }
+			.row.compact .body { display: flex; align-items: center; gap: 12px; }
+			.row.compact .r { display: contents; }
+			.row.compact .name { order: 1; flex: 1.15 1 0; min-width: 0; }
+			.row.compact .where { order: 2; flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--dim-2); }
+			.row.compact .cat, .row.compact .cat.set { flex: 0 0 44%; text-align: left; justify-content: flex-start; }
+			.row.compact .sep { display: none; }
+			.row.compact .amt { order: 3; min-width: 92px; }
+			.row.compact .bal { order: 4; width: 92px; }
+			/* A card has no balance: its amount stays in the column. */
+			.row.compact .body:not(:has(.bal)) .amt { margin-right: 104px; }
+		}
+	}
 	.rec { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--credit) 14%, transparent); color: var(--credit); font-size: 11px; font-weight: 600; line-height: 1.6; }
 	.cat.set { flex: none; color: var(--pending); font: inherit; font-weight: 600; }
 	@media (hover: hover) { button.cat.set:hover { text-decoration: underline; } }
