@@ -2853,3 +2853,116 @@ fn a_line_is_not_for_a_payment_the_first_total_had() {
     sbi_page(&mut v, "2026-11-28", "2026-11-27", list, 1_000_00, PAGE_NOV);
     assert_eq!(v.first("2026-11-28").0, 1_900_00);
 }
+
+/// Payments around the hour of the figure behind the starting balance: a later total of the bank
+/// tells which ones that figure had. (payments before it, its total, payments after it, the next
+/// total, and what is owed when a new spend of ₹900 is listed before the total has it)
+#[test]
+fn the_next_total_tells_what_the_first_one_had() {
+    type Pays = &'static [(&'static str, i64)];
+    let cases: &[(Pays, i64, Pays, i64)] = &[
+        (
+            &[("2026-11-20", 2_000_00)],
+            3_000_00,
+            &[("2026-11-25", 1_500_00)],
+            1_500_00,
+        ),
+        (&[], 3_000_00, &[("2026-11-25", 1_500_00)], 1_500_00),
+        (
+            &[("2026-11-20", 2_000_00)],
+            3_000_00,
+            &[("2026-11-25", 2_000_00)],
+            1_000_00,
+        ),
+        (
+            &[("2026-11-25", 2_000_00)],
+            3_000_00,
+            &[("2026-11-25", 1_000_00)],
+            2_000_00,
+        ),
+        // The bank had not counted it at the first fetch.
+        (&[("2026-11-24", 2_000_00)], 5_000_00, &[], 3_000_00),
+        // The bill rounded up to the rupee.
+        (&[], 5_000_00, &[("2026-11-25", 5_000_50)], 0),
+    ];
+    for (n, (before, first, after, next)) in cases.iter().enumerate() {
+        let mut v = vault("sbi");
+        let bank = savings(&mut v);
+        for (day, m) in *before {
+            v.pay(&bank, day, *m, "SBI CARD PAYMENT", "");
+        }
+        sbi_page(
+            &mut v,
+            "2026-11-25",
+            "2026-11-05",
+            &[BOOTS],
+            *first,
+            PAGE_NOV,
+        );
+        for (day, m) in *after {
+            v.pay(&bank, day, *m, "SBI CARD PAYMENT", "");
+        }
+        sbi_page(
+            &mut v,
+            "2026-11-28",
+            "2026-11-05",
+            &[BOOTS],
+            *next,
+            PAGE_NOV,
+        );
+        assert_eq!(v.first("2026-11-28").0, *next, "case {n}");
+        let list = &[BOOTS, ("2026-11-29", -900_00, "BAG")];
+        sbi_page(&mut v, "2026-11-30", "2026-11-29", list, *next, PAGE_NOV);
+        let owed = v.first("2026-11-30").0;
+        assert!((owed - next - 900_00).abs() < 1_00, "case {n}: {owed}");
+    }
+}
+
+/// The user took the bank's figure while a payment was still on its way to the bank.
+#[test]
+fn a_payment_on_its_way_when_the_user_took_the_figure() {
+    for accepted_before in [false, true] {
+        let mut v = vault("sbi");
+        let bank = savings(&mut v);
+        sbi_page(
+            &mut v,
+            "2026-11-20",
+            "2026-11-05",
+            &[BOOTS],
+            5_000_00,
+            PAGE_NOV,
+        );
+        v.pay(&bank, "2026-12-08", 2_000_00, "SBI CARD PAYMENT", "");
+        sbi_page(
+            &mut v,
+            "2026-12-09",
+            "2026-11-05",
+            &[BOOTS],
+            5_100_00,
+            PAGE_NOV,
+        );
+        let id = v.cards("2026-12-09")[0].account_id.clone();
+        v.run("card.accept_bank", json!({ "account_id": id }))
+            .unwrap();
+        if accepted_before {
+            // An older version kept no day of the figure, only when it was saved.
+            for q in [
+                "UPDATE balance_reading SET created_at = '2026-12-09T08:00:00.000Z' \
+                 WHERE created_at = (SELECT max(created_at) FROM balance_reading)",
+                "UPDATE setting SET value = json_set(json_remove(value, '$.opened_on'), \
+                 '$.opened_by[1]', '2026-12-09T08:00:00.000Z') WHERE key LIKE 'card.state.%'",
+            ] {
+                v.v.main.execute(q, []).unwrap();
+            }
+        }
+        sbi_page(
+            &mut v,
+            "2026-12-11",
+            "2026-11-05",
+            &[BOOTS],
+            3_100_00,
+            PAGE_NOV,
+        );
+        assert_eq!(v.first("2026-12-11").0, 3_100_00);
+    }
+}

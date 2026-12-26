@@ -19,7 +19,7 @@ function shared(cards: any[]): boolean {
 	if (fits(() => all)) return true;
 	if (fits((c) => c.owed)) return false;
 	// The other card's page is older: the newer one counts what both owe.
-	if (cards.every((c) => owed(c) > 0) && said.some((c) => near(c, all))) return true;
+	if (said.some((c) => near(c, all) && !near(c, c.owed))) return true;
 	// Neither: a spend waits, or a bill is paid since. One limit has one rest, but for the hours between.
 	const rests = said.map((c) => c.rest);
 	return Math.max(...rests) - Math.min(...rests) <= limit * 0.1;

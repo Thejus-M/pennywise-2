@@ -4,7 +4,7 @@
 // password and the two-step code still guard the account. The phone's authenticator holds a
 // secret that comes out only after the finger check (WebAuthn, the PRF extension). The server
 // keeps the vault's key wrapped by that secret, and not the secret.
-import { p2, setCsrf } from '#lib/p2/client.ts';
+import { P2Error, p2, setCsrf } from '#lib/p2/client.ts';
 import * as device from '#lib/device.ts';
 
 type Saved = { user: string; id: string; salt: string };
@@ -150,13 +150,53 @@ export async function turnOn(user: string, password: string): Promise<boolean> {
 	return true;
 }
 
-/** Open the vault with the finger. 'gone': it no longer works here, so the password is needed. */
-export async function unlock(user: string): Promise<'open' | 'stopped' | 'gone'> {
+/** After a log out the password is needed once. The server knows that; with no server this mark tells. */
+const OUT = 'pw2.fingerprint.out';
+export function loggedOut() {
+	try {
+		localStorage.setItem(OUT, '1');
+	} catch {
+		/* storage is blocked: then nothing is saved here either */
+	}
+}
+/** This user is logged in, so their finger works again. The finger of another user stays out. */
+export function loggedIn(user: string) {
+	try {
+		if (saved(user)) localStorage.removeItem(OUT);
+	} catch {
+		/* storage is blocked */
+	}
+}
+/** The user whose saved data the finger may open with no server, else ''. */
+export function offlineUser(): string {
+	try {
+		return localStorage.getItem(OUT) ? '' : (saved()?.user ?? '');
+	} catch {
+		return '';
+	}
+}
+
+/** Open the vault with the finger. 'gone': it no longer works here, so the password is needed.
+ *  With no server it opens the data saved on this device ('offline'), or finds none ('nothing').
+ *  `session`: who is logged in, asked after the finger check; null when the server does not answer. */
+export async function unlock(user: string, session?: () => Promise<string | null>): Promise<'open' | 'offline' | 'nothing' | 'out' | 'stopped' | 'gone'> {
 	const s = saved(user);
 	if (!s) return 'gone';
 	const prf = await ask(raw(s.id), raw(s.salt));
 	if (!prf) return 'stopped';
-	const r = await p2('/auth/fingerprint/unlock', { body: { id: s.id, prf } });
+	const alone = async () => (offlineUser() === user && (await device.enterFinger(user, prf)) ? 'offline' : 'nothing');
+	if (session) {
+		const now = await session();
+		if (now === null) return alone();
+		if (now !== user) return 'out';
+	}
+	let r;
+	try {
+		r = await p2('/auth/fingerprint/unlock', { body: { id: s.id, prf }, timeout: 10_000 });
+	} catch (e) {
+		if (e instanceof P2Error) throw e; // the server refused
+		return alone();
+	}
 	if (r.unlocked) {
 		await device.enterFinger(user, prf);
 		return 'open';

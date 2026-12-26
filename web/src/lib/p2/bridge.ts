@@ -8,6 +8,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { loggedOut } from '#lib/auth/fingerprint.ts';
 import { isPdf, pdfPages } from '../pdf.ts';
 import { askOf } from '#lib/shell/ask.ts';
 import { load, save } from '../local.ts';
@@ -430,15 +431,17 @@ export function openedOffline() {
 }
 
 /** The user of this browser's session when the server locked the vault, else ''. Null: the server did not answer. */
-export async function lockedUser(): Promise<string | null> {
+export async function lockedUser(wait = 6000): Promise<string | null> {
 	if (load(LOGOUT)) return ''; // logged out here: only the password opens
 	try {
-		const s = await p2('/auth/session', { timeout: 6000 });
+		const s = await p2('/auth/session', { timeout: wait });
 		if (s.unlocked || otherThanShown(String(s.username ?? ''))) return '';
 		setCsrf(s.csrf);
 		return String(s.username ?? '');
 	} catch (e) {
-		return e instanceof P2Error && e.status === 401 ? '' : null;
+		if (!(e instanceof P2Error && e.status === 401)) return null;
+		loggedOut(); // also from another device
+		return '';
 	}
 }
 /** The vault opened without the login form: old reads go. */
@@ -505,6 +508,7 @@ async function route(method: string, path: string, body: Any): Promise<Any> {
 	if (path === '/session') return session();
 	if (path === '/login') return login(body);
 	if (path === '/logout') {
+		loggedOut();
 		save(LOGOUT, '1');
 		await endSession();
 		views = snap = null;

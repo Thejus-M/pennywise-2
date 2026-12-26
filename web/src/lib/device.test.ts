@@ -127,3 +127,15 @@ test('a photo added with no server waits encrypted, also after a log out, until 
 	await d.dropOut(first);
 	expect(await d.outIds()).toHaveLength(1);
 });
+
+test('the finger opens the saved data with no server, and only with its own secret', async () => {
+	await d.enter('asha', 'a long password');
+	await d.addFinger('asha', 'a long password', 'the secret of the finger');
+	await d.setSaved('snap', 'CHAIR 900');
+	await d.lock();
+	expect(await d.enterFinger('asha', 'another secret')).toBe(false);
+	expect(await d.getSaved('snap')).toBeNull();
+	expect(await d.enterFinger('ravi', 'the secret of the finger')).toBe(false);
+	expect(await d.enterFinger('asha', 'the secret of the finger')).toBe(true);
+	expect(await d.getSaved('snap')).toBe('CHAIR 900');
+});
