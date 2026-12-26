@@ -184,6 +184,8 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			if (b?.filed_as) return commandWithId('bill.file', { id: pos[0], as: null });
 			return commandWithId('bill.unlink', { id: pos[0] });
 		}
+		case 'receipt-keep-one':
+			return commandWithId('bill.keep_one', { id: pos[0], drop: pos[1] });
 		case 'receipt-remove':
 			return commandWithId('bill.remove', { id: pos[0] });
 		case 'txn-split': {

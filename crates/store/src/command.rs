@@ -237,6 +237,24 @@ pub fn is_source(name: &str) -> bool {
     name == "import.commit" || name.starts_with("seed.")
 }
 
+/// The same row? A column written by `json_set` is in the history as an object, and in
+/// the table as its text: the content counts.
+fn same_row(now: &Option<Value>, expected: &Option<Value>) -> bool {
+    let (Some(Value::Object(a)), Some(Value::Object(b))) = (now, expected) else {
+        return false;
+    };
+    a.len() == b.len()
+        && a.iter().all(|(k, v)| {
+            b.get(k).is_some_and(|w| {
+                v == w
+                    || (w.is_object() || w.is_array())
+                        && v.as_str()
+                            .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                            .is_some_and(|t| t == *w)
+            })
+        })
+}
+
 /// The setting `card.state.<account id>` (`card::State`).
 fn is_card_state(tbl: &str, row_key: &str) -> bool {
     tbl == "setting" && row_key.contains("card.state.")
@@ -335,7 +353,7 @@ pub fn undo(db: &mut Db, meta: &CmdMeta, target: &str) -> Result<Outcome, CmdErr
                 .map(serde_json::from_str)
                 .transpose()?;
             let now: Option<Value> = current.as_deref().map(serde_json::from_str).transpose()?;
-            if now != expected {
+            if now != expected && !same_row(&now, &expected) {
                 // What a card's page said last is written again by each fetch. It is no
                 // choice of the user, so it cannot stand in the way of an undo.
                 if is_card_state(&c.tbl, &c.row_key) {

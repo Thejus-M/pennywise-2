@@ -653,6 +653,88 @@ fn a_waiting_bill_follows_a_merge_of_names() {
     v.healthy();
 }
 
+#[test]
+fn keeping_one_of_two_photos_moves_what_was_set() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![line("2026-12-09", -402_00, KIRANA, 99_598_00, 0)],
+            99_598_00,
+            "2026-12-09",
+        ),
+    )
+    .unwrap();
+    let mut ids = Vec::new();
+    for (n, total) in [("a", 402.0), ("b", 402.0)] {
+        let (_, r) = v
+            .run(
+                "bill.add",
+                json!({ "blob_id": n.repeat(64), "mime": "image/jpeg" }),
+            )
+            .unwrap();
+        let id = r["id"].as_str().unwrap().to_string();
+        v.run(
+            "bill.read",
+            json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": total,
+                "details": { "items": [{ "description": "Dal", "qty": 1, "amount": 402.0 }] } }),
+        )
+        .unwrap();
+        ids.push(id);
+    }
+    let (first, second) = (ids[0].clone(), ids[1].clone());
+    let kirana = v.txn_id(KIRANA);
+    assert_eq!(
+        bill_state(&v, &first),
+        ("linked".into(), Some(kirana.clone()))
+    );
+    v.run(
+        "bill.assign",
+        json!({ "id": first, "items": [{ "line": 0, "people": ["Asha"] }] }),
+    )
+    .unwrap();
+    assert!(
+        v.run("bill.keep_one", json!({ "id": first, "drop": first }))
+            .is_err()
+    );
+    let (cmd, _) = v
+        .run("bill.keep_one", json!({ "id": second, "drop": first }))
+        .unwrap();
+    assert_eq!(
+        bill_state(&v, &second),
+        ("linked".into(), Some(kirana.clone()))
+    );
+    let p = pennywise_store::split::people(&v.v.main).unwrap();
+    assert_eq!(p[0].owes_minor, 201_00, "who owes what stays");
+    let by: String =
+        v.v.main
+            .query_row(
+                "SELECT json_extract(detail, '$.by_bill') FROM split WHERE deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(by, second);
+    v.healthy();
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(bill_state(&v, &first), ("linked".into(), Some(kirana)));
+    v.healthy();
+    // The one that stays was not on any payment yet: it gets the payment of the other.
+    v.run("bill.unlink", json!({ "id": second })).unwrap();
+    v.run("bill.keep_one", json!({ "id": second, "drop": first }))
+        .unwrap();
+    assert_eq!(bill_state(&v, &second).0, "linked");
+    assert_eq!(
+        pennywise_store::split::people(&v.v.main).unwrap()[0].owes_minor,
+        201_00
+    );
+    v.healthy();
+}
+
 /// Bills added before their payments: one amount each, and how far the bank's day is.
 #[test]
 fn a_bill_finds_the_same_amount_on_the_nearest_day() {
