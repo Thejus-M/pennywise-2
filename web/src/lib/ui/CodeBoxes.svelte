@@ -4,14 +4,17 @@
 	import { onMount, tick } from 'svelte';
 	import { codeFrom } from '#lib/shell/ask.ts';
 
-	let { length, onfull, disabled = false, bad = false, label }: { length: number; onfull: (code: string) => void; disabled?: boolean; bad?: boolean; label: string } = $props();
+	let { length, onfull, disabled = false, bad = false, label, value = '', onchange }: { /** What was typed before. */ value?: string; onchange?: (typed: string) => void; length: number; onfull: (code: string) => void; disabled?: boolean; bad?: boolean; label: string } = $props();
 	// svelte-ignore state_referenced_locally
-	let digits = $state<string[]>(Array(length).fill(''));
+	let digits = $state<string[]>(Array.from({ length }, (_, i) => value[i] ?? ''));
 	// Digits typed since the last send. A full set sends by itself once; typing over it waits until
 	// every digit is new (or Enter), so a half-changed code never reaches the bank.
-	let typed = new Set<number>();
+	// svelte-ignore state_referenced_locally
+	let typed = new Set<number>(digits.flatMap((d, i) => (d ? [i] : [])));
 	let boxes: HTMLInputElement[] = $state([]);
-	onMount(() => void tick().then(() => boxes[0]?.focus()));
+	onMount(() => void tick().then(() => boxes[Math.max(0, digits.findIndex((d) => !d))]?.focus()));
+	// The whole start: a digit with an empty box before it does not keep its place.
+	$effect(() => onchange?.(digits.slice(0, digits.indexOf('') < 0 ? length : digits.indexOf('')).join('')));
 
 	function fill(text: string, from = 0) {
 		const code = text.length > 1 ? codeFrom(text, length) : text.replace(/\D/g, '');

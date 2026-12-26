@@ -4,8 +4,8 @@ import type { Fetching } from '#lib/p2/bridge.ts';
 export const STEPS = ['Log in', 'Read', 'Save'];
 export const over = (f: Fetching) => f.stage === 'done' || f.stage === 'error' || f.stage === 'cancelled';
 export const needsYou = (f: Fetching) => f.stage === 'otp-needed' || f.stage === 'qr-ready';
-/** The step it is at: 0 the login, 1 the reading, 2 the saving, 3 all done. */
-export const stepOf = (f: Fetching) => (f.stage === 'done' ? 3 : f.stage === 'saving' ? 2 : f.loggedIn ? 1 : 0);
+/** The step it is at: 0 the login, 1 the reading, 2 the saving (and the log out before it), 3 all done. */
+export const stepOf = (f: Fetching) => (f.stage === 'done' ? 3 : f.stage === 'saving' || f.stage === 'logout' ? 2 : f.loggedIn ? 1 : 0);
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 

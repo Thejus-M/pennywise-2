@@ -28,7 +28,8 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 
 from . import config, popups
-from ..guard import ActionNeeded, FetchError, dump, install_dialog_guard, keep_new_pages
+from ... import screen
+from ..guard import ActionNeeded, FetchError, dump, install_dialog_guard, keep_new_pages, mask_digits
 
 CARDS_MENU = "a.menu-header-text[aria-label='Cards']"
 MANAGE_CREDIT_CARD = "a.dropdown-item[aria-label='Manage Credit Card']"
@@ -52,15 +53,17 @@ NOT_LINKED_LINK = "a#linknow"
 NOT_LINKED_TEXT = re.compile(r"do you have a SBI credit card|link now", re.I)
 OPEN_TIMEOUT_S = 90
 # The home page: the tile of the credit cards, and the house that leads there from any other page.
-TILE = "app-relationship-cards .credit-card:has(.title:text-matches('^\\s*credit cards?\\s*$', 'i'))"
+# No backslash in there: the selector takes "\\s" as the letter s, and the real title ends with a space
+# before its eye, so the tile was never found.
+TILE = "app-relationship-cards .credit-card:has(.title:text-matches('^ *credit cards? *$', 'i'))"
 OPEN_POLLS = 24
 HOME = "img.overview_back_button_home:visible, img.home-icon:visible"
 CARD_COMPONENT = "app-cc-landing-page, app-credit-cards"
 
 
 SHOW = "img[alt='Show' i]"
-_TILE_FIGURES = (("available_limit", re.compile(r"available\s+limit\s*:?\s*₹\s*([\d,]+\.\d\d)(?!\s*(?:cr|dr)\b)", re.I)),
-                 ("total_outstanding", re.compile(r"total\s+o/s\s*:?\s*₹\s*([\d,]+\.\d\d)(?!\s*(?:cr|dr)\b)", re.I)))
+_TILE_FIGURES = (("available_limit", re.compile(r"available\s+limit\s*:?\s*₹\s*([\d,]+(?:\.\d{1,2})?)(?![\d.,xX]|\s*(?:cr|dr)\b)", re.I)),
+                 ("total_outstanding", re.compile(r"total\s+o/s\s*:?\s*₹\s*([\d,]+(?:\.\d{1,2})?)(?![\d.,xX]|\s*(?:cr|dr)\b)", re.I)))
 
 
 def tile_figures(text: str) -> dict:
@@ -75,24 +78,102 @@ def one_card(page: Page) -> bool:
         faces = page.locator(".cc-card").all_inner_texts()
     except PlaywrightError:
         return False
-    return len({m[-1] for m in (re.findall(r"\d{4}\b", t.split("₹")[0]) for t in faces) if m}) <= 1
+    return len({m[-1] for m in (re.findall(r"\d{4}\b", t.split("₹")[0]) for t in faces) if m}) == 1
 
 
 def _read_tile(page: Page, tile, say) -> dict:
-    """The figures of the tile. They are hidden ("₹XXXX.xx") until its eye is clicked."""
-    try:
-        got = tile_figures(tile.inner_text(timeout=3000))
-        if got or not tile.locator(SHOW).count():
-            return got
-        say("Showing the limit of the SBI card…")
-        tile.locator(SHOW).first.click(timeout=5000)
-        for _ in range(16):
+    """The figures of the tile. They are hidden ("₹XXXX.xx") until its eye is clicked. The page can put a
+    box over it, or draw it again: so three tries, each in another way, and the log says how it ended."""
+    def text() -> str:
+        try:
+            return tile.inner_text(timeout=3000)
+        except PlaywrightError:
+            return ""
+
+    got = tile_figures(text())
+    if got:
+        return got
+    eye = tile.locator(SHOW).first
+    if not eye.count():
+        say("The SBI card tile shows no limit and has no eye to click.")
+        return {}
+    say("Showing the limit of the SBI card…")
+    ways = (lambda: eye.click(timeout=4000), lambda: eye.press("Enter", timeout=4000),
+            lambda: eye.dispatch_event("click", timeout=4000))
+    for way in ways:
+        try:
+            popups.dismiss(page)
+            way()
+        except PlaywrightError:
+            continue
+        for _ in range(12):
             page.wait_for_timeout(500)
-            got = tile_figures(tile.inner_text(timeout=3000))
+            got = tile_figures(text())
+            # The second figure comes with the first one, or a moment later.
             if len(got) >= 2:
                 break
+            if got:
+                page.wait_for_timeout(1000)
+                got = tile_figures(text())
+                break
+            if not eye.count():
+                continue  # it is open now, and the figure is on its way
+        if got:
+            screen.keep(page, "The limit of the card")
+            say("The SBI card tile shows the limit.")
+            return got
+    screen.keep(page, "The tile without its limit")
+    # The words of the tile with every digit covered: what a new version of the page looks like.
+    say("SBI did not show the limit. The tile says: " + mask_digits(" ".join(text().split()))[:120])
+    return {}
+
+
+# "Credit Card Services" on the card page. The page behind it says the limit. It also holds "Block & Reissue
+# Card" and the like: nothing on it is ever clicked.
+VIEW_ALL = "cc-card-services a.cc-viewAllPara, cc-card-services a:text-is('View All'), a.cc-viewAllPara"
+_LIMIT = re.compile(r"((?:[a-z]+ +){0,4}limit)\b[ \n]*(?:\([^)\d]*\))?[ \n:-]*(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)(?![\d.])", re.I)
+_NOT_THE_LIMIT = re.compile(r"cash|atm|domestic|international|online|pos\b|contactless|daily|transaction|spend|merchant|used|e-?com", re.I)
+
+
+def limits_in(text: str) -> dict:
+    """The limit of the card in the words of a page: "Total Credit Limit ₹ 50,000". Two different totals: none."""
+    found: dict[str, set[str]] = {}
+    for m in _LIMIT.finditer((text or "").replace("\xa0", " ")):
+        label = " ".join(m.group(1).split())
+        if _NOT_THE_LIMIT.search(label):
+            continue
+        key = "available_limit" if re.search(r"available|remaining", label, re.I) else "credit_limit_total"
+        found.setdefault(key, set()).add(m.group(2))
+    return {k: "₹ " + v.pop() for k, v in found.items() if len(v) == 1}
+
+
+def limit_of_services(page: Page, say) -> dict:
+    """Home, the card, "View All" of its services, and the limit there. Called when everything else is read:
+    what goes wrong here costs nothing. Reads only."""
+    if CARD_HOST.search(page.url):
+        return {}
+    try:
+        if not page.locator(VIEW_ALL).count() and not _from_home(page, say):
+            say("The SBI card page did not open again, so its limit was not read.")
+            return {}
+        link = page.locator(VIEW_ALL).first
+        link.wait_for(state="attached", timeout=20000)
+        popups.dismiss(page)
+        say("Opening all services of the SBI card, for its limit…")
+        link.click(timeout=8000)
+        got: dict = {}
+        for _ in range(30):
+            page.wait_for_timeout(500)
+            got = limits_in(_page_text(page)) or got
+            if "credit_limit_total" in got:
+                break
+        screen.keep(page, "The services of the card")
+        if not got:
+            words = [ln for ln in _page_text(page).splitlines() if re.search(r"limit|₹", ln, re.I)]
+            say("The services page of the SBI card showed no limit. It says: " + mask_digits(" | ".join(words))[:140])
         return got
     except PlaywrightError:
+        say("The services of the SBI card did not open, so its limit was not read.")
         return {}
 
 

@@ -90,7 +90,7 @@ EYE = """<img alt=Show tabindex=0 style="width:9px;height:9px" onclick="setTimeo
 
 def test_the_limit_is_behind_the_eye_of_the_tile(page):
     show(page, "home")
-    hidden = HOME.replace("CREDIT CARDS</span>", "CREDIT CARDS</span>" + EYE).replace(
+    hidden = HOME.replace("CREDIT CARDS</span>", "CREDIT CARDS " + EYE + "</span>").replace(
         "<p>₹ 5,000.00</p>", "<p class=now>₹XXXX.xx</p><span>Total O/S:</span> <span class=owed>₹XXXX.xx</span>")
     page.evaluate("h => { window.HOME = h; home(); }", hidden)
     tile, said = {}, []
@@ -113,3 +113,47 @@ def test_two_cards_share_the_tile_so_it_gives_no_limit(page):
     assert card_yono.one_card(page), "a carousel can hold the same card twice"
     page.set_content(face % "4321" + face % "8765")
     assert not card_yono.one_card(page)
+    page.set_content("<p>No card shows yet</p>")
+    assert not card_yono.one_card(page)
+
+
+@pytest.mark.parametrize("eye", [
+    "tabindex=0 onkeydown=\"if (event.key === 'Enter') show()\"",          # the click does nothing
+    "style='pointer-events:none' onclick='show()'",                       # something is over it
+])
+def test_an_eye_that_ignores_the_click_is_asked_in_another_way(page, eye):
+    page.set_content(f"""<app-relationship-cards><div class="card credit-card"><span class=title>CREDIT CARDS <img alt=Show {eye}
+      width=9 height=9></span><p>Total Available Limit</p><p id=now>₹XXXX.xx</p><span>Total O/S:</span> <span id=owed>₹XXXX.xx</span></div>
+      </app-relationship-cards>""")
+    page.evaluate("window.show = () => { now.textContent = '₹9,300'; owed.textContent = '₹ 700.5'; }")
+    got = card_yono._read_tile(page, page.locator(card_yono.TILE).first, lambda m: None)
+    assert got == {"available_limit": "₹ 9,300", "total_outstanding": "₹ 700.5"}
+
+
+def test_a_tile_that_stays_closed_says_so_without_a_number(page):
+    page.set_content("""<app-relationship-cards><div class="card credit-card"><span class=title>CREDIT CARDS <img alt=Show width=9
+      height=9></span><p>Total Available Limit</p><p>₹XXXX.xx</p><p>Offer 1234</p></div></app-relationship-cards>""")
+    said = []
+    assert card_yono._read_tile(page, page.locator(card_yono.TILE).first, said.append) == {}
+    assert "did not show the limit" in said[-1] and "1234" not in said[-1]
+
+
+def test_the_limit_of_the_services_page(page):
+    """The real parts: the services of the card, and "View All". Nothing on the page behind it is clicked."""
+    show(page, "home")
+    page.evaluate("""() => { window.blocked = 0;
+      window.card = () => { app.innerHTML = '<app-credit-cards><cc-card-services><a class="cc-viewAllPara" onclick="viewAll()">View All</a><p>Block &amp; Reissue Card</p></cc-card-services></app-credit-cards>'; };
+      window.viewAll = () => setTimeout(() => { app.innerHTML = '<p>Looking for a higher credit limit?</p><p>Cash Limit</p><p>₹ 5,000.00</p>'
+        + '<p>Total Credit Limit</p><p>₹ 50,000.00</p><p>Available Credit Limit</p><p>₹ 43,000.00</p><button onclick="blocked++">Block Card</button>'; }, 800); }""")
+    said = []
+    got = card_yono.limit_of_services(page, said.append)
+    assert got == {"credit_limit_total": "₹ 50,000.00", "available_limit": "₹ 43,000.00"}
+    assert page.evaluate("window.blocked") == 0
+
+
+def test_a_limit_that_is_not_sure_is_no_limit():
+    f = card_yono.limits_in
+    assert f("Credit Limit : ₹50,000") == {"credit_limit_total": "₹ 50,000"}
+    assert f("Domestic transaction limit ₹ 20,000 Daily limit ₹ 9,000 Cash limit ₹ 5,000") == {}
+    assert f("Credit limit ₹ 50,000 ... Credit limit ₹ 70,000") == {}
+    assert f("Looking for a higher credit limit? Click here") == {}

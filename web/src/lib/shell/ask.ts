@@ -13,6 +13,8 @@ export interface Ask {
 	url: string;
 	/** The server sends a code copied on its PC by itself (`otp`). */
 	clipboard: boolean;
+	/** The end of a code that was copied on the PC while another bank could be meant (`otp`). */
+	copied: string;
 	/** What the bank said about the last answer, when it asks again. */
 	why: string;
 	/** The last answer was refused (not only: a new code was asked for). */
@@ -26,6 +28,20 @@ export function codeFrom(text: string, len: number): string {
 	if (exact) return exact[0];
 	const split = text.match(new RegExp(`(?<!\\d)\\d(?:[ -]?\\d){${len - 1}}(?!\\d)`));
 	return (split ? split[0] : text).replace(/\D/g, '').slice(0, len);
+}
+
+/** The code in a copied text, or '' when it is not surely one: digits alone, or an SMS about a code. */
+export function copiedCode(text: string, len: number): string {
+	const t = text.trim();
+	if (/^[\d ]+$/.test(t)) return t.replace(/ /g, '').length === len ? t.replace(/ /g, '') : '';
+	if (t.length > 600 || !/otp|code|one.?time/i.test(t)) return '';
+	const all = new Set(t.match(new RegExp(`(?<![\\da-z])\\d{${len}}(?![\\da-z])`, 'gi')));
+	return all.size === 1 ? [...all][0] : '';
+}
+/** The bank that a copied SMS names, when it names one only. */
+export function bankIn(text: string): string {
+	const all = ['sbi', 'axis', 'hdfc', 'icici'].filter((b) => new RegExp(`\\b${b}\\b`, 'i').test(text) || (b === 'sbi' && /state bank/i.test(text)));
+	return all.length === 1 ? all[0] : '';
 }
 
 /** The question of a running fetch, from the server's job (crates/server/src/jobs.rs). */
@@ -46,6 +62,7 @@ export function askOf(job: { asks?: number; status: string; progress?: string[];
 		prompt: text('prompt'),
 		url: text('url').startsWith('https://') ? text('url') : '',
 		clipboard: need.clipboard === true,
+		copied: text('copied').replace(/\D/g, ''),
 		why,
 		wrong: !!why && !/^a new (code|otp)\b/i.test(why)
 	};

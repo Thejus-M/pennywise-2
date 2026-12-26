@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askOf, codeFrom } from './ask';
+import { askOf, bankIn, codeFrom, copiedCode } from './ask';
 
 describe('the code in a text', () => {
 	it('takes a plain, a spaced and an SMS code of any length', () => {
@@ -23,5 +23,13 @@ describe('the question of a fetch', () => {
 	});
 	it('opens only a safe address', () => {
 		expect(askOf({ asks: 1, status: 'need_input', need: { kind: 'oauth', url: 'javascript:1' } }).url).toBe('');
+	});
+});
+describe('a copied text', () => {
+	it('is a code only when it is surely one', () => {
+		expect(['123456', '123 456', 'Your OTP is 123456 for a/c XX9876', '1234567', 'pay 123456', 'OTP 123456 or 654321'].map((t) => copiedCode(t, 6))).toEqual(['123456', '123456', '123456', '', '', '']);
+	});
+	it('names a bank, or none', () => {
+		expect(['OTP for Axis Bank', 'State Bank of India', 'Axis and HDFC', 'taxis'].map(bankIn)).toEqual(['axis', 'sbi', '', '']);
 	});
 });

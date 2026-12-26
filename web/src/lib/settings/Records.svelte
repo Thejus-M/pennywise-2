@@ -78,7 +78,7 @@
 <svelte:window onkeydown={keys} />
 
 <section class="card">
-	<p class="help">The last 10 fetches of each bank, encrypted in your vault. The oldest one goes when a new one comes. A failed fetch keeps the page where it stopped, also a login page. What was typed, codes and QR codes are covered.</p>
+	<p class="help">The last 10 fetches of each bank, encrypted in your vault. The oldest one goes when a new one comes. A failed fetch also keeps the pages of the login, up to the one where it stopped. What was typed, codes and QR codes are covered.</p>
 	{#if failed}
 		<EmptyState error title="The records did not load"><Button onclick={() => (bank ? pick(bank) : load())}>Try again</Button></EmptyState>
 	{:else if !banks}

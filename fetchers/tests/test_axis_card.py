@@ -242,6 +242,8 @@ def test_the_whole_limit_stands_in_the_headline_when_the_drawer_stays_shut():
     assert card.headline_limit(["Available Limit", "₹1.1L", "/₹2L"]) == 20_000_000
     assert card.headline_limit(["Available Limit", "₹1.1L", "/₹1.5L"]) is None, "lakhs with decimals are rounded"
     assert card.headline_limit(["Available Limit", "₹1.1L", "/₹2 Lakh"]) is None
+    assert card.headline_limit(["Available Limit", "₹1.1K", "/₹60,000", "Card details"]) == 6_000_000
+    assert card.headline_limit(["Available Limit", "₹1.1K", "/₹60", "K", "Card details"]) == 6_000_000
     assert card.headline_limit(["Available Limit", "₹58.7K", "Card details"]) is None
     exact = said + ["Credit Limit Information", "Credit Limit", "₹ 61,000.00"]
     assert card.parse_overview(exact)["limit"] == 6_100_000, "the exact figure comes first"
