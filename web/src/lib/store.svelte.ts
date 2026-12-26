@@ -457,6 +457,7 @@ class Store {
 			const res = await getSnapshot(force || this.partial ? null : this.etag);
 			this.offline = false;
 			this.refreshError = '';
+			void this.sendOutbox();
 			// The user changed something while this answer was on its way: it can be from before the change, and
 			// would put the old value back on the screen. Drop it and ask again after the change is saved.
 			if (this.snap && !this.partial && this.writeNo !== wrote) {
@@ -1456,6 +1457,10 @@ class Store {
 		const at = to.txnId ? ['txn', to.txnId] : ['bill', to.billId ?? ''];
 		return this.billWrite(answerText[answer], ['delivery-set', ...at, answer, ...(dueOn ? [dueOn] : [])], (s) => ({ ...s, deliveries: answered(s.deliveries ?? [], to, answer, dueOn) }));
 	}
+	/** Two photos of one bill: only `id` stays, with everything that was set on the other. */
+	keepOneBill(id: string, drop: string) {
+		return this.billWrite('Only this photo is kept. The other one is gone.', ['receipt-keep-one', id, drop], (s: Any) => ({ ...s, sameOrder: (s.sameOrder ?? []).filter((p: Any) => ![p.id, p.page_id].includes(drop)), receipts: (s.receipts ?? []).filter((r: Any) => r.id !== drop) }));
+	}
 	removeReceipt(id: string) {
 		return this.billWrite('Bill removed.', ['receipt-remove', id], (s: Any) => ({ ...s, receipts: (s.receipts ?? []).filter((r: Any) => r.id !== id) }));
 	}
@@ -1572,13 +1577,65 @@ class Store {
 	async uploadReceipts(files: File[]) {
 		if (files.length === 1) return void (await this.uploadReceipt(files[0]));
 		const failed: string[] = [];
+		const held = this.outbox.length;
 		for (const f of files) if ((await this.uploadReceipt(f, undefined, true)) === null) failed.push(f.name);
-		if (failed.length === 0) this.toast(`${files.length} photos saved. Reading them now.`, 'credit');
+		const wait = this.outbox.length - held;
+		if (wait > 0 && !failed.length) this.toast(`${wait} ${wait === 1 ? 'photo waits' : 'photos wait'} on this device. They go to the server by themselves.`);
+		else if (failed.length === 0) this.toast(`${files.length} photos saved. Reading them now.`, 'credit');
 		else this.toast(`${failed.length} of ${files.length} photos failed: ${this.lastUploadError}`, 'debit');
 	}
 	lastUploadError = '';
+	/** Photos added while the server was out of reach, encrypted on this device (device.ts). */
+	outbox = $state<{ id: string; error: string }[]>([]);
+	private async readOutbox() {
+		const ids = await device.outIds();
+		this.outbox = ids.map((id) => ({ id, error: this.outbox.find((x) => x.id === id)?.error ?? '' }));
+	}
+	private async holdPhoto(file: File, linkTo: string | undefined, quiet: boolean): Promise<boolean> {
+		if (!(await device.keepOut(file, linkTo).catch(() => false))) return false;
+		await this.readOutbox();
+		if (!quiet) this.toast('No connection to the server. The photo waits on this device and goes up by itself.', '', undefined, 'photo-waits');
+		return true;
+	}
+	private sendingOut = false;
+	/** Send what waits, one by one. A photo leaves this device only when the server says it has it;
+	 *  sent twice is no harm, the server knows a photo that it has. `again`: also the ones it refused. */
+	async sendOutbox(again = false) {
+		if (this.sendingOut || !device.ready()) return;
+		this.sendingOut = true;
+		let sent = 0;
+		try {
+			await this.readOutbox();
+			for (const x of [...this.outbox]) {
+				if (x.error && !again) continue;
+				const p = await device.outOf(x.id);
+				if (!p) continue;
+				try {
+					const d = await uploadBill(p.file, p.about.linkTo);
+					await device.dropOut(x.id);
+					this.scanning = !!d.scanning || this.scanning;
+					sent++;
+				} catch (e) {
+					const status = (e as { status?: number }).status ?? 0;
+					// Not reached, not logged in or the vault is locked: it goes later. Refused: it stays and says why.
+					if (status === 0 || status === 401 || status === 423 || status >= 500) break;
+					this.outbox = this.outbox.map((o) => (o.id === x.id ? { ...o, error: (e as Error).message } : o));
+				}
+			}
+			await this.readOutbox();
+		} finally {
+			this.sendingOut = false;
+		}
+		if (sent) this.toast(`${sent === 1 ? 'The photo that waited is' : `${sent} photos that waited are`} saved. Reading now.`, 'credit');
+	}
+	async dropWaiting(id: string) {
+		await device.dropOut(id);
+		await this.readOutbox();
+	}
+	/** The server's id of the bill; '' when the photo waits on this device; null when it failed. */
 	async uploadReceipt(file: File, linkTo?: string, quiet = false): Promise<string | null> {
 		const type = file.type || 'image/jpeg';
+		if (this.offline && (await this.holdPhoto(file, linkTo, quiet))) return '';
 		try {
 			const d = await uploadBill(file.type ? file : new File([file], file.name, { type }), linkTo);
 			this.scanning = !!d.scanning;
@@ -1594,8 +1651,11 @@ class Store {
 			);
 			return d.file ?? null;
 		} catch (e) {
-			// The server could not be reached (status 0): say so on the page too.
-			if ((e as { status?: number }).status === 0) this.offline = true;
+			// The server could not be reached (status 0): say so on the page too, and keep the photo.
+			if ((e as { status?: number }).status === 0) {
+				this.offline = true;
+				if (await this.holdPhoto(file, linkTo, quiet)) return '';
+			}
 			this.lastUploadError = (e as Error).message;
 			if (!quiet) this.toast(`Upload failed: ${this.lastUploadError}`, 'debit');
 			return null;

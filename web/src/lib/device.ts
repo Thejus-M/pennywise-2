@@ -19,6 +19,8 @@ const ROUNDS = 600_000;
 /** Photos: this much at most, the oldest go first. */
 export const PHOTO_LIMIT = 200 * 1024 * 1024;
 const PHOTO = 'img:';
+/** Bill photos added with no server: they wait here until it has them. */
+const OUT = 'out:';
 /** The names that the page saves (store.svelte.ts). */
 const SMALL = ['snapshot', 'savedAt', 'banks', 'about', 'pendingLinks', 'filter'];
 
@@ -326,4 +328,41 @@ export async function photos(who = me): Promise<(Meta & { path: string })[]> {
 		};
 	}).catch(() => undefined);
 	return out;
+}
+
+// ---- photos that wait for the server --------------------------------------------
+
+export type Waiting = { id: string; name: string; type: string; lastModified: number; linkTo?: string };
+
+/** Keep a photo until the server has it. False when this device could not save it. Its name is encrypted too. */
+export async function keepOut(file: File, linkTo?: string): Promise<boolean> {
+	if (!me) return false;
+	const id = `${Date.now().toString(36)}-${crypto.randomUUID()}`;
+	const head = bytes(JSON.stringify({ id, name: file.name, type: file.type, lastModified: file.lastModified, linkTo } satisfies Waiting));
+	const photo = new Uint8Array(await file.arrayBuffer());
+	const all = new Uint8Array(4 + head.length + photo.length);
+	new DataView(all.buffer).setUint32(0, head.length);
+	all.set(head, 4);
+	all.set(photo, 4 + head.length);
+	await put(OUT + id, all, all.length);
+	// `put` is silent on a full disk: only what can be read again is kept.
+	return (await read(OUT + id))?.byteLength === all.length;
+}
+export async function outOf(id: string): Promise<{ about: Waiting; file: File } | null> {
+	const b = await read(OUT + id);
+	if (!b || b.byteLength < 4) return null;
+	try {
+		const n = new DataView(b).getUint32(0);
+		const about = JSON.parse(new TextDecoder().decode(b.slice(4, 4 + n))) as Waiting;
+		return { about, file: new File([b.slice(4 + n)], about.name, { type: about.type, lastModified: about.lastModified }) };
+	} catch {
+		return null;
+	}
+}
+export const dropOut = (id: string) => drop(OUT + id);
+/** The ids of the waiting photos, the oldest first. */
+export async function outIds(who = me): Promise<string[]> {
+	if (!who) return [];
+	const keys = await tx<IDBValidKey[]>(['meta'], 'readonly', (t) => t.objectStore('meta').getAllKeys(mine(who.name, OUT))).catch(() => undefined);
+	return (keys ?? []).map((k) => String(k).slice(who.name.length + 1 + OUT.length)).sort();
 }
