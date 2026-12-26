@@ -16,7 +16,7 @@
 	import { withPending } from '#lib/pending.ts';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 
-	let { rows: real, scroller }: { rows: any[]; scroller?: HTMLElement } = $props();
+	let { rows: real, scroller, under = 0 }: { rows: any[]; scroller?: HTMLElement; /** Height of what stays at the top of the page above the list. */ under?: number } = $props();
 	// Payments Cashew has but the bank data does not yet, on their day (only in the unfiltered list).
 	const rows = $derived(
 		withPending(real, store.filterCount === 0 && store.picks.length === 0 && !store.filter?.q ? (store.snap?.bankPending ?? []).filter((p: any) => !store.filter.month || String(p.date).startsWith(store.filter.month)) : [], (d: string) => M.dateGroupLabel(d, store.today))
@@ -118,6 +118,16 @@
 		});
 	});
 
+	/** The day of the topmost row, once its own title has scrolled away: it stays at the top. */
+	const pin = $derived.by(() => {
+		const v = $virtualizer as any;
+		const at = (v.scrollOffset ?? 0) + (scroller ? 0 : under);
+		const top = $virtualizer.getVirtualItems().find((x: any) => x.end > at + 24) as any;
+		const r = top && rows[top.index];
+		if (!r || at <= (scroller ? 0 : v.options.scrollMargin)) return null;
+		return r.sectionFirst && top.start >= at ? null : r;
+	});
+
 	// TanStack observes each row's size itself once it has measured it.
 	function measure(node: HTMLDivElement) {
 		get(virtualizer).measureElement(node);
@@ -127,6 +137,10 @@
 		(n < 0 ? '-' : n > 0 ? '+' : '') + M.currencySymbol(cur || 'INR') + M.formatGrouped(Math.abs(n));
 </script>
 
+<!-- The day title below is the real one: this copy is for the eye only. -->
+{#if pin?.sectionLabel}
+	<div class="pin" style="top: {under}px" aria-hidden="true"><div class="day"><span>{pin.sectionLabel}</span>{#if Math.round(pin.sectionTotal * 100) !== 0}<span class="num">{money(pin.sectionTotal, pin.sectionCurrency)}</span>{/if}</div></div>
+{/if}
 <div class="list" class:ready={!!store.snap} bind:this={listEl} style="height: {$virtualizer.getTotalSize()}px">
 	{#each $virtualizer.getVirtualItems() as item (item.key)}
 		{@const r = rows[item.index]}
@@ -185,6 +199,10 @@
 		font-weight: 650;
 		color: var(--dim-2);
 	}
+	/* No height of its own: the rows do not move when it comes. */
+	.pin { position: sticky; z-index: var(--z-sticky); height: 0; }
+	.pin .day { padding: 7px 9px; background: var(--bg); box-shadow: 0 1px 0 var(--sep); }
+	:global(.scroll) > .pin .day { background: var(--surface); }
 	.empty {
 		margin: 0;
 		padding: 32px 12px;

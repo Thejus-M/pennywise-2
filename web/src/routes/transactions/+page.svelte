@@ -99,6 +99,8 @@
 	});
 
 	let scroller = $state<HTMLElement>();
+	/** The height of the month bar that stays at the top on a phone. */
+	let stickH = $state(0);
 	let q = $state(store.filter.q ?? '');
 	let searchEl = $state<HTMLInputElement>();
 	let timer: ReturnType<typeof setTimeout>;
@@ -216,12 +218,12 @@
 		<PageHeader title="Transactions" back="" />
 		<ReviewBar />
 		<AiBar />
-		{#if months}<div class="stick"><MonthBar onpick={toTop} /></div>{/if}
+		{#if months}<div class="stick" bind:offsetHeight={stickH}><MonthBar onpick={toTop} /></div>{/if}
 		<FilterBar bind:searchEl showCount={false} />
 		{@render tools()}
 		{@render sums()}
 		{#if copiesOpen}<div class="copies card"><CopiesCard /><IconBtn icon="close" label="Close" tip="left" onclick={() => (copiesOpen = false)} /></div>{/if}
-		<TxnList rows={store.rows} />
+		<TxnList rows={store.rows} under={months ? stickH : 0} />
 		<SelectBar />
 	</main>
 {/if}
@@ -320,6 +322,7 @@
 		padding: 0 4px 24px;
 		border-radius: var(--radius-card) var(--radius-card) 0 0;
 		background: var(--surface);
+		container: payments / inline-size;
 	}
 	.grip {
 		position: absolute;
