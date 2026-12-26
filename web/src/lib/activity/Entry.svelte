@@ -104,7 +104,7 @@
 						{#each full.items as it (it.txn_id)}{@const t = payOf(it)}
 							<li><div class="pay"><button type="button" onclick={() => openTransaction(it.txn_id)}>
 								<span class="av">{@render face(it, t, 28)}</span>
-								<span class="txt"><b>{name(it, t)}</b><span class="sub">{[it.date && day(it.date), it.account].filter(Boolean).join(' · ')}</span></span>
+								<span class="txt"><b>{name(it, t)}</b><span class="sub"><span class="w">{[it.date && day(it.date), it.account].filter(Boolean).join(' · ')}</span></span></span>
 								<span class="num" class:debit={out(it.amount)} class:credit={!out(it.amount)}>{it.amount}</span>
 							</button>{#if several && full.items.length === 1 && !full.more}{@render undo(r)}{/if}</div>
 							{#if it.changes.length}<Facts changes={it.changes} />{/if}</li>
