@@ -12,6 +12,8 @@
 	// With no trip at all the line only offers one. Closed once, it stays closed on this device.
 	let hidden = $state(load('pw.home.notrip') === '1');
 	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
+	/** What the trip cost: less than nothing when more came back than was spent. */
+	const cost = (n: number) => (Number(n) < 0 ? '-' : '') + r(n);
 </script>
 
 {#if t}
@@ -19,7 +21,7 @@
 		<span class="p" aria-hidden="true"><Icon name="plane" size={18} /></span>
 		<span class="t"><b>{t.name}</b> · day {t.dayOf} of {t.days}</span>
 		<span class="v">
-			{#if t.budget == null}{r(t.total)} spent
+			{#if t.budget == null}{cost(t.total)} spent
 			{:else if t.overBudget}{r(-t.left)} over budget
 			{:else}{r(t.perDayLeft)} a day left{/if}
 		</span>

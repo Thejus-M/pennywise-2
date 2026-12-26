@@ -703,8 +703,8 @@ async fn crop(st: &AppState, db: &UserDb, id: String) -> ApiResult<Value> {
 
 /// `GET /api/v1/views/bills`.
 pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
-    let (bills, unread, same_order, deliveries) = db
-        .read(|v| {
+    let lists = db
+        .read_kept("bills", |v| {
             let today = delivery::today(&v.main)?;
             Ok((
                 bill::list(&v.main)?,
@@ -714,6 +714,7 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
             ))
         })
         .await?;
+    let (bills, unread, same_order, deliveries) = &*lists;
     // A read the server never finished (it stopped, or the vault locked)
     // starts again.
     let stuck: Vec<String> = {
@@ -722,7 +723,7 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
             .bill_live
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        unread.into_iter().filter(|id| !busy(&m, id)).collect()
+        unread.iter().filter(|id| !busy(&m, id)).cloned().collect()
     };
     for id in stuck {
         // The list can be a moment old: is it still not read?
@@ -736,7 +737,7 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
         spawn_read(st.clone(), db.clone(), id);
     }
     crop_old(&st, &db);
-    let same_order = with_adds(&st, &db, same_order).await?;
+    let same_order = with_adds(&st, &db, same_order.clone()).await?;
     Ok(Json(
         json!({ "bills": bills, "same_order": same_order, "deliveries": deliveries }),
     ))
