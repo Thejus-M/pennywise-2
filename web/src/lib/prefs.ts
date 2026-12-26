@@ -51,12 +51,12 @@ export function isDark(value = getPref('theme')): boolean {
 	return value === 'system' ? !matchMedia('(prefers-color-scheme: light)').matches : value === 'dark';
 }
 
-/** Change the theme. The old one runs down the screen; with no change to see, nothing moves. */
-export function setThemeAnimated(value: string) {
+/** Change the theme. The new one flows out of `from`, the button; with no change to see, nothing moves. */
+export function setThemeAnimated(value: string, from: Element | null = document.activeElement?.closest('button, label') ?? null) {
 	const apply = () => {
 		setPref('theme', value);
 		window.dispatchEvent(new Event('pw:theme'));
 	};
 	if (isDark(value) === isDark()) apply();
-	else pourTheme(apply);
+	else pourTheme(apply, from);
 }

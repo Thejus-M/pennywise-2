@@ -296,54 +296,57 @@ export function pageDirection(from: string | undefined, to: string | undefined):
 	return b > a ? 'forward' : 'back';
 }
 
-/** How far each column of the liquid runs ahead (0) or behind (1): a few fat drips, no two alike, and
- *  calm at both edges. `n` columns from left to right. */
+/** How far each direction of the liquid runs ahead (0) or behind (1): round fingers of paint, no two
+ *  alike. `n` directions all the way round, so the last one meets the first. */
 export function drips(n: number, seed: number): number[] {
 	const rnd = (i: number) => Math.abs(Math.sin(seed * 7.13 + i * 12.9898) * 43758.5453) % 1;
-	const m = Math.max(4, Math.round(n / 16));
-	// Round tongues side by side: steep sides and a full tip, as a drop has. Some are long, some are short.
+	const m = 11;
 	const drop = Array.from({ length: m }, (_, i) => ({ at: (i + 0.5 + (rnd(i) - 0.5) * 0.5) / m, wide: (0.62 + rnd(i + 31) * 0.25) / m, long: i % 2 ? 0.25 + rnd(i + 57) * 0.35 : 0.6 + rnd(i + 57) * 0.4 }));
-	const raw = Array.from({ length: n }, (_, i) => {
-		const x = i / (n - 1);
+	let raw = Array.from({ length: n }, (_, i) => {
 		let y = 0;
 		for (const d of drop) {
-			const away = Math.abs(x - d.at) / d.wide;
+			const far = Math.abs(i / n - d.at);
+			const away = Math.min(far, 1 - far) / d.wide;
 			if (away < 1) y = Math.max(y, d.long * Math.sqrt(0.5 + 0.5 * Math.cos(away * Math.PI)));
 		}
 		return 1 - y;
 	});
-	// The valleys between two drops are round too.
-	const soft = (v: number[]) => v.map((y, i) => ((v[i - 1] ?? y) + 2 * y + (v[i + 1] ?? y)) / 4);
-	for (let i = 0; i < 3; i++) raw.splice(0, n, ...soft(raw));
+	// The valleys between two fingers are round too.
+	for (let k = 0; k < 4; k++) raw = raw.map((y, i) => (raw[(i + n - 1) % n] + 2 * y + raw[(i + 1) % n]) / 4);
 	const lo = Math.min(...raw);
 	const hi = Math.max(...raw);
 	return raw.map((v) => (v - lo) / (hi - lo || 1));
 }
 
-/** The edge of the liquid at `t` (0 to 1) as a clip: what is left of the old theme, below the edge. */
-export function liquid(t: number, late: number[]): string {
+/** The new theme at `t` (0 to 1) as a clip: a drop at `x`, `y` (px) that spreads until it covers `reach`. */
+export function liquid(t: number, late: number[], x: number, y: number, reach: number): string {
 	const edge = late.map((d, i) => {
-		// Each drip starts a little later and falls faster and faster, as liquid does.
-		const own = Math.min(1, Math.max(0, (t - d * 0.2) / 0.8));
-		return `${((i / (late.length - 1)) * 100).toFixed(2)}% ${(own * own * (1.6 - 0.6 * own) * 101).toFixed(2)}%`;
+		// Round at the start, wavy on the way, and nobody is late at the end.
+		const r = t ** 1.6 * (1 - d * 0.3 * Math.min(1, 0.35 + t * 1.6) * (1 - t * t)) * reach * 1.02;
+		const a = (i / late.length) * 2 * Math.PI;
+		return `${(x + r * Math.cos(a)).toFixed(1)}px ${(y + r * Math.sin(a)).toFixed(1)}px`;
 	});
-	return `polygon(${edge.join(',')},100% 101%,0% 101%)`;
+	return `polygon(${edge.join(',')})`;
 }
 
-/** The theme changes at once, and the old one runs down the screen like liquid. */
-export function pourTheme(apply: () => void) {
+/** The theme changes at once, and the new one flows out of `from` (the button) over the whole page.
+ *  With no button on the screen it starts in the middle. */
+export function pourTheme(apply: () => void, from: Element | null = null) {
 	const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void>; finished?: Promise<void>; skipTransition?: () => void } };
 	if (!doc.startViewTransition || reduced() || document.visibilityState === 'hidden') return apply();
 	const root = document.documentElement;
+	const box = from?.getBoundingClientRect();
+	const [x, y] = box?.width ? [box.left + box.width / 2, box.top + box.height / 2] : [innerWidth / 2, innerHeight / 2];
+	const reach = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
 	root.classList.add('theme-vt');
-	const late = drips(innerWidth < 700 ? 80 : 160, Math.random() * 6);
+	const late = drips(180, Math.random() * 6);
 	const vt = doc.startViewTransition(apply);
 	pouring = vt;
 	vt.ready
 		.then(() => {
 			root.animate(
-				{ clipPath: Array.from({ length: 31 }, (_, i) => liquid(i / 30, late)) },
-				{ duration: 950, easing: 'linear', fill: 'forwards', pseudoElement: '::view-transition-old(root)' }
+				{ clipPath: Array.from({ length: 31 }, (_, i) => liquid(i / 30, late, x, y, reach)) },
+				{ duration: 950, easing: 'linear', fill: 'forwards', pseudoElement: '::view-transition-new(root)' }
 			);
 		})
 		.catch(() => undefined);
