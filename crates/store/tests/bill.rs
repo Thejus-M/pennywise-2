@@ -5272,3 +5272,28 @@ mod copies {
         );
     }
 }
+
+#[test]
+fn money_back_on_a_payment_split_by_hand_goes_to_each_category() {
+    let mut v = bill_vault();
+    let (third, back) = refunded_bill(&mut v);
+    let two: Vec<(String, String)> =
+        v.v.main
+            .prepare("SELECT id, name FROM category WHERE deleted_at IS NULL AND flow_default = 'expense' ORDER BY id LIMIT 2")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+    let lines = json!([{ "amount": "-100", "category_id": two[0].0 }, { "amount": "-50", "category_id": two[1].0 }]);
+    v.run("alloc.set", json!({ "txn_id": third, "lines": lines }))
+        .unwrap();
+    assert_eq!(
+        counted(&v, &back),
+        [
+            (Some(two[0].1.clone()), 100_00),
+            (Some(two[1].1.clone()), 50_00)
+        ]
+    );
+    assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
+}
