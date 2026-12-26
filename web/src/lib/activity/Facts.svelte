@@ -38,6 +38,7 @@
 
 <style>
 	.facts { display: grid; grid-template-columns: 18px 74px minmax(0, 1fr) auto; column-gap: 10px; padding: 2px 12px; border-radius: var(--r-md); background: var(--chip); }
+	@media (max-width: 359px) { .facts { grid-template-columns: 16px 58px minmax(0, 1fr) auto; column-gap: 8px; padding: 2px 10px; } }
 	.fact { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; padding: 8px 0; font-size: 13.5px; line-height: 20px; }
 	.fact:not(:first-child):not(.next) { border-top: 1px solid var(--sep); }
 	.next { padding-top: 0; }

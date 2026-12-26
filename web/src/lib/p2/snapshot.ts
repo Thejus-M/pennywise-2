@@ -181,7 +181,7 @@ export function cardOverview(c: Any, a: Any, bank: string): { overview: Any; mar
 			statementDate: bill?.closes_on ?? '',
 			dueDate: bill?.due_on ?? '',
 			billingDay: c.statement_day ?? null,
-			credit_limit_total: some(c.limit_minor || limitFromRest(page?.available_minor, c.owed_minor)),
+			credit_limit_total: some(c.limit_minor || limitFromRest(page?.available_minor, page?.outstanding_minor)),
 			/** The bank prints no total: the limit is worked out. */
 			limitAbout: !c.limit_minor,
 			available_limit: some(page?.available_minor),

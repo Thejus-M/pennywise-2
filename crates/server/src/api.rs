@@ -746,7 +746,8 @@ pub async fn activity(db: UserDb, Query(q): Query<ActivityQ>) -> ApiResult<Json<
             "activity {:?}",
             (q.before, q.limit, &q.txn, &q.kind, &q.find)
         );
-        db.read_kept(key, move |v| {
+        let plain = q.txn.is_none() && q.find.is_none() && q.before.is_none();
+        let list = move |v: &pennywise_store::vault::Vault| {
             Ok(pennywise_store::activity::list(
                 &v.main,
                 q.before,
@@ -755,8 +756,13 @@ pub async fn activity(db: UserDb, Query(q): Query<ActivityQ>) -> ApiResult<Json<
                 q.kind.as_deref().unwrap_or("all"),
                 q.find.as_deref(),
             )?)
-        })
-        .await?
+        };
+        // Not a search or an older page: they would push the kept lists of the other pages out.
+        if plain {
+            db.read_kept(key, list).await?
+        } else {
+            db.read(list).await?.into()
+        }
     };
     Ok(Json(json!({ "entries": *entries })))
 }

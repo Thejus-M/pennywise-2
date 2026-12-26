@@ -41,9 +41,8 @@ function Install-Pennywise {
         Say "Getting $distro for WSL. Windows may ask for permission."
         Write-Host '  When it asks, choose a Linux user name and a password. Type "exit" if it leaves you in Linux.'
         wsl.exe --install -d $distro
-        $code = $LASTEXITCODE
         $have = @(Quiet { wsl.exe --list --quiet })
-        if ($code -ne 0 -or $have -notcontains $distro) {
+        if ($have -notcontains $distro) {
             Say 'Windows has to finish this first:'
             Write-Host '  1. Restart the computer.'
             Write-Host "  2. Open $distro from the Start menu once, and choose a user name and a password."
@@ -90,7 +89,7 @@ function Install-Pennywise {
         $start = "sleep 3; Start-Process 'http://localhost:8640'"
         $command = "Start-Job { $start } | Out-Null; wsl.exe -d $distro --cd '~' -- ./pennywise/start.sh$with"
         $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $menu "$name.lnk"))
-        $link.TargetPath = Join-Path $PSHOME 'powershell.exe'
+        $link.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         if (-not (Test-Path $link.TargetPath)) { $link.TargetPath = Join-Path $PSHOME 'pwsh.exe' }
         $link.Arguments = "-NoProfile -Command `"$command`""
         $link.Save()

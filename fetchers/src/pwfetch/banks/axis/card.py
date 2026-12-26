@@ -112,10 +112,12 @@ def headline_limit(lines: list[str]) -> int | None:
     at = next((i for i, ln in enumerate(lines) if ln.lower().startswith("available limit")), None)
     if at is None:
         return None
-    m = re.search(r"/\s*₹\s*([\d,]+(?:\.\d+)?)\s*(K|L|Cr)?\b", " ".join(lines[at: at + 5]).replace("\xa0", " "), re.I)
+    m = re.search(r"/\s*₹\s*([\d,]+(?:\.\d+)?)\s*([A-Za-z]*)", " ".join(lines[at: at + 5]).replace("\xa0", " "), re.I)
     if not m:
         return None
-    unit = {"": 100, "K": 100_000, "L": 10_000_000, "CR": 1_000_000_000}[(m.group(2) or "").upper()]
+    unit = {"": 100, "K": 100_000, "L": 10_000_000, "CR": 1_000_000_000}.get(m.group(2).upper())
+    if unit is None or (unit > 100_000 and "." in m.group(1)):  # "₹12.3L" can be a rounded ₹12,34,000
+        return None
     return int(Decimal(m.group(1).replace(",", "")) * unit) or None
 
 

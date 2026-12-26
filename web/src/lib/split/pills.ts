@@ -53,6 +53,8 @@ export function itemParts(bill: Bill, split: Split): Record<number, Part[]> {
 			? lineShares(detail, it.line, amount)
 			: lineShares({ people: who, items: [{ line: it.line, people: who, mode: picked && a?.mode ? a.mode : 'even', values: a?.values ?? {} }] }, it.line, amount);
 		out[it.line] = out[it.line].filter((p) => p.amount > 0);
+		// Nobody is ticked: it is yours, as everywhere else.
+		if (byItem && !out[it.line].length) out[it.line] = [{ name: 'You', amount }];
 	}
 	if (byItem && !Object.keys(detail?.overrides ?? {}).length) return out;
 	// The final amounts are what everybody agreed on: the parts of a shared item follow them.
