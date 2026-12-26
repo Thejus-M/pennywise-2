@@ -26,7 +26,7 @@
 			<tr><th>Card</th><th>Due</th><th class="r">Bill</th><th class="r">Next bill</th><th class="r">State</th></tr>
 		</thead>
 		<tbody>
-			{#each store.cardList as c (c.last4)}
+			{#each store.cardList as c (c.accountId)}
 				{@const v = billView(c, M.isBillPaid(c, store.bills[c.last4]), store.today)}
 				{@const d = days(c.dueDate)}
 				<tr class="click" onclick={() => goto('/bills')} title={tidy(v.line2)}>

@@ -1,4 +1,4 @@
-//! The user's vehicles: their pictures, and a look at Wikipedia for a model.
+//! The user's vehicles: their pictures, and a look at public pages for a model.
 //!
 //! The lookup and the film posters (poster.rs) are the only places where the server
 //! asks a site on the internet that is not a bank. The lookup runs only when the user presses the button, and it
@@ -97,8 +97,9 @@ pub async fn set_photo(
         !u.is_empty()
             && !u.starts_with("https://en.wikipedia.org/wiki/")
             && !u.starts_with("https://commons.wikimedia.org/wiki/File:")
+            && !crate::colours::is_page(u)
     }) {
-        return Err(ApiError::invalid("the source is a page of Wikipedia"));
+        return Err(ApiError::invalid("the source is a page of the lookup"));
     }
     db.with(move |v| {
         let blob = match mime {
@@ -120,16 +121,19 @@ pub async fn set_photo(
 #[serde(deny_unknown_fields)]
 pub struct Lookup {
     model: String,
+    /// `car`, `bike`, `scooter`: where to look.
+    #[serde(default)]
+    kind: String,
 }
 
-/// `POST /api/v1/vehicles/lookup`: pages of Wikipedia and photos of Wikimedia
-/// Commons that fit the model, each with its picture (as data, the page never loads it from there).
+/// `POST /api/v1/vehicles/lookup`: the colours of the model (colours.rs), then pages of
+/// Wikipedia and photos of Wikimedia Commons that fit the model, each with its picture (as data, the page never loads it from there).
 pub async fn lookup(_db: UserDb, Json(q): Json<Lookup>) -> ApiResult<Json<Value>> {
     let model = q.model.trim();
     if model.is_empty() || model.chars().count() > 80 || model.chars().any(char::is_control) {
         return Err(ApiError::invalid("type the model first"));
     }
-    let away = || ApiError::invalid("Wikipedia did not answer. Try again, or add your own photo.");
+    let away = || ApiError::invalid("No site answered. Try again, or add your own photo.");
     // Wikipedia has one picture and the text of a model; Commons has more pictures of it.
     let json = |raw: Option<Vec<u8>>| raw.and_then(|r| serde_json::from_slice::<Value>(&r).ok());
     let (wiki, commons) = (search_url(model), commons_url(model));
@@ -144,18 +148,30 @@ pub async fn lookup(_db: UserDb, Json(q): Json<Lookup>) -> ApiResult<Json<Value>
         tokio::time::sleep(Duration::from_secs(2)).await;
         get(&commons, 512 * 1024).await
     };
-    let (wiki, commons) = tokio::join!(get(&wiki, 512 * 1024), twice);
+    let (wiki, commons, mut all) = tokio::join!(
+        get(&wiki, 512 * 1024),
+        twice,
+        crate::colours::find(model, &q.kind)
+    );
     let (wiki, commons) = (json(wiki), json(commons));
-    if wiki.is_none() && commons.is_none() {
+    if wiki.is_none() && commons.is_none() && all.is_empty() {
         return Err(away());
     }
-    let mut all = pages(&wiki.unwrap_or_default());
+    all.extend(pages(&wiki.unwrap_or_default()));
     all.extend(photos(&commons.unwrap_or_default()));
+    // A few at a time: kind to the sites, and still quick.
     let mut out = Vec::new();
-    for (mut page, picture) in all {
-        if let Some(b) = get(&picture, 2 * 1024 * 1024).await
-            && let Some(mime) = crate::bills::sniff(&b)
-        {
+    for some in all.chunks(8) {
+        let mut set = tokio::task::JoinSet::new();
+        for (i, (page, picture)) in some.iter().cloned().enumerate() {
+            set.spawn(async move {
+                let b = get(&picture, 2 * 1024 * 1024).await?;
+                Some((i, page, crate::bills::sniff(&b)?, b))
+            });
+        }
+        let mut got: Vec<_> = set.join_all().await.into_iter().flatten().collect();
+        got.sort_by_key(|g| g.0);
+        for (_, mut page, mime, b) in got {
             page["mime"] = json!(mime);
             page["image_b64"] = json!(data_encoding::BASE64.encode(&b));
             out.push(page);

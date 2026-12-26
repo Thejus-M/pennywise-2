@@ -2235,3 +2235,220 @@ fn an_sbi_card_shows_the_larger_of_its_total_and_its_payments() {
     );
     assert_eq!(v.first("2026-12-09").0, 1_000_00);
 }
+
+const BY_APP: &str = "UPI/DR/123456789012/AMAZON PAY/YESB/x";
+
+fn bill_payments(v: &V) -> Vec<String> {
+    let mut l: Vec<String> = pennywise_store::transfer::went(&v.v.main)
+        .unwrap()
+        .into_iter()
+        .filter(|(_, w)| !w.other)
+        .map(|(id, _)| id)
+        .collect();
+    l.sort();
+    l
+}
+
+/// "Not a transfer" and "another card" leave the bill open for the payment that really paid it.
+#[test]
+fn a_payment_the_user_ruled_out_does_not_use_up_the_bill() {
+    for away in [false, true] {
+        let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+        let a = v.pay(&bank, "2026-12-11", 4_321_00, BY_APP, "");
+        // The real one is here already: the answer alone must find it.
+        let b = v.pay(
+            &bank,
+            "2026-12-13",
+            4_321_00,
+            "UPI/DR/123456789013/AMAZON PAY/YESB/x",
+            "",
+        );
+        assert_eq!(bill_payments(&v), [a.clone()]);
+        let done = if away {
+            v.run(
+                "transfer.link",
+                json!({ "out_txn_id": a, "kind": "card_bill", "card_id": "" }),
+            )
+        } else {
+            let link: String =
+                v.v.main
+                    .query_row(
+                        "SELECT id FROM transfer_link WHERE deleted_at IS NULL",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+            v.run("transfer.reject", json!({ "id": link }))
+        };
+        let (cmd, _) = done.unwrap();
+        assert_eq!(bill_payments(&v), [b], "away {away}");
+        assert_eq!(v.cards("2026-12-14")[0].statements[0].state, "paid");
+        v.run("undo", json!({ "target": cmd })).unwrap();
+        assert_eq!(bill_payments(&v), [a]);
+    }
+}
+
+/// One payment pays the bill of one card, also when another card has a bill of the same amount.
+#[test]
+fn two_cards_with_the_same_bill_need_two_payments() {
+    let (mut v, bank) = with_a_bill(&[ONE, TWO], |p| p.figures.credits = Some(0));
+    v.pay(&bank, "2026-12-11", 4_321_00, BY_APP, "HDFC 9001");
+    let states = |v: &V| -> Vec<String> {
+        v.cards("2026-12-13")
+            .iter()
+            .map(|c| c.statements[0].state.clone())
+            .collect()
+    };
+    assert_eq!(states(&v), ["paid", "not_paid"]);
+    v.pay(
+        &bank,
+        "2026-12-12",
+        4_321_00,
+        "UPI/DR/123456789013/AMAZON PAY/YESB/x",
+        "HDFC 9002",
+    );
+    assert_eq!(states(&v), ["paid", "paid"]);
+}
+
+#[test]
+fn a_masked_number_in_the_text_names_the_card() {
+    let (mut v, bank) = with_a_bill(&[ONE, TWO], |p| p.figures.credits = Some(0));
+    v.pay(
+        &bank,
+        "2026-12-11",
+        3_000_00,
+        "IB BILLPAY DR-HDFCPE-552260XXXXXX9002",
+        "HDFC card bill",
+    );
+    let owed: Vec<i64> = v
+        .cards("2026-12-12")
+        .iter()
+        .map(|c| c.parts.owed_minor)
+        .collect();
+    assert_eq!(owed, [4_320_40, 1_320_40]);
+}
+
+/// The page's last payment is a month old: today's payment of the same amount is another one.
+#[test]
+fn the_same_amount_as_last_month_still_pays_this_bill() {
+    let (mut v, bank) = with_a_bill(&[ONE], |p| {
+        p.figures.credits = Some(0);
+        p.last_payment = Some(4_321_00);
+        p.last_payment_on = Some("2026-11-10".into());
+    });
+    v.pay(&bank, "2026-12-10", 4_321_00, BY_APP, "");
+    let c = v.cards("2026-12-12").remove(0);
+    assert_eq!(
+        (c.parts.left_minor, c.statements[0].state.as_str()),
+        (0, "paid")
+    );
+}
+
+/// SBI's page as it is read: the total is of the hour of the fetch (`day`), its date is the one of the newest row.
+fn sbi_page(v: &mut V, day: &str, as_of: &str, lines: Lines, owed: i64, bill: (i64, &str, &str)) {
+    let e = "sbi:card:9001";
+    let mut p = page(e, owed, 0, 0, bill.0).unwrap();
+    p.figures = BankFigures {
+        outstanding: Some(owed),
+        statement: Some(bill.0),
+        ..Default::default()
+    };
+    p.closes_on = Some(bill.1.into());
+    p.due_on = Some(bill.2.into());
+    let read = Read {
+        accounts: vec![ReadAccount {
+            ext_ref: e.into(),
+            kind: "credit_card".into(),
+            last4: Some("9001".into()),
+            name: "SBI card".into(),
+            network: None,
+            quiet: true,
+        }],
+        lines: lines
+            .iter()
+            .enumerate()
+            .map(|(i, (d, a, t))| ReadLine {
+                ext_ref: e.into(),
+                posted_on: (*d).into(),
+                text: (*t).into(),
+                amount_minor: *a,
+                balance_minor: None,
+                ordinal: i as i64,
+            })
+            .collect(),
+        balances: vec![ReadBalance {
+            ext_ref: e.into(),
+            as_of: as_of.into(),
+            amount_minor: -owed,
+        }],
+        cards: vec![p],
+        notes: vec![],
+    };
+    let id = format!("s{}", N.fetch_add(1, Ordering::SeqCst));
+    let conn = v.conn.clone();
+    let meta = CmdMeta {
+        cmd_id: &id,
+        name: "import.commit",
+        args: &json!({ "connector_id": conn }),
+        client: "fetcher",
+    };
+    bank::commit(
+        &mut v.v.main,
+        &meta,
+        &conn,
+        &format!("{day}T10:00:00Z"),
+        &read,
+    )
+    .unwrap();
+}
+
+/// A bill paid from savings never comes back as owed: not when the next bill closes, and not
+/// twice off when SBI's total has it already.
+#[test]
+fn an_sbi_bill_paid_from_savings_counts_once() {
+    const NOV: (i64, &str, &str) = (5_000_00, "2026-11-12", "2026-12-14");
+    const DEC: (i64, &str, &str) = (1_000_00, "2026-12-12", "2027-01-01");
+    let shoes = ("2026-11-05", -5_000_00, "SHOES");
+    let tea = ("2026-12-02", -1_000_00, "TEA SET");
+    for pay_day in ["2026-12-08", "2026-12-11"] {
+        for as_of in ["2026-12-02", "2026-12-12"] {
+            let mut v = vault("sbi");
+            sbi_page(&mut v, "2026-11-20", "2026-11-05", &[shoes], 5_000_00, NOV);
+            let bank = v
+                .run(
+                    "account.create",
+                    json!({ "name": "Demo savings", "kind": "savings", "opening_date": "2026-11-01" }),
+                )
+                .unwrap()
+                .1["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            v.pay(&bank, pay_day, 5_000_00, "SBI CARD PAYMENT", "");
+            // ₹500 more than the list shows.
+            sbi_page(&mut v, "2026-12-12", as_of, &[shoes, tea], 1_500_00, NOV);
+            assert_eq!(v.first("2026-12-12").0, 1_500_00, "{pay_day} {as_of}");
+            sbi_page(&mut v, "2026-12-13", as_of, &[shoes, tea], 1_000_00, DEC);
+            assert_eq!(v.first("2026-12-13").0, 1_000_00, "{pay_day} {as_of}");
+        }
+    }
+}
+
+/// The words of a note, and a shop whose address holds the name of an app.
+#[test]
+fn what_makes_a_payment_a_card_bill() {
+    let shop = "UPI-TEA STALL-PAYTM-78234@PTYBL-YESB0PTMUPI-123456789012-UPI";
+    for (text, note, amount, is) in [
+        (BY_APP, "HDFC card bill", 3_000_00, true),
+        (BY_APP, "HDFC business card bill", 3_000_00, true),
+        (BY_APP, "HDFC card bill ID 4432", 3_000_00, true),
+        (BY_APP, "HDFC card bill, travel", 3_000_00, true),
+        (BY_APP, "HDFC gift card bill", 3_000_00, false),
+        (BY_APP, "business card bill", 3_000_00, false),
+        (shop, "", 4_321_00, false),
+    ] {
+        let (mut v, bank) = with_a_bill(&[ONE], |p| p.figures.credits = Some(0));
+        v.pay(&bank, "2026-12-11", amount, text, note);
+        assert_eq!(bill_payments(&v).len() == 1, is, "{note} {text}");
+    }
+}

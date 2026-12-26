@@ -12,12 +12,14 @@
 	let { x }: { x: any } = $props();
 	/** A paid card bill stays a card bill when the card itself is not fetched. */
 	const cardBill = $derived(!!x.oneSided && !!x.real?.transferCard);
+	/** The user said that the card is not in the app: nothing more comes. */
+	const away = $derived(cardBill && !!x.real?.transferAway);
 	const kind = $derived(cardBill ? 'card' : M.transferKind(x));
 	const meta = $derived(M.transferMeta(kind) ?? { tag: '', pips: 0, tone: 'accent', certainty: '' });
 	/** A side on a credit card makes it a card bill: one dot for the bank, one for the card. */
 	const ofCard = $derived(cardBill || [x.out, x.in].some((l: any) => l && !l.ghost && l.accountType === 'credit'));
 	const lit = $derived(ofCard ? [!!x.out && !x.out.ghost, !!x.in && !x.in.ghost] : [1, 2, 3].map((n) => n <= meta.pips));
-	const certainty = $derived(!ofCard ? meta.certainty : lit[0] && lit[1] ? 'both sides are here' : lit[0] ? 'the card is not fetched yet' : 'the bank is not fetched yet');
+	const certainty = $derived(!ofCard ? meta.certainty : lit[0] && lit[1] ? 'both sides are here' : lit[0] ? (away ? 'the card is not in the app' : 'the card is not fetched yet') : 'the bank is not fetched yet');
 	const open = $derived(store.openId === x.id);
 	let choosing = $state(false);
 	const amount = $derived(Math.abs(x.out?.amount ?? x.in?.amount ?? 0));
@@ -41,7 +43,7 @@
 			{@const network = M.cardNetwork({ accountType: 'credit', last4: c.last4 }, store.cardOverviews)}
 			<span class="chip few"><AccountMark card tight {...c} {network} size={13} /></span><span class="chip full"><AccountMark card {...c} {network} size={13} /></span>
 		{:else}<BankMark bank={t?.bank} size={14} /><span class="chip">{#if t?.ghost || !t?.last4}{pill(t)}{:else}<span class="few">••{t.last4}</span><span class="full">{pill(t)}</span>{/if}</span>{/if}</span>
-		<span class="left">{t?.ghost ? 'not fetched' : t?.accountType === 'credit' ? '' : t?.balance != null ? short(t.balance) : ''}</span>
+		<span class="left">{t?.ghost ? (away ? 'not in the app' : 'not fetched') : t?.accountType === 'credit' ? '' : t?.balance != null ? short(t.balance) : ''}</span>
 	</span>
 {/snippet}
 
@@ -94,10 +96,10 @@
 			{#if fee > 0}<p class="dim">The bank charged <span class="num">₹{M.formatGrouped(fee)}</span> on this transfer. That part counts as spending, under Bank &amp; Card Fees.</p>{/if}
 			{#if cardBill}
 				{#if choosing}<CardChoice id={x.real.id} onclose={() => (choosing = false)} />
-				{:else}<p class="dim">{x.real.transferTo ? 'The card side comes with the next fetch of this card.' : 'Which card did it pay?'}</p>{/if}
+				{:else}<p class="dim">{away ? 'You said: a card that is not in the app.' : x.real.transferTo ? 'The card side comes with the next fetch of this card.' : 'Which card did it pay?'}</p>{/if}
 			{/if}
 			<div class="acts">
-				{#if cardBill && !choosing}<button class="link" onclick={() => (choosing = true)}>{x.real.transferTo ? 'Another card' : 'Choose the card'}</button>{/if}
+				{#if cardBill && !choosing}<button class="link" onclick={() => (choosing = true)}>{x.real.transferTo || away ? 'Another card' : 'Choose the card'}</button>{/if}
 				{#if x.real?.p2?.transferLink || !x.oneSided}<button class="link" use:holdConfirm={{ onConfirm: () => store.splitTransfer(legs.map((l: any) => l.id)) }}>Hold: {cardBill ? 'not a card bill' : 'not a transfer'}</button>{/if}
 			</div>
 		</div>

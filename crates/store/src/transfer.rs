@@ -168,6 +168,24 @@ pub fn scan(tx: &Transaction) -> R<Value> {
             })
         })?
         .collect::<Result<_, _>>()?;
+    // Which bill the user's own answers paid: none, when it is "not a transfer" or another card.
+    let mut ruled: HashMap<String, Option<String>> =
+        decided.iter().map(|id| (id.clone(), None)).collect();
+    for (id, w) in went(tx)? {
+        if let Some(card) = ruled.get_mut(&id) {
+            *card = w.account_id;
+        }
+    }
+    let pairs: Vec<(String, String)> = tx
+        .prepare(
+            "SELECT l.out_txn_id, i.account_id FROM transfer_link l JOIN txn i ON i.id = l.in_txn_id \
+             WHERE l.deleted_at IS NULL AND l.source = 'user' AND l.state = 'linked'",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (out, account) in pairs {
+        ruled.insert(out, Some(account));
+    }
     let mut taken: HashSet<String> = decided;
     autos.retain(|a| {
         let keep = hidden.contains(&a.out) || a.inn.as_ref().is_some_and(|i| hidden.contains(i));
@@ -178,7 +196,7 @@ pub fn scan(tx: &Transaction) -> R<Value> {
         !keep
     });
 
-    let found: Vec<core::Found> = core::detect_with(&txns, &cards(tx)?)
+    let found: Vec<core::Found> = core::detect_with(&txns, &cards(tx)?, &ruled)
         .into_iter()
         .filter(|f| {
             !taken.contains(&f.out_id) && f.in_id.as_ref().is_none_or(|i| !taken.contains(i))
@@ -297,6 +315,8 @@ pub struct Went {
     pub account_id: Option<String>,
     pub bank: Option<String>,
     pub last4: Option<String>,
+    /// The user said: a card that is not in the app.
+    pub other: bool,
 }
 
 /// Every linked card bill with one side, and where it went as far as the payment tells.
@@ -346,6 +366,12 @@ pub fn went(conn: &Connection) -> crate::Result<HashMap<String, Went>> {
                     account_id: Some(c.account_id.clone()),
                     bank: c.bank.clone(),
                     last4: c.last4.clone(),
+                    other: false,
+                },
+                None if elsewhere => Went {
+                    bank: core::card_bank(&note).map(Into::into),
+                    other: true,
+                    ..Default::default()
                 },
                 None => Went {
                     bank: Some(core::card_bank(&note)?.into()),
@@ -560,8 +586,9 @@ pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
             }
         }
         save_paid_card(tx, &a.out_txn_id, a.card_id.as_deref())?;
-        join_card_sides(tx)?;
     }
+    // The bill that this one does not pay, or pays now, changes what the other payments are.
+    scan(tx)?;
     Ok(json!({ "id": id }))
 }
 
@@ -596,7 +623,9 @@ pub fn confirm(tx: &Transaction, a: &LinkId) -> R<Value> {
 
 /// `transfer.reject`: "not a transfer". The row stays, so it is not suggested again.
 pub fn reject(tx: &Transaction, a: &LinkId) -> R<Value> {
-    set_state(tx, &a.id, "rejected")
+    let v = set_state(tx, &a.id, "rejected")?;
+    scan(tx)?; // the bill is open again for the real payment
+    Ok(v)
 }
 
 /// `transfer.set_kind`: own transfer, with a fee, UPI Lite or card bill.

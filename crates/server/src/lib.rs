@@ -4,6 +4,7 @@ pub mod admin;
 pub mod api;
 pub mod auth;
 pub mod bills;
+mod colours;
 pub mod enrich;
 pub mod error;
 pub mod feed;

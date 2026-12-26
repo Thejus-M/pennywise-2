@@ -366,6 +366,8 @@ export function buildSnapshot(v: Views): Any {
 				t.transferCard = true;
 				t.transferOther = w?.bank ? String(w.bank).toUpperCase() : '';
 				t.transferTo = w?.last4 ?? '';
+				// The user said: a card that is not in the app.
+				t.transferAway = !!w?.other;
 			}
 		}
 		if (r.refund === 'linked' || r.refund === 'suggested') {

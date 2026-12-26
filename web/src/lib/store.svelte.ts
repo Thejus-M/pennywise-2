@@ -16,6 +16,7 @@ import { command as p2Command, p2 } from '#lib/p2/client.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import * as device from '#lib/device.ts';
 import { isPdf } from '#lib/pdf.ts';
+import { limitPools } from '#lib/bills/pools.ts';
 import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -147,7 +148,7 @@ class Store {
 		for (const c of this.snap?.cardOverviews ?? []) if (c?.last4) out[c.last4] = c;
 		return out;
 	});
-	cardList: Any[] = $derived(Object.values(this.cardOverviews).sort(M.billOrder));
+	cardList: Any[] = $derived([...(this.snap?.cardOverviews ?? [])].filter(Boolean).sort(M.billOrder));
 	bills: Record<string, Any> = $derived(this.snap?.bills ?? {});
 	accountNames: Record<string, string> = $derived(this.snap?.accountNames ?? {});
 	merchantNames: Record<string, string> = $derived(this.snap?.merchantNames ?? {});
@@ -184,7 +185,7 @@ class Store {
 	billsUnknown: boolean = $derived(!this.snap || ((this.snap.failed ?? []).includes('cards') && this.cardList.length === 0));
 	billsDue: number = $derived(M.billsDueTotal(this.cardList, this.bills));
 	billsNext: number = $derived(M.billsNextTotal(this.cardList));
-	creditPools: Any[] = $derived(M.creditLimitPools(this.cardList));
+	creditPools: Any[] = $derived(limitPools(this.cardList));
 	creditTotal: Any = $derived(M.creditLimitTotal(this.creditPools));
 	/** Recurring payments past due with no bank row (Cashew's series, dev mode): the Bills badge. */
 	recurringLate: number = $derived((this.snap?.recurring ?? []).filter((s: Any) => s.active && s.state === 'late' && s.out !== false).length);
@@ -919,9 +920,9 @@ class Store {
 		this.toast(noPicture ? `${f.name} is saved, but not its picture. Try the picture again.` : `${f.name} is saved.`, noPicture ? 'debit' : '');
 		return vid;
 	}
-	/** Pictures of a model from Wikipedia. Only the model goes there. */
-	async lookUpVehicle(model: string): Promise<Any[]> {
-		return (await p2('/vehicles/lookup', { body: { model }, timeout: 70_000 })).found ?? [];
+	/** Pictures of a model, each colour first. Only the model goes out. */
+	async lookUpVehicle(model: string, kind = ''): Promise<Any[]> {
+		return (await p2('/vehicles/lookup', { body: { model, kind }, timeout: 70_000 })).found ?? [];
 	}
 
 	setNote(id: string, note: string) {
