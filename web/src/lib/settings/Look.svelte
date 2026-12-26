@@ -18,15 +18,19 @@
 </script>
 
 <section class="card">
+	<h3>Colours</h3>
 	<SettingRow id="theme" name="Theme" help="System follows this device.">
 		<Segment label="Theme" value={settings.theme} onpick={(v) => { settings.theme = v; setThemeAnimated(v); }} options={[{ id: 'system', label: 'System' }, { id: 'dark', label: 'Dark' }, { id: 'light', label: 'Light' }]} />
 	</SettingRow>
-	<ThemeEffects />
 	<SettingRow id="accent" name="Accent colour">
 		<div class="dots" role="group" aria-label="Accent colour">
 			{#each ACCENTS as a (a.id)}<button type="button" aria-pressed={accent === a.id} aria-label={a.name} title={a.name} data-c={a.id} onclick={() => { accent = a.id; setPref('accent', a.id); }}><i></i></button>{/each}
 		</div>
 	</SettingRow>
+	<ThemeEffects />
+</section>
+<section class="card">
+	<h3>Reading and touch</h3>
 	<SettingRow id="size" name="Text size">
 		<Segment label="Text size" value={size} onpick={(v) => { size = v; setPref('size', v); }} options={[{ id: 's', label: 'Small' }, { id: 'm', label: 'Normal' }, { id: 'l', label: 'Large' }]} />
 	</SettingRow>

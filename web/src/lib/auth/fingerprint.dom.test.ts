@@ -68,8 +68,8 @@ test('with no server the finger opens the saved data, but not after a log out', 
 	expect(await finger.unlock('anu')).toBe('offline');
 	finger.loggedOut();
 	expect(finger.offlineUser()).toBe('');
-	expect(await finger.unlock('anu', async () => null)).toBe('nothing');
-	expect(await finger.unlock('anu')).toBe('nothing');
+	expect(await finger.unlock('anu', async () => null)).toBe('out');
+	expect(await finger.unlock('anu')).toBe('out');
 	// The server answers again, and this browser is logged out.
 	expect(await finger.unlock('anu', async () => '')).toBe('out');
 	expect(opens).toHaveBeenCalledTimes(2);

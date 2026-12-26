@@ -5,7 +5,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import { press } from '#lib/motion.ts';
 	import { store } from '#lib/store.svelte.ts';
-	import { SECTIONS, findSettings, settingHref } from './index.ts';
+	import { GROUPS, SECTIONS, findSettings, settingHref } from './index.ts';
 	import { settings } from './state.svelte.ts';
 
 	let { current = '', onlogout }: { current?: string; onlogout: () => void } = $props();
@@ -15,6 +15,7 @@
 	const found = $derived(findSettings(q, settings.sections));
 	/** Where a result is: a section that is not in the list has the one that leads to it. */
 	const nameOf = (id: string) => { const s = SECTIONS.find((x) => x.id === id); return SECTIONS.find((x) => x.id === (s?.under ?? id))?.name ?? ''; };
+	const groups = $derived(GROUPS.map((name) => ({ name, list: settings.sections.filter((s) => s.group === name && !s.quiet) })).filter((g) => g.list.length));
 	function go(s: (typeof found)[number] | undefined) {
 		if (!s) return;
 		q = '';
@@ -51,18 +52,21 @@
 			{/each}
 		</ul>
 	{:else}
-		<ul class="card">
-			{#each settings.sections.filter((s) => !s.quiet) as s (s.id)}
+		{#each groups as g (g.name)}
+		<h2 id="g-{g.name}">{g.name}</h2>
+		<ul class="card" aria-labelledby="g-{g.name}">
+			{#each g.list as s (s.id)}
 				{@const now = settings.says(s.id)}
 				<li>
 					<a href="/settings/{s.id}" class:on={current === s.id} aria-current={current === s.id ? 'page' : undefined} use:press>
-						<Icon name={s.icon} size={20} /><span class="n">{s.name}</span>
+						<Icon name={s.icon} size={20} /><span class="n">{s.name}{#if !store.wide}<small>{s.help}</small>{/if}</span>
 						{#if now.text}<span class="s" class:ask={now.ask}>{now.text}</span>{/if}
 						{#if !store.wide}<Icon name="right" size={16} />{/if}
 					</a>
 				</li>
 			{/each}
 		</ul>
+		{/each}
 		<div class="out">
 			<Button onclick={onlogout}>Log out</Button>
 			{#if settings.me}<span class="who">{settings.me.username}{settings.me.role === 'admin' ? ' · admin' : ''}</span>{/if}
@@ -75,9 +79,12 @@
 	.find { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border-radius: var(--r-md); background: var(--chip); color: var(--dim-2); }
 	.find input { flex: 1; min-width: 0; border: 0; background: none; color: var(--fg); font-size: 16px; outline: none; }
 	.find:focus-within { box-shadow: 0 0 0 2px var(--focus); }
+	h2 { margin: 8px 0 -6px 12px; font-size: 13px; font-weight: 600; color: var(--dim-2); }
+	small { display: block; font-size: 13px; font-weight: 400; color: var(--dim-2); }
+	.side h2 { margin: 10px 0 -8px 12px; }
 	ul { list-style: none; margin: 0; padding: 4px; display: grid; }
 	li:not(:last-child) { border-bottom: 1px solid var(--sep); }
-	a { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 4px 12px; border-radius: var(--r-md); color: var(--fg); text-decoration: none; }
+	a { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 12px; border-radius: var(--r-md); color: var(--fg); text-decoration: none; }
 	.n { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; }
 	.s { font-size: 13px; color: var(--dim-2); }
 	.s.ask { color: var(--pending); font-weight: 600; }

@@ -10,7 +10,7 @@ export const stepOf = (f: Fetching) => (f.stage === 'done' ? 3 : f.stage === 'sa
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 export function rowLine(f: Fetching): string {
-	if (f.stage === 'waiting') return 'Waits for its turn to log in';
+	if (f.stage === 'waiting') return 'Waits until the server has memory for one more browser';
 	if (f.stage === 'qr-ready') return 'Scan the code with the app of the bank';
 	if (f.stage === 'otp-needed') return f.ask?.kind === 'otp' ? 'Needs the code from your SMS' : 'Asks you something';
 	if (f.stage === 'cancelled') return 'Stopped. Nothing was saved.';

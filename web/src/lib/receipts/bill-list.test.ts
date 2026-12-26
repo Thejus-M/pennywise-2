@@ -73,6 +73,19 @@ describe('linking', () => {
 		// The day of the photo counts too.
 		expect(ids(linkCandidates(bill({ days: { printed: '2026-12-09', photo: '2026-12-20', from: '', file: false } }), [t('a', '2026-12-20', -7)], new Set(), '2026-12-26').near)).toEqual(['a']);
 	});
+	it('never drops a payment: what is not among the 8 alike is under its day', () => {
+		const more = Array.from({ length: 8 }, (_, i) => t('o' + i, '2026-12-15', -101 - i));
+		const c = linkCandidates(bill(), [t('sameday', '2026-12-09', -114.5), ...more], new Set(), '2026-12-26');
+		expect([...c.exact, ...c.alike, ...c.near, ...c.far].map((x) => x.t.id)).toContain('sameday');
+		// A small bill: 34 is not nearly 14.
+		expect(ids(linkCandidates(bill({ total: 14 }), [t('a', '2026-12-09', -34)], new Set(), '2026-12-26').alike)).toEqual([]);
+	});
+	it('counts from the date that was chosen, not from the day of the photo', () => {
+		const old = bill({ date: '2026-03-12', days: { printed: '2026-03-12', photo: '2026-12-26', from: 'printed', file: false } });
+		const all = [t('dec', '2026-12-26', -100), t('dec7', '2026-12-26', -7), t('mar', '2026-03-13', -100), t('mar640', '2026-03-13', -640)];
+		const c = linkCandidates(old, all, new Set(), '2026-12-26');
+		expect([ids(c.exact), ids(c.near), ids(c.far)]).toEqual([['mar'], ['mar640'], ['dec']]);
+	});
 	it('an old bill gets the payments of its own time, not the newest ones', () => {
 		const all = [t('today', '2026-12-26', -7), t('now', '2026-12-20', -104), t('same', '2026-12-25', -100), t('then', '2026-03-10', -100), t('close', '2026-03-20', -108), t('day', '2026-03-12', -640), t('week', '2026-03-22', -30)];
 		const c = linkCandidates(bill({ date: '2026-03-12' }), all, new Set(), '2026-12-26');

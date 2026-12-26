@@ -5,7 +5,6 @@
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import { p2 } from '#lib/p2/client.ts';
 	import { grouped } from '#lib/format.ts';
-	import { store } from '#lib/store.svelte.ts';
 	import { byDay, jobName, took, type Times } from './ai.ts';
 
 	let data = $state<Times | null>(null);
@@ -21,19 +20,9 @@
 	}
 	$effect(() => void load());
 	const days = $derived(byDay(data?.rows ?? []));
-	/** Payments whose category came from the AI and from nobody else. */
-	const own = $derived(store.transactions.filter((t: any) => t.catSource === 'guess').map((t: any) => t.id as string));
-	const asking = $derived(!!store.aiRun || Object.keys(store.aiAsking).length > 0);
 	const models = $derived(new Set(data?.jobs.map((j) => j.model)));
 </script>
 
-{#if own.length && store.snap?.ai?.ready}
-	<section class="card" id="again">
-		<h3>Ask again</h3>
-		<p class="help">The AI chose the category of {own.length} {own.length === 1 ? 'payment' : 'payments'}. It can look at them again, for example with a better model. A category that you chose never changes.</p>
-		<Button disabled={store.offline} busy={asking} onclick={() => void store.askAi(own)}>Ask again about {Math.min(own.length, 500)}</Button>
-	</section>
-{/if}
 {#if failed && !data}
 	<EmptyState error title="The times did not load"><Button onclick={load}>Try again</Button></EmptyState>
 {:else if !data}
@@ -85,7 +74,6 @@
 {/if}
 
 <style>
-	section + section, #usual { margin-top: 16px; }
 	h3 { margin: 0 0 8px; }
 	h4 { margin: 16px 0 4px; font-size: var(--t-sm); color: var(--muted); font-weight: 600; }
 	table { width: 100%; border-collapse: collapse; }

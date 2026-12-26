@@ -10,7 +10,7 @@ import * as device from '#lib/device.ts';
 const sw = self as unknown as ServiceWorkerGlobalScope;
 const CACHE = `pw-app-${version}`;
 const EXTRA = ['/icon.svg', '/icon-192.png', '/manifest.webmanifest', '/fonts/jbm-nf-Regular.woff2', '/fonts/jbm-nf-Bold.woff2', '/fonts/figtree.woff2'];
-const PHOTO = /^\/api\/v1\/bills\/[^/]+\/(photo|items\/\d+\/photo)$/;
+const PHOTO = /^\/api\/v1\/bills\/[^/]+\/(photo|photo\/small|items\/\d+\/photo)$/;
 /** A PC out of reach often hangs and does not fail: then the saved copy shows after this time. */
 const PAGE_WAIT = 1500;
 const PHOTO_WAIT = 80;
@@ -56,7 +56,12 @@ async function photo(event: FetchEvent, path: string): Promise<Response> {
 		return res;
 	});
 	event.waitUntil(net.then(() => undefined, () => undefined));
-	if (!hit) return net.catch(() => Response.error());
+	if (!hit)
+		return net.catch(async () => {
+			// No server, and only the full photo is saved.
+			const full = user && path.endsWith('/small') ? await device.getPhoto(path.slice(0, -'/small'.length), user) : null;
+			return full ? new Response(full.data, { headers: { 'content-type': full.type, 'cache-control': 'no-store' } }) : Response.error();
+		});
 	// The saved picture of an item or a film shows at once; a newer one is saved meanwhile. "Log in" and
 	// "not there" are real answers when they come in time.
 	const got = await Promise.race([net.then((r) => (r.status >= 500 ? null : r), () => null), after(PHOTO_WAIT, null)]);

@@ -117,14 +117,14 @@
 								<!-- What the fetcher's browser shows now (only while this fetch runs). -->
 								<button type="button" class="live" aria-label={full && solo && rows.length > 1 ? 'Show all banks' : full ? `Show only ${label(f)}` : `Show ${label(f)} on the full screen`} disabled={full && rows.length === 1} onclick={() => (full ? (solo = solo ? '' : f.bank) : setFull(true, rows.length > 1 ? f.bank : ''))} transition:slide={dur()}><img src="/api/v1/jobs/{f.job}/screen?n={f.screen}" alt="The page of {label(f)}, as the fetch sees it" /></button>
 							{:else if full && !over(f)}
-								<span class="live none">{f.stage === 'waiting' ? 'The page shows here when its turn comes.' : 'No picture of the page yet. Login pages can stay hidden.'}</span>
+								<span class="live none">{f.stage === 'waiting' ? 'The page shows here when it starts.' : 'No picture of the page yet. Login pages can stay hidden.'}</span>
 							{/if}
 						</li>
 					{/each}
 				</ul>
 				{#if running}<Tip />{/if}
 				{#if running && rows.length > 1}
-					<div class="foot"><span class="sub">You can go on. The fetch works alone{rows.some((f) => f.stage === 'waiting') ? ', and asks for one login at a time' : ''}.</span><Button small kind="quiet" onclick={() => store.cancelFetch()}>Stop all</Button></div>
+					<div class="foot"><span class="sub">You can go on. The fetch works alone.</span><Button small kind="quiet" onclick={() => store.cancelFetch()}>Stop all</Button></div>
 				{:else if !running && failed.length > 1}
 					<div class="foot"><span class="sub">{failed.length} banks did not finish.</span><Button small onclick={() => store.startFetch(failed)}>Try them again</Button></div>
 				{/if}

@@ -8,7 +8,9 @@ output/debug_page_1.html:
 
 no href — Angular handles the click). Clicking it hands the already
 authenticated session over to the card site, usually in a tab of its own,
-sometimes behind a "you are leaving SBI" confirmation. This module gets to
+sometimes behind a "you are leaving SBI" confirmation. The home page has a
+"CREDIT CARDS" tile for the same page; that way is tried first (the owner's order of
+2026-12-26), the menu after it. This module gets to
 the card page and hands it back; src/card.py reads whatever is there, which
 is why it reads by the words beside each figure rather than by one site's
 selectors.
@@ -49,6 +51,36 @@ CARD_WORDS = re.compile(r"total (amount )?(due|outstanding)|available (credit )?
 NOT_LINKED_LINK = "a#linknow"
 NOT_LINKED_TEXT = re.compile(r"do you have a SBI credit card|link now", re.I)
 OPEN_TIMEOUT_S = 90
+# The home page: the tile of the credit cards, and the house that leads there from any other page.
+TILE = "app-relationship-cards .credit-card:has(.title:text-matches('^\\s*credit cards?\\s*$', 'i'))"
+HOME = "img.overview_back_button_home:visible, img.home-icon:visible"
+CARD_COMPONENT = "app-cc-landing-page, app-credit-cards"
+
+
+def _from_home(page: Page, say) -> bool:
+    """The home page, down to the CREDIT CARDS tile, and a click on it. False: no such tile."""
+    tile = page.locator(TILE).first
+    try:
+        if not tile.count():
+            if not page.locator(HOME).count():
+                return False
+            say("Going back to the SBI home page…")
+            page.locator(HOME).first.click(timeout=10000)
+            tile.wait_for(state="attached", timeout=20000)
+        say("Going to the credit card on the SBI home page…")
+        popups.dismiss(page)
+        tile.scroll_into_view_if_needed(timeout=8000)
+        page.wait_for_timeout(800)
+    except PlaywrightError:
+        return False
+    for part in (".card-content", "a:has-text('View Details')"):
+        try:
+            tile.locator(part).first.click(timeout=8000)
+            page.locator(CARD_COMPONENT).first.wait_for(state="attached", timeout=12000)
+            return True
+        except PlaywrightError:
+            continue
+    return False
 
 
 def _open_cards_menu(page: Page) -> bool:
@@ -111,6 +143,9 @@ def _page_text(page: Page) -> str:
 def _looks_like_the_card(page: Page) -> bool:
     if CARD_HOST.search(page.url):
         return True
+    # The tile of the home page prints an available limit too.
+    if page.locator(TILE).count() and not page.locator(CARD_COMPONENT).count():
+        return False
     return bool(CARD_WORDS.search(_page_text(page)))
 
 
@@ -128,9 +163,6 @@ NOT_LINKED_MESSAGE = (
     "Link it once in YONO (Cards > Manage Credit Card > \"Link Now\"), or put "
     "SBICARD_USERNAME and SBICARD_PASSWORD in .env to read the card from sbicard.com instead."
 )
-
-
-CARD_COMPONENT = "app-cc-landing-page, app-credit-cards"
 
 
 def _settle_card_list(page: Page) -> None:
@@ -164,10 +196,12 @@ def open_card(context, page: Page, on_status=None) -> Page:
         on_status("reading-transactions", "Opening the SBI credit card…")
     before = set(context.pages)
     with keep_new_pages(context):
-        if not _open_cards_menu(page):
+        if _from_home(page, lambda m: on_status and on_status("reading-transactions", m)):
+            pass
+        elif not _open_cards_menu(page):
             raise FetchError("YONO's Cards menu wasn't there, so the credit card couldn't be opened "
                              f"(page saved to output/{dump(page, config.OUTPUT_DIR, 'cards-menu')}).")
-        if not _click_manage(page):
+        elif not _click_manage(page):
             raise FetchError("YONO's Cards menu has no \"Manage Credit Card\" link, so the card couldn't be "
                              f"opened (page saved to output/{dump(page, config.OUTPUT_DIR, 'manage-credit-card')}).")
 

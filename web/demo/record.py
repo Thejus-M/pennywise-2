@@ -57,7 +57,7 @@ with sync_playwright() as p:
         g.set_viewport_size({"width": w, "height": 900})
         for u in ("/", "/transactions", "/insights", "/receipts", "/trips", "/bills", "/accounts", "/items", "/people", "/vehicles",
                   "/activity", "/settings/look", "/settings/banks", "/settings/rules", "/settings/cleanup", "/settings/ai",
-                  "/settings/calendar", "/settings/advanced", "/settings/security", "/settings/about", "/settings/records"):
+                  "/settings/calendar", "/settings/server", "/settings/times", "/settings/security", "/settings/about", "/settings/records"):
             go(u)
 
     def ask(path):
