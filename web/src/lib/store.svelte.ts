@@ -846,7 +846,7 @@ class Store {
 	countOf(groupKey: string): number {
 		return groupKey.startsWith('payee:') ? this.transactions.filter((t: Any) => t.groupKey === groupKey).length : 1;
 	}
-	/** Reviewed or not, with Undo (R, the swipe, the panel). */
+	/** Reviewed or not, with Undo (R, the panel). */
 	async toggleReviewed(t: Any) {
 		const was = !!t.tracked;
 		const done = await this.setReviewed([t.id], !was);
