@@ -35,7 +35,7 @@ export const onNoSession = (f: () => void) => (noSession = f);
 /** A PC out of reach often hangs and does not fail: no read waits longer than this. */
 export const READ_WAIT = 20_000;
 
-export async function p2<T = any>(path: string, opts: { method?: string; body?: unknown; raw?: Blob; timeout?: number; /** Also when the page closes now. */ keepalive?: boolean } = {}): Promise<T> {
+export async function p2<T = any>(path: string, opts: { method?: string; body?: unknown; raw?: Blob; timeout?: number; /** Stops the question: its answer is not needed any more. */ signal?: AbortSignal; /** Also when the page closes now. */ keepalive?: boolean } = {}): Promise<T> {
 	const method = opts.method ?? (opts.body !== undefined || opts.raw ? 'POST' : 'GET');
 	const headers: Record<string, string> = {};
 	if (opts.body !== undefined) headers['content-type'] = 'application/json';
@@ -47,7 +47,7 @@ export async function p2<T = any>(path: string, opts: { method?: string; body?: 
 		headers,
 		credentials: 'same-origin',
 		...(opts.keepalive ? { keepalive: true } : {}),
-		...(wait ? { signal: AbortSignal.timeout(wait) } : {}),
+		...(wait || opts.signal ? { signal: AbortSignal.any([...(wait ? [AbortSignal.timeout(wait)] : []), ...(opts.signal ? [opts.signal] : [])]) } : {}),
 		body: opts.raw ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined)
 	});
 	// A read whose answer was cut on the way is no answer: an empty one would look like lost data, and a

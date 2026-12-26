@@ -586,7 +586,10 @@ fn collect(
          AND (?2 IS NULL OR cmd_id = ?2) ORDER BY seq_to DESC LIMIT 200",
     )?;
     let mut rows = conn.prepare_cached(
-        "SELECT tbl, op, old, new, row_key FROM history WHERE seq BETWEEN ?1 AND ?2 ORDER BY seq",
+        // Only the tables of the `match` below: a fetch or a bill writes many others.
+        "SELECT tbl, op, old, new, row_key FROM history WHERE seq BETWEEN ?1 AND ?2 \
+         AND tbl IN ('txn', 'txn_user', 'trip_member', 'txn_vehicle', 'txn_alloc', 'split', \
+         'split_share', 'bill', 'transfer_link', 'refund_link') ORDER BY seq",
     )?;
     loop {
         let batch: Vec<(String, String, String, String, i64, i64)> = cmds

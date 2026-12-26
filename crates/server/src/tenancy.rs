@@ -670,9 +670,17 @@ impl UserDb {
         F: FnOnce(&Vault) -> ApiResult<T> + Send + 'static,
     {
         let (entry, quiet) = (self.entry.clone(), self.quiet);
-        tokio::task::spawn_blocking(move || {
+        // Dropped with this future: when the page has gone, a question that still waits is not worked out.
+        let asks = Arc::new(());
+        let asked = Arc::downgrade(&asks);
+        let work = tokio::task::spawn_blocking(move || {
             let t0 = Instant::now();
             let g = entry.reader();
+            if asked.strong_count() == 0 {
+                drop(g);
+                entry.free.notify_one();
+                return Err(ApiError::locked());
+            }
             let t1 = Instant::now();
             let v = g.as_ref().ok_or_else(ApiError::locked)?;
             let one = v
@@ -688,8 +696,10 @@ impl UserDb {
                 entry.touch();
             }
             r
-        })
-        .await?
+        });
+        let r = work.await?;
+        drop(asks);
+        r
     }
 
     /// [`UserDb::read`], and the answer is kept until the vault changes. `key` names the list and
@@ -970,6 +980,19 @@ impl UserDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A page that asked and went away: its question must not be worked out before the others.
+    #[test]
+    fn a_read_that_nobody_waits_for_is_dropped() {
+        let src = include_str!("tenancy.rs");
+        let read = src.split("async fn read<T").nth(1).unwrap();
+        let read = read.split("async fn read_kept").next().unwrap();
+        let (gone, work) = (
+            read.find("asked.strong_count() == 0").unwrap(),
+            read.find("let r = f(v)").unwrap(),
+        );
+        assert!(gone < work && read.find("drop(asks)").unwrap() > work);
+    }
 
     /// A kept list goes with a change and with the lock, and one that was read before a change is
     /// not kept after it.

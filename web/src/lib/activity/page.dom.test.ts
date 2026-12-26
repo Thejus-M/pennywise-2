@@ -49,3 +49,15 @@ test('an open line stays open when an older page joins its run', async () => {
 	expect(document.querySelector('.main b')!.textContent).toContain('· 80');
 	expect(document.querySelector('.main')!.getAttribute('aria-expanded')).toBe('true');
 });
+
+test('a busy server: the page asks again by itself, and a new filter stops the old question', async () => {
+	await show([ent(9)]); document.body.innerHTML = '';
+	let n = 0;
+	setTransport(async () => { if (++n === 1) throw new DOMException('slow', 'TimeoutError'); return new Response(JSON.stringify({ entries: [ent(9)] }), { headers: { 'content-type': 'application/json' } }); });
+	mount(Page, { target: document.body }); await wait(300); flushSync();
+	expect(document.body.textContent).toContain('Trying again');
+	expect(document.body.textContent).not.toContain('did not load');
+	await wait(1700); flushSync();
+	expect(n).toBe(2);
+	expect(lines()).toBe(1);
+});

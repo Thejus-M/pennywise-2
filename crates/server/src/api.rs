@@ -734,12 +734,19 @@ pub struct ActivityQ {
 /// payments, newest first, in words. Read from the command log and history, which are
 /// never deleted.
 pub async fn activity(db: UserDb, Query(q): Query<ActivityQ>) -> ApiResult<Json<Value>> {
-    let entries = db
-        .read(move |v| {
-            if let Some(id) = &q.cmd {
-                let one = pennywise_store::activity::one(&v.main, id)?;
-                return Ok(one.into_iter().collect());
-            }
+    let entries: std::sync::Arc<Vec<_>> = if let Some(id) = q.cmd {
+        db.read(move |v| Ok(pennywise_store::activity::one(&v.main, &id)?))
+            .await?
+            .into_iter()
+            .collect::<Vec<_>>()
+            .into()
+    } else {
+        // Kept until something changes: the page asks again at each visit and each filter.
+        let key = format!(
+            "activity {:?}",
+            (q.before, q.limit, &q.txn, &q.kind, &q.find)
+        );
+        db.read_kept(key, move |v| {
             Ok(pennywise_store::activity::list(
                 &v.main,
                 q.before,
@@ -749,8 +756,9 @@ pub async fn activity(db: UserDb, Query(q): Query<ActivityQ>) -> ApiResult<Json<
                 q.find.as_deref(),
             )?)
         })
-        .await?;
-    Ok(Json(json!({ "entries": entries })))
+        .await?
+    };
+    Ok(Json(json!({ "entries": *entries })))
 }
 
 /// `GET /api/v1/views/trips[?today=YYYY-MM-DD]`: trips with their payments, and

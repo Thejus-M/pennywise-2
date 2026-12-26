@@ -41,6 +41,11 @@
 	let working = $state('');
 	let sentinel = $state<HTMLElement>();
 	let ask = 0;
+	/** The question on its way: a new one stops it, so that the server does not work for nobody. */
+	let asking: AbortController | undefined;
+	let tries = $state(0);
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	const TRIES = 3;
 
 	const path = (limit: number, before?: number) => {
 		const q = new URLSearchParams({ limit: String(limit), kind: KIND[show] });
@@ -52,11 +57,14 @@
 	// Only the newest question counts: an older answer that comes late is dropped.
 	async function load(before?: number, keep = false) {
 		const mine = ++ask;
+		clearTimeout(retry);
+		asking?.abort();
+		const on = (asking = new AbortController());
 		loading = true;
 		const wait = setTimeout(() => (slow = mine === ask), 300);
 		const limit = keep ? Math.min(200, Math.max(PAGE, entries.length + 1)) : PAGE;
 		try {
-			const r = await p2<{ entries: Entry[] }>(path(limit, before));
+			const r = await p2<{ entries: Entry[] }>(path(limit, before), { signal: on.signal });
 			if (mine !== ask) return;
 			if (before) entries = [...entries, ...r.entries];
 			else if (keep && entries.length >= limit) {
@@ -66,12 +74,20 @@
 			} else entries = r.entries;
 			if (!keep || r.entries.length < limit) more = r.entries.length === limit;
 			failed = '';
+			tries = 0;
 			ready = true;
 			setTimeout(() => (seen = entries[0]?.seq ?? 0), 400);
 		} catch (e) {
 			if (mine !== ask) return;
 			console.error('activity', e);
-			failed = before ? 'older' : 'first';
+			// A busy server: ask again by itself, a few times.
+			if (!store.offline && tries < TRIES) {
+				tries++;
+				retry = setTimeout(() => void load(before, keep), 1500 * tries);
+			} else {
+				tries = 0;
+				failed = before ? 'older' : 'first';
+			}
 		} finally {
 			clearTimeout(wait);
 			if (mine === ask) loading = slow = false;
@@ -102,7 +118,12 @@
 	let typing: ReturnType<typeof setTimeout> | undefined;
 	onMount(() => {
 		text = find;
-		return () => clearTimeout(typing);
+		return () => {
+			clearTimeout(typing);
+			clearTimeout(retry);
+			ask++;
+			asking?.abort();
+		};
 	});
 	function type(v: string) {
 		text = v;
@@ -187,11 +208,12 @@
 	{/if}
 
 	{#if failed === 'first' && !entries.length}
-		<EmptyState error title={store.offline ? 'The history needs the server' : 'The history did not load'} text="Your changes are safe. Only this list is missing.">
+		<EmptyState error title={store.offline ? 'The history needs the server' : 'The history did not load'} text={store.offline ? 'Your data is safe. This list shows again when the server answers.' : 'The server is busy. Your payments and changes are safe.'}>
 			<Button onclick={() => load()}>Try again</Button>
 		</EmptyState>
 	{:else if !ready}
-		{#if slow}<Skeleton kind="rows" rows={6} />{/if}
+		{#if slow || tries}<Skeleton kind="rows" rows={6} />{/if}
+		{#if tries}<p class="late" role="status">The server is busy. Trying again…</p>{/if}
 	{:else if !entries.length}
 		{#if find || txn}
 			<EmptyState title="No change found" text={find ? `No payment with “${find}” in its name has a change here.` : 'This payment has no change yet.'}>
