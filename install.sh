@@ -31,7 +31,7 @@ yes_to() {
 }
 
 needs() {
-	[ "$(uname -s)" = Linux ] || stop "Pennywise runs on Linux, and on Windows inside WSL. This is $(uname -s)."
+	[ "$(uname -s)" = Linux ] || stop "Pennywise runs on Linux. On Windows use install.ps1 (see the README). This is $(uname -s)."
 	[ "$(id -u)" != 0 ] || [ -n "${PENNYWISE_ROOT:-}" ] || stop "Run this as yourself, not as root."
 	miss=
 	for c in git curl make perl cc; do has $c || miss="$miss $c"; done
@@ -91,6 +91,7 @@ banks() {
 	say "Getting the bank reader"
 	with fetchers uv sync --no-dev
 	with fetchers uv run --no-dev playwright install chromium
+	with fetchers uv run --no-dev patchright install chromium # Axis
 	say "Getting the bill reader"
 	with readers uv sync --no-dev
 	has bwrap || note "Install 'bubblewrap' too: the bank browser then runs in a sandbox."
