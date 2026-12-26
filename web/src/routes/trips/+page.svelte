@@ -19,6 +19,8 @@
 	const coming = $derived(all.filter((t) => t.status === 'planned').sort((a, b) => a.start.localeCompare(b.start)));
 	const past = $derived(all.filter((t) => t.status === 'done'));
 	const r = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
+	/** What the trip cost: less than nothing when more came back than was spent. */
+	const cost = (n: number) => (Number(n) < 0 ? '-' : '') + r(n);
 	let planning = $state(false);
 	const open = (id: string) => goto(`/trips/${id}`);
 </script>
@@ -51,7 +53,7 @@
 			<span class="tag on">On a trip now</span>
 			<span class="hname">{t.name}{#if t.place}<span class="place">&nbsp;· {t.place}</span>{/if}</span>
 			<span class="sub">{whenLabel(t)} · {rangeLabel(t.start, t.end, year)}</span>
-			<span class="spent"><b>{r(t.total)}</b>{#if t.budget}<span class="of"> of {r(t.budget)}</span>{/if}</span>
+			<span class="spent"><b>{cost(t.total)}</b>{#if t.budget}<span class="of"> of {r(t.budget)}</span>{/if}</span>
 			{#if t.budget}
 				<span class="bar {b.tone}"><span style="width:{b.pct * 100}%"></span></span>
 				<span class="left {b.tone}">
@@ -59,7 +61,7 @@
 					{:else}{r(t.left)} left · about <b>{r(t.perDayLeft)} a day</b> for {t.daysLeft} {t.daysLeft === 1 ? 'day' : 'days'}{/if}
 				</span>
 			{:else}
-				<span class="left">{r(t.perDaySpent)} a day so far · <u>set a budget</u></span>
+				<span class="left">{cost(t.perDaySpent)} a day so far · <u>set a budget</u></span>
 			{/if}
 		</button>
 	{/each}
@@ -87,7 +89,7 @@
 					<button class="row" use:press onclick={() => open(t.id)}>
 						<span class="ic done" aria-hidden="true"><Icon name="plane" size={18} /></span>
 						<span class="nm">{t.name}<span class="sub">{t.place ? `${t.place} · ` : ''}{rangeLabel(t.start, t.end, year)} · {t.count} {t.count === 1 ? 'payment' : 'payments'}</span></span>
-						<span class="fig">{r(t.total)}{#if t.budget}<span class="sub" class:over={t.overBudget}>{t.overBudget ? r(-t.left) + ' over' : r(t.left) + ' under'}</span>{/if}</span>
+						<span class="fig">{cost(t.total)}{#if t.budget}<span class="sub" class:over={t.overBudget}>{t.overBudget ? r(-t.left) + ' over' : r(t.left) + ' under'}</span>{/if}</span>
 					</button>
 				</li>
 			{/each}
