@@ -537,6 +537,9 @@
 									{:else if guess && waiting}
 										<LinkedPayment {receipt} txn={guess} guess onopen={() => openPayment(guess.id)} />
 									{/if}
+									{#if !linking && !txn && waiting && !receipt.scanning && Number(receipt.total) && (needsLink(receipt) || guess)}
+										<LinkPicker {receipt} short not={guess?.id ?? ''} onmore={toggleLink} onpick={(id) => void store.linkReceipt(receipt.id, id)} />
+									{/if}
 
 									{#if delivery && delivery.state !== 'not_online'}<DeliveryLine d={delivery} />{/if}
 									{#if readingPage}<p class="hint quiet" role="status"><Icon name="clock" size={15} /><span>Reading the added screenshot. Its lines join this bill when it is done.</span></p>

@@ -274,7 +274,12 @@ fn after_unlock(st: &AppState, vault_id: String) {
         });
         // Once each, so an undo of one stays: totals that were read as items, and
         // links that a new kind of bill dropped.
-        for name in ["bill.repair_items", "bill.drop_totals", "bill.relink"] {
+        for name in [
+            "bill.repair_items",
+            "bill.drop_totals",
+            "bill.relink",
+            "bill.link_scan",
+        ] {
             run(name, &mut |v| {
                 let done = v.main.query_row(
                     "SELECT count(*) > 0 FROM command_log WHERE name = ?1 AND outcome = 'ok'",
@@ -288,6 +293,13 @@ fn after_unlock(st: &AppState, vault_id: String) {
                 }
             });
         }
+        run("why_waiting", &mut |v| {
+            if let Ok(why) = pennywise_store::bill::why_waiting(&v.main)
+                && !why.is_empty()
+            {
+                tracing::info!(?why, "bills that wait for a payment");
+            }
+        });
         run("guess_scan", &mut |v| {
             if let Err(e) = UserDb::auto_cmd(v, "bill.guess_scan", &serde_json::json!({})) {
                 tracing::warn!(error = ?e, "bill category scan failed");

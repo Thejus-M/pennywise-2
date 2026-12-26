@@ -85,6 +85,8 @@ pub enum Command {
     BillRepairItems(transfer::Scan),
     #[serde(rename = "bill.relink")]
     BillRelink(transfer::Scan),
+    #[serde(rename = "bill.link_scan")]
+    BillLinkScan(transfer::Scan),
     #[serde(rename = "transfer.link")]
     TransferLink(transfer::Link),
     #[serde(rename = "transfer.confirm")]
@@ -465,6 +467,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::BillDropTotals(_) => command::execute(db, meta, bill::drop_totals),
         Command::BillRepairItems(_) => command::execute(db, meta, bill::repair_items),
         Command::BillRelink(_) => command::execute(db, meta, crate::bill_kind::relink),
+        Command::BillLinkScan(_) => command::execute(db, meta, crate::bill_kind::link_scan),
         Command::TransferLink(a) => command::execute(db, meta, |tx| transfer::link(tx, &a)),
         Command::TransferConfirm(a) => command::execute(db, meta, |tx| transfer::confirm(tx, &a)),
         Command::TransferReject(a) => command::execute(db, meta, |tx| transfer::reject(tx, &a)),
