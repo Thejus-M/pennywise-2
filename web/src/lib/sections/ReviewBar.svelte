@@ -23,7 +23,7 @@
 	.what { font-variant-numeric: tabular-nums; }
 	.acts { display: flex; gap: 6px; }
 	@media (max-width: 899px) {
-		.bar { position: fixed; z-index: var(--z-tabbar); left: 50%; translate: -50% 0; bottom: calc(68px + var(--dock-h, 0px) + env(safe-area-inset-bottom)); width: min(calc(100vw - 24px), 560px); box-shadow: var(--elev); }
+		.bar { position: fixed; z-index: var(--z-tabbar); left: 50%; translate: -50% 0; bottom: calc(var(--tabbar-h, 65px) + 3px + var(--dock-h, 0px)); width: min(calc(100vw - 24px), 560px); box-shadow: var(--elev); }
 	}
 	@media (max-width: 359px) { .what b { display: none; } }
 </style>

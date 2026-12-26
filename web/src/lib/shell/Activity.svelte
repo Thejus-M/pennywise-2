@@ -70,7 +70,7 @@
 	@media (max-width: 899px) {
 		.line {
 			top: auto;
-			bottom: calc(65px + 10px + var(--dock-h, 0px) + env(safe-area-inset-bottom));
+			bottom: calc(var(--tabbar-h, 65px) + 10px + var(--dock-h, 0px));
 		}
 	}
 	/* The user has to read and use this one: it stands in the page and wraps. */

@@ -34,31 +34,53 @@ a private, encrypted vault: nobody else can read it, not even the admin.
   poster, and a vehicle's model for its picture.
 - [SECURITY.md](docs/SECURITY.md) has the threat model and the key hierarchy.
 
-## Try it with made-up data
+## Install
 
-Tools come from [`mise`](https://mise.jdx.dev) (`mise install`): Rust, bun and
-just. Python uses [`uv`](https://docs.astral.sh/uv/).
+One line in a terminal, on Linux or in WSL on Windows:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Thejus-M/pennywise-2/main/install.sh | sh
+```
+
+It puts everything in `~/pennywise`, builds the server, and asks for your first login. Then start it, and open
+<http://localhost:8640>:
+
+```sh
+~/pennywise/start.sh
+```
+
+Run the same line again to update. Your data in `~/pennywise/data` stays as it is.
+
+### Only a look, with made-up data
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Thejus-M/pennywise-2/main/install.sh | sh -s -- --demo
+~/pennywise/start.sh --demo
+```
+
+The login page offers the demo account. Its data is built again at each start. Or open the
+[demo in your browser](https://thejus-m.github.io/pennywise-2/), with nothing to install.
+
+## Run it for yourself
+
+To use it from a phone, give it an address and a certificate:
+
+```sh
+PW_ORIGIN=https://your.address PW_TLS_BIND=0.0.0.0:8641 \
+  PW_TLS_CERT=cert.pem PW_TLS_KEY=key.pem ~/pennywise/start.sh
+```
+
+By hand, without the installer: tools come from [`mise`](https://mise.jdx.dev) (Rust, bun, just) and
+[`uv`](https://docs.astral.sh/uv/) (Python).
 
 ```sh
 (cd web && bun install && bun run build)      # the server holds the web app
 cargo build --release
-export PW_DATA=./demo-data
-./target/release/pw init
-PW_DEMO=1 PW_INSECURE_COOKIES=1 PW_ORIGIN=http://localhost:8640 ./target/release/pennywised
-```
-
-Open <http://localhost:8640>. The login page offers the demo account. Its data
-is made up and is built again at each start.
-
-## Run it for yourself
-
-```sh
 (cd fetchers && uv sync && uv run playwright install chromium)
 (cd readers && uv sync)
 ./target/release/pw --data ./data init
 ./target/release/pw --data ./data user add yourname --admin   # prints a recovery code: keep it
-PW_ORIGIN=https://your.address PW_TLS_BIND=0.0.0.0:8641 \
-  PW_TLS_CERT=cert.pem PW_TLS_KEY=key.pem ./target/release/pennywised
+./start.sh
 ```
 
 A phone installs the app only over HTTPS. Install `bubblewrap` so that the bank
