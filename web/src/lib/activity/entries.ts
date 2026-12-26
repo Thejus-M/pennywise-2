@@ -13,7 +13,7 @@ const ICONS: Record<string, IconName> = {
 	'txn.categorise': 'tag', 'txn.categorise_many': 'tag', 'txn.note': 'note', 'txn.review': 'checkcircle', 'txn.review_many': 'checkcircle',
 	'txn.void': 'trash', 'txn.restore': 'undo', 'txn.create': 'plus', 'txn.update': 'pencil', 'txn.merge_copies': 'copy', 'txn.hide_duplicate': 'copy', 'txn.not_duplicate': 'copy',
 	'split.category': 'tag', 'split.settle': 'cash', 'split.settle_many': 'cash', 'split.unsettle': 'cash',
-	'bill.link': 'link', 'bill.confirm': 'link', 'bill.relink': 'link', 'bill.link_scan': 'link', 'bill.unlink': 'unlink', 'bill.remove': 'trash', 'bill.join': 'join', 'bill.assign': 'users', 'bill.plan': 'users',
+	'bill.link': 'link', 'bill.confirm': 'link', 'bill.relink': 'link', 'bill.link_scan': 'link', 'bill.unlink': 'unlink', 'bill.remove': 'trash', 'bill.keep_one': 'receipt', 'bill.join': 'join', 'bill.assign': 'users', 'bill.plan': 'users',
 	'bill.categories': 'tag', 'bill.item_photos': 'crop', 'bill.add': 'camera', 'bill.drop_copies': 'copy', 'bill.edit': 'pencil',
 	'account.reconcile': 'check', 'account.unlock': 'lock', 'payee.set_category': 'tag', 'payee.teach': 'tag', 'vehicle.picture': 'image'
 };
