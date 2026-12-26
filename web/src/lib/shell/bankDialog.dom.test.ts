@@ -73,3 +73,27 @@ test('digits typed for one bank are there again after a look at the other one', 
 	tab('Axis'); both(2); tab('SBI');
 	expect(input().value, 'a new code has other digits').toBe('');
 });
+test('a code that was copied while two banks ask waits for a tap, and goes to the bank in front', async () => {
+	store.banks = [{ id: 'b1', label: 'SBI', txdb: 'SBI' }];
+	const sent: string[] = [];
+	store.answerBank = async (v: string) => (sent.push(v), '');
+	say({ asks: 1, status: 'need_otp', need: { digits: 6, clipboard: true, copied: '42' } });
+	c = mount(LoginDialog, { target: document.body }); flushSync(); await tick();
+	const b = [...document.querySelectorAll('dialog button')].find((x) => x.textContent!.includes('••42 for SBI')) as HTMLElement;
+	b.click(); await tick();
+	expect(sent).toEqual(['copied']);
+});
+test('the clipboard of this device: a code goes out after a tap, a text without one does not', async () => {
+	let text = 'no code here';
+	Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => text } });
+	const sent: string[] = [];
+	store.answerBank = async (v: string) => (sent.push(v), '');
+	say({ asks: 1, status: 'need_otp', need: { digits: 6 } });
+	c = mount(LoginDialog, { target: document.body }); flushSync(); await tick();
+	const tap = async () => { ([...document.querySelectorAll('dialog button')].find((x) => x.textContent!.includes('Paste the code')) as HTMLElement).click(); await new Promise((r) => setTimeout(r)); flushSync(); };
+	await tap();
+	expect([sent, document.querySelector('.state')!.textContent!.trim()]).toEqual([[], 'There is no code of 6 digits in the clipboard.']);
+	text = 'Your OTP is 654321.';
+	await tap();
+	expect(sent).toEqual(['654321']);
+});

@@ -14,7 +14,7 @@ pub struct Facts<'a> {
     pub amount_minor: i64,
     /// The narration as the bank wrote it.
     pub text: &'a str,
-    /// The payee's name (the user's, or read from the narration).
+    /// Every name the payee has, one on each line: the one on the screen, the user's, the narration's.
     pub payee: &'a str,
     /// upi, neft, imps, card_pos, atm, cheque, ...
     pub rail: &'a str,
@@ -149,9 +149,19 @@ impl Rule {
         if c.amount_min.is_some_and(|m| size < m) || c.amount_max.is_some_and(|m| size > m) {
             return false;
         }
+        // Any letter case; two spaces are one.
+        let plain = |s: &str| {
+            let lines = s
+                .lines()
+                .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "));
+            lines.collect::<Vec<_>>().join("\n").to_lowercase()
+        };
         let has = |hay: &str, words: &[String]| {
-            let hay = hay.to_lowercase();
-            words.is_empty() || words.iter().any(|w| hay.contains(&w.trim().to_lowercase()))
+            if words.is_empty() {
+                return true;
+            }
+            let hay = plain(hay);
+            words.iter().any(|w| hay.contains(&plain(w.trim())))
         };
         if !has(f.payee, &c.payee_contains) || !has(f.text, &c.text_contains) {
             return false;
@@ -174,9 +184,29 @@ impl Rule {
     }
 }
 
-/// The first rule (rules come in the user's order) that matches.
-pub fn first_match<'r>(rules: &'r [Rule], f: &Facts) -> Option<(usize, &'r Rule)> {
-    rules.iter().enumerate().find(|(_, r)| r.matches(f))
+/// What the user's rules (in their order) do to a payment, and the place of the rule that decides.
+/// The first rule that says what the payment is (a category, a kind, an income source) ends the search.
+/// A rule above it that only adds a trip or marks it as reviewed does so and stops nothing.
+pub fn decide<'r>(rules: impl IntoIterator<Item = &'r Rule>, f: &Facts) -> Option<(usize, Act)> {
+    let mut out: Option<(usize, Act)> = None;
+    for (i, r) in rules.into_iter().enumerate().filter(|(_, r)| r.matches(f)) {
+        let ends =
+            r.act.category_id.is_some() || r.act.flow.is_some() || r.act.income_source_id.is_some();
+        let (first, act) = out.take().unwrap_or_default();
+        let had = !act.is_empty();
+        out = Some((
+            if ends || !had { i } else { first },
+            Act {
+                trip_id: act.trip_id.or_else(|| r.act.trip_id.clone()),
+                reviewed: act.reviewed || r.act.reviewed,
+                ..r.act.clone()
+            },
+        ));
+        if ends {
+            break;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -291,15 +321,25 @@ mod tests {
 
     #[test]
     fn first_rule_in_order_wins() {
-        let a = rule(Cond {
+        let mut a = rule(Cond {
             direction: Some("in".into()),
             ..Cond::default()
         });
         let mut b = a.clone();
         b.act.category_id = Some("other".into());
-        let rules = [a, b];
-        let (i, r) = first_match(&rules, &facts()).unwrap();
-        assert_eq!((i, r.act.category_id.as_deref()), (0, Some("c")));
+        let (i, act) = decide(&[a.clone(), b.clone()], &facts()).unwrap();
+        assert_eq!((i, act.category_id.as_deref()), (0, Some("c")));
+        // A rule above that only adds a trip does so, and the next one still gives the category.
+        a.act = Act {
+            trip_id: Some("t".into()),
+            ..Act::default()
+        };
+        b.act.reviewed = true;
+        let (i, act) = decide(&[a, b], &facts()).unwrap();
+        assert_eq!(i, 1);
+        assert_eq!(act.trip_id.as_deref(), Some("t"));
+        assert_eq!(act.category_id.as_deref(), Some("other"));
+        assert!(act.reviewed);
     }
 
     #[test]

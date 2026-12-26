@@ -181,9 +181,11 @@ export function cardOverview(c: Any, a: Any, bank: string): { overview: Any; mar
 			statementDate: bill?.closes_on ?? '',
 			dueDate: bill?.due_on ?? '',
 			billingDay: c.statement_day ?? null,
-			credit_limit_total: some(c.limit_minor || limitFromRest(page?.available_minor, page?.outstanding_minor)),
+			credit_limit_total: some(c.limit_minor || limitFromRest(page?.rest?.[0], page?.rest?.[1])),
 			/** The bank prints no total: the limit is worked out. */
 			limitAbout: !c.limit_minor,
+			/** The user may type it: the bank's page does not print it. */
+			limitOwn: !page?.prints_limit,
 			available_limit: some(page?.available_minor),
 			last_payment_amount: some(page?.last_payment_minor ?? lastPay?.amount_minor),
 			last_payment_date: page?.last_payment_minor != null ? (page.last_payment_on ?? '') : (lastPay?.booked_on ?? ''),
@@ -363,6 +365,8 @@ export function buildSnapshot(v: Views): Any {
 		else if (r.transfer?.state === 'linked' && !r.transfer.peer_account_id) {
 			t.transferSelf = true;
 			t.transferOther = otherBank(r.text);
+			// UPI Lite is a small balance inside a phone app: it has no account and no statement.
+			if (r.transfer.kind === 'upi_lite') t.transferLite = true;
 			if (r.transfer.kind === 'card_bill') {
 				// The text names the app's bank, never the card's: only the server knows the card.
 				const w = r.transfer.went;

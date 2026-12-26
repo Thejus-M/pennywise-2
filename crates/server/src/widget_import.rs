@@ -33,7 +33,7 @@ fn stamp() -> Option<String> {
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;
     // The number goes up when the script brings more than before: then it runs once more.
-    Some(format!("2:{}:{}", t.as_secs(), m.len()))
+    Some(format!("3:{}:{}", t.as_secs(), m.len()))
 }
 
 /// Start the import for `username` when it is the owner's account (`PW_IMPORT_USER`,

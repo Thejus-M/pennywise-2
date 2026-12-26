@@ -109,13 +109,20 @@ pub struct Job {
     sent: Arc<Mutex<HashSet<String>>>,
     /// Pictures the fetcher marked for the fetch log (after the login only).
     photos: Mutex<Vec<bank::FetchPhoto>>,
+    /// Pages of the login and of a code, every field covered: saved only when the fetch fails.
+    ways_in: Mutex<Vec<bank::FetchPhoto>>,
     /// The user stopped this fetch.
     stop: tokio::sync::Notify,
     stopping: AtomicBool,
     ended: OnceLock<std::time::Instant>,
-    /// The bank may still send a code for this login: it was asked for, or can be on its way.
+    /// The login was sent, or the bank asks for a code: its SMS can be on the way.
     code_due: AtomicBool,
-    asked_code: AtomicBool,
+    /// It got its code.
+    code_used: AtomicBool,
+    /// A copied code that can be for this bank or for another one: the user says which.
+    copied: Mutex<Option<String>>,
+    /// `sbi`, `axis`, …
+    bank: String,
     /// The steps of this fetch with their time, kept in the fetch log at the
     /// end (the fetcher's own words for the user: never a secret).
     log: Mutex<Vec<String>>,
@@ -156,22 +163,28 @@ impl Job {
     /// A picture for the fetch log. Only after the login, and not while the bank asks something:
     /// the fetcher marks no such page, and this side does not trust it alone. `failed`: the page a
     /// failed fetch stopped on, a login page too; the fetcher covers what was typed and every code.
-    fn keep_photo(&self, step: &str, jpeg: &[u8], failed: bool) {
+    /// `login`: a page of the way in, covered the same way; it waits here, and only a fetch that
+    /// fails saves it (`save_log`).
+    fn keep_photo(&self, step: &str, jpeg: &[u8], failed: bool, login: bool) {
         let v = self.view();
         let open = v.logged_in && v.status == "running";
-        if !(open || failed) || self.stopping.load(Ordering::SeqCst) || jpeg.len() > bank::MAX_PHOTO
+        if !(open || failed || login)
+            || self.stopping.load(Ordering::SeqCst)
+            || jpeg.len() > bank::MAX_PHOTO
         {
             return;
         }
-        let mut g = self.photos.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = if login { &self.ways_in } else { &self.photos };
+        let most = if login { WAYS_IN } else { bank::PHOTOS_KEPT };
+        let mut g = kept.lock().unwrap_or_else(PoisonError::into_inner);
         g.push(bank::FetchPhoto {
             taken_at: chrono_like_now(),
             step: step.chars().take(80).collect(),
             jpeg: jpeg.to_vec(),
         });
         // A long read: the first ones and the last ones say the most.
-        if g.len() > bank::PHOTOS_KEPT {
-            g.remove(bank::PHOTOS_KEPT / 2);
+        if g.len() > most {
+            g.remove(most / 2);
         }
     }
     fn set(&self, f: impl FnOnce(&mut JobView)) {
@@ -210,11 +223,15 @@ impl Job {
     fn code_can_come(&self) -> bool {
         !self.view().logged_in
             && self.code_due.load(Ordering::SeqCst)
-            && (self.asked_code.load(Ordering::SeqCst) || self.stopping.load(Ordering::SeqCst))
             && self.ended.get().is_some_and(|t| t.elapsed() < LATE_CODE)
     }
     async fn send_code(&self, code: String) {
-        self.code_due.store(false, Ordering::SeqCst);
+        // "resend": another SMS is on its way.
+        if code != "resend" {
+            self.code_due.store(false, Ordering::SeqCst);
+            self.code_used.store(true, Ordering::SeqCst);
+        }
+        *self.copied.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.sent
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -309,11 +326,20 @@ impl Jobs {
             let g = self.by_vault.lock().unwrap_or_else(PoisonError::into_inner);
             g.get(vault_id).map(|v| v.late.clone()).unwrap_or_default()
         };
-        self.of(vault_id).iter().chain(&before).any(|j| {
+        // The oldest first. A later login of the same bank that has its code: the old SMS is read.
+        let all: Vec<_> = before.into_iter().chain(self.of(vault_id)).collect();
+        all.iter().enumerate().any(|(i, j)| {
             let v = j.view();
-            let late = v.connector_id != mine && j.code_can_come();
-            !Arc::ptr_eq(j, job)
-                && (late || v.status == "need_otp" || (v.status == "running" && !v.logged_in))
+            let over = || {
+                all[i + 1..].iter().any(|n| {
+                    let w = n.view();
+                    w.connector_id == v.connector_id
+                        && (w.logged_in || n.code_used.load(Ordering::SeqCst))
+                })
+            };
+            let late = v.connector_id != mine && j.code_can_come() && !over();
+            let soon = v.status == "running" && !v.logged_in && j.code_due.load(Ordering::SeqCst);
+            !Arc::ptr_eq(j, job) && (late || v.status == "need_otp" || soon)
         })
     }
     fn of(&self, vault_id: &str) -> Vec<Arc<Job>> {
@@ -429,6 +455,14 @@ pub async fn answer(
         == Some("oauth");
     let max = if oauth { MAX_OAUTH_ANSWER } else { MAX_ANSWER };
     let value = value.trim().to_string();
+    // The user said that the copied code is for this bank.
+    let value = if value == "copied" && kind == "otp" {
+        let g = job.copied.lock().unwrap_or_else(PoisonError::into_inner);
+        g.clone()
+            .ok_or_else(|| ApiError::invalid("the copied code is gone; type it"))?
+    } else {
+        value
+    };
     if value.is_empty() || value.len() > max {
         return Err(ApiError::invalid(format!("answer: 1-{max} characters")));
     }
@@ -618,11 +652,14 @@ fn launch(
         clip_before: OnceLock::new(),
         sent: Default::default(),
         photos: Mutex::new(Vec::new()),
+        ways_in: Mutex::new(Vec::new()),
         stop: tokio::sync::Notify::new(),
         stopping: AtomicBool::new(false),
         ended: OnceLock::new(),
         code_due: AtomicBool::new(false),
-        asked_code: AtomicBool::new(false),
+        code_used: AtomicBool::new(false),
+        copied: Mutex::new(None),
+        bank: hello["connector"].as_str().unwrap_or_default().into(),
         log: Mutex::new(vec![format!(
             "{} Starting the {}…",
             chrono_like_now().get(11..19).unwrap_or_default(),
@@ -666,6 +703,14 @@ fn launch(
                 v.sent = Default::default();
             }
         }
+        // Its old login can still get an SMS, and that one is for no other bank.
+        let old: Vec<_> = v
+            .jobs
+            .iter()
+            .filter(|j| j.view().connector_id == *cid)
+            .cloned()
+            .collect();
+        v.late.extend(old.into_iter().filter(|j| j.code_can_come()));
         v.jobs.retain(|j| j.view().connector_id != *cid);
         job.sent = v.sent.clone();
         let job = Arc::new(job);
@@ -716,9 +761,6 @@ fn follow(
             v.status = "running";
             v.progress = vec!["Starting…".into()];
         });
-        // A login with a password: the bank sends a code. A QR login sends none.
-        let password = hello["credentials"].get("username").is_some();
-        job.code_due.store(password, Ordering::SeqCst);
         let mut stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
@@ -900,7 +942,8 @@ async fn read_lines(
                 {
                     if let Some(step) = m.get("keep").and_then(Value::as_str) {
                         let failed = m.get("failed").and_then(Value::as_bool) == Some(true);
-                        job.keep_photo(step, &jpeg, failed);
+                        let login = m.get("login").and_then(Value::as_bool) == Some(true);
+                        job.keep_photo(step, &jpeg, failed, login && !failed);
                     }
                     *job.screen.lock().unwrap_or_else(PoisonError::into_inner) = Some(jpeg);
                     job.set(|v| v.screen_seq += 1);
@@ -957,8 +1000,8 @@ async fn read_lines(
                     }
                 });
             }
+            "login_sent" => job.code_due.store(true, Ordering::SeqCst),
             "need_otp" => {
-                job.asked_code.store(true, Ordering::SeqCst);
                 job.code_due.store(true, Ordering::SeqCst);
                 let mut asks = 0;
                 job.set(|v| {
@@ -1178,7 +1221,16 @@ async fn save_log(db: &UserDb, job: &Arc<Job>) {
     let (full, cid) = (job.full, v.connector_id.clone());
     let (outcome, error) = (v.status, v.error.clone());
     let (warnings, result) = (v.warnings.clone(), v.result.clone());
-    let photos = std::mem::take(&mut *job.photos.lock().unwrap_or_else(PoisonError::into_inner));
+    let mut photos =
+        std::mem::take(&mut *job.photos.lock().unwrap_or_else(PoisonError::into_inner));
+    let ways_in = std::mem::take(&mut *job.ways_in.lock().unwrap_or_else(PoisonError::into_inner));
+    if outcome == "failed" {
+        photos.extend(ways_in);
+        photos.sort_by(|a, b| a.taken_at.cmp(&b.taken_at));
+        // The last ones say where it went wrong.
+        let over = photos.len().saturating_sub(bank::PHOTOS_KEPT);
+        photos.drain(..over);
+    }
     let photos = if job.abandoned.load(Ordering::Relaxed) {
         Vec::new()
     } else {
@@ -1231,6 +1283,7 @@ async fn save_log(db: &UserDb, job: &Arc<Job>) {
         }
     }
 }
+const WAYS_IN: usize = 20;
 const PHOTOS_AT_ONCE: usize = 5;
 
 /// UTC now as RFC 3339, without a date crate.
@@ -1266,16 +1319,56 @@ async fn clipboard(argv: &[String]) -> String {
     match tokio::time::timeout(Duration::from_secs(2), out).await {
         Ok(Ok(o)) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .split_whitespace()
-            .collect(),
+            .collect::<Vec<_>>()
+            .join(" "),
         _ => String::new(),
     }
 }
 
+/// The code in a copied text: the digits alone, or the one number of this length in a short text (the
+/// whole SMS).
+fn code_in(text: &str, digits: usize) -> Option<String> {
+    let text = text.trim();
+    if text.len() > 600 {
+        return None;
+    }
+    if text.bytes().all(|b| b.is_ascii_digit() || b == b' ') {
+        let all: String = text.split(' ').collect();
+        return Some(all).filter(|c| c.len() == digits);
+    }
+    let said = text.to_ascii_lowercase();
+    if !["otp", "code", "one time", "one-time"]
+        .iter()
+        .any(|w| said.contains(w))
+    {
+        return None;
+    }
+    let mut found = text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() == digits && w.bytes().all(|b| b.is_ascii_digit()));
+    let one = found.next()?.to_string();
+    found.all(|w| w == one).then_some(one)
+}
+
+/// The bank that a copied SMS names, when it names one only.
+fn bank_in(text: &str) -> Option<&'static str> {
+    let said = text.to_ascii_lowercase();
+    let has = |n: &str| {
+        said.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == n)
+    };
+    let mut hit = ["sbi", "axis", "hdfc", "icici"]
+        .into_iter()
+        .filter(|b| has(b) || (*b == "sbi" && said.contains("state bank")));
+    let one = hit.next();
+    one.filter(|_| hit.next().is_none())
+}
+
 /// While the bank waits for an OTP, a code of exactly `digits` digits copied
 /// on this PC after the fetch began (by hand or by an SMS-to-clipboard tool) is
-/// sent as the answer. A code that was sent before is not sent again. While another
-/// bank waits for a code or logs in, nobody knows whose it is: the user types it, and
-/// what was copied in that time is never taken by itself. The code is never logged.
+/// sent as the answer. A code that was sent before is not sent again. An SMS that names its
+/// bank goes to that bank only. When it names none and another bank can be meant, the page shows
+/// its last two digits and the user says which bank it is for. The code is never logged.
 async fn otp_from_clipboard(
     (state, vault): (AppState, String),
     job: Arc<Job>,
@@ -1283,30 +1376,37 @@ async fn otp_from_clipboard(
     asks: u64,
     digits: usize,
 ) {
+    // Shown to the user once: it is never taken by itself later, for nobody knows whose it is.
+    let mut offered = HashSet::new();
     for _ in 0..600 {
         let v = job.view();
         if v.status != "need_otp" || v.asks != asks {
             return;
         }
         let clip = clipboard(&argv).await;
-        if state.inner.jobs.code_of_another(&vault, &job) {
-            job.sent
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(clip);
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            continue;
-        }
-        let copied_after = job.clip_before.get().is_some_and(|before| *before != clip);
-        if copied_after
-            && clip.len() == digits
-            && clip.bytes().all(|b| b.is_ascii_digit())
-            && !job.was_sent(&clip)
-        {
-            if job.take_question(Some(asks), "OTP taken from the clipboard.") {
-                job.send_code(clip).await;
+        let new = job.clip_before.get().is_some_and(|before| *before != clip);
+        if let Some(code) = code_in(&clip, digits).filter(|c| new && !job.was_sent(c)) {
+            let named = bank_in(&clip);
+            let mine = named == Some(job.bank.as_str());
+            if mine
+                || (named.is_none()
+                    && !offered.contains(&code)
+                    && !state.inner.jobs.code_of_another(&vault, &job))
+            {
+                if job.take_question(Some(asks), "OTP taken from the clipboard.") {
+                    job.send_code(code).await;
+                }
+                return;
             }
-            return;
+            if named.is_none() && offered.insert(code.clone()) {
+                let end = code[code.len() - 2..].to_string();
+                *job.copied.lock().unwrap_or_else(PoisonError::into_inner) = Some(code);
+                job.set(|v| {
+                    if let Some(n) = v.need.as_mut().filter(|_| v.asks == asks) {
+                        n["copied"] = json!(end);
+                    }
+                });
+            }
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }

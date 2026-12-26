@@ -115,6 +115,8 @@ pub enum Command {
     CardMarkPaid(card::MarkPaid),
     #[serde(rename = "card.set_days")]
     CardSetDays(card::SetDays),
+    #[serde(rename = "card.set_limit")]
+    CardSetLimit(card::SetLimit),
     #[serde(rename = "card.accept_bank")]
     CardAcceptBank(card::AccountId),
     #[serde(rename = "goal.add")]
@@ -314,6 +316,7 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "card.mark_paid",
     "card.accept_bank",
     "card.set_days",
+    "card.set_limit",
     "envelope.set",
     "envelope.remove",
     "envelope.assign",
@@ -491,6 +494,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         }
         Command::CardMarkPaid(a) => command::execute(db, meta, |tx| card::mark_paid(tx, &a)),
         Command::CardSetDays(a) => command::execute(db, meta, |tx| card::set_days(tx, &a)),
+        Command::CardSetLimit(a) => command::execute(db, meta, |tx| card::set_limit(tx, &a)),
         Command::CardAcceptBank(a) => command::execute(db, meta, |tx| card::accept_bank(tx, &a)),
         Command::EnvelopeSet(a) => command::execute(db, meta, |tx| envelope::set(tx, &a)),
         Command::EnvelopeRemove(a) => command::execute(db, meta, |tx| envelope::remove(tx, &a)),

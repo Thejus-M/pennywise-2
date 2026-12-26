@@ -19,6 +19,10 @@ and after the picture, and every field on it is covered.
 A fetch that fails is the exception (`last`, `trouble`): the owner must see what the bank showed,
 most of all when the login fails. That picture may show a login page, but never what was typed,
 a CAPTCHA or a QR code: those are covered. A fetch that the owner stopped keeps none.
+
+The way to that failure counts too (the owner's order of 2026-12-26, "save every screenshot"): each change of
+a login or code page is sent as `login`, covered the same way. The server holds those in memory and saves
+them only when the fetch fails.
 """
 from __future__ import annotations
 
@@ -44,6 +48,9 @@ SHOT_MS = 4000
 CHANGE_GAP_S = 2.0
 CHANGES = 44
 CHANGE_TIME_S = 60.0
+# The same for the pages of the login and the code.
+LOGIN_CHANGES = 20
+LOGIN_TIME_S = 30.0
 
 
 def _view(page: Any) -> dict | None:
@@ -102,29 +109,33 @@ def _watch_waits(kind: type) -> None:
 
 
 def changed(page: Any) -> None:
-    """A picture for the fetch log when the page shows something new. After the login only, never while
-    the bank asks something, and never worth a fetch: it ends itself when it takes too long."""
+    """A picture for the fetch log when the page shows something new. Of the login and of a page that asks
+    something it is covered, and kept only by a fetch that fails. Never worth a fetch: it ends itself when
+    it takes too long."""
     view = _view(page)
-    if view is None or not view.get("in") or _ASKED or view["page"] is not page or not view.get("new"):
+    if view is None or view["page"] is not page or not view.get("new"):
         return
+    login = not view.get("in") or _ASKED
+    n, spent, most, longest = ("login_n", "login_spent", LOGIN_CHANGES, LOGIN_TIME_S) if login else ("n", "spent", CHANGES, CHANGE_TIME_S)
     now = time.monotonic()
-    if now - view.get("at", 0.0) < CHANGE_GAP_S or view.get("n", 0) >= CHANGES or view.get("spent", 0.0) >= CHANGE_TIME_S:
+    if now - view.get("at", 0.0) < CHANGE_GAP_S or view.get(n, 0) >= most or view.get(spent, 0.0) >= longest:
         return
     view["new"] = False
     try:
         # A spinner or a clock is no change: what it says is.
         text = "\n".join([page.url, *(f.locator("body").inner_text(timeout=SHOT_MS) for f in page.frames)])
-        seen = hashlib.sha256(re.sub(r"\b\d{1,2}:\d\d(:\d\d)?\b", "", text).encode()).hexdigest()
+        seen = hashlib.sha256(re.sub(r"\b\d{1,2}:\d\d(:\d\d)?\b", "", text).encode()).hexdigest() + n
         if seen != view.get("seen"):
             view["seen"] = seen
-            if _shot(view, page, _heading(page), quality=40):
-                view["n"] = view.get("n", 0) + 1
+            title = _heading(page)
+            if (not login and _shot(view, page, title, quality=40)) or _shot(view, page, title, quality=40, login=True):
+                view[n] = view.get(n, 0) + 1
     except Cancelled:
         raise  # a Stop comes one time only, and it can come here
     except Exception:  # noqa: BLE001 - a picture is never worth a fetch
         pass
     view["at"] = time.monotonic()
-    view["spent"] = view.get("spent", 0.0) + view["at"] - now
+    view[spent] = view.get(spent, 0.0) + view["at"] - now
 
 
 def _heading(page: Any) -> str:
@@ -223,17 +234,19 @@ _CODES = ("canvas, img[src^='data:'], img[src^='blob:'], "
           + ", body [id^='qr' i], body [class^='qr' i]")
 
 
-def _shot(view: dict, page: Any, step: str, failed: bool = False, quality: int = 55, ending: bool = False) -> bool:
+def _shot(view: dict, page: Any, step: str, failed: bool = False, quality: int = 55, ending: bool = False,
+          login: bool = False) -> bool:
+    covered = failed or login
     try:
-        if not failed and _asks_for_login(page):
+        if not covered and _asks_for_login(page):
             return False
-        cover = f"{_TYPED}, {_CODES}" if failed else _TYPED
+        cover = f"{_TYPED}, {_CODES}" if covered else _TYPED
         jpeg = page.screenshot(type="jpeg", quality=quality, scale="css", timeout=SHOT_MS * (2 if failed else 1),
                                mask=[f.locator(cover) for f in page.frames])
-        if not failed and _asks_for_login(page):  # it changed while the picture was taken
+        if not covered and _asks_for_login(page):  # it changed while the picture was taken
             return False
         view["send"]("screen", jpeg_b64=base64.b64encode(jpeg).decode(), keep=step[:80],
-                     **({"failed": True} if failed else {}))
+                     **({"failed": True} if failed else {"login": True} if login else {}))
         return True
     except Cancelled:
         if ending:  # the log out still comes

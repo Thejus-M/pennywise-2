@@ -1,6 +1,6 @@
 <script lang="ts">
 	import '#lib/tokens.css';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { startTouch } from '#lib/touch.ts';
 	import { version } from '$app/env';
 	import { afterNavigate } from '$app/navigation';
@@ -13,6 +13,7 @@
 	import { logOutHere, loggedOutHere } from '#lib/p2/bridge.ts';
 	import { install } from '#lib/install.svelte.ts';
 	import { applyPrefs, toggleAmounts } from '#lib/prefs.ts';
+	import NetAsk from '#lib/settings/NetAsk.svelte';
 	import PdfPassword from '#lib/receipts/PdfPassword.svelte';
 	import Toasts from '#lib/ui/Toasts.svelte';
 	import Login from '#lib/sections/Login.svelte';
@@ -151,9 +152,11 @@
 		} else await autolock.lockNow();
 		out();
 	}
+	let beat: ReturnType<typeof setInterval> | undefined;
+	onDestroy(() => clearInterval(beat));
 	function watchLeaving() {
 		// Android can end the app without a word: the next start sees when it was last in use.
-		setInterval(() => { if (auth === 'in' && !document.hidden) autolock.beat(store.anyFetching); }, 1000);
+		beat = setInterval(() => { if (auth === 'in' && !document.hidden) autolock.beat(store.anyFetching); }, 1000);
 		// The camera and the file picker open over the page.
 		document.addEventListener('click', (e) => { if ((e.target as HTMLElement)?.matches?.('input[type=file]')) autolock.hold(60_000); }, true);
 		for (const done of ['change', 'cancel']) document.addEventListener(done, (e) => { if ((e.target as HTMLElement)?.matches?.('input[type=file]')) autolock.release(); }, true);
@@ -262,6 +265,7 @@
 {/if}
 <Toasts />
 {#if store.pdfAsk}<PdfPassword />{/if}
+<NetAsk />
 
 <style>
 	.app.wide {

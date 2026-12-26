@@ -526,9 +526,11 @@ struct Bank<'a> {
     rail: &'a str,
     booked: &'a str,
     note: &'a str,
+    /// The payee the user picked for this payment.
+    payee: Option<&'a str>,
 }
 
-/// The first of the user's rules that fits this payment.
+/// What the user's rules do to this payment, and the rule that decides.
 fn rule_for(
     tx: &Transaction,
     ctx: &Ctx,
@@ -538,11 +540,28 @@ fn rule_for(
     if ctx.rules.is_empty() {
         return Ok(None);
     }
-    let parsed = pennywise_core::payee::parse(b.text);
-    let shown = parsed.map(|p| match ctx.payees.get(&p.key) {
-        Some((_, _, name)) => name.clone(),
-        None => p.name,
-    });
+    let names = if ctx
+        .rules
+        .iter()
+        .any(|(_, r)| !r.cond.payee_contains.is_empty())
+    {
+        let named = pennywise_core::payee::parse(b.text)
+            .and_then(|p| ctx.payees.get(&p.key))
+            .map(|(_, _, name)| name.as_str());
+        let picked: Option<String> = match b.payee {
+            Some(p) => tx
+                .prepare_cached("SELECT name FROM payee WHERE id = ?1")?
+                .query_row([p], |r| r.get(0))
+                .optional()?,
+            None => None,
+        };
+        let bank: String = tx
+            .prepare_cached("SELECT coalesce(institution, name) FROM account WHERE id = ?1")?
+            .query_row([b.account], |r| r.get(0))?;
+        crate::rule::names(&bank, b.text, &[picked.as_deref(), named])
+    } else {
+        String::new()
+    };
     // When the payment was first saved, read only when a rule cares ("from now on").
     let added_at: String = if ctx.rules.iter().any(|(_, r)| r.cond.added_after.is_some()) {
         tx.query_row("SELECT created_at FROM txn WHERE id = ?1", [id], |r| {
@@ -555,32 +574,39 @@ fn rule_for(
         account_id: b.account,
         amount_minor: b.amount,
         text: b.text,
-        payee: shown.as_deref().unwrap_or(""),
+        payee: &names,
         rail: b.rail,
         date: b.booked,
         added_at: &added_at,
         note: b.note,
     };
-    Ok(ctx
-        .rules
-        .iter()
-        .find(|(_, r)| r.matches(&facts))
-        .map(|(id, r)| (id.clone(), r.act.clone())))
+    Ok(
+        pennywise_core::rule::decide(ctx.rules.iter().map(|(_, r)| r), &facts)
+            .map(|(i, act)| (ctx.rules[i].0.clone(), act)),
+    )
 }
 
 /// The category that the user's own rule gives to a purchase, for the money back on it.
 fn purchase_rule(tx: &Transaction, ctx: &Ctx, id: &str) -> Result<Option<String>> {
-    type Row = (String, i64, String, String, String, Option<String>);
+    type Row = (
+        String,
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+    );
     let row: Option<Row> = tx
         .prepare_cached(
-            "SELECT t.account_id, t.amount_minor, t.text, t.rail, t.booked_on, u.note \
+            "SELECT t.account_id, t.amount_minor, t.text, t.rail, t.booked_on, u.note, u.payee_id \
              FROM txn t LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL WHERE t.id = ?1",
         )?
         .query_row([id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
         })
         .optional()?;
-    let Some((account, amount, text, rail, booked, note)) = row else {
+    let Some((account, amount, text, rail, booked, note, payee)) = row else {
         return Ok(None);
     };
     let b = Bank {
@@ -590,6 +616,7 @@ fn purchase_rule(tx: &Transaction, ctx: &Ctx, id: &str) -> Result<Option<String>
         rail: &rail,
         booked: &booked,
         note: note.as_deref().unwrap_or(""),
+        payee: payee.as_deref(),
     };
     Ok(rule_for(tx, ctx, id, &b)?.and_then(|(_, a)| a.category_id))
 }
@@ -850,6 +877,7 @@ fn rebuild_txn(
             rail: &rail,
             booked: &booked,
             note: note.as_deref().unwrap_or(""),
+            payee: payee.as_deref(),
         },
     )?;
     let rule_cat = rule_hit

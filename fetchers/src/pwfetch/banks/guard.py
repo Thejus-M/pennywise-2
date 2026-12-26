@@ -423,6 +423,13 @@ def drain_stdin() -> None:
 # With it set, prompts go out as protocol messages and answers come back on
 # stdin as JSON; the clipboard is never read (it is the server's, not yours).
 ASK = None
+# Called when the login is sent: from now on the bank's SMS can come.
+LOGIN_SENT = None
+
+
+def login_sent() -> None:
+    if LOGIN_SENT is not None:
+        LOGIN_SENT()
 
 
 def read_line(prompt: str, hidden: bool, timeout: float) -> str | None:

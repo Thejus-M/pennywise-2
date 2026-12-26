@@ -8,6 +8,7 @@
 	import { settings } from '#lib/settings/state.svelte.ts';
 	import { SECTIONS, fromAdvanced, type SectionId } from '#lib/settings/index.ts';
 	import Records from '#lib/settings/Records.svelte';
+	import Internet from '#lib/settings/Internet.svelte';
 	import Look from '#lib/settings/Look.svelte';
 	import Calendar from '#lib/settings/Calendar.svelte';
 	import About from '#lib/settings/About.svelte';
@@ -23,7 +24,7 @@
 	import SecurityCard from '#lib/shell/SecurityCard.svelte';
 	import InstallCard from '#lib/shell/InstallCard.svelte';
 
-	const parts: Record<SectionId, Component> = { look: Look, banks: Banks, rules: RulesCard, cleanup: Cleanup, ai: Models, times: Times, server: Server, calendar: Calendar, app: InstallCard, security: SecurityCard, people: People, about: About, pages: Pages, records: Records, developer: Developer };
+	const parts: Record<SectionId, Component> = { look: Look, banks: Banks, rules: RulesCard, cleanup: Cleanup, ai: Models, times: Times, server: Server, calendar: Calendar, app: InstallCard, security: SecurityCard, people: People, about: About, internet: Internet, pages: Pages, records: Records, developer: Developer };
 	const id = $derived(page.params.section as SectionId);
 	// An old link or bookmark.
 	const old = $derived(page.params.section === 'advanced');

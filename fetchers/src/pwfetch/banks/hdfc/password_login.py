@@ -18,6 +18,7 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from .. import guard
 from ..guard import ActionNeeded, FetchError, dump, fail, read_otp
 from . import config, popups
 from .login import DASHBOARD_READY, _wait_for_dashboard
@@ -68,11 +69,16 @@ def _wait_visible(page: Page, selector: str, timeout_s: float):
 
 def _open_password_page(page: Page) -> None:
     """Loads the login page and waits for the customer ID box."""
-    page.goto(config.LOGIN_URL, wait_until="domcontentloaded", timeout=45_000)
-    try:
-        page.locator(USERNAME_INPUT).wait_for(state="visible", timeout=30_000)
-    except PlaywrightTimeoutError:
+    # Nothing is typed yet, so a page that only turns its wheel is opened one more time.
+    for last in (False, True):
+        with suppress(PlaywrightTimeoutError):
+            page.goto(config.LOGIN_URL, wait_until="domcontentloaded", timeout=45_000)
+        if _wait_visible(page, USERNAME_INPUT, 40) is not None:
+            return
         popups.check_login_blockers(page)
+        if not last:
+            print("HDFC's login page only loads. Opening it once more.", flush=True)
+            continue
         fail(page, config.OUTPUT_DIR, "login-page", "The HDFC login form didn't show")
 
 
@@ -112,6 +118,7 @@ def password_login(page: Page, username: str, password: str, tick, status) -> No
     popups.check_login_blockers(page)  # "Another Login Detected!" can show here: Proceed Here
     page.locator(PASSWORD_INPUT).press_sequentially(password, delay=random.uniform(60, 140))
     page.wait_for_timeout(random.uniform(400, 900))
+    guard.login_sent()
     page.locator(LOGIN_BUTTON).click()
     for _ in range(3):                      # Kavach popup, then at most one more screen
         step = _after_password(page)
@@ -126,10 +133,14 @@ def password_login(page: Page, username: str, password: str, tick, status) -> No
     _wait_for_dashboard(page, tick, status)
 
 
+# HDFC turns its wheel for a long time now and then, also when other banks are fetched at the same time.
+AFTER_LOGIN_S = 90
+
+
 def _after_password(page: Page) -> str:
     """"kavach" for the verification popup, "otp" or "channel" when HDFC asks for an OTP,
     "home" when it lets the user in. Stops at once when HDFC refuses the customer ID or password."""
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + AFTER_LOGIN_S
     while time.monotonic() < deadline:
         popups.check_login_blockers(page)
         if "/retail-app/" in page.url:
@@ -144,7 +155,7 @@ def _after_password(page: Page) -> str:
             raise ActionNeeded("HDFC refused the customer ID or password. "
                                "Stopped after one try so the account doesn't lock.")
         page.wait_for_timeout(500)
-    fail(page, config.OUTPUT_DIR, "after-password", "No OTP screen appeared after the password")
+    fail(page, config.OUTPUT_DIR, "after-password", f"HDFC showed nothing for {AFTER_LOGIN_S} seconds after the password. Try again in a few minutes")
 
 
 def _choose_otp_method(page: Page) -> None:

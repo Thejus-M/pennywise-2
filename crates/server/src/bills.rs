@@ -924,6 +924,7 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
         let read = r.is_ok() && name == "bill.read";
         let poster = read
             && kind == "movie"
+            && set.on("net_films")
             && set.on("poster_auto")
             && crate::poster::by_itself(&st, &db, &id).await;
         let shop = (kind == "bill" || kind == "movie") && !poster;

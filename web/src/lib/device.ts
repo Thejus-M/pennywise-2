@@ -10,7 +10,7 @@
 // The service worker uses this file too: no window and no localStorage in here.
 
 type Wrap = { salt: Uint8Array<ArrayBuffer>; iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer; rounds: number };
-type User = { name: string; key?: CryptoKey; wrap?: Wrap; /** The same key, opened by the fingerprint's secret. */ finger?: Wrap };
+type User = { name: string; key?: CryptoKey; wrap?: Wrap; /** The same key, opened by the fingerprint's secret. */ finger?: Wrap; /** Keys of passwords from before, for the photos that still wait under them (`old:`). */ old?: Wrap[] };
 type Box = { iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer };
 type Meta = { size: number; at: number; type: string };
 
@@ -22,6 +22,8 @@ const PHOTO = 'img:';
 /** Bill photos added with no server: they wait here until it has them. */
 const OUT = 'out:';
 const FIRST = 'first:';
+/** A waiting photo that only an older password opens (it was changed on another device). */
+const OLD = 'old:';
 /** The names that the page saves (store.svelte.ts). */
 const SMALL = ['snapshot', 'savedAt', 'banks', 'about', 'pendingLinks', 'filter'];
 
@@ -80,6 +82,28 @@ const dropData = (user: string) =>
 		t.objectStore('meta').delete(mine(user));
 	});
 
+/** The names of one user's boxes that start with this. */
+const keys = async (user: string, start: string): Promise<string[]> =>
+	((await tx<IDBValidKey[]>(['meta'], 'readonly', (t) => t.objectStore('meta').getAllKeys(mine(user, start)))) ?? []).map((k) => String(k).slice(user.length + 1));
+/** Everything goes but the photos that wait: those get the mark of an older key, but for `moved`. How many have it. */
+async function dropRest(user: string, moved: Set<string>): Promise<number> {
+	const waits = (await keys(user, OUT)).filter((id) => !moved.has(id));
+	const old = await keys(user, OLD);
+	await tx(['boxes', 'meta'], 'readwrite', (t) => {
+		for (const s of ['boxes', 'meta']) {
+			const at = t.objectStore(s);
+			// Read first, then delete: the steps of one store run in this order.
+			for (const id of waits) {
+				const got = at.get(`${user}|${id}`);
+				got.onsuccess = () => at.put(got.result, `${user}|${OLD}${id}`);
+			}
+			at.delete(IDBKeyRange.bound(`${user}|`, `${user}|${OLD}`, false, true));
+			at.delete(IDBKeyRange.bound(`${user}|${OLD}\uffff`, `${user}|\uffff`));
+		}
+	});
+	return waits.length + old.length;
+}
+
 // ---- keys -----------------------------------------------------------------------
 
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
@@ -128,16 +152,26 @@ export async function current(): Promise<Who | null> {
 }
 
 /** After a login that the server accepted: open this user's data with the password. A password
- *  that does not open it (it was changed on another device) starts again with no data. */
+ *  that does not open it (it was changed on another device) starts again; the photos that wait for the
+ *  server are nowhere else, so they stay for the older password (`openOld`). */
 export async function enter(name: string, password: string): Promise<void> {
 	if (!safePlace()) return;
 	try {
 		const old = await getUser(name);
 		const raw = await unwrapKey(old?.wrap, password, name);
 		if (raw) return void (await use({ ...old!, key: await usable(raw) }));
-		await dropData(name);
 		const fresh = rnd(32);
-		await use({ name, key: await usable(fresh), wrap: await wrapKey(fresh, password, name) });
+		const [key, wrap] = [await usable(fresh), await wrapKey(fresh, password, name)];
+		// Still open here: they move to the new key at once.
+		const was = me?.name === name ? me.key : old?.key;
+		const waits: [string, ArrayBuffer][] = [];
+		if (was) for (const id of await keys(name, OUT)) {
+			const b = await read(id, { name, key: was });
+			if (b) waits.push([id, b]);
+		}
+		const left = await dropRest(name, new Set(waits.map(([id]) => id)));
+		await use({ name, key, wrap, ...(left ? { old: [...(old?.old ?? []), ...(old?.wrap ? [old.wrap] : [])] } : {}) });
+		for (const [id, b] of waits) await put(id, b, b.byteLength);
 	} catch {
 		/* storage is blocked: the app works without it */
 	}
@@ -217,7 +251,7 @@ export async function changePassword(name: string, old: string, now: string): Pr
 			for (const [n, v] of open) await setSaved(n, v);
 			return;
 		}
-		await use({ name, key: await usable(raw), wrap: await wrapKey(raw, now, name) });
+		await use({ name, key: await usable(raw), wrap: await wrapKey(raw, now, name), ...(u?.old ? { old: u.old } : {}) });
 	} catch {
 		/* storage is blocked */
 	}
@@ -241,7 +275,7 @@ export async function lock(): Promise<void> {
 		const now = await tx<string | undefined>(['now'], 'readonly', (t) => t.objectStore('now').get('user'));
 		if (now === name) await tx(['now'], 'readwrite', (t) => void t.objectStore('now').delete('user'));
 		const u = await getUser(name);
-		if (u?.wrap) await tx(['users'], 'readwrite', (t) => void t.objectStore('users').put({ name, wrap: u.wrap, ...(u.finger ? { finger: u.finger } : {}) }, name)).catch(drop);
+		if (u?.wrap) await tx(['users'], 'readwrite', (t) => void t.objectStore('users').put({ name, wrap: u.wrap, ...(u.finger ? { finger: u.finger } : {}), ...(u.old ? { old: u.old } : {}) }, name)).catch(drop);
 		else {
 			await drop();
 			await dropData(name);
@@ -253,7 +287,7 @@ export async function lock(): Promise<void> {
 
 // ---- data -----------------------------------------------------------------------
 
-async function put(name: string, data: BufferSource, size: number, type = '', who = me): Promise<void> {
+async function put(name: string, data: BufferSource, size: number, type = '', who = me, /** Only while this box is there. */ beside = ''): Promise<void> {
 	if (!who) return;
 	try {
 		const iv = rnd(12);
@@ -261,8 +295,13 @@ async function put(name: string, data: BufferSource, size: number, type = '', wh
 		const box: Box = { iv, data: await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(id) }, who.key, data) };
 		const meta: Meta = { size, at: Date.now(), type };
 		await tx(['boxes', 'meta'], 'readwrite', (t) => {
-			t.objectStore('boxes').put(box, id);
-			t.objectStore('meta').put(meta, id);
+			const save = () => {
+				t.objectStore('boxes').put(box, id);
+				t.objectStore('meta').put(meta, id);
+			};
+			if (!beside) return save();
+			const there = t.objectStore('meta').getKey(`${who.name}|${beside}`);
+			there.onsuccess = () => void (there.result !== undefined && save());
 		});
 	} catch {
 		/* full or blocked: the app works without it */
@@ -364,18 +403,67 @@ export async function outOf(id: string): Promise<{ about: Waiting; file: File } 
 		return null;
 	}
 }
-export async function dropOut(id: string): Promise<void> {
-	await drop(OUT + id);
-	await drop(FIRST + id);
+export async function dropOut(id: string, who = me): Promise<void> {
+	if (!who) return;
+	await tx(['boxes', 'meta'], 'readwrite', (t) => {
+		for (const s of ['boxes', 'meta']) for (const n of [OUT, FIRST]) t.objectStore(s).delete(`${who.name}|${n}${id}`);
+	}).catch(() => undefined);
+}
+/** One at a time over all tabs of this device: sending, linking and removing a waiting photo. */
+export const alone = <T>(run: () => Promise<T>): Promise<T> => (globalThis.navigator?.locks ? (navigator.locks.request('pw-out', run) as Promise<T>) : (line = line.then(run, run)) as Promise<T>);
+let line: Promise<unknown> = Promise.resolve();
+/** Photos that wait under an older password. */
+export const oldIds = async (who = me): Promise<string[]> => (who ? await keys(who.name, OLD).catch(() => []) : []);
+/** Open them with the password from before. False: it is not that one. */
+export async function openOld(password: string): Promise<boolean> {
+	const at = me;
+	const u = at && (await getUser(at.name).catch(() => undefined));
+	if (!at || !u) return false;
+	let some = false;
+	for (const w of u.old ?? []) {
+		const raw = await unwrapKey(w, password, at.name);
+		if (!raw) continue;
+		const key = await usable(raw);
+		for (const id of await oldIds(at)) {
+			const name = id.slice(OLD.length);
+			const box = await tx<Box | undefined>(['boxes'], 'readonly', (t) => t.objectStore('boxes').get(`${at.name}|${id}`));
+			const b = box && (await crypto.subtle.decrypt({ name: 'AES-GCM', iv: box.iv, additionalData: bytes(`${at.name}|${name}`) }, key, box.data).catch(() => null));
+			if (!b) continue;
+			await put(name, b, b.byteLength, '', at);
+			// A full disk: the old one stays.
+			if ((await read(name, at))?.byteLength !== b.byteLength) continue;
+			await drop(id, at);
+			some = true;
+		}
+	}
+	if (some && !(await oldIds(at)).length) await dropOld();
+	return some;
+}
+/** Give them up. */
+export async function dropOld(): Promise<void> {
+	const at = me;
+	if (!at) return;
+	for (const id of await oldIds(at)) await drop(id, at);
+	const u = await getUser(at.name);
+	if (u?.old) {
+		delete u.old;
+		await tx(['users'], 'readwrite', (t) => void t.objectStore('users').put(u, u.name));
+	}
 }
 /** The payment that the user picked for a waiting photo; '' takes it off. The server links it when the photo goes up. */
-export async function linkOut(id: string, txn: string): Promise<void> {
+export async function linkOut(id: string, txn: string): Promise<boolean> {
 	const p = await outOf(id);
-	if (p) await write(id, p.file, { ...p.about, linkTo: txn || undefined });
+	if (!p) return false;
+	await write(id, p.file, { ...p.about, linkTo: txn || undefined });
+	// `put` is silent on a full disk: the old one is there then.
+	return ((await outOf(id))?.about.linkTo ?? '') === txn;
 }
 /** What this device read on a waiting photo (lib/read): a first look, encrypted like the photo. */
 export const getFirst = (id: string) => getSaved(FIRST + id);
-export const setFirst = (id: string, value: string) => setSaved(FIRST + id, value);
+export function setFirst(id: string, value: string): Promise<void> {
+	const b = bytes(value);
+	return put(FIRST + id, b, b.length, '', me, OUT + id);
+}
 /** The ids of the waiting photos, the oldest first. */
 export async function outIds(who = me): Promise<string[]> {
 	if (!who) return [];

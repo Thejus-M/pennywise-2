@@ -2,6 +2,7 @@
 	// A movie ticket: the film and the seats on the ticket, and under the tear
 	// line the whole cost, on the same paper as any bill.
 	import { store, M } from '#lib/store.svelte.ts';
+	import { net } from '#lib/settings/tune.svelte.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import { empties } from '#lib/receipts/empties.ts';
@@ -19,12 +20,13 @@
 	let gone = $state('');
 	// No poster on the photo: the poster sources are asked for it, once, with the name of the film and nothing else.
 	$effect(() => {
-		if (!poster && t.film) void store.autoPoster(receipt);
+		if (!poster && t.film) void net.may('net_films', true).then((yes) => void (yes && store.autoPoster(receipt)));
 	});
 	let looking = $state(false);
 	let found = $state.raw<any[] | null>(null);
 	let error = $state('');
 	async function look(take = '', list = false) {
+		if (!(await net.may('net_films'))) return;
 		[looking, error] = [true, ''];
 		try {
 			found = await store.findPoster(receipt, take, list);

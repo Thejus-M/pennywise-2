@@ -111,7 +111,7 @@ def test_a_failed_login_shows_the_page_but_never_what_was_typed_or_a_code(view):
     assert reds == 0
 
 
-def test_every_change_of_the_page_is_kept_after_the_login_only(view, monkeypatch):
+def test_every_change_of_the_page_is_kept_and_the_way_in_only_as_login(view, monkeypatch):
     page, sent = view
     monkeypatch.setattr(screen, "CHANGE_GAP_S", 0.0)
     v = screen._view(page)
@@ -122,9 +122,9 @@ def test_every_change_of_the_page_is_kept_after_the_login_only(view, monkeypatch
         v["new"] = new
         sent.clear()
         screen.changed(page)
-        seen.append(len(sent))
+        seen.append([('login' if m.get('login') else 'open') for m in sent])
 
-    turn("<title>Accounts</title><h1>One</h1>")  # before the login
+    turn("<title>Log in</title><h1>One</h1>")  # before the login
     screen.logged_in(page, "Demo")
     turn("<title>Accounts</title><h1>One</h1> 10:20:31")
     assert sent[0]["keep"] == "Accounts"
@@ -139,7 +139,12 @@ def test_every_change_of_the_page_is_kept_after_the_login_only(view, monkeypatch
     turn("<h1>Three</h1>")
     v["n"] = screen.CHANGES
     turn("<h1>Four</h1>")
-    assert seen == [0, 1, 0, 0, 1, 0, 0, 1, 0]
+    way, own = ['login'], ['open']
+    assert seen == [way, own, [], [], own, way, way, own, []]
+    screen.asked()
+    v["login_n"] = screen.LOGIN_CHANGES
+    turn("<h1>Five</h1>")
+    assert seen[-1] == []
 
 
 def test_a_wait_of_the_fetch_looks_at_the_page_and_its_live_view_says_it_is_new(page, monkeypatch):

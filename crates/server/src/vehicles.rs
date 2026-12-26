@@ -6,6 +6,7 @@
 
 use crate::error::{ApiError, ApiResult};
 use crate::tenancy::UserDb;
+use crate::tune::Out;
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query};
@@ -129,11 +130,15 @@ pub struct Lookup {
 
 /// `POST /api/v1/vehicles/lookup`: the colours of the model (colours.rs), then pages of
 /// Wikipedia and photos of Wikimedia Commons that fit the model, each with its picture (as data, the page never loads it from there).
-pub async fn lookup(_db: UserDb, Json(q): Json<Lookup>) -> ApiResult<Json<Value>> {
+pub async fn lookup(db: UserDb, Json(q): Json<Lookup>) -> ApiResult<Json<Value>> {
     let model = q.model.trim();
     if model.is_empty() || model.chars().count() > 80 || model.chars().any(char::is_control) {
         return Err(ApiError::invalid("type the model first"));
     }
+    if db.demo {
+        return Err(ApiError::invalid("the demo does not ask the internet"));
+    }
+    let pass = crate::tune::out(&db, "net_vehicles").await?;
     let start = std::time::Instant::now();
     let away = || ApiError::invalid("No site answered. Try again, or add your own photo.");
     // Wikipedia has one picture and the text of a model; Commons has more pictures of it.
@@ -141,19 +146,19 @@ pub async fn lookup(_db: UserDb, Json(q): Json<Lookup>) -> ApiResult<Json<Value>
     let (wiki, commons) = (search_url(model), commons_url(model));
     // The search of Commons often says that it is busy: one more try.
     let twice = async {
-        let first = get(&commons, 512 * 1024).await;
+        let first = get(pass, &commons, 512 * 1024).await;
         let busy =
             |b: &Vec<u8>| serde_json::from_slice::<Value>(b).is_ok_and(|v| v["error"].is_object());
         if !first.as_ref().is_some_and(busy) {
             return first;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
-        get(&commons, 512 * 1024).await
+        get(pass, &commons, 512 * 1024).await
     };
     let (wiki, commons, mut all) = tokio::join!(
-        get(&wiki, 512 * 1024),
+        get(pass, &wiki, 512 * 1024),
         twice,
-        crate::colours::find(model, &q.kind)
+        crate::colours::find(pass, model, &q.kind)
     );
     let (wiki, commons) = (json(wiki), json(commons));
     if wiki.is_none() && commons.is_none() && all.is_empty() {
@@ -171,7 +176,7 @@ pub async fn lookup(_db: UserDb, Json(q): Json<Lookup>) -> ApiResult<Json<Value>
         let mut set = tokio::task::JoinSet::new();
         for (i, (page, picture)) in some.iter().cloned().enumerate() {
             set.spawn(async move {
-                let b = get(&picture, 2 * 1024 * 1024).await?;
+                let b = get(pass, &picture, 2 * 1024 * 1024).await?;
                 Some((i, page, crate::bills::sniff(&b)?, b))
             });
         }
@@ -311,12 +316,12 @@ fn pages(found: &Value) -> Vec<(Value, String)> {
 /// One page of the internet, over HTTPS only and with no redirect. `curl` does
 /// it: the server itself has no web client. The name it gives says nothing
 /// about the user.
-pub(crate) async fn get(url: &str, max: usize) -> Option<Vec<u8>> {
+pub(crate) async fn get(_: Out, url: &str, max: usize) -> Option<Vec<u8>> {
     fetch(url, max, "=https").await
 }
 
 /// The same from a program on this very computer, which has no HTTPS.
-pub(crate) async fn get_here(url: &str, max: usize) -> Option<Vec<u8>> {
+pub(crate) async fn get_here(_: Out, url: &str, max: usize) -> Option<Vec<u8>> {
     if !on_this_computer(url) {
         return None;
     }

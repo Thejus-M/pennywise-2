@@ -24,6 +24,8 @@ enum Is {
     /// default, least, most, unit
     Number(i64, i64, i64, &'static str),
     Text(&'static str),
+    /// A module that sends something out of this computer. Null: the user was not asked yet, so it is off.
+    Module,
     /// The home server: an admin's is a file of `PW_LLM_DIR`. True: never shown.
     Home(&'static str, bool),
 }
@@ -38,6 +40,7 @@ const ALONE: Place = ("ai", "What it does by itself");
 const HOME: Place = ("ai", "Home server");
 const HERE: Place = ("ai", "This computer");
 const CODES: Place = ("banks", "Codes from the bank");
+const NET: Place = ("internet", "Modules");
 const SERVER: Place = ("server", "For everybody on this server");
 
 /// Seldom changed: folded under "Fine tuning" of its group.
@@ -47,7 +50,6 @@ const FINE: &[&str] = &["ai_photo_models", "ai_wait", "ai_quiet", "ai_think", "a
 #[rustfmt::skip]
 const SPECS: &[Spec] = &[
     Spec("ai_auto", ALONE, "Suggest categories", "After a bank fetch. Off: only when you ask.", Switch(true)),
-    Spec("poster_auto", ALONE, "Find film posters", "Only the name of the film goes out.", Switch(true)),
     Spec("item_cut", ALONE, "Cut product photos out of bills", "Off: only with \"Cut product photos again\" on a bill.", Switch(true)),
     Spec("ai_home", HOME, "Use the home server first", "When it does not answer, this computer does the work.", Switch(true)),
     Spec("home_url", HOME, "Address of the home server", "An address in your own network. Another address needs its key again.", Home("url", false)),
@@ -62,6 +64,9 @@ const SPECS: &[Spec] = &[
     Spec("ai_width", HERE, "Width of a photo for the model", "Wider: small print is easier to read, and it takes longer.", Number(896, 448, 1600, "px")),
     Spec("ai_minutes", HERE, "Longest time for one photo", "Then the photo counts as not read. The wait for the home server comes on top.", Number(45, 5, 120, "min")),
     Spec("otp_clipboard", CODES, "Take bank codes from this computer's clipboard", "For all banks, only during your own fetch. Each bank also has a switch of its own.", Switch(true)),
+    Spec("net_films", NET, "Film posters", "The name of the film goes to Wikipedia. A media server on this computer asks TMDB instead.", Module),
+    Spec("poster_auto", NET, "Find a poster by itself", "When a movie ticket has none. Off: only with the button on the ticket.", Switch(true)),
+    Spec("net_vehicles", NET, "Vehicle pictures", "The make and the model go to Wikipedia, Wikimedia Commons, BikeWale and CarWale. Never the number plate.", Module),
     Spec("fetch_minutes", SERVER, "Longest time for one bank fetch", "", Number(45, 5, 120, "min")),
     Spec("poster_media", SERVER, "Media server for posters", "A program on this computer that knows films. Empty: Wikipedia only.", Text("")),
     Spec("widget_import", SERVER, "Bring bills from the old Pennywise", "Each time you unlock, when the widget has new ones.", Switch(true)),
@@ -107,7 +112,7 @@ fn default_of(s: &Spec) -> Value {
         // The start of the service said this before there was a page for it.
         _ if s.0 == "poster_media" => json!(std::env::var("PW_MEDIA").unwrap_or_default()),
         Text(t) => json!(t),
-        Home(..) => Value::Null,
+        Home(..) | Module => Value::Null,
     }
 }
 
@@ -190,6 +195,7 @@ impl Set {
                             json!(unit),
                         );
                     }
+                    Module => v["kind"] = json!("module"),
                     Text(_) => v["kind"] = json!("text"),
                     Home(name, secret) => {
                         let now = if admin {
@@ -216,7 +222,7 @@ impl Set {
 fn check(s: &Spec, value: &Value, admin: bool) -> ApiResult<()> {
     let bad = |m: &str| Err(ApiError::invalid(m.to_string()));
     match (&s.4, value) {
-        (_, Value::Null) | (Switch(_), Value::Bool(_)) => Ok(()),
+        (_, Value::Null) | (Switch(_) | Module, Value::Bool(_)) => Ok(()),
         (Number(_, least, most, unit), v) => {
             let most = &Set::most(s.0, *most, admin);
             if v.as_i64().is_some_and(|n| (*least..=*most).contains(&n)) {
@@ -283,6 +289,28 @@ impl Tune {
         *set = Set(next);
         Ok(())
     }
+}
+
+/// The right to send one thing out of this computer: every request to the internet needs it (`vehicles::get`),
+/// and only a module that this person turned on gives it.
+#[derive(Clone, Copy)]
+pub(crate) struct Out(());
+
+#[cfg(test)]
+impl Out {
+    pub const TEST: Out = Out(());
+}
+
+/// The pass of a module.
+pub(crate) async fn out(db: &UserDb, module: &str) -> ApiResult<Out> {
+    let name = spec(module).filter(|s| matches!(s.4, Module)).map(|s| s.2);
+    let name = name.ok_or_else(ApiError::internal)?;
+    if mine(db).await?.on(module) {
+        return Ok(Out(()));
+    }
+    Err(ApiError::invalid(format!(
+        "{name} is off, so nothing was sent. Turn it on in Settings, Internet."
+    )))
 }
 
 /// What this person set.
@@ -391,7 +419,9 @@ pub async fn get(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value
         .map(|(n, v)| json!({ "name": n, "value": v }))
         .collect();
     let list = mine(&db).await?.list(&st.tune(), db.admin);
-    Ok(Json(json!({ "settings": list, "fixed": fixed })))
+    Ok(Json(
+        json!({ "settings": list, "fixed": fixed, "demo": db.demo }),
+    ))
 }
 
 #[derive(Deserialize)]

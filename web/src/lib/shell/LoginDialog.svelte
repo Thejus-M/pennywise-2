@@ -5,9 +5,10 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { store } from '#lib/store.svelte.ts';
 	import { time } from '#lib/format.ts';
-	import type { Ask } from './ask.ts';
+	import { bankIn, codeFrom, copiedCode, type Ask } from './ask.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
 	import CodeBoxes from '#lib/ui/CodeBoxes.svelte';
 	import Segment from '#lib/ui/Segment.svelte';
 
@@ -26,6 +27,8 @@
 	const qr = $derived(status?.stage === 'qr-ready');
 	const last = $derived(who + (ask ? ':' + ask.n : ''));
 
+	/** A code copied on this device while another bank could be meant. */
+	let found = $state('');
 	let sentFor = $state(''); // the question that has its answer; the dialog waits for the next step
 	let answered = $state<Ask | null>(null);
 	let text = $state('');
@@ -88,6 +91,7 @@
 		untrack(() => {
 			stopping = false;
 			again = 0;
+			found = '';
 		});
 	});
 	$effect(() => {
@@ -107,7 +111,8 @@
 		[sentFor, answered, failed, wasSaying, tooLong] = [last, ask, '', status?.message ?? '', false];
 		clearTimeout(patience);
 		patience = setTimeout(() => (tooLong = true), 20_000);
-		text = '';
+		text = found = '';
+		if (/^\d+$/.test(value)) used.add(value);
 		const to = who;
 		const why = await store.answerBank(value, { job: status?.job ?? '', asks: ask.n });
 		// Another bank is in front by now: this is not its error, and its half-typed code stays.
@@ -123,6 +128,38 @@
 		[text, sentFor, answered, failed] = ['', '', null, ''];
 
 	}
+	// The clipboard of this device. A browser gives it only on a tap; when the user let it once, also when
+	// they come back from the SMS app. By itself only a code that was copied after the bank asked, and
+	// only when no other bank can be meant.
+	const canPaste = typeof navigator !== 'undefined' && !!navigator.clipboard?.readText;
+	const used = new Set<string>();
+	let before: string | null = null;
+	const clip = () => navigator.clipboard.readText().catch(() => null);
+	const allowed = async () => canPaste && (await navigator.permissions?.query({ name: 'clipboard-read' as PermissionName }).catch(() => null))?.state === 'granted';
+	$effect(() => {
+		void last;
+		if (untrack(() => ask?.kind) !== 'otp') return;
+		before = null;
+		void (async () => { if (await allowed()) before = await clip(); })();
+	});
+	async function back() {
+		const was = last;
+		if (document.hidden || ask?.kind !== 'otp' || waiting || before === null || !(await allowed())) return;
+		const t = await clip();
+		const code = t === null || t === before ? '' : copiedCode(t, ask?.digits ?? 6);
+		if (!code || used.has(code) || last !== was || waiting) return;
+		const named = bankIn(t!), mine = store.banks.find((b) => b.id === who)?.txdb ?? '';
+		// Only one fetch, or the SMS names this bank.
+		if (named ? named !== mine : store.fetchingNow.length > 1) return void (named || (found = code));
+		void send(code);
+	}
+	async function paste() {
+		const t = await clip();
+		if (t === null) return void (failed = 'The browser did not give the clipboard. Hold a box and choose Paste.');
+		const code = copiedCode(t, ask?.digits ?? 6) || (/\d/.test(t) ? codeFrom(t, ask?.digits ?? 6) : '');
+		if (code.length !== (ask?.digits ?? 6)) return void (failed = `There is no code of ${ask?.digits ?? 6} digits in the clipboard.`);
+		void send(code);
+	}
 	function resend() {
 		void send('resend');
 		again = 30;
@@ -130,6 +167,9 @@
 		ticker = setInterval(() => --again <= 0 && clearInterval(ticker), 1000);
 	}
 </script>
+
+<svelte:document onvisibilitychange={back} />
+<svelte:window onfocus={back} />
 
 <dialog bind:this={dialog} oncancel={(e) => { e.preventDefault(); stopping = !stopping; }} aria-labelledby="login-title">
 	{#if open && runBank}
@@ -154,7 +194,11 @@
 			<form onsubmit={(e) => { e.preventDefault(); void send(text); }}>
 				{#if shown.kind === 'otp'}
 					<p class="lead">It comes as an SMS on your phone.{shown.clipboard ? ' A code that you copy on the PC goes in by itself.' : ''}</p>
-					{#key `${last}/${fails}`}<CodeBoxes length={shown.digits} label="Code from {label}" disabled={waiting} bad={shown.wrong && !waiting} onfull={send} />{/key}
+					{#if shown.copied || found}
+						<Button kind="main" disabled={waiting} onclick={() => send(found || 'copied')}>Use the copied code ••{found ? found.slice(-2) : shown.copied} for {label}</Button>
+					{/if}
+					{#key `${last}/${fails}`}<CodeBoxes length={shown.digits} label="Code from {label}" disabled={waiting} bad={shown.wrong && !waiting} onfull={send} value={text} onchange={(t) => (text = t)} />{/key}
+					{#if canPaste}<Button kind="quiet" disabled={waiting} onclick={paste}><Icon name="copy" size={16} /> Paste the code</Button>{/if}
 				{:else}
 					{#if shown.kind === 'captcha'}
 						{#if shown.picture}<div class="pic"><img src={shown.picture} alt="Letters to type" /></div>{:else}<p class="lead">The picture did not come. Stop the fetch and try again.</p>{/if}

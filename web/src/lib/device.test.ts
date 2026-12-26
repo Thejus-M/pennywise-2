@@ -139,3 +139,37 @@ test('the finger opens the saved data with no server, and only with its own secr
 	expect(await d.enterFinger('asha', 'the secret of the finger')).toBe(true);
 	expect(await d.getSaved('snap')).toBe('CHAIR 900');
 });
+
+test('a password changed on another device: the photos that wait open with the one from before', async () => {
+	const pic = (t: string) => new File([t], t + '.jpg', { type: 'image/jpeg' });
+	await d.enter('asha', 'a long password');
+	await d.setSaved('snap', 'x');
+	await d.keepOut(pic('one'));
+	const [id] = await d.outIds();
+	await d.setFirst(id, '["Tea 10.00"]');
+	await d.lock();
+	await d.enter('asha', 'the new password');
+	expect(await d.getSaved('snap')).toBeNull();
+	expect([await d.outIds(), (await d.oldIds()).length]).toEqual([[], 1]);
+	await d.keepOut(pic('two'));
+	// It stays over a log out, and over a second change.
+	await d.lock();
+	await d.enter('asha', 'the third password');
+	expect((await d.oldIds()).length).toBe(2);
+	expect(await d.openOld('no such password')).toBe(false);
+	expect(await d.openOld('a long password')).toBe(true);
+	expect((await d.outOf(id))?.file.name).toBe('one.jpg');
+	expect(await d.openOld('the new password')).toBe(true);
+	expect([(await d.outIds()).length, await d.oldIds()]).toEqual([2, []]);
+});
+test('a photo that waits keeps its link, and nothing of it stays after it went', async () => {
+	await d.enter('asha', 'a long password');
+	await d.keepOut(new File(['p'], 'p.jpg', { type: 'image/jpeg' }));
+	const [id] = await d.outIds();
+	expect(await d.linkOut(id, 'txn-1')).toBe(true);
+	expect((await d.outOf(id))?.about.linkTo).toBe('txn-1');
+	await d.dropOut(id);
+	expect(await d.linkOut(id, 'txn-2')).toBe(false);
+	await d.setFirst(id, '["late"]');
+	expect([await d.outIds(), await d.getFirst(id)]).toEqual([[], null]);
+});

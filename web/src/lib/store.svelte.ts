@@ -1595,8 +1595,11 @@ class Store {
 	lastUploadError = '';
 	/** Photos added while the server was out of reach, encrypted on this device (device.ts). */
 	outbox = $state<{ id: string; error: string }[]>([]);
-	private async readOutbox() {
+	/** Photos that wait under the password from before (it was changed on another device). */
+	oldOut = $state(0);
+	async readOutbox() {
 		const ids = await device.outIds();
+		this.oldOut = (await device.oldIds()).length;
 		this.outbox = ids.map((id) => ({ id, error: this.outbox.find((x) => x.id === id)?.error ?? '' }));
 	}
 	private async holdPhoto(file: File, linkTo: string | undefined, quiet: boolean): Promise<boolean> {
@@ -1616,11 +1619,16 @@ class Store {
 			await this.readOutbox();
 			for (const x of [...this.outbox]) {
 				if (x.error && !again) continue;
-				const p = await device.outOf(x.id);
-				if (!p) continue;
 				try {
-					const d = await uploadBill(p.file, p.about.linkTo, undefined, again ? this.pdfPassword(p.file.name) : undefined);
-					await device.dropOut(x.id);
+					// Nobody links or removes it, and no other tab sends it, while it goes up.
+					const d = await device.alone(async () => {
+						const p = await device.outOf(x.id);
+						if (!p) return null;
+						const up = await uploadBill(p.file, p.about.linkTo, undefined, again ? this.pdfPassword(p.file.name) : undefined);
+						await device.dropOut(x.id);
+						return up;
+					});
+					if (!d) continue;
 					this.scanning = !!d.scanning || this.scanning;
 					sent++;
 				} catch (e) {
@@ -1638,12 +1646,13 @@ class Store {
 	}
 	/** The user picked the payment of a photo that waits; '' takes it off. */
 	async linkWaiting(id: string, txn: string): Promise<boolean> {
-		if (this.sendingOut || !this.outbox.some((x) => x.id === id)) return false;
-		await device.linkOut(id, txn);
-		return true;
+		if (await device.alone(() => device.linkOut(id, txn))) return true;
+		await this.readOutbox();
+		this.toast(this.outbox.some((x) => x.id === id) ? 'This device has no room to save that.' : 'The photo is at the server now. Link it there, on Receipts.', 'debit');
+		return false;
 	}
 	async dropWaiting(id: string) {
-		await device.dropOut(id);
+		await device.alone(() => device.dropOut(id));
 		await this.readOutbox();
 	}
 	/** The server's id of the bill; '' when the photo waits on this device; null when it failed. */
@@ -1796,6 +1805,10 @@ class Store {
 		if (open && this.openId === id && this.rows.some((r: Any) => r.id === 'self:' + id)) this.openId = 'self:' + id;
 	}
 
+	/** Money that went to UPI Lite: no other account comes for it. */
+	liteTransfer(link: string) {
+		return this.write(['transfer-lite', link], (s) => ({ ...s, transactions: s.transactions.map((t: Any) => (t.p2?.transferLink === link ? { ...t, transferLite: true } : t)) }));
+	}
 	splitTransfer(ids: string[]) {
 		this.write(['transfer-split', ...ids]);
 	}
