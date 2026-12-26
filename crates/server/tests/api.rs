@@ -51,6 +51,7 @@ case "$hello" in *'"connector":"hdfc"'*)
   echo '{"t":"hello","protocol":1,"connector":"hdfc","version":"test"}'
   echo '{"t":"progress","stage":"login","msg":"Opening the HDFC QR"}'
   echo '{"t":"qr","png_b64":"UVItT05F","expires_at":"2026-12-10T10:00:30Z"}'
+  echo '{"t":"progress","stage":"detail","msg":"Click \"Later\"","detail":true}'
   n=0; until [ -f "SEEN/qr-1-seen" ] || [ $n -gt 600 ]; do sleep 0.05; n=$((n+1)); done
   echo '{"t":"qr","png_b64":"UVItVFdP","expires_at":"2026-12-10T10:01:00Z"}'
   n=0; until [ -f "SEEN/qr-2-seen" ] || [ $n -gt 600 ]; do sleep 0.05; n=$((n+1)); done
@@ -2896,4 +2897,24 @@ async fn a_list_gets_a_small_copy_of_a_photo() {
     t.signup(&boss, "ravi", "ravi-long-password-1").await;
     let ravi = t.login("ravi", "ravi-long-password-1").await;
     assert_eq!(get(&ravi).await.0, StatusCode::NOT_FOUND);
+}
+
+/// SBI is stopped while it waits for its code. The SMS of SBI comes after that and is copied: it is not for Axis.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_code_of_a_stopped_bank_goes_to_nobody() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let axis = t.add_bank(&boss, "axis").await;
+    let sbi = t.add_bank(&boss, "sbi").await;
+    t.fetch_many(&boss, &[&axis, &sbi]).await;
+    t.job_at(&boss, &axis, "need_otp", 1).await;
+    let s = t.job_at(&boss, &sbi, "need_otp", 1).await;
+    let url = format!("/api/v1/jobs/{}/cancel", s["id"].as_str().unwrap());
+    let r = t.call("POST", &url, &boss, Some(json!({}))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    t.job_at(&boss, &sbi, "cancelled", 1).await;
+    t.put("clip", "123456");
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    let j = t.job_now(&boss, &axis).await;
+    assert_eq!(j["status"], json!("need_otp"), "{j}");
 }

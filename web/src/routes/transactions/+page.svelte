@@ -36,6 +36,7 @@
 	// its own pane; ↑ ↓ move and open rows, / searches.
 	import { store, M } from '#lib/store.svelte.ts';
 	import FilterToolbar from '#lib/sections/FilterToolbar.svelte';
+	import { onKeyboard } from '#lib/keyboard.ts';
 	import MonthBar from '#lib/sections/MonthBar.svelte';
 	import FilterBar from '#lib/sections/FilterBar.svelte';
 	import TxnList from '#lib/sections/TxnList.svelte';
@@ -121,9 +122,11 @@
 		let end: ReturnType<typeof setTimeout>;
 		const on = () => (clearTimeout(end), (searching = true));
 		const off = () => (end = setTimeout(() => (searching = false), 400));
+		// The Back key of a phone closes the keyboard and leaves the focus where it is.
+		const keys = onKeyboard((open) => (open && document.activeElement === el ? on() : off()));
 		el.addEventListener('focus', on);
 		el.addEventListener('blur', off);
-		return () => (clearTimeout(end), (searching = false), el.removeEventListener('focus', on), el.removeEventListener('blur', off));
+		return () => (keys(), clearTimeout(end), (searching = false), el.removeEventListener('focus', on), el.removeEventListener('blur', off));
 	});
 	const summed = $derived(filtered || store.oneMonth);
 	// Opened without a filter: one month. After the saved filter and the payments are in.

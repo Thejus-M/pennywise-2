@@ -162,10 +162,13 @@ def launch_with_install(launch, on_status=None, timeout: float = 1800):
     except PlaywrightError as exc:
         if not _MISSING_BROWSER_RE.search(str(exc)):
             raise
+        missing = exc
     if on_status:
         on_status("starting", "Downloading the browser (one-off, takes a few minutes)...")
     print("Playwright browser build missing; running `playwright install chromium`.", flush=True)
-    command = [sys.executable, "-m", "playwright", "install", "chromium"]
+    # Patchright (Axis) has builds of its own.
+    library = "patchright" if type(missing).__module__.startswith("patchright") else "playwright"
+    command = [sys.executable, "-m", library, "install", "chromium"]
     try:
         result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, timeout=timeout)
