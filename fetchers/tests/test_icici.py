@@ -391,3 +391,40 @@ def test_the_fetch_checks_the_known_cards_after_the_row(page, monkeypatch, tmp_p
              "open_cards": ["1234", "5678", "9012"]}
     out = fetch.run(Ch(), hello, tmp_path)
     assert [w for w in out["warnings"] if "not read" in w] == ["ICICI card ••9012 was not read in this fetch. Does this login still show it?"]
+
+
+# The page draws the face, the figures and the rows of a card one by one: each wait is its own.
+SLOW_CARDS = """<html><body><div id="cardPillContainer">
+  <div class="pill" onclick="show(0)"><p title="Test Shop VISA-1234">Test -1234</p></div>
+  <div class="pill" onclick="show(1)"><p title="Test Card RuPay-5678">Test -5678</p></div>
+</div><div id="face"></div><div id="figures"></div><div id="rows"></div>
+<script>
+const row = (day, name) => `<div><span>${day}</span><p>${name}</p><b style="color:rgb(200,0,0)">₹11</b><i>Unbilled</i></div>`;
+const CARDS = [['1111 **** **** 1234', '1,000', row('20 Dec', 'Alpha')], ['2222 **** **** 5678', '2,000', row('21 Dec', 'Beta')]];
+window.WAIT = [0, 0, 0];
+const put = (id, words) => { document.getElementById(id).innerHTML = words; };
+function draw(i, w) {
+  setTimeout(() => put('face', CARDS[i][0]), w[0]);
+  setTimeout(() => put('figures', `Min amount due ₹100 Total amount due ₹${CARDS[i][1]} Available credit limit ₹40,000 ₹50,000 TOTAL CARD LIMIT`), w[1]);
+  setTimeout(() => put('rows', CARDS[i][2]), w[2]);
+}
+function show(i) { draw(i, window.WAIT); }
+draw(0, [0, 0, 0]);
+</script></body></html>"""
+
+
+@pytest.mark.parametrize("wait", [[0, 4000, 4000], [3500, 5500, 3500], [3500, 3500, 5500], [0, 0, 4000], [0, 60000, 0], [0, 0, 60000]])
+def test_a_card_never_gets_the_figures_or_rows_of_the_card_before(page, monkeypatch, wait):
+    from pwfetch.banks.guard import FetchError
+    page.set_content(SLOW_CARDS)
+    page.wait_for_timeout(200)
+    page.evaluate("w => { window.WAIT = w; }", wait)
+    fetch._show_card(page, 0, wait_s=4)
+    if 60000 in wait:
+        with pytest.raises(FetchError):  # a part never came: better no card than a wrong one
+            fetch._show_card(page, 1, wait_s=8)
+        return
+    fetch._show_card(page, 1, wait_s=8)
+    figures, rows = fetch._drawn(page)
+    assert (reader.open_card(page), figures["totalDue"].endswith("2,000")) == ("5678", True)
+    assert "Beta" in str(rows) and "Alpha" not in str(rows)

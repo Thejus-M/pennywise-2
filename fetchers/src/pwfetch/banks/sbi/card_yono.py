@@ -95,16 +95,14 @@ def one_card(page: Page) -> bool:
 
 def limits_of(page: Page, tile: dict, overview: dict, say) -> dict:
     """The limit figures that are this card's and that its page did not print. The tile of the home page adds
-    all SBI cards up, so it counts when there is one card (the page draws one, or the tile counts one), or when
-    it owes the same as this card."""
+    all SBI cards up, so it counts only when there is one card: the page draws one, or the tile counts one, and
+    neither says more. "It owes the same as this card" is no proof: the other card can owe nothing."""
     tile = dict(tile)
     counted = tile.pop("cards", 0)
     if overview.get("credit_limit_total"):
         return {}
-    cards = cards_on(page) or counted
-    owed, all_owed = (re.sub(r"[^\d.]", "", t.get("total_outstanding") or "") for t in (overview, tile))
-    same = bool(owed and all_owed) and abs(float(owed) - float(all_owed)) < 1
-    got = {k: v for k, v in tile.items() if not overview.get(k)} if cards == 1 or (not cards and same) else {}
+    cards = max(cards_on(page), counted)
+    got = {k: v for k, v in tile.items() if not overview.get(k)} if cards == 1 else {}
     if tile and not got:
         say("The limit of the SBI tile is not used: " + ("it is for more than one card." if cards > 1 else
                                                          "the page does not say that it is this card's."))

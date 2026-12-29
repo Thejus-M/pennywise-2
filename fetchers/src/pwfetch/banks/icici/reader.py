@@ -341,6 +341,14 @@ def date_leaves(page) -> list[str]:
         return []
 
 
+def rows_now(page) -> list:
+    """The rows on the page as they are, to see that they change."""
+    try:
+        return page.evaluate(_ROWS_JS) or []
+    except PlaywrightError:
+        return []
+
+
 def wait_for_card_page(page, timeout: float = 45.0, poll: float = 1.0) -> bool:
     """Until the page shows a figure label and a card number. Prints what
     happened; returns whether the content arrived."""
