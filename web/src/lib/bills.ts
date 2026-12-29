@@ -84,7 +84,7 @@ export function billDetails(c: any, pools: any[]): { k: string; v: string }[] {
 					: '')
 		},
 		{ k: 'Limit used', v: pool && pool.limit > 0 ? money(pool.used) : '' },
-		{ k: 'Limit available', v: fmtMoney(c.available_limit || '') },
+		{ k: 'Limit available', v: pool?.how ? money(pool.available) : fmtMoney(c.available_limit || '') },
 		{ k: 'Last payment', v: fmtMoney(c.last_payment_amount || '') + (c.last_payment_date ? '  ·  ' + fmtDate(c.last_payment_date) : '') },
 		{ k: 'Status', v: String(c.payment_status || '').toLowerCase().replace(/^./, (x: string) => x.toUpperCase()) }
 	];
@@ -105,6 +105,15 @@ export function differenceWhy(c: any): string {
 	if (c.bank === 'SBI') return 'SBI often updates late. The larger amount is shown.';
 	if (d.canBeUnsettled) return 'A payment is not settled yet, or is missing.';
 	return d.more > 0 ? 'A payment may be missing.' : 'A payment may be here twice, or a refund is missing.';
+}
+
+/** Notes about payments from other accounts that the bank's own page does not settle: [what, why] each. */
+export function paymentNotes(c: any): [string, string][] {
+	const out: [string, string][] = [];
+	const [on, read] = [c?.p2?.paymentInDoubt, c?.p2?.fetchedAt || c?.p2?.asOf];
+	if (on) out.push([`This is ${c.bank}'s total${read ? ' of ' + M.formatDate(String(read).slice(0, 10)) : ''}.`, `Your payment of ${M.formatDate(on)} may not be in it. The next fetch tells.`]);
+	if (c?.p2?.creditInDoubt) out.push(['This bill looks paid twice.', `${c.bank} does not show the second payment yet.`]);
+	return out;
 }
 
 /** A bill that closed after the last fetch: its amount is not known, so it is said, not guessed. */

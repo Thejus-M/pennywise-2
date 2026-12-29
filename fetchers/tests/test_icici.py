@@ -286,3 +286,103 @@ def test_an_unpaid_bill_goes_out_with_its_days_and_nothing_as_not_billed(monkeyp
         cycle = next(m for t, m in sent if t == "card_cycle")
         assert (state["outstanding"], state["unbilled"]) == (100000, 0)
         assert (cycle["due_on"], cycle["statement_minor"], cycle["period_to"]) == ("2027-01-03", amount, closed)
+
+
+# Two cards in one row. The row names both, whichever one is open; only the face tells which one that is.
+TWO_CARDS = """<html><body>
+<div id="cardPillContainer">
+  <div class="pill" onclick="show(0)"><p class="card-name" title="Test Shop ICICI Bank VISA-1234">Test Sh... -1234</p></div>
+  <div class="pill" onclick="show(1)"><p class="card-name" title="Test Card RuPay-5678">Test Ca... -5678</p></div>
+  <div class="eyeArea">eye</div>
+</div><div id="card"></div>
+<script>
+const CARDS = [
+  'Min amount due ₹100 1111 **** **** 1234 Total spent ₹1,000 Total amount due ₹1,000 Available credit limit ₹49,000 ₹50,000 TOTAL CARD LIMIT',
+  'Min amount due ₹0 2222 **** **** 5678 Total spent + ₹40 C.R. Total amount due ₹0 Available credit limit ₹50,040 ₹50,000 TOTAL CARD LIMIT'];
+window.WAIT = 0; window.STUCK = false;
+function draw(i) { document.getElementById('card').innerHTML = '<p>' + CARDS[i] + '</p><p>No transactions in this billing cycle</p>'; }
+function show(i) { if (!window.STUCK) setTimeout(() => draw(i), window.WAIT); }
+draw(0);
+</script></body></html>"""
+
+
+def _read_both(page, monkeypatch, wait=0, stuck=False):
+    from pwfetch.banks.guard import FetchError
+    monkeypatch.setattr(fetch.reader, "load_all_transactions", lambda page, **k: ([], True))
+    monkeypatch.setattr(fetch.screen, "keep", lambda *a, **k: None)
+    page.set_content(TWO_CARDS)
+    page.evaluate("([w, s]) => { window.WAIT = w; window.STUCK = s; }", [wait, stuck])
+    sent, notes, seen = [], [], set()
+
+    class Ch:
+        def send(self, t, **m):
+            sent.append((t, m))
+
+    for i in range(fetch._pills(page)):
+        try:
+            fetch._show_card(page, i, wait_s=4)
+            notes += fetch._read_one(Ch(), page, "2026-12-20", seen)[1]
+        except FetchError as exc:
+            notes.append(exc.message)
+    return {m["ext_ref"]: m for t, m in sent if t == "card_state"}, {m["ext_ref"]: m for t, m in sent if t == "account"}, notes
+
+
+@pytest.mark.parametrize("wait", [0, 4500])
+def test_the_second_card_of_the_row_is_read_too(page, monkeypatch, wait):
+    states, accounts, notes = _read_both(page, monkeypatch, wait)
+    assert notes == []
+    first, second = states["icici:card:1234"], states["icici:card:5678"]
+    assert (first["limit"], first["available"], first["outstanding"]) == (5000000, 4900000, 100000)
+    assert (second["limit"], second["available"], second["outstanding"], second["estimated"]) == (5000000, 5004000, -4000, False)
+    assert (accounts["icici:card:1234"]["network"], accounts["icici:card:5678"]["network"]) == ("visa", "rupay")
+
+
+def test_a_card_that_does_not_open_is_told(page, monkeypatch):
+    states, _, notes = _read_both(page, monkeypatch, stuck=True)
+    assert list(states) == ["icici:card:1234"]
+    assert notes == ["the page stayed on card ••1234, so card ••5678 was not read."]
+
+
+def test_a_card_seen_twice_is_told(monkeypatch):
+    monkeypatch.setattr(fetch.reader, "_text", lambda page: "Test Card RuPay -1234 1111 **** **** 1234")
+    monkeypatch.setattr(fetch.reader, "bill_breakdown", lambda page: {})
+    monkeypatch.setattr(fetch.screen, "keep", lambda *a, **k: None)
+    _, notes = fetch._read_one(None, None, "2026-12-20", {"1234"})
+    assert len(notes) == 1 and "may not be read" in notes[0]
+
+
+# The page draws the face, the figures and the rows of a card one by one: each wait is its own.
+SLOW_CARDS = """<html><body><div id="cardPillContainer">
+  <div class="pill" onclick="show(0)"><p title="Test Shop VISA-1234">Test -1234</p></div>
+  <div class="pill" onclick="show(1)"><p title="Test Card RuPay-5678">Test -5678</p></div>
+</div><div id="face"></div><div id="figures"></div><div id="rows"></div>
+<script>
+const row = (day, name) => `<div><span>${day}</span><p>${name}</p><b style="color:rgb(200,0,0)">₹11</b><i>Unbilled</i></div>`;
+const CARDS = [['1111 **** **** 1234', '1,000', row('20 Dec', 'Alpha')], ['2222 **** **** 5678', '2,000', row('21 Dec', 'Beta')]];
+window.WAIT = [0, 0, 0];
+const put = (id, words) => { document.getElementById(id).innerHTML = words; };
+function draw(i, w) {
+  setTimeout(() => put('face', CARDS[i][0]), w[0]);
+  setTimeout(() => put('figures', `Min amount due ₹100 Total amount due ₹${CARDS[i][1]} Available credit limit ₹40,000 ₹50,000 TOTAL CARD LIMIT`), w[1]);
+  setTimeout(() => put('rows', CARDS[i][2]), w[2]);
+}
+function show(i) { draw(i, window.WAIT); }
+draw(0, [0, 0, 0]);
+</script></body></html>"""
+
+
+@pytest.mark.parametrize("wait", [[0, 4000, 4000], [3500, 5500, 3500], [3500, 3500, 5500], [0, 0, 4000], [0, 60000, 0], [0, 0, 60000]])
+def test_a_card_never_gets_the_figures_or_rows_of_the_card_before(page, monkeypatch, wait):
+    from pwfetch.banks.guard import FetchError
+    page.set_content(SLOW_CARDS)
+    page.wait_for_timeout(200)
+    page.evaluate("w => { window.WAIT = w; }", wait)
+    fetch._show_card(page, 0, wait_s=4)
+    if 60000 in wait:
+        with pytest.raises(FetchError):  # a part never came: better no card than a wrong one
+            fetch._show_card(page, 1, wait_s=8)
+        return
+    fetch._show_card(page, 1, wait_s=8)
+    figures, rows = fetch._drawn(page)
+    assert (reader.open_card(page), figures["totalDue"].endswith("2,000")) == ("5678", True)
+    assert "Beta" in str(rows) and "Alpha" not in str(rows)

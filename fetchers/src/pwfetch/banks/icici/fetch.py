@@ -112,17 +112,78 @@ def _open_card_page(ch: Channel, page) -> None:
     popups.dismiss(page)
 
 
-def _show_card(page, index: int) -> None:
-    """Clicks the card's pill (never the eye toggle, which asks for an OTP)."""
+def _pill_last4(page, index: int) -> str | None:
+    """The last four in the name of a card of the row: title="<name>-<last4>"."""
+    pill = page.locator(PILLS).nth(index)
+    with suppress(PlaywrightError):
+        name = pill.locator("[title]").first
+        words = (name.get_attribute("title", timeout=2000) if name.count() else "") or pill.inner_text(timeout=2000)
+        if m := re.search(r"-\s?(\d{4})\s*(?!\d)", words):
+            return m.group(1)
+    return None
+
+
+def _full_name(page, last4: str) -> str:
+    """The card's whole name from the row, where the words on the page are cut short ("Test Sh...")."""
+    with suppress(PlaywrightError, AttributeError):
+        name = page.locator(f"{PILLS} [title$='{last4}']").first
+        if name.count():
+            return re.sub(r"\s*-\s?\d{4}\s*$", "", name.get_attribute("title", timeout=2000) or "")
+    return ""
+
+
+def _drawn(page) -> tuple[dict, list]:
+    """What the page shows of a card now: its figures and its rows."""
+    figures = reader.card_details(reader._text(page))
+    return {k: v for k, v in figures.items() if k not in ("last4", "number", "cardName")}, reader.rows_now(page)
+
+
+def _all_of_it(page, before: tuple[dict, list], wait_s: float) -> None:
+    """The page draws the face, the figures and the rows one by one, and keeps those of the card before until
+    then. So: until both are new and stand still for some reads. Two cards can owe nothing both, have no rows
+    both, or have one equal row: then the whole wait counts. Only rows of the card before, or its debt to the
+    rupee, are never right."""
+    last, same = None, 0
+    for _ in range(int(wait_s) + 1):
+        now = _drawn(page)
+        same = same + 1 if now == last else 0
+        new = now[0] != before[0] and now[1] != before[1] and not any(r in before[1] for r in now[1])
+        if new and same >= 3:
+            return
+        last = now
+        page.wait_for_timeout(1000)
+    if last[1] and all(r in before[1] for r in last[1]):
+        raise FetchError("the page kept the payments of the card before it, so this card was not read.")
+    if last[0] == before[0] and money(last[0].get("totalDue")):
+        raise FetchError("the page kept the figures of the card before it, so this card was not read.")
+
+
+def _show_card(page, index: int, wait_s: float = 20) -> None:
+    """Clicks the card's pill (never the eye toggle, which asks for an OTP), and waits until its face is there:
+    the page keeps the card before it for some seconds."""
     pill = page.locator(PILLS).nth(index)
     if EYE.search(pill.get_attribute("class") or ""):
         raise FetchError("A card pill looks like the eye toggle; not clicked.")
-    if not reader._click(pill, f"card pill {index + 1}"):
-        raise FetchError(f"Could not open card {index + 1} of ICICI's card list.")
-    if reader.wait_for_card_page(page, timeout=30):
-        reader.wait_for_transactions(page)
-    page.wait_for_timeout(2000)
-    popups.dismiss(page)
+    want = _pill_last4(page, index)
+    face, before = reader.open_card(page), _drawn(page)
+    for _ in range(2):
+        if not reader._click(pill, f"card pill {index + 1}"):
+            raise FetchError(f"Could not open card {index + 1} of ICICI's card list.")
+        if reader.wait_for_card_page(page, timeout=30):
+            reader.wait_for_transactions(page)
+        page.wait_for_timeout(2000)
+        popups.dismiss(page)
+        for _ in range(int(wait_s)):
+            shown = reader.open_card(page)
+            if want is None or shown == want:
+                # No face at the start: the page still drew the card that is open.
+                if face is not None and shown != face:
+                    _all_of_it(page, before, wait_s)
+                return
+            page.wait_for_timeout(1000)
+    if shown is None:
+        raise FetchError("the page did not say which card it shows, so it was not read.")
+    raise FetchError(f"the page stayed on card ••{shown}, so card ••{want} was not read.")
 
 
 def _pills(page) -> int:
@@ -141,7 +202,8 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
     if not last4:
         raise FetchError("ICICI's card page did not show a card number.")
     if last4 in seen:
-        return 0, []
+        # Never in silence: a card was left out like this for weeks.
+        return 0, [f"ICICI showed card ••{last4} two times, so one of your cards may not be read."]
     seen.add(last4)
     ch.send("progress", stage="card", msg=f"Reading ICICI card ••{last4}…")
     if window_from:
@@ -150,6 +212,9 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
     else:
         # The first fetch: every row the page still lists.
         txns, _complete = reader.load_all_transactions(page, max_clicks=1000, max_age_days=10**6)
+    # The page changed under the read: the figures are of one card and the rows of another.
+    if (shown := reader.open_card(page)) and shown != last4:
+        raise FetchError(f"the page went from card ••{last4} to ••{shown} during the read, so it was not saved.")
     lines, warnings = card_lines(txns, window_from)
     if first_day is not None and lines:
         first_day[last4] = lines[0]["date"]
@@ -158,7 +223,7 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
     # The page can cut the card's name short; its number (first four shown) still tells.
     number = card.get("number", "")
     ch.send("account", ext_ref=ref, kind="credit_card", last4=last4, name=f"ICICI card ••{last4}", currency="INR",
-            network=card_network(card.get("cardName"), number if number.endswith(last4) else ""))
+            network=card_network(_full_name(page, last4) or card.get("cardName"), number if number.endswith(last4) else ""))
 
     def fig(key: str) -> int | None:
         v = money(card.get(key))

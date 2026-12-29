@@ -3,6 +3,8 @@
 	// each limit. Two cards of one bank can share a limit: they are one bar with two pieces.
 	import { store, M } from '#lib/store.svelte.ts';
 	import { byBank, cardHues } from './hues.ts';
+	import { canShare } from './pools.ts';
+	import Button from '#lib/ui/Button.svelte';
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import AccountMark from '#lib/ui/AccountMark.svelte';
 
@@ -19,8 +21,11 @@
 	/** A limit that the bank does not print: the user can type it. */
 	const own = (p: any) => (p.members.length === 1 && card(p.members[0].accountId)?.limitOwn ? p.members[0].accountId : '');
 	const save = (id: string) => (v: string | number | null) => store.write(['card-limit', id, String(v ?? '')]).then((ok: any) => (ok !== false && store.toast(v ? 'The limit is saved.' : 'The limit is gone.', 'credit'), ok));
-	const about = (p: any) => p.members.some((m: any) => store.cardList.find((c: any) => c.accountId === m.accountId)?.limitAbout);
+	const about = (p: any) => p.members.some((m: any) => ((c: any) => c?.limitAbout && c.credit_limit_total)(card(m.accountId)));
 	const unread = $derived(store.cardList.filter((c: any) => !hue.has(c.accountId)));
+	/** Only the user knows it: ICICI prints one card's rest also when the limit is shared. */
+	const offers = $derived(canShare(store.cardList, total.pools ?? []));
+	const share = (one: boolean, cards: any[]) => store.write(['card-share', one ? '1' : '0', ...cards.map((c) => c.accountId)]).then((ok: any) => { if (ok !== false) store.toast(one ? 'The cards share one limit.' : 'Each card has its own limit.', 'credit'); });
 	const width = (f: number) => `max(3px, ${Math.min(100, f * 100)}%)`;
 </script>
 
@@ -46,7 +51,11 @@
 				</div>
 				<div class="bar" aria-hidden="true">{#each p.segments as s (s.accountId)}<i style="width: {width(s.fraction)}; background: {hue.get(s.accountId)}"></i>{/each}</div>
 				<small>{#if p.credit > 0}<span class="num">{r(p.credit)}</span> in credit, limit <span class="num">{r(p.limit)}</span>{:else}<span class="num">{r(p.used)}</span> of {about(p) ? 'about ' : ''}{#if own(p)}<span class="num"><InlineEdit kind="number" value={p.limit} text={r(p.limit)} label="Credit limit" allowEmpty onsave={save(own(p))} /></span>{:else}<span class="num">{r(p.limit)}</span>{/if}{#if p.over > 0}{' · '}over the limit{/if}{/if}{#if p.cards > 1}{' · '}one limit for {p.cards} cards{/if}</small>
+				{#if p.how}<div class="act">{#if p.how === 'guess'}<small>The bank shows the limit on one card only.</small>{/if}<Button kind="quiet" onclick={() => share(false, p.members)}>Not shared</Button></div>{/if}
 			</div>
+		{/each}
+		{#each offers as g (g[0].bank)}
+			<div class="one act"><small>Do the {g[0].bank} cards share one limit?</small><Button onclick={() => share(true, g)}>Yes, one limit</Button></div>
 		{/each}
 		{#each unread as c (c.accountId)}
 			<div class="one"><div class="line"><span class="keys">{@render key(c, null)}</span></div>{#if c.limitOwn}<InlineEdit kind="number" size="control" value={null} label="Credit limit of {c.bank} ••{c.last4}" empty="Add the credit limit" hint="This bank does not print it. You type it once." onsave={save(c.accountId)} />{:else}<small>The bank did not show its limit yet.</small>{/if}</div>
@@ -69,5 +78,6 @@
 	.keys { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 	.key { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 	.key > i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+	.act { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 	small { font-size: 12.5px; color: var(--dim-2); }
 </style>

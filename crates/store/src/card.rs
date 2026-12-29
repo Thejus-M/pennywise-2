@@ -1126,6 +1126,11 @@ pub struct CardView {
     /// has them off already.
     #[serde(skip)]
     pub(crate) not_on_card: i64,
+    /// The bill was paid twice, and the bank's page does not show the second payment.
+    pub credit_in_doubt: bool,
+    /// The day of a payment that the bank's total has or has not: nothing tells. The total is
+    /// shown as the bank gave it.
+    pub payment_in_doubt: Option<String>,
     /// The last bill as far as it is known.
     pub bill: Option<BillView>,
     /// The cycle that runs now, first and last day.
@@ -1280,17 +1285,7 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
                 || c.statements
                     .last()
                     .is_some_and(|n| n.state == "paid" || n.state == "in_credit");
-            let state = if amount <= 0 {
-                "in_credit"
-            } else if left == 0 || settled {
-                "paid"
-            } else if days_left < 0 {
-                "overdue"
-            } else if paid > 0 {
-                "part_paid"
-            } else {
-                "not_paid"
-            };
+            let state = state_of(amount, if settled { 0 } else { left }, paid, days_left);
             c.statements.push(StatementView {
                 id,
                 closes_on: closes.clone(),
@@ -1309,6 +1304,20 @@ pub fn cards(conn: &Connection, today: Date) -> crate::Result<Vec<CardView>> {
         now(conn, c, today)?;
     }
     Ok(out)
+}
+
+fn state_of(amount: i64, left: i64, paid: i64, days_left: i64) -> &'static str {
+    if amount <= 0 {
+        "in_credit"
+    } else if left == 0 {
+        "paid"
+    } else if days_left < 0 {
+        "overdue"
+    } else if paid > 0 {
+        "part_paid"
+    } else {
+        "not_paid"
+    }
 }
 
 /// The demo's card page: figures that agree with the demo's own payments.
@@ -1369,6 +1378,234 @@ pub(crate) fn demo_page(
     Ok(())
 }
 
+/// The payer's bank can book a payment this many days after the card's total has it (a weekend
+/// and a holiday). The days only tell which payments to look at: the figures decide.
+const BOOKED_LATE_DAYS: i64 = 7;
+
+/// The last bill, as far as `now` needs it.
+struct Same {
+    id: String,
+    amount: i64,
+    paid: i64,
+}
+
+/// What `on_total` has to go by.
+struct Asked<'a> {
+    /// The day the total was read, and the day the bank gives to it.
+    on: &'a str,
+    day: &'a str,
+    figures: BankFigures,
+    /// The last payment the page shows.
+    last: Option<(i64, Option<Date>)>,
+    says_paid: bool,
+    /// All that came into the card since the last bill.
+    paid: i64,
+    /// The amount of that bill.
+    bill: Option<i64>,
+}
+
+/// Payments from other accounts that the card's own list does not show, against the bank's total.
+#[derive(Default)]
+struct OnTotal {
+    /// Made after it: they still come off.
+    not_in: i64,
+    /// Off it already: settled, and "not settled yet".
+    settled: i64,
+    in_process: i64,
+    /// Nothing tells, so the total stands: how much that is about, and its newest day.
+    doubt: i64,
+    in_doubt: Option<String>,
+}
+
+/// Which payments from other accounts does the bank's total have? See `rule::taken`.
+fn on_total(
+    conn: &Connection,
+    account_id: &str,
+    state: Option<&State>,
+    a: &Asked,
+) -> crate::Result<OnTotal> {
+    let mut out = OnTotal::default();
+    let went = crate::transfer::went(conn)?;
+    let all = unlisted(conn, account_id, &went, None)?;
+    let (before, open): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, d, _)| d.as_str() < a.on);
+    let Some(on) = Date::parse(a.on).filter(|_| !open.is_empty()) else {
+        return Ok(out);
+    };
+    // The page names it: its last payment, or its sum of what was paid.
+    let mut so_far = a.paid - open.iter().map(|(.., m)| m).sum::<i64>();
+    let listed = so_far - before.iter().map(|(.., m)| m).sum::<i64>();
+    let covered = so_far;
+    let mut named = 0;
+    let mut paid: Vec<(String, rule::Paid)> = Vec::new();
+    for (_, day, amount) in open {
+        so_far += amount;
+        let Some(d) = Date::parse(&day) else { continue };
+        let same_day = d == on;
+        let is_last = a.last.is_some_and(|(l, l_on)| {
+            // The same amount a month ago is another payment.
+            (0..100).contains(&(amount - l)) && l_on.is_none_or(|l| l.days_until(d).abs() <= 4)
+        });
+        let counted = a.figures.credits.is_some_and(|k| k >= so_far - 99);
+        if on.days_until(d) > BOOKED_LATE_DAYS {
+            out.not_in += amount;
+        } else if same_day && (is_last || counted) {
+            named += amount;
+        } else {
+            paid.push((day, rule::Paid { amount, same_day }));
+        }
+    }
+    out.settled = named;
+    // Each payment doubles the ways to look at. The oldest are in the total before the others.
+    for (_, p) in paid.drain(..paid.len().saturating_sub(rule::MOST_PAID)) {
+        named += p.amount;
+        out.settled += p.amount;
+    }
+    let Some(from) = paid.iter().filter_map(|(d, _)| Date::parse(d)).min() else {
+        return Ok(out);
+    };
+    let payments: Vec<rule::Paid> = paid.iter().map(|(_, p)| *p).collect();
+    let less = less_than_the_list(conn, account_id, state, a, from, named, &payments)?;
+    // "PAID" is about these payments only when the others do not pay the bill, and these do.
+    let all: i64 = payments.iter().map(|p| p.amount).sum();
+    let says_paid = a.says_paid
+        && a.bill.is_none_or(|b| {
+            let rest = b - covered - named;
+            rest >= rule::GAP_FROM_MINOR && all > rest - rule::GAP_FROM_MINOR
+        });
+    let t = rule::taken(&less, &a.figures, listed.max(0), says_paid, &payments);
+    let has = t.sum(&payments);
+    out.not_in += payments.iter().map(|p| p.amount).sum::<i64>() - has;
+    out.settled += has - t.in_process;
+    out.in_process = t.in_process;
+    if !t.sure && has > 0 {
+        out.doubt = has - t.in_process;
+        let newest = paid.iter().zip(&t.has).filter(|(_, has)| **has);
+        out.in_doubt = newest.map(|((d, _), _)| d.clone()).max();
+    }
+    Ok(out)
+}
+
+/// How much less the bank's settled figure is than the card's own list, by every way there is to
+/// compare them; the surest first. Empty: they cannot be compared.
+fn less_than_the_list(
+    conn: &Connection,
+    account_id: &str,
+    state: Option<&State>,
+    a: &Asked,
+    from: Date,
+    named: i64,
+    payments: &[rule::Paid],
+) -> crate::Result<Vec<i64>> {
+    // (its day, when it was saved, what is owed, the day it was read), the newest first.
+    let readings: Vec<(String, String, i64, String)> = conn
+        .prepare_cached(
+            "SELECT as_of, created_at, -amount_minor, date(created_at, 'localtime') FROM balance_reading \
+             WHERE account_id = ?1 AND deleted_at IS NULL ORDER BY as_of DESC, created_at DESC",
+        )?
+        .query_map([account_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    let Some((day, at, bank, _)) = readings.iter().find(|r| r.0 == a.day) else {
+        return Ok(Vec::new());
+    };
+    let owed_then = |day: &str, at: &str| -> crate::Result<i64> {
+        Ok(-crate::opening::balance_when(conn, account_id, day, at)?)
+    };
+    let settled = bank - a.figures.unsettled.unwrap_or(0);
+    let list = owed_then(day, at)?;
+    let whole = -crate::lock::balance_at(conn, account_id, day)?;
+    // Older payments that the list never showed, unless the starting balance holds them.
+    let mine: i64 = payments.iter().map(|p| p.amount).sum::<i64>() + named;
+    let known = (paid_elsewhere(conn, account_id, state)? - mine).max(0);
+    let mut less = Vec::new();
+    for owed in [list, whole] {
+        for off in [known + named, known, named, 0] {
+            less.push(owed - settled - off);
+        }
+    }
+    // The figure that made the starting balance agrees with the list by itself. A payment that it
+    // had already is then in the starting balance.
+    let anew = state.and_then(|s| s.opened_by.clone());
+    let made_by = match &anew {
+        Some(o) => readings.iter().find(|r| (&r.0, &r.1) == (&o.0, &o.1)),
+        None => readings.iter().min_by(|x, y| x.1.cmp(&y.1)),
+    };
+    let near = made_by
+        .and_then(|r| Date::parse(&r.3).max(Date::parse(&r.0)))
+        .is_some_and(|d| d.days_until(from) <= BOOKED_LATE_DAYS);
+    if near {
+        let opening: i64 = conn.query_row(
+            "SELECT opening_minor FROM account WHERE id = ?1",
+            [account_id],
+            |r| r.get(0),
+        )?;
+        if opening.abs() >= rule::GAP_FROM_MINOR {
+            // Without it the list is all there is, for a card whose whole life is read.
+            for l in &mut less {
+                *l += opening;
+            }
+        }
+        return Ok(less);
+    }
+    // A difference that was there before any of these payments is not about them.
+    if a.figures.unsettled.is_none()
+        && let Some((d, at, b, on)) = readings.iter().find(|r| {
+            Date::parse(&r.3)
+                .max(Date::parse(&r.0))
+                .is_some_and(|d| d.days_until(from) > BOOKED_LATE_DAYS)
+        })
+    {
+        let went = crate::transfer::went(conn)?;
+        let between: i64 = unlisted(conn, account_id, &went, None)?
+            .iter()
+            .filter(|(_, x, _)| x > on.max(d) && x.as_str() < a.on)
+            .map(|(.., m)| m)
+            .sum();
+        less.push(list - bank - (owed_then(d, at)? - b) - between - named);
+    }
+    Ok(less)
+}
+
+/// A payment that came a few days after a bill closed, and is what was left of the bill before,
+/// is for that one.
+fn pay_the_one_before(c: &mut CardView) {
+    let [new, old, ..] = c.statements.as_mut_slice() else {
+        return;
+    };
+    let near = |a: i64, b: i64| (a - b).abs() < 2 * rule::GAP_FROM_MINOR;
+    let open = old.amount_minor - old.paid_minor;
+    if old.paid_marked || open < rule::GAP_FROM_MINOR {
+        return;
+    }
+    let closed = Date::parse(&new.closes_on);
+    let Some(i) = new.payments.iter().position(|p| {
+        let days = closed
+            .zip(Date::parse(&p.booked_on))
+            .map(|(c, d)| c.days_until(d));
+        near(p.amount_minor, open)
+            && !near(p.amount_minor, new.amount_minor)
+            && days.is_some_and(|d| d <= BOOKED_LATE_DAYS)
+    }) else {
+        return;
+    };
+    let p = new.payments.remove(i);
+    (new.paid_minor, old.paid_minor) = (
+        new.paid_minor - p.amount_minor,
+        old.paid_minor + p.amount_minor,
+    );
+    old.payments.push(p);
+    for b in [new, old] {
+        if !b.paid_marked {
+            b.left_minor = (b.amount_minor - b.paid_minor).max(0);
+            if b.left_minor < rule::GAP_FROM_MINOR && b.paid_minor > 0 {
+                b.left_minor = 0;
+            }
+            b.state = state_of(b.amount_minor, b.left_minor, b.paid_minor, b.days_left).into();
+        }
+    }
+}
+
 /// What the card owes now, split into the last bill and this cycle, with the
 /// days and the bank's page behind it.
 fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
@@ -1398,6 +1635,11 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
     };
     let same = newest
         .filter(|n| !page_is_newest || page_closes.is_some_and(|p| p.to_string() == n.closes_on));
+    let same: Option<Same> = same.map(|b| Same {
+        id: b.id.clone(),
+        amount: b.amount_minor,
+        paid: b.paid_minor,
+    });
     let page = page.filter(|_| page_is_newest);
 
     let credits_after: i64 = match &reading_on {
@@ -1422,39 +1664,43 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         })?,
         None => None,
     };
-    let not_on_card: i64 = match newest {
-        Some(b) => {
-            let mut own = conn.prepare_cached("SELECT account_id = ?2 FROM txn WHERE id = ?1")?;
-            // With no figure of the bank, the starting balance knows what came before it.
-            let on = reading_on.as_ref().max(read_on.as_ref()).unwrap_or(&opened);
-            // Paid on the day of the page itself: before the page was read, or after?
-            let not_shown = |p: &Payment, so_far: i64| {
-                page.filter(|_| reading_on.is_some()).is_some_and(|g| {
-                    let last = g.last_payment.map(i64::abs);
-                    // The same amount a month ago is another payment.
-                    let near = str_day(&g.last_payment_on)
-                        .zip(Date::parse(&p.booked_on))
-                        .is_none_or(|(l, d)| l.days_until(d).abs() <= 4);
-                    let is_last =
-                        near && last.is_some_and(|l| (0..100).contains(&(p.amount_minor - l)));
-                    let counted = g.figures.credits.is_some_and(|k| k >= so_far - 99);
-                    (last.is_some() || g.figures.credits.is_some()) && !is_last && !counted
-                })
+    // The day of the bank's total. With none, the starting balance knows what came before it.
+    let on = reading_on.as_ref().max(read_on.as_ref()).unwrap_or(&opened);
+    let says_paid = page.is_some_and(|p| rule::says_paid(&p.status));
+    // A total that is worked out is not shown (`balance`): the list has none of the payments.
+    let guessed = state.as_ref().is_some_and(|s| s.read.estimated);
+    let on_total = match &reading_on {
+        Some(day) if !guessed => {
+            let asked = Asked {
+                on,
+                day,
+                figures: page.map(|p| p.figures).unwrap_or_default(),
+                last: page
+                    .and_then(|p| p.last_payment)
+                    .map(|l| (l.abs(), page.and_then(|p| str_day(&p.last_payment_on)))),
+                says_paid,
+                paid: same.as_ref().map_or(0, |b| b.paid),
+                bill: same.as_ref().map(|b| b.amount),
             };
-            let (mut sum, mut so_far) = (0, 0);
-            for p in &b.payments {
-                so_far += p.amount_minor;
-                let after = p.booked_on > *on || (p.booked_on == *on && not_shown(p, so_far));
-                let own_line: bool =
-                    own.query_row(params![p.txn_id, c.account_id], |r| r.get(0))?;
-                if after && !own_line {
-                    sum += p.amount_minor;
+            on_total(conn, &c.account_id, state.as_ref(), &asked)?
+        }
+        _ => {
+            let mut own = conn.prepare_cached("SELECT account_id = ?2 FROM txn WHERE id = ?1")?;
+            let mut not_in = 0;
+            for p in newest.iter().flat_map(|b| &b.payments) {
+                if p.booked_on > *on
+                    && !own.query_row(params![p.txn_id, c.account_id], |r| r.get::<_, bool>(0))?
+                {
+                    not_in += p.amount_minor;
                 }
             }
-            sum
+            OnTotal {
+                not_in,
+                ..Default::default()
+            }
         }
-        None => 0,
     };
+    let not_on_card = on_total.not_in;
     // The card owes that much less: else a paid bill comes back as the "next" one. A bill
     // rounded up to the rupee leaves some paise: that is not money that the card holds.
     let owed = match owed - not_on_card {
@@ -1468,21 +1714,62 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         owed
     };
     c.not_on_card = not_on_card;
+    c.payment_in_doubt = on_total.in_doubt.clone();
+    // Two payments of one amount, and the second is more than the bill.
+    let twice = |b: &StatementView| {
+        let more = b.paid_minor - b.amount_minor + rule::GAP_FROM_MINOR;
+        let mut each = b.payments.iter().enumerate();
+        b.amount_minor > 0
+            && each.any(|(i, p)| {
+                let same = |q: &Payment| (q.amount_minor - p.amount_minor).abs() < 100;
+                more >= p.amount_minor && b.payments.iter().skip(i + 1).any(same)
+            })
+    };
+    c.credit_in_doubt = not_on_card > 0 && newest.is_some_and(twice);
+    // The payer's bank can book the payment of the bill before after the next bill closed: this one
+    // is still open. A payment that the bank's total does not have yet came after this bill, so the
+    // bill holds the old one, and the payment is a part of it. The same when the total less what was
+    // spent after the bill is below the bill.
+    let spent: i64 = match newest {
+        Some(b) => conn.query_row(
+            "SELECT coalesce(-sum(amount_minor), 0) FROM d_txn \
+             WHERE account_id = ?1 AND booked_on > ?2 AND amount_minor < 0",
+            params![c.account_id, b.closes_on],
+            |r| r.get(0),
+        )?,
+        None => 0,
+    };
+    let of_before = not_on_card == 0
+        && same.as_ref().zip(page).is_some_and(|(b, p)| {
+            let waits = p.figures.unsettled.unwrap_or(0).max(0);
+            let bank = p.figures.outstanding.map(|t| t - waits - spent);
+            bank.is_some_and(|t| t >= b.amount - rule::GAP_FROM_MINOR)
+        });
+    if of_before {
+        pay_the_one_before(c);
+    }
+    let same = same.map(|b| Same {
+        paid: c.statements.first().map_or(b.paid, |n| n.paid_minor),
+        ..b
+    });
     c.parts = rule::parts(
         owed,
-        same.map(|b| rule::Bill {
-            amount: b.amount_minor,
-            paid: b.paid_minor,
+        same.as_ref().map(|b| rule::Bill {
+            amount: b.amount,
+            // The bank's total stands: so does what it asks for.
+            paid: b.paid - on_total.doubt,
         }),
-        page.map(|p| &p.figures),
-        page.is_some_and(|p| rule::says_paid(&p.status)),
+        page.map(|p| p.figures.without_process(on_total.in_process))
+            .as_ref(),
+        says_paid,
         credits_after + not_on_card,
     );
 
     // The bank knows best what is left of its newest bill. Every place that asks for
     // it (Bills, the calendar feed) must say the same.
-    let (left, same_id) = (c.parts.left_minor, same.map(|b| b.id.clone()));
-    let asks = page.is_some_and(|p| p.figures.statement.is_some() || rule::says_paid(&p.status));
+    let (left, same_id) = (c.parts.left_minor, same.map(|b| b.id));
+    let asks =
+        says_paid || on_total.doubt > 0 || page.is_some_and(|p| p.figures.statement.is_some());
     if asks
         && let Some(b) = c
             .statements
@@ -1492,16 +1779,7 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         && !b.paid_marked
     {
         b.left_minor = left;
-        b.state = if left == 0 {
-            "paid"
-        } else if b.days_left < 0 {
-            "overdue"
-        } else if left < b.amount_minor {
-            "part_paid"
-        } else {
-            "not_paid"
-        }
-        .into();
+        b.state = state_of(b.amount_minor, left, b.amount_minor - left, b.days_left).into();
     }
     let same = c
         .statements
@@ -1532,9 +1810,10 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
             min_due_minor: page
                 .and_then(|p| p.min_due)
                 .or_else(|| same.and_then(|b| b.min_due_minor)),
-            paid_minor: page
-                .and_then(|p| p.figures.credits)
-                .map_or(found, |k| k + credits_after + not_on_card),
+            paid_minor: page.and_then(|p| p.figures.credits).map_or(found, |k| {
+                // The page counts a payment some days after its total has it.
+                k.max(on_total.settled) + on_total.in_process + credits_after + not_on_card
+            }),
             paid_marked: same.is_some_and(|b| b.paid_marked),
         });
     }

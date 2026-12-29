@@ -201,6 +201,8 @@ export function cardOverview(c: Any, a: Any, bank: string): { overview: Any; mar
 				unsettled: page?.unsettled_minor != null ? rupees(page.unsettled_minor) : null,
 				asOf: page?.as_of ?? a.reading_on ?? '',
 				fetchedAt: page?.fetched_at ?? a.fetched_at ?? '',
+				creditInDoubt: !!c.credit_in_doubt,
+				paymentInDoubt: c.payment_in_doubt ?? '',
 				difference: c.difference
 					? { more: rupees(c.difference.more_minor), since: c.difference.since, canBeUnsettled: !!c.difference.can_be_unsettled }
 					: null
@@ -469,6 +471,7 @@ export function buildSnapshot(v: Views): Any {
 		const a = L.accounts.get(c.account_id);
 		if (!a || a.archived) continue;
 		const { overview, markedPaid } = cardOverview(c, a, bankOf(a));
+		overview.sharesLimit = (v.settings.settings?.['card.one_limit'] ?? {})[c.account_id];
 		cardOverviews.push(overview);
 		if (markedPaid) bills[c.account_id] = { markedPaid: true };
 	}

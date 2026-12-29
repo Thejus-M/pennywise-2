@@ -3067,3 +3067,665 @@ fn a_next_bill_of_nothing_settles_the_one_before() {
         assert_eq!(v.cards("2027-01-05")[0].statements[1].state, "paid");
     }
 }
+
+/// A page of the first card's bill of ₹4,320.40, read on `day`.
+fn bill_read(v: &mut V, day: &str, owed: i64, lines: Lines, page_of: impl Fn(&mut ReadCard)) {
+    let mut p = page(ONE, owed, 0, 0, 4_320_40).unwrap();
+    p.closes_on = Some("2026-12-01".into());
+    p.due_on = Some("2026-12-20".into());
+    p.statement_day = Some(1);
+    page_of(&mut p);
+    let card = Card {
+        ext_ref: ONE,
+        lines,
+        owed,
+        page: Some(p),
+    };
+    v.fetch(day, &[card]);
+}
+
+const BILLED: (&str, i64, &str) = ("2026-11-20", -4_320_40, "SHOES");
+
+/// A payment from another bank comes off what a card owes one time, whatever the order in which the
+/// bank's total, the rest of its page, the card's own list and the other account show it.
+#[test]
+fn a_bill_payment_comes_off_once_in_every_order() {
+    let paid = 4_321_00;
+    // What the page says beside its total: credits, not settled, last payment.
+    let old = Some((4_100_00, "2026-11-10"));
+    let new = Some((paid, "2026-12-10"));
+    let pages = [
+        // The total does not have the payment.
+        (false, None, Some(0), old),
+        (false, Some(0), Some(0), None),
+        (false, Some(0), Some(0), old),
+        // It has it, and the page says so in one place, in all, or nowhere yet.
+        (true, Some(paid), Some(0), new),
+        (true, Some(paid), Some(0), old),
+        (true, Some(0), Some(0), new),
+        (true, Some(0), Some(0), old),
+        (true, Some(0), Some(0), None),
+        (true, None, None, old),
+        (true, Some(0), Some(-paid), old), // a payment in process
+        (true, Some(0), Some(-paid), None),
+    ];
+    // One vault for each case: side by side, or it takes a minute.
+    let ways = [
+        (0, "2026-12-10"),
+        (0, "2026-12-11"),
+        (9_000_00, "2026-12-10"),
+        (9_000_00, "2026-12-11"),
+    ];
+    let try_all = |(spent, day): (i64, &str)| {
+        let mut wrong = Vec::new();
+        for (has, credits, unsettled, last) in pages {
+            for listed in [false, true] {
+                if listed && spent > 0 {
+                    continue; // the list has it: the same with or without a spend
+                }
+                let (mut v, bank) = with_a_bill(&[ONE], |_| ());
+                let left = if has { -60 } else { 4_320_40 };
+                // A spend of this cycle that is in the total must not hide the payment.
+                let lamp = ("2026-12-05", -spent, "LAMP");
+                let lines: &[_] = if spent > 0 {
+                    &[BILLED, lamp]
+                } else {
+                    &[BILLED]
+                };
+                bill_read(&mut v, "2026-12-10", left + spent, lines, |p| {
+                    p.figures.purchases = Some(spent);
+                    p.figures.credits = credits;
+                    p.figures.unsettled = unsettled;
+                    p.last_payment = last.map(|l| l.0);
+                    p.last_payment_on = last.map(|l| l.1.into());
+                });
+                v.pay(&bank, day, paid, BY_APP, "");
+                if listed {
+                    let mut lines = lines.to_vec();
+                    lines.push(("2026-12-11", paid, "PAYMENT RECEIVED"));
+                    bill_read(&mut v, "2026-12-12", spent - 60, &lines, |p| {
+                        p.figures.purchases = Some(spent);
+                        p.figures.credits = Some(paid);
+                    });
+                }
+                let c = v.cards("2026-12-12").remove(0);
+                let (owed, state) = (c.parts.owed_minor, &c.statements[0].state);
+                if (owed - spent).abs() >= 100 || state != "paid" {
+                    wrong.push(format!(
+                        "has {has} credits {credits:?} unsettled {unsettled:?} last {last:?} spent {spent} {day} listed {listed}: owed {owed} {state}"
+                    ));
+                }
+            }
+        }
+        wrong
+    };
+    // The payer's bank gives the payment the same day, or the next.
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let runs = ways.map(|w| s.spawn(move || try_all(w)));
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A credit as large as the bill that the bank does not show is told, not just shown.
+#[test]
+fn a_credit_as_large_as_the_bill_is_in_doubt() {
+    let paid = 4_321_00;
+    let (mut v, bank) = with_a_bill(&[ONE], |_| ());
+    bill_read(&mut v, "2026-12-10", -60, &[BILLED], |_| ());
+    let mut ids = vec![v.pay(&bank, "2026-12-10", paid, BY_APP, "")];
+    let c = v.cards("2026-12-12").remove(0);
+    assert_eq!((c.parts.owed_minor, c.credit_in_doubt), (-60, false));
+    // The same bill paid again after that: the money is there, and it is said.
+    let again = "UPI/DR/123456789013/AMAZON PAY/YESB/x";
+    ids.push(v.pay(&bank, "2026-12-11", paid, again, ""));
+    for id in ids {
+        let to = json!({ "out_txn_id": id, "kind": "card_bill", "card_id": c.account_id });
+        v.run("transfer.link", to).unwrap();
+    }
+    let c = v.cards("2026-12-12").remove(0);
+    assert_eq!((c.parts.owed_minor, c.credit_in_doubt), (-60 - paid, true));
+}
+
+/// Paid to the first card from another account.
+fn pay_card(v: &mut V, bank: &str, day: &str, amount: i64) {
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    let id = v.pay(bank, day, amount, &format!("NETBANKING {n:012}"), "");
+    let card = v.cards(day)[0].account_id.clone();
+    let to = json!({ "out_txn_id": id, "kind": "card_bill", "card_id": card });
+    v.run("transfer.link", to).unwrap();
+}
+
+type OneRead = (
+    &'static str,
+    Vec<(&'static str, i64, &'static str)>,
+    ReadCard,
+);
+
+/// One card that a page of any bank was read for, and what was paid after or around it.
+struct Case {
+    name: &'static str,
+    bank: &'static str,
+    /// Each read: its day, the card's lines, the page.
+    reads: Vec<OneRead>,
+    paid: Vec<(&'static str, i64)>,
+    owed: i64,
+    left: i64,
+    state: &'static str,
+    /// The day of the payment the user is told about, when nothing tells.
+    doubt: Option<&'static str>,
+}
+
+/// A page with a bill of 1-Dec (0: none), and its figures.
+fn read_of(ext_ref: &str, bill: i64, figures: BankFigures) -> ReadCard {
+    ReadCard {
+        ext_ref: ext_ref.into(),
+        figures: BankFigures {
+            statement: Some(bill).filter(|b| *b > 0),
+            ..figures
+        },
+        statement_day: Some(1),
+        closes_on: Some("2026-12-01".into()),
+        due_on: Some("2026-12-20".into()),
+        ..Default::default()
+    }
+}
+
+/// The payer's bank and the card's bank do not book a payment on one day. The bank's own total is
+/// right until its figures prove that a payment came after it.
+#[test]
+fn only_a_proof_takes_a_payment_off_the_banks_total() {
+    let total = |owed: i64| BankFigures {
+        outstanding: Some(owed),
+        ..Default::default()
+    };
+    let split = |owed: i64, unsettled: i64, purchases: i64| BankFigures {
+        outstanding: Some(owed),
+        unsettled: Some(unsettled),
+        purchases: Some(purchases),
+        credits: Some(0),
+        ..Default::default()
+    };
+    const SBI: &str = "sbi:card:9001";
+    const BILL: i64 = 4_320_40;
+    let spend = |amount: i64| ("2026-12-05", -amount, "LAMP");
+    let shoes = |amount: i64| ("2026-11-20", -amount, "SHOES");
+    // Two reads: the first one makes the starting balance, days before any payment.
+    let two = |ext: &str, bill: i64, lines: Vec<_>, last: BankFigures| {
+        let first = read_of(ext, bill, total(bill));
+        let shoes = ("2026-11-20", -bill, "SHOES");
+        let mut then = vec![shoes];
+        then.extend(lines);
+        vec![
+            ("2026-12-01", vec![shoes], first),
+            ("2026-12-10", then, read_of(ext, bill, last)),
+        ]
+    };
+    let guessed = |owed: i64| {
+        let mut reads = two(IC, 1_000_00, vec![], total(owed));
+        reads[1].2.estimated = true;
+        reads
+    };
+    let unlisted_bill = |owed: i64| {
+        let mut reads = two(IC, 1_000_00, vec![], total(owed));
+        (reads[1].2.closes_on, reads[1].2.due_on) = (None, None);
+        reads[1].2.figures.statement = None;
+        reads
+    };
+    let case = |name, bank, reads, paid: &[(&'static str, i64)], owed, left, state| Case {
+        name,
+        bank,
+        reads,
+        paid: paid.to_vec(),
+        owed,
+        left,
+        state,
+        doubt: None,
+    };
+    const NEXT: &str = "2026-12-11";
+    let cases = vec![
+        // 1: more was paid than the total says.
+        case(
+            "1 sbi overpaid",
+            "sbi",
+            two(SBI, 5_000_00, vec![], total(5_000_00)),
+            &[(NEXT, 5_100_00)],
+            -100_00,
+            0,
+            "paid",
+        ),
+        case(
+            "1 sbi overpaid, one read",
+            "sbi",
+            vec![(
+                "2026-12-10",
+                vec![shoes(5_000_00)],
+                read_of(SBI, 5_000_00, total(5_000_00)),
+            )],
+            &[(NEXT, 5_100_00)],
+            -100_00,
+            0,
+            "paid",
+        ),
+        case(
+            "1 no split, overpaid",
+            "hdfc",
+            two(ONE, BILL, vec![], total(BILL)),
+            &[(NEXT, 4_400_00)],
+            -79_60,
+            0,
+            "paid",
+        ),
+        // 2: the total is worked out, so it knows of no payment.
+        case(
+            "2 guessed 0",
+            "icici",
+            guessed(0),
+            &[(NEXT, 1_000_00)],
+            0,
+            0,
+            "paid",
+        ),
+        case(
+            "2 guessed 300",
+            "icici",
+            guessed(300_00),
+            &[(NEXT, 1_000_00)],
+            0,
+            0,
+            "paid",
+        ),
+        // 3: a refund that no list shows. The total stands, and it is told.
+        Case {
+            doubt: Some(NEXT),
+            ..case(
+                "3 sbi refund",
+                "sbi",
+                two(SBI, 5_000_00, vec![], total(4_000_00)),
+                &[(NEXT, 5_000_00)],
+                4_000_00,
+                4_000_00,
+                "part_paid",
+            )
+        },
+        // 4: the page names no bill any more once it is paid.
+        case(
+            "4 no bill on the page",
+            "icici",
+            unlisted_bill(0),
+            &[(NEXT, 1_000_00)],
+            0,
+            0,
+            "paid",
+        ),
+        case(
+            "4 no bill, not in it",
+            "icici",
+            unlisted_bill(1_000_00),
+            &[(NEXT, 1_000_00)],
+            0,
+            0,
+            "paid",
+        ),
+        // 5: a payment in process beside spends that are not settled.
+        Case {
+            doubt: Some("2026-12-10"),
+            ..case(
+                "5 pending 500",
+                "hdfc",
+                two(ONE, BILL, vec![], split(499_40, -3_821_00, 0)),
+                &[("2026-12-10", 4_321_00)],
+                499_40,
+                0,
+                "paid",
+            )
+        },
+        Case {
+            doubt: Some("2026-12-10"),
+            ..case(
+                "5 pending 4300",
+                "hdfc",
+                two(ONE, BILL, vec![], split(4_299_40, -21_00, 0)),
+                &[("2026-12-10", 4_321_00)],
+                4_299_40,
+                0,
+                "paid",
+            )
+        },
+        case(
+            "5 alone",
+            "hdfc",
+            two(ONE, BILL, vec![], split(-60, -4_321_00, 0)),
+            &[("2026-12-10", 4_321_00)],
+            -60,
+            0,
+            "paid",
+        ),
+        // 6: new spends as large as the bill hide the payment only when no list shows them.
+        case(
+            "6 listed",
+            "hdfc",
+            two(ONE, BILL, vec![spend(9_000_00)], total(8_999_40)),
+            &[("2026-12-10", 4_321_00)],
+            8_999_40,
+            0,
+            "paid",
+        ),
+        Case {
+            doubt: Some("2026-12-10"),
+            ..case(
+                "6 not listed",
+                "hdfc",
+                two(ONE, BILL, vec![], total(9_000_00)),
+                &[("2026-12-10", 4_321_00)],
+                9_000_00,
+                BILL,
+                "not_paid",
+            )
+        },
+        // 7: two parts, and the total has one of them.
+        case(
+            "7 the second",
+            "hdfc",
+            two(ONE, BILL, vec![], total(3_320_40)),
+            &[("2026-12-10", 3_000_00), (NEXT, 1_000_00)],
+            320_40,
+            320_40,
+            "part_paid",
+        ),
+        case(
+            "7 the first",
+            "hdfc",
+            two(ONE, BILL, vec![], total(1_320_40)),
+            &[("2026-12-10", 3_000_00), (NEXT, 1_000_00)],
+            320_40,
+            320_40,
+            "part_paid",
+        ),
+        case(
+            "7 small first",
+            "hdfc",
+            two(ONE, BILL, vec![], total(1_320_40)),
+            &[("2026-12-10", 1_000_00), (NEXT, 3_000_00)],
+            320_40,
+            320_40,
+            "part_paid",
+        ),
+        case(
+            "7 both",
+            "hdfc",
+            two(ONE, BILL, vec![], total(320_40)),
+            &[("2026-12-10", 1_000_00), (NEXT, 3_000_00)],
+            320_40,
+            320_40,
+            "part_paid",
+        ),
+        // 9: the payer's bank books it after a long weekend.
+        case(
+            "9 four days",
+            "hdfc",
+            two(ONE, BILL, vec![], total(-60)),
+            &[("2026-12-14", 4_321_00)],
+            -60,
+            0,
+            "paid",
+        ),
+        case(
+            "9 six days",
+            "hdfc",
+            two(ONE, BILL, vec![], total(-60)),
+            &[("2026-12-16", 4_321_00)],
+            -60,
+            0,
+            "paid",
+        ),
+        case(
+            "9 after it",
+            "hdfc",
+            two(ONE, BILL, vec![], total(BILL)),
+            &[("2026-12-14", 4_321_00)],
+            0,
+            0,
+            "paid",
+        ),
+    ];
+    let try_one = |c: &Case| {
+        let mut v = vault(c.bank);
+        for (day, lines, page) in &c.reads {
+            let owed = page.figures.outstanding.unwrap();
+            let card = Card {
+                ext_ref: &page.ext_ref,
+                lines,
+                owed,
+                page: Some(page.clone()),
+            };
+            v.fetch(day, &[card]);
+        }
+        let bank = savings(&mut v);
+        for (day, amount) in &c.paid {
+            pay_card(&mut v, &bank, day, *amount);
+        }
+        v.first("2026-12-16"); // every page says the same
+        let k = v.cards("2026-12-16").remove(0);
+        let got = (
+            k.parts.owed_minor,
+            k.parts.left_minor,
+            k.statements[0].state.as_str(),
+            k.payment_in_doubt.as_deref(),
+        );
+        let want = (c.owed, c.left, c.state, c.doubt);
+        (got != want).then(|| format!("{}: got {got:?}, want {want:?}", c.name))
+    };
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = cases
+            .chunks(6)
+            .map(|some| s.spawn(move || some.iter().filter_map(try_one).collect::<Vec<_>>()))
+            .collect();
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The payment of the last bill comes after the next bill closed: it is for the last one.
+#[test]
+fn a_payment_after_the_next_bill_day_pays_the_bill_before() {
+    let mut v = vault("hdfc");
+    let page = |bill: i64, owed: i64, closes: &str, due: &str| {
+        let f = BankFigures {
+            outstanding: Some(owed),
+            ..Default::default()
+        };
+        ReadCard {
+            closes_on: Some(closes.into()),
+            due_on: Some(due.into()),
+            ..read_of(ONE, bill, f)
+        }
+    };
+    let tea = ("2026-12-15", -3_000_00, "TEA SET");
+    let read = |v: &mut V, day: &str, lines: Lines, p: ReadCard| {
+        let owed = p.figures.outstanding.unwrap();
+        v.fetch(
+            day,
+            &[Card {
+                ext_ref: ONE,
+                lines,
+                owed,
+                page: Some(p),
+            }],
+        );
+    };
+    read(
+        &mut v,
+        "2026-12-02",
+        &[BILLED],
+        page(4_320_40, 4_320_40, "2026-12-01", "2026-12-30"),
+    );
+    read(
+        &mut v,
+        "2027-01-02",
+        &[BILLED, tea],
+        page(3_000_00, 3_000_00, "2027-01-01", "2027-01-30"),
+    );
+    let bank = savings(&mut v);
+    pay_card(&mut v, &bank, "2027-01-03", 4_321_00);
+    let c = v.cards("2027-01-04").remove(0);
+    assert_eq!(
+        (c.parts.owed_minor, c.parts.left_minor),
+        (3_000_00, 3_000_00)
+    );
+    let said: Vec<_> = c
+        .statements
+        .iter()
+        .map(|b| (b.state.as_str(), b.paid_minor))
+        .collect();
+    assert_eq!(said, [("not_paid", 0), ("paid", 4_321_00)]);
+}
+
+/// What is paid shows as paid, also when only the bank's total has it: in process, or in no other
+/// figure of the page. And a bill paid twice is told, also beside new spends.
+#[test]
+fn paid_so_far_and_a_bill_paid_twice() {
+    let (mut v, bank) = with_a_bill(&[ONE], |_| ());
+    bill_read(&mut v, "2026-12-10", -60, &[BILLED], |p| {
+        p.figures.credits = Some(0);
+        p.figures.unsettled = Some(-4_321_00);
+        p.status = "FULLY PAID".into();
+    });
+    pay_card(&mut v, &bank, "2026-12-10", 4_321_00);
+    let c = v.cards("2026-12-12").remove(0);
+    assert_eq!(
+        (c.parts.owed_minor, c.bill.unwrap().paid_minor),
+        (-60, 4_321_00)
+    );
+    assert_eq!((c.credit_in_doubt, c.payment_in_doubt), (false, None));
+    let lines: Lines = &[BILLED, ("2026-12-05", -700_00, "LAMP")];
+    bill_read(&mut v, "2026-12-10", 699_40, lines, |p| {
+        p.figures.purchases = Some(700_00);
+    });
+    pay_card(&mut v, &bank, "2026-12-11", 4_321_00);
+    let c = v.cards("2026-12-12").remove(0);
+    assert_eq!(
+        (c.parts.owed_minor, c.credit_in_doubt),
+        (699_40 - 4_321_00, true)
+    );
+}
+
+/// "PAID" on the page is about the bill. When the listed payment pays it already, the word says
+/// nothing of a later one: the bank's total stands, and the user is told.
+#[test]
+fn paid_on_the_page_is_not_about_a_later_payment() {
+    let lines: Lines = &[BILLED, ("2026-12-06", 4_321_00, "PAYMENT RECEIVED")];
+    for unsettled in [Some(-200_00), None] {
+        for day in ["2026-12-11", "2026-12-12"] {
+            let (mut v, bank) = with_a_bill(&[ONE], |_| ());
+            bill_read(&mut v, "2026-12-10", 499_40, lines, |p| {
+                p.figures.unsettled = unsettled;
+                p.figures.purchases = unsettled.map(|_| 0);
+                p.status = "FULLY PAID".into();
+            });
+            pay_card(&mut v, &bank, day, 1_000_00);
+            let c = v.cards("2026-12-13").remove(0);
+            let told = c.payment_in_doubt.as_deref() == Some(day);
+            assert!(
+                told || c.parts.owed_minor == 499_40 - 1_000_00,
+                "{unsettled:?} {day}: owed {}, and nobody is told",
+                c.parts.owed_minor
+            );
+        }
+    }
+}
+
+/// The old bill was not paid, so the new one holds it. What is paid after the new bill is a part of
+/// the new one, before and after the bank's total has it.
+#[test]
+fn a_bill_that_holds_the_old_one_is_paid_in_part() {
+    let lamp = ("2026-12-05", -9_000_00, "LAMP");
+    let tea = ("2026-11-15", -3_000_00, "TEA SET");
+    let old = ("2026-10-20", -4_320_40, "SHOES");
+    for (bank, card) in [("sbi", "sbi:card:9001"), ("hdfc", ONE)] {
+        let mut v = vault(bank);
+        let read = |v: &mut V, day: &str, lines: Lines, bill: i64, owed: i64, days: [&str; 2]| {
+            let f = BankFigures {
+                outstanding: Some(owed),
+                ..Default::default()
+            };
+            let page = ReadCard {
+                closes_on: Some(days[0].into()),
+                due_on: Some(days[1].into()),
+                ..read_of(card, bill, f)
+            };
+            let one = Card {
+                ext_ref: card,
+                lines,
+                owed,
+                page: Some(page),
+            };
+            v.fetch(day, &[one]);
+        };
+        let new = ["2026-12-01", "2026-12-20"];
+        let first = ["2026-11-01", "2026-11-20"];
+        read(&mut v, "2026-11-02", &[old], 4_320_40, 4_320_40, first);
+        let lines: Lines = &[old, tea, lamp];
+        read(&mut v, "2026-12-06", lines, 7_320_40, 16_320_40, new);
+        let savings = savings(&mut v);
+        pay_card(&mut v, &savings, "2026-12-07", 4_321_00);
+        let look = |v: &V, when: &str| {
+            let c = v.cards("2026-12-12").remove(0);
+            let b = &c.statements[0];
+            let got = (c.parts.owed_minor, c.parts.left_minor, b.state.as_str());
+            assert_eq!(got, (11_999_40, 2_999_40, "part_paid"), "{bank}, {when}");
+        };
+        look(&v, "before the next fetch");
+        read(&mut v, "2026-12-10", lines, 7_320_40, 11_999_40, new);
+        look(&v, "the total has it, the list not yet");
+        let got = ("2026-12-08", 4_321_00, "PAYMENT RECEIVED");
+        let lines: Lines = &[old, tea, lamp, got];
+        read(&mut v, "2026-12-11", lines, 7_320_40, 11_999_40, new);
+        look(&v, "after it");
+    }
+}
+
+/// The new bill does not hold the old one, but the card books that payment one day after the bill
+/// day: the new bill is still open.
+#[test]
+fn a_late_line_of_the_old_payment_leaves_the_new_bill_open() {
+    for spent in [0, 9_000_00] {
+        let mut v = vault("sbi");
+        let card = "sbi:card:9001";
+        let read = |v: &mut V, day: &str, lines: Lines, bill: i64, owed: i64, days: [&str; 2]| {
+            let f = BankFigures {
+                outstanding: Some(owed),
+                ..Default::default()
+            };
+            let page = ReadCard {
+                closes_on: Some(days[0].into()),
+                due_on: Some(days[1].into()),
+                ..read_of(card, bill, f)
+            };
+            let one = Card {
+                ext_ref: card,
+                lines,
+                owed,
+                page: Some(page),
+            };
+            v.fetch(day, &[one]);
+        };
+        let old = ("2026-10-20", -4_320_40, "SHOES");
+        let first = ["2026-11-01", "2026-11-20"];
+        read(&mut v, "2026-11-02", &[old], 4_320_40, 4_320_40, first);
+        let mut lines = vec![
+            old,
+            ("2026-11-15", -3_000_00, "TEA SET"),
+            ("2026-12-02", 4_321_00, "PAYMENT RECEIVED"),
+        ];
+        if spent > 0 {
+            lines.push(("2026-12-05", -spent, "LAMP"));
+        }
+        let new = ["2026-12-01", "2026-12-20"];
+        let owed = 3_000_00 + spent;
+        read(&mut v, "2026-12-06", &lines, 3_000_00, owed, new);
+        let c = v.cards("2026-12-08").remove(0);
+        assert_eq!((c.parts.owed_minor, c.parts.left_minor), (owed, 3_000_00));
+        assert_eq!(c.statements[0].state, "not_paid");
+    }
+}

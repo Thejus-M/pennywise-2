@@ -2,7 +2,7 @@
 	// What a person must know before trusting a card's figures: the payments do
 	// not add up to the bank's own total, or a newer bill is not read yet.
 	import { store, M } from '#lib/store.svelte.ts';
-	import { differenceText, differenceWhy, unreadText } from '#lib/bills.ts';
+	import { differenceText, differenceWhy, paymentNotes, unreadText } from '#lib/bills.ts';
 	import { filterToQuery } from '#lib/urlFilter.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Ask from '#lib/ui/Ask.svelte';
@@ -28,6 +28,12 @@
 		</div>
 	</div>
 {/if}
+{#each paymentNotes(card) as [what, why] (what)}
+	<div class="note differs" role="note">
+		<p><b>{what}</b><br /><span class="why">{why}</span></p>
+		<div class="acts"><a href={rows}>See the payments</a></div>
+	</div>
+{/each}
 {#if !card.billingDay && !card.dueDate}
 	<div class="note" role="note">
 		<p>The bill days of this card are not known. The bank's page did not show them.</p>

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { limitTotal } from './pools.ts';
+import { canShare, limitTotal } from './pools.ts';
 
 const c = (bank: string, last4: string, limit: string, owed: string, available = '') => ({ accountId: bank + last4, bank, last4, credit_limit_total: limit, total_outstanding: owed, available_limit: available });
 const total = limitTotal;
@@ -61,4 +61,27 @@ test('a bank that shows only the rest: the limit is worked out, up to the next t
 	expect(limitFromRest(1_000_000, -5_000)).toBe(1_000_000);
 	expect(limitFromRest(null, 70_000)).toBeNull();
 	expect(limitFromRest(300_000, null), 'the page did not say what was owed then').toBeNull();
+});
+
+const with_ = (x: any, sharesLimit: string | undefined) => ({ ...x, sharesLimit });
+test('the user says that two cards share a limit: it counts once, also when each page tells its own rest', () => {
+	// ICICI: one card holds 40, the other owes 4,000, and both print the whole limit.
+	const one = c('ICICI', '1111', '₹1,00,000.00', '- ₹40.00', '₹1,00,040.00'), two = c('ICICI', '2222', '₹1,00,000.00', '₹4,000.00', '₹96,000.00');
+	const apart = total([one, two]);
+	expect(canShare([one, two], apart.pools).length, 'it is asked').toBe(apart.pools.length > 1 ? 1 : 0);
+	const cards = [with_(one, 'x'), with_(two, 'x')];
+	const t = total(cards);
+	expect([t.limit, t.used, t.available, t.pools.length, t.pools[0].how]).toEqual([100000, 4000, 96000, 1, 'said']);
+	expect(canShare(cards, t.pools)).toEqual([]);
+	// Not shared after all: two limits, and the question is there again.
+	const own = [with_(one, ''), with_(two, '')];
+	expect(total(own).limit).toBe(200000);
+	expect(canShare(own, total(own).pools).length).toBe(1);
+});
+
+test('a card with no limit on its page takes the only limit of its bank, but not at SBI', () => {
+	const t = total([c('ICICI', '1111', '₹1,00,000.00', '₹4,000.00', '₹96,000.00'), c('ICICI', '2222', '', '₹1,000.00')]);
+	expect([t.limit, t.used, t.pools.length, t.pools[0].members.length, t.pools[0].how]).toEqual([100000, 5000, 1, 2, 'guess']);
+	expect(total([c('SBI', '1111', '₹1,00,000.00', '₹4,000.00'), c('SBI', '2222', '', '₹1,000.00')]).pools[0].members.length).toBe(1);
+	expect(total([with_(c('ICICI', '1111', '₹1,00,000.00', '₹4,000.00'), ''), with_(c('ICICI', '2222', '', '₹1,000.00'), '')]).pools[0].members.length).toBe(1);
 });

@@ -94,13 +94,9 @@ def _card(ch: Channel, context, page, full: bool = False) -> int:
         read = card.read_card(card_page, lambda s, m: ch.send("progress", stage="card", msg=m), full=full)
         screen.keep(card_page, "Card")
         # The card page prints no limit; the tile of the home page does. Asked now, when the faces are drawn.
-        if tile and not card_yono.one_card(card_page):
-            tile = {}
-        read.overview.update({k: v for k, v in tile.items() if not read.overview.get(k)})
-        if read.last4 and not read.overview.get("credit_limit_total") and card_yono.one_card(card_page):
-            more = card_yono.limit_of_services(card_page, lambda m: ch.send("progress", stage="card", msg=m))
-            if more.get("credit_limit_total"):
-                read.overview["credit_limit_total"] = more["credit_limit_total"]
+        if read.last4:
+            read.overview.update(card_yono.limits_of(
+                card_page, tile, read.overview, lambda m: ch.send("progress", stage="card", msg=m)))
     finally:
         if card_page is not page:
             with suppress(Exception):

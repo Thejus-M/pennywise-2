@@ -157,3 +157,53 @@ def test_a_limit_that_is_not_sure_is_no_limit():
     assert f("Domestic transaction limit ₹ 20,000 Daily limit ₹ 9,000 Cash limit ₹ 5,000") == {}
     assert f("Credit limit ₹ 50,000 ... Credit limit ₹ 70,000") == {}
     assert f("Looking for a higher credit limit? Click here") == {}
+
+
+@pytest.mark.parametrize("faces, all_owed, uses", [
+    (1, "₹ 900", True), (2, "₹ 700.50", False),
+    (0, "₹ 700.50", False),   # the tile owes what this card owes: the other card can owe nothing
+    (0, "₹ 900", False), (0, "", False)])
+def test_the_tile_is_this_cards_only_when_the_page_says_so(page, monkeypatch, faces, all_owed, uses):
+    page.set_content("".join(f"<div class=cc-card>XXXX 900{i}</div>" for i in range(faces)) + "<p>Card</p>")
+    monkeypatch.setattr(card_yono, "limit_of_services", lambda p, say: {})
+    said = []
+    tile = {"available_limit": "₹ 9,300", "total_outstanding": all_owed}
+    got = card_yono.limits_of(page, tile, {"total_outstanding": "₹700.50"}, said.append)
+    assert (got.get("available_limit") == "₹ 9,300") is uses
+    assert bool(said) is not uses, "a limit that is left out is said"
+
+
+def test_the_services_page_is_asked_also_when_no_face_is_drawn(page, monkeypatch):
+    page.set_content("<p>Statement list</p>")
+    monkeypatch.setattr(card_yono, "limit_of_services", lambda p, say: {"credit_limit_total": "₹ 50,000", "available_limit": "₹ 43,000"})
+    assert card_yono.limits_of(page, {}, {}, print) == {"credit_limit_total": "₹ 50,000", "available_limit": "₹ 43,000"}
+    # The card page printed it: nothing more is opened.
+    monkeypatch.setattr(card_yono, "limit_of_services", lambda p, say: 1 / 0)
+    assert card_yono.limits_of(page, {}, {"credit_limit_total": "₹ 50,000"}, print) == {}
+
+
+@pytest.mark.parametrize("after", [
+    "document.querySelector('.title').textContent = 'CREDIT CARDS (01)'",                     # the title counts the cards
+    "document.querySelector('.title').className = 'heading'",                                 # the title is drawn anew
+    "document.querySelector('.credit-card').className = 'card open'",                         # the tile is
+])
+def test_the_tile_is_read_also_when_the_open_eye_changes_it(page, monkeypatch, after):
+    """26-Dec: the figures were on the screen, but the tile was looked for by its old title."""
+    page.set_content("""<app-relationship-cards><div class="card credit-card"><span class=title>CREDIT CARDS <img alt=Show onclick="show()"
+      width=9 height=9></span><p>Total Available Limit</p><p id=now>₹XXXX.xx</p><span>Total O/S:</span> <span id=owed>₹XXXX.xx</span>
+      <a>View Details</a></div></app-relationship-cards>
+      <app-relationship-cards><div class="card"><p>Savings limit ₹ 1.00</p></div></app-relationship-cards>""")
+    page.evaluate("after => { window.show = () => { now.textContent = '₹ 9,300'; owed.textContent = '₹ 700.5'; eval(after); } }", after)
+    said = []
+    got = card_yono._read_tile(page, page.locator(card_yono.TILE).first, said.append)
+    assert (got["available_limit"], got["total_outstanding"]) == ("₹ 9,300", "₹ 700.5")
+    assert said[-1] == "The SBI card tile shows the limit."
+
+
+@pytest.mark.parametrize("count, uses", [("01", True), ("02", False)])
+def test_the_tile_counts_the_cards_when_the_card_page_draws_none(page, monkeypatch, count, uses):
+    page.set_content("<p>Statement list</p>")
+    monkeypatch.setattr(card_yono, "limit_of_services", lambda p, say: {})
+    tile = card_yono.tile_figures(f"CREDIT CARDS ({count}) Total Available Limit ₹ 9,300 Total O/S: ₹ 900")
+    got = card_yono.limits_of(page, tile, {"total_outstanding": "₹700.50"}, print)
+    assert got == ({"available_limit": "₹ 9,300"} if uses else {})
