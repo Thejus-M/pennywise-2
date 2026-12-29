@@ -5640,3 +5640,27 @@ fn the_category_scan_says_whether_it_changed_a_payment() {
     assert_eq!(scan(&mut v)["changed"], true);
     assert_eq!(scan(&mut v)["changed"], false);
 }
+
+/// A photo from before its data was kept says "not read yet"; then it is kept, once, with the bill's own facts.
+#[test]
+fn the_info_of_an_older_photo_is_read_when_it_opens() {
+    use pennywise_store::photo_fact::{Came, keep, read, view};
+    let mut v = vault();
+    let id = add_bill(&mut v, None);
+    let (blob, info) = view(&v.v.main, &v.v.blobs, &id).unwrap().unwrap();
+    assert!(info["photo"].is_null() && info["read"].is_null() && info["name"].is_null());
+    assert!(info["added"].as_str().is_some() && info["bytes"].as_i64().unwrap() > 0);
+    keep(&v.v.blobs, &blob, &read(b"junk"), Came::default()).unwrap();
+    for (model, ok) in [("m:1", true), ("m:2", false)] {
+        let m = json!({ "job": "read", "model": model, "seconds": 12.5, "ok": ok });
+        pennywise_store::model_time::add(&v.v.main, &m, Some(&id)).unwrap();
+    }
+    let (_, info) = view(&v.v.main, &v.v.blobs, &id).unwrap().unwrap();
+    assert!(info["photo"].is_object() && info["photo"]["place"].is_null());
+    assert_eq!(info["read"]["model"], json!("m:1"));
+    assert!(
+        view(&v.v.main, &v.v.blobs, "no-such-bill")
+            .unwrap()
+            .is_none()
+    );
+}

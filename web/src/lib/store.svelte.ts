@@ -1629,7 +1629,7 @@ class Store {
 					const d = await device.alone(async () => {
 						const p = await device.outOf(x.id);
 						if (!p) return null;
-						const up = await uploadBill(p.file, p.about.linkTo, undefined, again ? this.pdfPassword(p.file.name) : undefined);
+						const up = await uploadBill(p.file, p.about.linkTo, undefined, again ? this.pdfPassword(p.file.name) : undefined, { way: 'offline' });
 						await device.dropOut(x.id);
 						if (up.here) looks.drop(x.id);
 						else looks.move(x.id, up.file);

@@ -65,6 +65,7 @@ const BLOBS: &[&str] = &[
     include_str!("../migrations/blobs/0005_fetch_photo.sql"),
     include_str!("../migrations/blobs/0006_look.sql"),
     include_str!("../migrations/blobs/0007_small.sql"),
+    include_str!("../migrations/blobs/0008_photo_fact.sql"),
 ];
 const SYSTEM: &[&str] = &[
     include_str!("../migrations/system/0001_auth.sql"),
