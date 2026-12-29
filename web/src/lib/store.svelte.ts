@@ -16,6 +16,7 @@ import { command as p2Command, p2 } from '#lib/p2/client.ts';
 import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import * as device from '#lib/device.ts';
 import { isPdf } from '#lib/pdf.ts';
+import { looks } from '#lib/read/looks.svelte.ts';
 import { limitTotal } from '#lib/bills/pools.ts';
 import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
 
@@ -354,6 +355,7 @@ class Store {
 	// ---- loading ---------------------------------------------------------
 
 	init() {
+		void looks.check();
 		this.stopped = false; // the login page stops the store before the first login
 		// Data saved on this device first (device.ts), then the server.
 		Promise.all([device.getSaved(SNAP_KEY), device.getSaved('savedAt'), this.restoreSmall()]).then(([cached, at]) => {
@@ -477,6 +479,8 @@ class Store {
 				// A part that did not load keeps what is on screen (also after a reload).
 				if (this.snap && next.owner && this.snap.owner === next.owner && next.failed?.length) for (const part of next.failed) for (const k of PART_KEYS[part] ?? []) next[k] = this.snap[k] ?? next[k];
 				this.snap = next;
+				// The server read it: its reading takes the place of the first look.
+				for (const r of next.receipts ?? []) if (looks.at[r.id] && !r.scanning && r.readState === 'read') looks.drop(r.id);
 				this.partial = false;
 				if (before) this.markFresh(before);
 				this.etag = res.etag;
@@ -553,6 +557,7 @@ class Store {
 		clearTimeout(this.watchdog);
 		this.stopped = true;
 		this.source?.close();
+		looks.clear();
 		this.snap = null;
 		this.etag = null;
 		this.banks = [];
@@ -1630,6 +1635,8 @@ class Store {
 						if (!p) return null;
 						const up = await uploadBill(p.file, p.about.linkTo, undefined, again ? this.pdfPassword(p.file.name) : undefined);
 						await device.dropOut(x.id);
+						if (up.here) looks.drop(x.id);
+						else looks.move(x.id, up.file);
 						return up;
 					});
 					if (!d) continue;
@@ -1648,6 +1655,10 @@ class Store {
 		}
 		if (sent) this.toast(`${sent === 1 ? 'The photo that waited is' : `${sent} photos that waited are`} saved. Reading now.`, 'credit');
 	}
+	/** The payments with no bill yet: a first look finds the one of a photo among them. */
+	paidNoBill() {
+		return this.transactions.filter((t: Any) => t.amount < 0 && !this.receiptsByTxn[t.id]?.length).map((t: Any) => ({ id: t.id, date: t.date, amount: t.amount, name: M.transactionDisplayName(t, this.merchantNames) }));
+	}
 	/** The user picked the payment of a photo that waits; '' takes it off. */
 	async linkWaiting(id: string, txn: string): Promise<boolean> {
 		if (await device.alone(() => device.linkOut(id, txn))) return true;
@@ -1657,6 +1668,7 @@ class Store {
 	}
 	async dropWaiting(id: string) {
 		await device.alone(() => device.dropOut(id));
+		looks.drop(id);
 		await this.readOutbox();
 	}
 	/** The server's id of the bill; '' when the photo waits on this device; null when it failed. */
@@ -1667,6 +1679,7 @@ class Store {
 			const d = await uploadBill(file.type || isPdf(file) ? file : new File([file], file.name, { type }), linkTo, undefined, this.pdfPassword(file.name));
 			this.scanning = !!d.scanning;
 			this.jobLines = { ...this.jobLines, scan: [] };
+			if (looks.on && !d.here) looks.add(d.file, { file: async () => file, paid: () => this.paidNoBill() });
 			if (quiet) return d.file ?? null;
 			// Pennywise 2 links the bill to `linkTo` as it saves it: nothing to remember here.
 			this.toast(
