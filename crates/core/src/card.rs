@@ -56,6 +56,21 @@ impl BankFigures {
         Some(self.outstanding? - self.purchases? - self.not_billed_yet())
     }
 
+    /// Is a payment of `amount` off the total already? The total moves first: the list, the
+    /// credits and the last payment on the page can be days behind it. `before`: what was
+    /// paid for this bill before that payment.
+    pub fn total_has(&self, amount: i64, before: i64) -> bool {
+        let (Some(owed), Some(bill)) = (self.outstanding, self.statement) else {
+            return false;
+        };
+        match self.bill_left() {
+            // The page splits its total: what is missing of the bill was paid.
+            Some(left) => bill - left > before + amount - GAP_FROM_MINOR,
+            // It does not: less is owed than this payment paid off.
+            None => owed + before < amount - GAP_FROM_MINOR,
+        }
+    }
+
     /// The same from "unbilled amount" alone, for a card with no known bill.
     fn billed(&self) -> Option<i64> {
         Some(self.outstanding? - self.unbilled? - self.not_billed_yet())
@@ -255,6 +270,33 @@ mod tests {
         // A payment to the card still in process: already off the total.
         assert_eq!(compare(-900_00, &page(400_00, -500_00, 0, 0)), None);
         assert_eq!(compare(-1, &BankFigures::default()), None);
+    }
+
+    #[test]
+    fn the_total_tells_which_payments_it_has() {
+        let not_paid = page(1_200_00, 0, 0, 1_200_00);
+        assert!(!not_paid.total_has(1_200_00, 0));
+        let paid = page(-40, 0, 0, 1_199_60);
+        assert!(paid.total_has(1_200_00, 0));
+        assert!(
+            !paid.total_has(1_200_00, 1_200_00),
+            "a second payment is another one"
+        );
+        // In process: off the total, and shown as not settled.
+        assert!(page(0, -1_200_00, 0, 1_200_00).total_has(1_200_00, 0));
+        // New spends do not hide it, and a refund is not a payment.
+        assert!(page(5_000_00, 0, 5_000_00, 1_200_00).total_has(1_200_00, 0));
+        assert!(!page(1_100_00, 0, 0, 1_200_00).total_has(1_200_00, 100_00));
+        // A page with no split of its total.
+        let bare = |owed| BankFigures {
+            outstanding: Some(owed),
+            statement: Some(1_200_00),
+            ..Default::default()
+        };
+        assert!(bare(0).total_has(1_200_00, 0));
+        assert!(!bare(1_200_00).total_has(1_200_00, 0));
+        assert!(!bare(1_100_00).total_has(1_200_00, 100_00));
+        assert!(!BankFigures::default().total_has(1_200_00, 0));
     }
 
     /// The same cases as the widget's `billParts` (home.transactions/Model.js):

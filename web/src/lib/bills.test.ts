@@ -101,6 +101,7 @@ describe('the card as the server sends it', () => {
 		expect(differenceText(view({ difference: d }).overview)).toBe('HDFC says ₹150.00 more than the payments here.');
 		expect(differenceText(view({ difference: { ...d, more_minor: -15000 } }).overview)).toBe('The payments here are ₹150.00 more than HDFC says.');
 		expect(differenceText(view().overview)).toBe('');
+		expect(differenceText(view({ credit_in_doubt: true }).overview)).toBe('This credit is as large as the last bill, and HDFC does not show it.');
 		expect(unreadText(view({ unread_bill_on: '2027-01-12' }).overview)).toMatch(/^The bill of 12-Jan/);
 	});
 	it('the balance check names every account that differs', () => {

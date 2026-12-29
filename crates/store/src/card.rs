@@ -1126,6 +1126,9 @@ pub struct CardView {
     /// has them off already.
     #[serde(skip)]
     pub(crate) not_on_card: i64,
+    /// Money held that the bank's page does not show, as large as the last bill: a payment
+    /// was made twice, or is counted twice.
+    pub credit_in_doubt: bool,
     /// The last bill as far as it is known.
     pub bill: Option<BillView>,
     /// The cycle that runs now, first and last day.
@@ -1369,6 +1372,9 @@ pub(crate) fn demo_page(
     Ok(())
 }
 
+/// The payer's bank can book a payment this many days after the card's total has it.
+const BOOKED_LATE_DAYS: i64 = 3;
+
 /// What the card owes now, split into the last bill and this cycle, with the
 /// days and the bank's page behind it.
 fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
@@ -1441,10 +1447,21 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
                     (last.is_some() || g.figures.credits.is_some()) && !is_last && !counted
                 })
             };
+            // The total itself knows best, also when the payer's bank books it some days later.
+            let in_total = |p: &Payment, before: i64| {
+                let near = Date::parse(on)
+                    .zip(Date::parse(&p.booked_on))
+                    .is_some_and(|(o, d)| o.days_until(d) <= BOOKED_LATE_DAYS);
+                near && reading_on.is_some()
+                    && same.is_some()
+                    && page.is_some_and(|g| g.figures.total_has(p.amount_minor, before))
+            };
             let (mut sum, mut so_far) = (0, 0);
             for p in &b.payments {
+                let before = so_far;
                 so_far += p.amount_minor;
-                let after = p.booked_on > *on || (p.booked_on == *on && not_shown(p, so_far));
+                let after = (p.booked_on > *on || (p.booked_on == *on && not_shown(p, so_far)))
+                    && !in_total(p, before);
                 let own_line: bool =
                     own.query_row(params![p.txn_id, c.account_id], |r| r.get(0))?;
                 if after && !own_line {
@@ -1468,6 +1485,13 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
         owed
     };
     c.not_on_card = not_on_card;
+    // The bill and its payment are both rounded.
+    let near = |a: i64, b: i64| (a - b).abs() < 2 * rule::GAP_FROM_MINOR;
+    c.credit_in_doubt = owed < 0
+        && newest.is_some_and(|b| b.amount_minor > 0 && near(-owed, b.amount_minor))
+        && page
+            .and_then(|p| p.figures.outstanding)
+            .is_some_and(|bank| bank - owed >= rule::GAP_FROM_MINOR);
     c.parts = rule::parts(
         owed,
         same.map(|b| rule::Bill {

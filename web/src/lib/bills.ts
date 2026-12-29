@@ -94,6 +94,7 @@ export function billDetails(c: any, pools: any[]): { k: string; v: string }[] {
 /** The bank's own total against the payments, in plain words; '' when they agree. */
 export function differenceText(c: any): string {
 	const d = c?.p2?.difference;
+	if (c?.p2?.creditInDoubt) return `This credit is as large as the last bill, and ${c.bank} does not show it.`;
 	if (!d) return '';
 	const by = money(Math.abs(d.more));
 	return d.more > 0 ? `${c.bank} says ${by} more than the payments here.` : `The payments here are ${by} more than ${c.bank} says.`;
@@ -101,6 +102,7 @@ export function differenceText(c: any): string {
 /** The likely reason, in one line. SBI's total and its list of payments do not change on the same day. */
 export function differenceWhy(c: any): string {
 	const d = c?.p2?.difference;
+	if (c?.p2?.creditInDoubt) return 'The bill may be paid twice, or one payment counts twice.';
 	if (!d) return '';
 	if (c.bank === 'SBI') return 'SBI often updates late. The larger amount is shown.';
 	if (d.canBeUnsettled) return 'A payment is not settled yet, or is missing.';
