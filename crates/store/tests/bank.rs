@@ -338,7 +338,7 @@ fn migration_17_widens_the_banks_and_keeps_every_row() {
 
     let v = Vault::open(dir.path(), &id, &dek).unwrap();
     assert!(!v.versions().unwrap().pending());
-    assert_eq!(migrate::version(&v.main).unwrap(), 39);
+    assert_eq!(migrate::version(&v.main).unwrap(), 41);
     for (q, n) in before {
         assert_eq!(count(&v.main, q), n, "{q}");
     }
@@ -962,5 +962,46 @@ fn a_rule_finds_the_name_on_the_screen_in_the_payments_that_come_later() {
             .unwrap()
             .matches,
         2
+    );
+}
+
+/// The fetcher is told which cards are in use, to name one that the bank's page did not show.
+#[test]
+fn only_cards_in_use_are_missed() {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "icici" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    assert!(bank::open_cards(&t.v.main, &conn).unwrap().is_empty());
+    for (id, kind, last4, archived, gone) in [
+        ("a", "credit_card", "1234", false, false),
+        ("b", "credit_card", "5678", false, false),
+        ("c", "credit_card", "9012", true, false),
+        ("d", "savings", "3456", false, false),
+        ("e", "credit_card", "7890", false, true),
+    ] {
+        let day = "2026-12-01T00:00:00.000Z";
+        let class = if kind == "savings" {
+            "asset"
+        } else {
+            "liability"
+        };
+        let sql = "INSERT INTO account (id, name, kind, class, tracking, liquidity, purpose, last4, opening_date, \
+                   archived_at, created_at, updated_at, deleted_at) \
+                   VALUES (?1, ?1, ?2, ?3, 'ledger', 'instant', 'spending', ?4, '2026-12-01', ?5, ?6, ?6, ?7)";
+        let (put_away, deleted) = (archived.then_some(day), gone.then_some(day));
+        let row = rusqlite::params![id, kind, class, last4, put_away, day, deleted];
+        t.v.main.execute(sql, row).unwrap();
+        let sql = "INSERT INTO connector_account (id, connector_id, ext_ref, account_id, created_at, updated_at) \
+                   VALUES (?1, ?2, ?1, ?1, ?3, ?3)";
+        t.v.main.execute(sql, [id, &conn, day]).unwrap();
+    }
+    assert_eq!(
+        bank::open_cards(&t.v.main, &conn).unwrap(),
+        ["1234", "5678"]
+    );
+    assert!(
+        bank::open_cards(&t.v.main, "another bank")
+            .unwrap()
+            .is_empty()
     );
 }

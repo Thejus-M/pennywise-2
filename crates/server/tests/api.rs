@@ -89,6 +89,7 @@ read -r otp
 case "$otp" in *111111*) echo '{"t":"need_otp","digits":6,"channel":"sms","hint":"again"}'; read -r otp;; esac
 case "$otp" in *123456*) ;; *) echo '{"t":"error","code":"fetch","msg":"wrong otp"}'; exit 1;; esac
 case "$hello" in *anu-bank-pass*) ;; *) echo '{"t":"error","code":"fetch","msg":"wrong login"}'; exit 1;; esac
+case "$hello" in *'"open_cards":['*) ;; *) echo '{"t":"error","code":"fetch","msg":"no list of cards"}'; exit 1;; esac
 case "$hello" in *'"session_state":null'*|*'"session_state":"cHJvZmlsZQ=="'*) ;; *) echo '{"t":"error","code":"fetch","msg":"profile lost"}'; exit 1;; esac
 echo '{"t":"account","ext_ref":"sbi:savings:1234","kind":"savings","last4":"1234","name":"SBI savings","currency":"INR"}'
 echo '{"t":"line","ext_ref":"sbi:savings:1234","posted_on":"2026-04-02","text":"CANARY-anu-''7f3c2e91","amount_minor":-25000,"balance_minor":75000,"status_hint":"settled","ordinal":0,"raw":"250.00"}'
@@ -135,6 +136,10 @@ EOF
   echo "{\"t\":\"look\",\"looks\":[${l%,}]}"; exit 0;; esac
 case "$req" in *'"t":"twin"'*)
   if [ "$(printf %s "$req" | grep -o 'c2FtZSBwaWN0dXJl' | wc -l)" -ge 2 ]; then echo '{"t":"twin","same":true}'; else echo '{"t":"twin","same":false}'; fi; exit 0;; esac
+# A photo that says "dashboard": the old reader found nothing on it, the new one looked at it as a bill too.
+case "$req" in *'"image_b64":"/9j/4AAAZGFzaGJvYXJk'*) echo run >> "$(dirname "$0")/dash.runs"
+  p=; if [ -e "$(dirname "$0")/new-reader" ]; then p=',"paper":false'; fi
+  echo "{\"t\":\"bill\",\"date\":\"2026-04-02\",\"kind\":\"petrol\",\"trip\":{\"trip_tenths\":null,\"odometer_km\":null,\"fuel_bars\":null$p}}"; exit 0;; esac
 # A photo of zero bytes stands for a reader that dies without a word.
 case "$req" in *'"image_b64":"/9j/4AAAAAAAAAAA'*) echo run >> "$(dirname "$0")/crash.runs"; sleep 0.3; exit 1;; esac
 case "$req" in *'"image_b64":"/9j/'*) ;; *) echo '{"t":"error","msg":"no photo"}'; exit 1;; esac
@@ -157,8 +162,20 @@ fn setup(auth_per_minute: u32) -> T {
     sys.add_user("boss", Role::Admin, "boss-long-password")
         .unwrap();
     sys.close().unwrap();
+    serve(dir, auth_per_minute)
+}
+
+/// The server stops and starts again on the same data.
+fn restart(t: T) -> T {
+    t.state.lock_all();
+    let T { app, state, dir } = t;
+    drop((app, state));
+    serve(dir, 1000)
+}
+
+fn serve(dir: tempfile::TempDir, auth_per_minute: u32) -> T {
     let state = AppState::open(Config {
-        data,
+        data: dir.path().join("data"),
         origin: ORIGIN.into(),
         secure_cookies: true,
         trusted_proxy: None,
@@ -2809,6 +2826,82 @@ async fn the_same_picture_in_another_file_goes_away() {
     other.extend(b"another photo".repeat(20));
     t.upload(&boss, "/api/v1/bills", other).await;
     bills(2).await;
+}
+
+/// The old reader took a pump's slip for a dashboard with nothing on it. After the update each such photo
+/// is read once more by itself: not at the next visit or the next start, and never one whose kind the
+/// user chose.
+#[tokio::test]
+async fn an_old_empty_dashboard_is_read_once_more_and_only_once() {
+    let t = setup(1000);
+    let runs = |t: &T| {
+        let f = std::fs::read_to_string(t.dir.path().join("dash.runs"));
+        f.unwrap_or_default().lines().count()
+    };
+    let visit = async |t: &T, who: &Who| {
+        for _ in 0..200 {
+            let r = t.call("GET", "/api/v1/views/bills", who, None).await;
+            let b = r.body["bills"].as_array().unwrap().clone();
+            if b.iter().all(|b| b["state"] == json!("read")) {
+                return b;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("a photo is still being read");
+    };
+    let photo = |n: &str| {
+        let mut j = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0];
+        j.extend(format!("dashboard {n} ").repeat(9).bytes());
+        j
+    };
+    let boss = t.login("boss", "boss-long-password").await;
+    // The first visit has nothing to look at again, so the photos below are read once each.
+    visit(&t, &boss).await;
+    let (_, a) = t.upload(&boss, "/api/v1/bills", photo("one")).await;
+    let (_, b) = t.upload(&boss, "/api/v1/bills", photo("two")).await;
+    assert_eq!(visit(&t, &boss).await.len(), 2);
+    assert_eq!(runs(&t), 2);
+    let args = json!({ "id": b["id"], "kind": "petrol" });
+    let own = json!({ "cmd_id": "own-kind-1", "name": "bill.kind", "args": args });
+    let r = t.call("POST", "/api/v1/commands", &boss, Some(own)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let wait = async |t: &T, n: usize| {
+        for _ in 0..100 {
+            if runs(t) >= n {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Longer than the loop waits between two photos: a second one would show.
+        tokio::time::sleep(Duration::from_millis(2600)).await;
+        runs(t)
+    };
+
+    // The choice may have read it again: count from here.
+    let before = wait(&t, 2).await;
+    std::fs::write(t.dir.path().join("new-reader"), "").unwrap();
+    let t = restart(t);
+    let boss = t.login("boss", "boss-long-password").await;
+    visit(&t, &boss).await;
+    assert_eq!(
+        wait(&t, before + 1).await,
+        before + 1,
+        "only the first photo"
+    );
+    let bills = visit(&t, &boss).await;
+    let of = |id: &Value| bills.iter().find(|x| x["id"] == *id).unwrap()["details"].clone();
+    assert_eq!(of(&a["id"])["trip"]["paper"], json!(false));
+    assert_eq!(of(&b["id"])["trip"]["paper"], Value::Null);
+    assert_eq!(of(&b["id"])["kind_set"], json!("petrol"));
+
+    let t = restart(t);
+    let boss = t.login("boss", "boss-long-password").await;
+    visit(&t, &boss).await;
+    assert_eq!(
+        wait(&t, before + 1).await,
+        before + 1,
+        "not at the next start"
+    );
 }
 
 /// Each person has settings of their own; those of the whole server are for an admin.

@@ -5348,3 +5348,295 @@ fn a_whole_refund_of_a_hand_split_leaves_nothing_in_any_category() {
         assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
     }
 }
+
+/// A pump's slip of ₹300: 3 litres, and the card number printed on it.
+fn slip_of(card: Option<&str>) -> Value {
+    json!({ "kind": "bill", "fuel": { "pump": "6", "nozzle": "11", "card": card },
+        "items": [{ "description": "Petrol", "qty": 3.0, "unit": "L", "rate": 100.0, "amount": 300.0 }] })
+}
+
+/// The dashboard, the slip and the user's own changes come in any order: one payment holds both.
+#[test]
+fn a_slip_and_a_dashboard_find_one_payment_in_any_order() {
+    let dash = json!({ "kind": "petrol", "trip": { "trip_tenths": 51_500, "trip_sure": true, "time": null } });
+    for slip_first in [true, false] {
+        // The bank books it a day later, and its words say nothing of petrol.
+        let (mut v, _) = bank_with(&[
+            ("2026-12-09", -300_00, "UPI/DEMO HILLTOP/a"),
+            ("2026-12-09", -95_00, "UPI/DEMO SHOP/c"),
+        ]);
+        let hill = Some(v.txn_id("UPI/DEMO HILLTOP/a"));
+        let add = |v: &mut V, slip: bool| match slip {
+            true => kind(v, Some(300.0), Some("2026-12-08"), slip_of(None)),
+            false => kind(v, None, Some("2026-12-08"), dash.clone()),
+        };
+        let (first, second) = (add(&mut v, slip_first), add(&mut v, !slip_first));
+        for id in [&first, &second] {
+            assert_eq!(bill_state(&v, id).1, hill, "slip first: {slip_first}");
+        }
+        let slip = if slip_first { &first } else { &second };
+        let (cmd, _) = v.run("bill.unlink", json!({ "id": slip })).unwrap();
+        assert_eq!(bill_state(&v, slip).0, "rejected");
+        v.run("undo", json!({ "target": cmd })).unwrap();
+        assert_eq!(bill_state(&v, slip), ("linked".into(), hill.clone()));
+        v.healthy();
+    }
+}
+
+#[test]
+fn an_empty_dashboard_has_no_payment_and_is_looked_at_once_more() {
+    let (mut v, _) = bank_with(&[("2026-12-09", -300_00, "UPI/DEMO FUELS/b")]);
+    let waits = |v: &V| pennywise_store::bill_kind::empty_dashboards(&v.v.main).unwrap();
+    let empty = |more: Value| {
+        let mut t =
+            json!({ "trip_tenths": null, "odometer_km": null, "fuel_bars": null, "time": "12:21" });
+        t.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({ "kind": "petrol", "trip": t })
+    };
+    let a = kind(&mut v, None, Some("2026-12-09"), empty(json!({})));
+    assert_eq!(bill_state(&v, &a), ("none".into(), None));
+    assert_eq!(waits(&v), std::slice::from_ref(&a));
+    // Looked at as a bill too, or something was read, or the user said what it is: not again.
+    kind(
+        &mut v,
+        None,
+        Some("2026-12-09"),
+        empty(json!({ "paper": false })),
+    );
+    kind(
+        &mut v,
+        None,
+        Some("2026-12-09"),
+        empty(json!({ "fuel_bars": 3 })),
+    );
+    let own = kind(&mut v, None, Some("2026-12-09"), empty(json!({})));
+    v.run("bill.kind", json!({ "id": own, "kind": "petrol" }))
+        .unwrap();
+    assert_eq!(waits(&v), std::slice::from_ref(&a));
+    v.run("bill.read", json!({ "id": a, "merchant": "Demo Fuels", "date": "2026-12-09", "total": 300.0, "details": slip_of(None) })).unwrap();
+    assert_eq!(
+        bill_state(&v, &a),
+        ("linked".into(), Some(v.txn_id("UPI/DEMO FUELS/b")))
+    );
+    assert_eq!(waits(&v), Vec::<String>::new());
+    v.healthy();
+}
+
+/// The app had put a "dashboard" on a payment by its day. It is a bill of another amount.
+#[test]
+fn a_dashboard_that_is_a_bill_gives_a_guessed_payment_back() {
+    for by_hand in [false, true] {
+        let (mut v, _) = bank_with(&[
+            ("2026-12-09", -450_00, "UPI/DEMO FUELS/b"),
+            ("2026-12-10", -300_00, "UPI/DEMO FUELS/c"),
+        ]);
+        let trip = json!({ "kind": "petrol", "trip": { "trip_tenths": 10, "trip_sure": true } });
+        let a = kind(&mut v, None, Some("2026-12-09"), trip);
+        let wrong = v.txn_id("UPI/DEMO FUELS/b");
+        assert_eq!(bill_state(&v, &a), ("linked".into(), Some(wrong.clone())));
+        if by_hand {
+            v.run("bill.link", json!({ "id": a, "txn_id": wrong }))
+                .unwrap();
+        }
+        v.run("bill.read", json!({ "id": a, "merchant": "Demo Fuels", "date": "2026-12-10", "total": 300.0, "details": slip_of(None) })).unwrap();
+        let want = if by_hand {
+            wrong
+        } else {
+            v.txn_id("UPI/DEMO FUELS/c")
+        };
+        assert_eq!(
+            bill_state(&v, &a),
+            ("linked".into(), Some(want)),
+            "by hand: {by_hand}"
+        );
+    }
+}
+
+/// Only the printed amount and the printed card: no other amount, no other card, no far day.
+#[test]
+fn a_slip_never_asks_about_another_payment() {
+    let (mut v, _) = bank_with(&[
+        ("2026-12-09", -302_00, "UPI/DEMO FUELS/near"),
+        ("2026-11-02", -300_00, "UPI/DEMO FUELS/far"),
+    ]);
+    let a = kind(&mut v, Some(300.0), Some("2026-12-09"), slip_of(None));
+    assert_eq!(bill_state(&v, &a), ("none".into(), None));
+    let (mut v, _) = bank_with(&[("2026-12-09", -300_00, "UPI/DEMO FUELS/b")]);
+    // The other account of the user, this one, and a card that the app does not know.
+    for (card, state) in [("5678", "none"), ("1234", "linked"), ("4444", "linked")] {
+        let a = kind(&mut v, Some(300.0), Some("2026-12-09"), slip_of(Some(card)));
+        assert_eq!(bill_state(&v, &a).0, state, "{card}");
+        v.run("bill.remove", json!({ "id": a })).unwrap();
+    }
+}
+
+/// The photo was made days later. The slip's own day finds the payment, but a day the user typed wins.
+#[test]
+fn a_slip_goes_by_the_day_printed_on_it() {
+    let (mut v, _) = bank_with(&[
+        ("2026-12-01", -300_00, "UPI/DEMO FUELS/a"),
+        ("2026-12-09", -300_00, "UPI/DEMO FUELS/b"),
+    ]);
+    let mut d = slip_of(None);
+    d["printed_on"] = json!("2026-12-01");
+    let a = kind(&mut v, Some(300.0), Some("2026-12-09"), d.clone());
+    assert_eq!(bill_state(&v, &a).1, Some(v.txn_id("UPI/DEMO FUELS/a")));
+}
+
+/// The slip, the dashboard and the card's 1% back belong to one petrol payment, in whatever order they
+/// come, and also when the bank tells the payment last. Each can be taken off and put back alone.
+#[test]
+fn slip_dashboard_and_money_back_share_one_payment_in_every_order() {
+    const PUMP: &str = "HP PETROL PUMP";
+    const BACK: &str = "PETRO SURCHARGE WAIVER";
+    let pay = ("2026-12-01", -505_90, PUMP);
+    let back = ("2026-12-09", 5_00, BACK);
+    for order in [
+        "PSDR", "PSRD", "PDSR", "PDRS", "PRSD", "PRDS", "SPDR", "DPSR", "SDPR", "DSPR",
+    ] {
+        let mut v = vault();
+        let (_, r) = v
+            .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+            .unwrap();
+        let conn = r["id"].as_str().unwrap().to_string();
+        let (mut slip, mut dash) = (String::new(), String::new());
+        for step in order.chars() {
+            match step {
+                'P' => more(&mut v, &conn, &[pay]),
+                'R' => more(&mut v, &conn, &[pay, back]),
+                'S' => {
+                    let d = json!({ "kind": "bill", "fuel": { "pump": "6", "nozzle": "11", "card": null },
+                        "items": [{ "description": "Petrol", "qty": 5.0, "unit": "L", "rate": 101.18, "amount": 505.9 }] });
+                    slip = kind(&mut v, Some(505.9), Some("2026-12-01"), d);
+                }
+                _ => {
+                    let d = json!({ "kind": "petrol", "trip": { "trip_tenths": 51_500, "trip_sure": true, "time": null } });
+                    dash = kind(&mut v, None, Some("2026-12-01"), d);
+                }
+            }
+        }
+        let pump = v.txn_id(PUMP);
+        let refund = |v: &V| -> (String, String, String) {
+            let sql = "SELECT id, purchase_txn_id, state FROM refund_link WHERE deleted_at IS NULL";
+            v.v.main
+                .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+        };
+        // What the payment holds: slip, dashboard, money back.
+        let held = |v: &V| {
+            let on = |id: &str| bill_state(v, id) == ("linked".into(), Some(pump.clone()));
+            let r = refund(v);
+            (on(&slip), on(&dash), r.1 == pump && r.2 == "linked")
+        };
+        assert_eq!(held(&v), (true, true, true), "{order}");
+        v.healthy();
+        let link = refund(&v).0;
+        for (name, id, left) in [
+            ("bill.unlink", &slip, (false, true, true)),
+            ("bill.unlink", &dash, (true, false, true)),
+            ("refund.reject", &link, (true, true, false)),
+        ] {
+            let (cmd, _) = v.run(name, json!({ "id": id })).unwrap();
+            assert_eq!(held(&v), left, "{order}: {name}");
+            v.healthy();
+            v.run("undo", json!({ "target": cmd })).unwrap();
+            assert_eq!(held(&v), (true, true, true), "{order}: {name} undone");
+            v.healthy();
+        }
+        // The next fetch brings the same lines and moves nothing.
+        more(&mut v, &conn, &[pay, back]);
+        assert_eq!(held(&v), (true, true, true), "{order}: after a fetch");
+    }
+}
+
+/// Old imports saved each waiting bill again as it was, with its pictures inside. The log says nothing
+/// about such a save, tells a real change as before, and knows what changed later.
+#[test]
+fn the_activity_log_passes_over_large_bills_that_did_not_change() {
+    let mut v = bill_vault();
+    let t = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, Some(&t));
+    let read = |v: &mut V, item: &str| {
+        let pic = "A".repeat(300_000);
+        let items = json!([{ "description": item, "amount": 402.0, "photo_png_b64": pic }]);
+        let args = json!({ "id": id, "merchant": "Demo Kirana", "bill_on": "2026-12-09", "total": 402.0,
+                           "details": { "items": items } });
+        v.run("bill.read", args).unwrap().0
+    };
+    let a = read(&mut v, "Dal");
+    let entry = |v: &V, cmd: &str| {
+        pennywise_store::activity::list(&v.v.main, None, 200, None, "all", None)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.cmd_id == cmd)
+    };
+    let first = entry(&v, &a).unwrap();
+    assert_eq!(first.items[0].txn_id, t);
+    // The same again: only the time of the row moves.
+    let noted = v
+        .run("txn.note", json!({ "id": t, "note": "one" }))
+        .unwrap()
+        .0;
+    v.v.main
+        .execute("UPDATE _ctx SET cmd_id = ?1 WHERE id = 1", [&noted])
+        .unwrap();
+    v.v.main
+        .execute(
+            "UPDATE bill SET updated_at = '2026-12-31T00:00:00.000Z' WHERE id = ?1",
+            [&id],
+        )
+        .unwrap();
+    v.v.main
+        .execute_batch(
+            "UPDATE _ctx SET cmd_id = NULL WHERE id = 1; \
+             UPDATE command_log SET seq_to = (SELECT max(seq) FROM history) \
+             WHERE seq_to = (SELECT max(seq_to) FROM command_log)",
+        )
+        .unwrap();
+    let both = entry(&v, &noted).unwrap();
+    let labels = |e: &pennywise_store::activity::Entry| -> Vec<String> {
+        let all = e.items.iter().flat_map(|i| &i.changes);
+        all.map(|c| c.label.clone()).collect()
+    };
+    assert_eq!(labels(&both), ["Note"]);
+    // A reading with other items is told, and the first one then says that it changed later.
+    let b = read(&mut v, "Rice");
+    assert_eq!(labels(&entry(&v, &b).unwrap()), ["Bill"]);
+    assert!(!entry(&v, &b).unwrap().changed_later);
+    v.run("txn.note", json!({ "id": t, "note": "two" }))
+        .unwrap();
+    assert!(entry(&v, &noted).unwrap().changed_later);
+}
+
+/// The scan after an unlock says when it worked nothing out anew: the open pages keep their lists.
+#[test]
+fn the_category_scan_says_whether_it_changed_a_payment() {
+    let mut v = bill_vault();
+    let t = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, Some(&t));
+    let args = json!({ "id": id, "merchant": "Demo Kirana", "bill_on": "2026-12-09", "total": 402.0,
+        "details": { "category": { "category": "Groceries", "subcategory": "" },
+                     "items": [{ "description": "Dal", "amount": 402.0 }] } });
+    v.run("bill.read", args).unwrap();
+    let scan = |v: &mut V| v.run("bill.guess_scan", json!({})).unwrap().1;
+    // A second bill with no category at all: its payment is worked out each time, to the same.
+    let other = v.txn_id(OTHER);
+    let plain = add_bill(&mut v, Some(&other));
+    v.run(
+        "bill.read",
+        json!({ "id": plain, "merchant": "Demo", "total": 402.0, "details": {} }),
+    )
+    .unwrap();
+    assert_eq!(scan(&mut v), json!({ "payments": 1, "changed": false }));
+    // As an older version of the program left it.
+    v.v.main
+        .execute(
+            "UPDATE d_txn SET category_id = NULL WHERE txn_id = ?1",
+            [&t],
+        )
+        .unwrap();
+    assert_eq!(scan(&mut v)["changed"], true);
+    assert_eq!(scan(&mut v)["changed"], false);
+}

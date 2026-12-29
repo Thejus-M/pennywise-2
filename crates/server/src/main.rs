@@ -274,6 +274,7 @@ async fn main() -> std::process::ExitCode {
         );
     }
     state.spawn_idle_sweeper();
+    state.expect_a_login();
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .expect("cannot bind PW_BIND");

@@ -1,0 +1,3 @@
+-- pw:rebuild
+-- "Has no note" now reads the bank text the way the screen does. Work out every payment again, so that
+-- the rules reach the payments they missed. No fact changes.

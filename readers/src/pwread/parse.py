@@ -587,6 +587,30 @@ def _minutes(clock: str) -> int:
     return int(clock[:2]) * 60 + int(clock[3:5])
 
 
+POOR_TEXT = 40
+
+
+def large_text(image) -> str:
+    """The words of the photo made larger: small or soft print gives none at its own size."""
+    import cv2
+
+    h, w = image.shape[:2]
+    scale = min(3.0, 3600 / max(h, w))
+    if scale <= 1.2:
+        return ""
+    big = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    return text_from_words(run_engine("tess-psm6", cv2.cvtColor(big, cv2.COLOR_BGR2GRAY)))
+
+
+def fuel_of(parse: Parse, text: str) -> Parse:
+    """A pump's slip that the model read is one too: its litres and its card's surcharge count."""
+    from . import kinds
+
+    if parse.kind == kinds.BILL and kinds.is_pump_slip(text) and len(parse.items or []) == 1:
+        parse.fuel = {}
+    return parse
+
+
 def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None = None,
                kind: str | None = None):
     """A photo of any kind: (reading, seconds). A shop bill or movie ticket gives a
@@ -599,6 +623,8 @@ def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None =
     _, model = LLM_METHODS[method]
     page = prepare(path)
     text = text_of(page, "tess-psm6", "gray")
+    if len(re.sub(r"\W", "", text)) < POOR_TEXT and page.color is not None:
+        text = max(text, large_text(page.color), key=len)
     asked = sure = kind in kinds.KINDS
     if not sure:
         with llm.timing(path.name):
@@ -608,6 +634,16 @@ def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None =
         slip["kind_sure"] = True
         slip["date"] = slip["date"] or creation_date(meta or {})[0]
         return slip, time.monotonic() - started
+    line = None
+    if kind == kinds.PETROL and not asked:
+        line = kinds.read(kind, page.color, text, model, path.name, on_chunk)
+        if kinds.no_dashboard(line):
+            # A pump's paper was taken for a dashboard: is it a bill? Only when its total is in the words too.
+            parse, seconds = parse_file(path, method, on_chunk, meta, page=page, quick_text=text)
+            if parse.total and (kinds.is_paper(text) or kinds.printed(text, parse.total)):
+                parse.kind, parse.kind_sure = kinds.BILL, False
+                return fuel_of(parse, text), seconds
+            line["trip"]["paper"] = False  # looked at as a bill too: not once more
     if kind in kinds.AS_BILL:
         parse, seconds = parse_file(path, method, on_chunk, meta, page=page, quick_text=text,
                                     question=kinds.MOVIE_PROMPT if kind == kinds.MOVIE else "",
@@ -618,9 +654,9 @@ def read_photo(path: str | Path, method: str, on_chunk=None, meta: dict | None =
             parse.ticket = kinds.movie(raw["ticket"]) if isinstance(raw.get("ticket"), dict) else None
         # The user's own word for the photo is never changed.
         if asked or kind != kinds.BILL or not kinds.is_train_bill(parse.merchant):
-            return parse, seconds
+            return fuel_of(parse, text), seconds
         kind = kinds.TRAIN
-    out = kinds.read(kind, page.color, text, model, path.name, on_chunk)
+    out = line or kinds.read(kind, page.color, text, model, path.name, on_chunk)
     out["kind_sure"] = sure
     meta = meta or {}
     # A dashboard shows no date: the camera's own is the only one.

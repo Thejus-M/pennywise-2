@@ -9,13 +9,28 @@
 use pennywise_core::money::format_inr;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, value::RawValue};
 use std::collections::HashMap;
 
 type Hist = (String, String, Option<String>, Option<String>, String);
 type Row = Map<String, Value>;
 type PayRow = (String, i64, String, String, Option<String>, Option<String>);
 type AllocLine = (Option<String>, i64, Option<String>);
+
+/// Commands from the newest back. `command_log_done` holds every column of it, so that no arguments
+/// are read.
+const CMDS: &str = "SELECT cmd_id, name, client, at, seq_from, seq_to FROM command_log \
+     WHERE outcome = 'ok' AND seq_from IS NOT NULL AND seq_to < ?1 \
+     AND (?2 IS NULL OR cmd_id = ?2) ORDER BY seq_to DESC LIMIT 200";
+/// The rows of one command. Only the tables that [`collect`] tells about: a fetch or a bill writes many
+/// others. The plus: SQLite must walk the rows of the command, not every row of these tables. A bill that
+/// was saved again as it was is in `history_same_bill`: it is passed over unread.
+const ROWS: &str = "SELECT tbl, op, old, new, row_key FROM history h WHERE seq BETWEEN ?1 AND ?2 \
+     AND NOT EXISTS (SELECT 1 FROM history s INDEXED BY history_same_bill WHERE s.seq = h.seq \
+       AND s.tbl = 'bill' AND s.op = 'update' \
+       AND json_remove(s.new, '$.updated_at') = json_remove(s.old, '$.updated_at')) \
+     AND +tbl IN ('txn', 'txn_user', 'trip_member', 'txn_vehicle', 'txn_alloc', 'split', \
+     'split_share', 'bill', 'transfer_link', 'refund_link') ORDER BY seq";
 
 /// Most payments an entry lists; the rest are counted in `more`.
 const SHOWN: usize = 4;
@@ -106,6 +121,36 @@ fn obj(s: Option<String>) -> Row {
     s.and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default()
+}
+
+/// The row before and after a change. The insides of a bill can be a megabyte of JSON: when they are
+/// the same in both and only the short list asks (`deep` is false), they are not built, only marked.
+fn both(old: Option<String>, new: Option<String>, deep: bool) -> (Row, Row) {
+    fn raw(s: &str) -> Option<HashMap<&str, &RawValue>> {
+        serde_json::from_str(s).ok()
+    }
+    if !deep
+        && let (Some(o), Some(n)) = (&old, &new)
+        && o.len() > 4_000
+        && let (Some(o), Some(n)) = (raw(o), raw(n))
+        && let (Some(a), Some(b)) = (o.get("details"), n.get("details"))
+        && a.get() == b.get()
+    {
+        let row = |r: &HashMap<&str, &RawValue>| -> Row {
+            r.iter()
+                .map(|(k, v)| {
+                    let v = if *k == "details" && v.get() != "null" {
+                        Value::Bool(true)
+                    } else {
+                        serde_json::from_str(v.get()).unwrap_or(Value::Null)
+                    };
+                    (k.to_string(), v)
+                })
+                .collect()
+        };
+        return (row(&o), row(&n));
+    }
+    (obj(old), obj(new))
 }
 
 fn text_of(r: &Row, k: &str) -> Option<String> {
@@ -354,22 +399,23 @@ fn undo_title(conn: &Connection, cmd_id: &str) -> crate::Result<String> {
 }
 
 /// Did anything this command wrote change again after it? Then an undo is refused.
+/// Rows can be large (a bill with pictures), so they are read only when a later change names them.
 fn changed_later(conn: &Connection, cmd_id: &str) -> crate::Result<bool> {
-    let last: Vec<(String, String, Option<String>)> = {
-        let mut st = conn.prepare_cached(
-            "SELECT tbl, row_key, new FROM history h WHERE cmd_id = ?1 AND seq = \
-             (SELECT max(seq) FROM history x WHERE x.cmd_id = ?1 AND x.tbl = h.tbl AND x.row_key = h.row_key)",
-        )?;
-        st.query_map([cmd_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<Result<_, _>>()?
-    };
-    let mut now = conn.prepare_cached(
-        "SELECT new FROM history WHERE tbl = ?1 AND row_key = ?2 ORDER BY seq DESC LIMIT 1",
-    )?;
-    for (tbl, key, mine) in last {
-        let current: Option<String> = now.query_row(params![tbl, key], |r| r.get(0))?;
-        if obj(current) != obj(mine) {
-            return Ok(true);
+    let last: Vec<(i64, i64)> = conn
+        .prepare_cached(
+            "SELECT m.seq, (SELECT max(x.seq) FROM history x WHERE x.tbl = m.tbl AND x.row_key = m.row_key) \
+             FROM (SELECT tbl, row_key, max(seq) AS seq FROM history WHERE cmd_id = ?1 GROUP BY tbl, row_key) m",
+        )?
+        .query_map([cmd_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut st = conn.prepare_cached("SELECT new FROM history WHERE seq = ?1")?;
+    let mut new = |seq: i64| st.query_row([seq], |r| r.get::<_, Option<String>>(0));
+    for (mine, now) in last {
+        if mine != now {
+            let (o, n) = both(new(mine)?, new(now)?, false);
+            if o != n {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
@@ -547,16 +593,24 @@ pub fn one(conn: &Connection, cmd_id: &str) -> crate::Result<Option<Entry>> {
 }
 
 /// Where in the history this payment is named: itself, its splits and its bills. Commands
-/// without such a row need no look, so one payment's history does not read every row.
+/// without such a row need no look, so one payment's history does not read every row. Bills can be a
+/// megabyte each, so indexes name theirs; the rows of the other tables are short.
+const PLACES: &str = "WITH k (id) AS (SELECT ?1 UNION SELECT id FROM split WHERE txn_id = ?1) \
+     SELECT seq FROM history h WHERE h.tbl IN ('txn', 'txn_user', 'trip_member', 'txn_vehicle', \
+       'txn_alloc', 'split', 'split_share', 'transfer_link', 'refund_link') \
+       AND EXISTS (SELECT 1 FROM k WHERE instr(h.row_key, k.id) \
+         OR instr(coalesce(h.new, ''), k.id) OR instr(coalesce(h.old, ''), k.id)) \
+     UNION SELECT seq FROM history INDEXED BY history_bill_new \
+       WHERE tbl = 'bill' AND json_extract(new, '$.txn_id') = ?1 \
+     UNION SELECT seq FROM history INDEXED BY history_bill_old \
+       WHERE tbl = 'bill' AND json_extract(old, '$.txn_id') = ?1 \
+     UNION SELECT h.seq FROM bill b JOIN history h ON h.tbl = 'bill' AND h.row_key = json_array(b.id) \
+       WHERE b.txn_id = ?1 \
+     ORDER BY 1";
+
 fn places(conn: &Connection, txn: &str) -> crate::Result<Vec<i64>> {
-    let mut st = conn.prepare(
-        "WITH k (id) AS (SELECT ?1 UNION SELECT id FROM split WHERE txn_id = ?1 \
-           UNION SELECT id FROM bill WHERE txn_id = ?1) \
-         SELECT seq FROM history h WHERE EXISTS (SELECT 1 FROM k WHERE \
-           instr(h.row_key, k.id) OR instr(coalesce(h.new, ''), k.id) OR instr(coalesce(h.old, ''), k.id)) \
-         ORDER BY seq",
-    )?;
-    Ok(st
+    Ok(conn
+        .prepare_cached(PLACES)?
         .query_map([txn], |r| r.get(0))?
         .collect::<Result<_, _>>()?)
 }
@@ -581,17 +635,8 @@ fn collect(
     let mut lk = Lookup::new(conn);
     let mut out: Vec<Entry> = Vec::new();
     let mut cursor = before.unwrap_or(i64::MAX);
-    let mut cmds = conn.prepare_cached(
-        "SELECT cmd_id, name, client, at, seq_from, seq_to FROM command_log \
-         WHERE outcome = 'ok' AND seq_from IS NOT NULL AND seq_to < ?1 \
-         AND (?2 IS NULL OR cmd_id = ?2) ORDER BY seq_to DESC LIMIT 200",
-    )?;
-    let mut rows = conn.prepare_cached(
-        // Only the tables of the `match` below: a fetch or a bill writes many others.
-        "SELECT tbl, op, old, new, row_key FROM history WHERE seq BETWEEN ?1 AND ?2 \
-         AND tbl IN ('txn', 'txn_user', 'trip_member', 'txn_vehicle', 'txn_alloc', 'split', \
-         'split_share', 'bill', 'transfer_link', 'refund_link') ORDER BY seq",
-    )?;
+    let mut cmds = conn.prepare_cached(CMDS)?;
+    let mut rows = conn.prepare_cached(ROWS)?;
     loop {
         let batch: Vec<(String, String, String, String, i64, i64)> = cmds
             .query_map(params![cursor, cmd], |r| {
@@ -634,7 +679,7 @@ fn collect(
             let mut lines: HashMap<String, HashMap<String, AllocLine>> = HashMap::new();
             let mut line_order: Vec<String> = Vec::new();
             for (tbl, op, old, new, _) in hist {
-                let (o, n) = (obj(old), obj(new));
+                let (o, n) = both(old, new, deep);
                 let changed = |k: &str| value(&o, k) != value(&n, k);
                 let gone = n.get("deleted_at").is_some_and(|v| !v.is_null())
                     && o.get("deleted_at").is_none_or(Value::is_null);
@@ -874,14 +919,6 @@ fn collect(
                             .flatten()
                         });
                         let Some(id) = id else { continue };
-                        // Imports once saved each waiting bill again as it was.
-                        if op == "update"
-                            && n.iter()
-                                .filter(|(k, _)| k.as_str() != "updated_at")
-                                .all(|(k, v)| o.get(k) == Some(v))
-                        {
-                            continue;
-                        }
                         let what = {
                             let m = text_of(&n, "merchant")
                                 .or_else(|| text_of(&o, "merchant"))
@@ -980,7 +1017,8 @@ fn collect(
                 };
                 let mut parts: Vec<String> = Vec::new();
                 let mut v: Vec<_> = ls.into_values().collect();
-                v.sort_by_key(|x| std::cmp::Reverse(x.1.abs()));
+                // Equal amounts by their category: a map gives them in another order each time.
+                v.sort_by(|a, b| (b.1.abs(), &a.0, &a.2).cmp(&(a.1.abs(), &b.0, &b.2)));
                 for (cat, amt, flow) in v {
                     let nm = if flow.as_deref() == Some("lent") {
                         "Lent".to_string()
@@ -1104,6 +1142,36 @@ mod tests {
             .filter(|n| words(n).is_none())
             .collect();
         assert_eq!(missing, Vec::<&str>::new());
+    }
+
+    /// With years of history each entry must cost the same: no scan of a table and no sorting.
+    #[test]
+    fn an_entry_reads_only_its_own_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = crate::db::Db::open_plain(&dir.path().join("m.db")).unwrap();
+        crate::migrate::migrate(&mut db, crate::migrate::Kind::Main).unwrap();
+        let plan = |sql: &str| -> String {
+            let mut st = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let none = vec![rusqlite::types::Null; st.parameter_count()];
+            st.query_map(rusqlite::params_from_iter(none), |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(|r| r.unwrap() + "\n")
+                .collect()
+        };
+        let (cmds, rows) = (plan(CMDS), plan(ROWS));
+        assert!(
+            cmds.contains("COVERING INDEX command_log_done (seq_to<?)"),
+            "{cmds}"
+        );
+        assert!(
+            rows.contains("INTEGER PRIMARY KEY (rowid>? AND rowid<?)"),
+            "{rows}"
+        );
+        assert!(rows.contains("INDEX history_same_bill (seq=?"), "{rows}");
+        assert!(
+            !format!("{cmds}{rows}").contains("TEMP B-TREE"),
+            "{cmds}{rows}"
+        );
     }
 
     #[test]
