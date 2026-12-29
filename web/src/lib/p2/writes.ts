@@ -131,6 +131,13 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			await command('card.set_limit', { account_id: pos[0], limit_minor: rupees > 0 ? Math.round(rupees * 100) : null });
 			return;
 		}
+		case 'card-share': {
+			// pos[0]: '1' for one limit, '0' for a limit of its own; then the cards.
+			const all: Record<string, string> = { ...(ctx.views.settings.settings?.['card.one_limit'] ?? {}) };
+			const [one, ...ids] = pos;
+			for (const id of ids) all[id] = one === '1' ? ids[0] : '';
+			return commandWithId('setting.set', { key: 'card.one_limit', value: all });
+		}
 		case 'card-bill':
 			// The payment paid the bill of a card; pos[1] is the card, when the user knows it.
 			return (await commandDone('transfer.link', { out_txn_id: pos[0], kind: 'card_bill', card_id: pos[1] ?? '' })).cmd;

@@ -470,6 +470,7 @@ export function buildSnapshot(v: Views): Any {
 		const a = L.accounts.get(c.account_id);
 		if (!a || a.archived) continue;
 		const { overview, markedPaid } = cardOverview(c, a, bankOf(a));
+		overview.sharesLimit = (v.settings.settings?.['card.one_limit'] ?? {})[c.account_id];
 		cardOverviews.push(overview);
 		if (markedPaid) bills[c.account_id] = { markedPaid: true };
 	}

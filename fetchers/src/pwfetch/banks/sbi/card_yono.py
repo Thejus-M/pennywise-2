@@ -72,13 +72,40 @@ def tile_figures(text: str) -> dict:
     return {key: "₹ " + m.group(1) for key, m in ((k, r.search(text or "")) for k, r in _TILE_FIGURES) if m}
 
 
-def one_card(page: Page) -> bool:
-    """The tile of the home page adds all SBI cards up: its limit is this card's only when there is one."""
+def cards_on(page: Page) -> int:
+    """How many cards the page draws. 0: no face is on it (the card site, or a page of its lists), so
+    nobody knows."""
     try:
         faces = page.locator(".cc-card").all_inner_texts()
     except PlaywrightError:
-        return False
-    return len({m[-1] for m in (re.findall(r"\d{4}\b", t.split("₹")[0]) for t in faces) if m}) == 1
+        return 0
+    return len({m[-1] for m in (re.findall(r"\d{4}\b", t.split("₹")[0]) for t in faces) if m})
+
+
+def one_card(page: Page) -> bool:
+    return cards_on(page) == 1
+
+
+def limits_of(page: Page, tile: dict, overview: dict, say) -> dict:
+    """The limit figures that are this card's and that its page did not print. The tile of the home page adds
+    all SBI cards up, so it counts when there is one card, or when it owes the same as this card."""
+    if overview.get("credit_limit_total"):
+        return {}
+    cards = cards_on(page)
+    owed, all_owed = (re.sub(r"[^\d.]", "", t.get("total_outstanding") or "") for t in (overview, tile))
+    same = bool(owed and all_owed) and abs(float(owed) - float(all_owed)) < 1
+    got = {k: v for k, v in tile.items() if not overview.get(k)} if cards == 1 or (not cards and same) else {}
+    if tile and not got:
+        say("The limit of the SBI tile is not used: " + ("it is for more than one card." if cards > 1 else
+                                                         "the page does not say that it is this card's."))
+    # With no face drawn the services page is still this card's: it was opened from it.
+    if cards <= 1:
+        more = limit_of_services(page, say)
+        if more.get("credit_limit_total"):
+            got["credit_limit_total"] = more["credit_limit_total"]
+        if more.get("available_limit"):
+            got.setdefault("available_limit", more["available_limit"])
+    return got
 
 
 def _read_tile(page: Page, tile, say) -> dict:
@@ -151,6 +178,7 @@ def limit_of_services(page: Page, say) -> dict:
     """Home, the card, "View All" of its services, and the limit there. Called when everything else is read:
     what goes wrong here costs nothing. Reads only."""
     if CARD_HOST.search(page.url):
+        say("SBI opened its card site, which has no page with the limit.")
         return {}
     try:
         if not page.locator(VIEW_ALL).count() and not _from_home(page, say):

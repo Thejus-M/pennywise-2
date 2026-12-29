@@ -84,7 +84,7 @@ export function billDetails(c: any, pools: any[]): { k: string; v: string }[] {
 					: '')
 		},
 		{ k: 'Limit used', v: pool && pool.limit > 0 ? money(pool.used) : '' },
-		{ k: 'Limit available', v: fmtMoney(c.available_limit || '') },
+		{ k: 'Limit available', v: pool?.how ? money(pool.available) : fmtMoney(c.available_limit || '') },
 		{ k: 'Last payment', v: fmtMoney(c.last_payment_amount || '') + (c.last_payment_date ? '  ·  ' + fmtDate(c.last_payment_date) : '') },
 		{ k: 'Status', v: String(c.payment_status || '').toLowerCase().replace(/^./, (x: string) => x.toUpperCase()) }
 	];

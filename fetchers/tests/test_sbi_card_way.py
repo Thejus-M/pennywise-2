@@ -157,3 +157,26 @@ def test_a_limit_that_is_not_sure_is_no_limit():
     assert f("Domestic transaction limit ₹ 20,000 Daily limit ₹ 9,000 Cash limit ₹ 5,000") == {}
     assert f("Credit limit ₹ 50,000 ... Credit limit ₹ 70,000") == {}
     assert f("Looking for a higher credit limit? Click here") == {}
+
+
+@pytest.mark.parametrize("faces, all_owed, uses", [
+    (1, "₹ 900", True), (2, "₹ 700.50", False),
+    (0, "₹ 700.50", True),   # no face on the page, but the tile owes what this card owes
+    (0, "₹ 900", False), (0, "", False)])
+def test_the_tile_is_this_cards_only_when_the_page_says_so(page, monkeypatch, faces, all_owed, uses):
+    page.set_content("".join(f"<div class=cc-card>XXXX 900{i}</div>" for i in range(faces)) + "<p>Card</p>")
+    monkeypatch.setattr(card_yono, "limit_of_services", lambda p, say: {})
+    said = []
+    tile = {"available_limit": "₹ 9,300", "total_outstanding": all_owed}
+    got = card_yono.limits_of(page, tile, {"total_outstanding": "₹700.50"}, said.append)
+    assert (got.get("available_limit") == "₹ 9,300") is uses
+    assert bool(said) is not uses, "a limit that is left out is said"
+
+
+def test_the_services_page_is_asked_also_when_no_face_is_drawn(page, monkeypatch):
+    page.set_content("<p>Statement list</p>")
+    monkeypatch.setattr(card_yono, "limit_of_services", lambda p, say: {"credit_limit_total": "₹ 50,000", "available_limit": "₹ 43,000"})
+    assert card_yono.limits_of(page, {}, {}, print) == {"credit_limit_total": "₹ 50,000", "available_limit": "₹ 43,000"}
+    # The card page printed it: nothing more is opened.
+    monkeypatch.setattr(card_yono, "limit_of_services", lambda p, say: 1 / 0)
+    assert card_yono.limits_of(page, {}, {"credit_limit_total": "₹ 50,000"}, print) == {}

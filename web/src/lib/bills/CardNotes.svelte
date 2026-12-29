@@ -24,7 +24,7 @@
 		<p><b><Money text={differs} /></b><br /><span class="why">{differenceWhy(card)}</span></p>
 		<div class="acts">
 			<a href={rows}>See the payments</a>
-			<Ask text="Use {card.bank}'s figure for ••{card.last4}? The starting balance of this card changes, so that the payments add up to it. No payment changes." yes="Use the figure" onyes={accept}>{#snippet children(ask)}<Button small kind="quiet" onclick={ask}>Use {card.bank}'s figure</Button>{/snippet}</Ask>
+			{#if card.p2?.difference}<Ask text="Use {card.bank}'s figure for ••{card.last4}? The starting balance of this card changes, so that the payments add up to it. No payment changes." yes="Use the figure" onyes={accept}>{#snippet children(ask)}<Button small kind="quiet" onclick={ask}>Use {card.bank}'s figure</Button>{/snippet}</Ask>{/if}
 		</div>
 	</div>
 {/if}
