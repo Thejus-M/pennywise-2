@@ -11,8 +11,10 @@ import type { IconName } from '#lib/ui/Icon.svelte';
 export type KindId = 'bill' | 'upi' | 'salary' | 'train' | 'movie' | 'petrol';
 export type KindInfo = {
 	id: KindId;
-	/** "Shop bill" */
+	/** "Salary slip" */
 	label: string;
+	/** Its name in the menu, when that says more. */
+	pick?: string;
 	icon: IconName;
 	/** The word of the first tab on a phone. */
 	tab: string;
@@ -33,7 +35,7 @@ export type KindInfo = {
 };
 
 export const KINDS: KindInfo[] = [
-	{ id: 'bill', label: 'Shop bill', icon: 'receipt', tab: 'Bill', ask: 'Which payment was this for?', paper: true, joins: true, split: true, category: true },
+	{ id: 'bill', label: 'Shop bill', pick: 'Shop or petrol bill', icon: 'receipt', tab: 'Bill', ask: 'Which payment was this for?', paper: true, joins: true, split: true, category: true },
 	{ id: 'upi', label: 'UPI payment', icon: 'phone', tab: 'Slip', ask: 'Which payment is on this screen?', split: true, category: true },
 	{ id: 'salary', label: 'Salary slip', icon: 'briefcase', tab: 'Salary', ask: 'Which money in is this salary?', income: true, waits: true },
 	{ id: 'train', label: 'Train ticket', icon: 'train', tab: 'Ticket', ask: 'Which payment bought this ticket?', category: true },
@@ -42,8 +44,13 @@ export const KINDS: KindInfo[] = [
 ];
 
 const BY = new Map(KINDS.map((k) => [k.id as string, k]));
+/** The slip of a petrol pump: a shop bill with its own name. */
+const PUMP: KindInfo = { ...KINDS[0], label: 'Petrol bill', icon: 'fuel' };
 /** The kind of a bill. One read before there were kinds is a shop bill. */
-export const kindOf = (r: Any): KindInfo => BY.get(String(r?.kind ?? '')) ?? KINDS[0];
+export const kindOf = (r: Any): KindInfo => {
+	const k = BY.get(String(r?.kind ?? '')) ?? KINDS[0];
+	return k.id === 'bill' && r?.fuel ? PUMP : k;
+};
 
 /** A bill that still needs the user to find its payment. */
 export const needsLink = (r: Any): boolean => r.state === 'unmatched' && (!kindOf(r).waits || !!r.suggestedTxn);
@@ -84,11 +91,15 @@ export function kindLine(r: Any): string {
 		case 'movie':
 			return list([r.merchant, t.seats && `seats ${t.seats}`]) || 'Movie ticket';
 		case 'petrol':
+			if (noDashboard(r)) return 'No dashboard was found in this photo';
 			return r.trip?.trip_tenths != null ? `Trip meter ${km(r.trip.trip_tenths)} km` : 'Petrol dashboard';
 		default:
 			return r.fuel && r.items?.length ? `${litres(Number(r.items[0].qty) * 1000)} of ${String(r.items[0].description || 'petrol').toLowerCase()}` : '';
 	}
 }
+
+/** A dashboard photo with nothing of a dashboard on it: neither the trip, the total km nor the fuel blocks. */
+export const noDashboard = (r: Any): boolean => r?.kind === 'petrol' && !r.scanning && r.trip?.trip_tenths == null && r.trip?.odometer_km == null && r.trip?.fuel_bars == null;
 
 /** 3470 ml as "3.47 litres". */
 export const litres = (ml: number): string => `${Math.round(ml) / 1000} litres`;

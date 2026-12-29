@@ -5348,3 +5348,139 @@ fn a_whole_refund_of_a_hand_split_leaves_nothing_in_any_category() {
         assert_eq!(check::derived(&mut v.v.main).unwrap(), Vec::<String>::new());
     }
 }
+
+/// A pump's slip of ₹300: 3 litres, and the card number printed on it.
+fn slip_of(card: Option<&str>) -> Value {
+    json!({ "kind": "bill", "fuel": { "pump": "6", "nozzle": "11", "card": card },
+        "items": [{ "description": "Petrol", "qty": 3.0, "unit": "L", "rate": 100.0, "amount": 300.0 }] })
+}
+
+/// The dashboard, the slip and the user's own changes come in any order: one payment holds both.
+#[test]
+fn a_slip_and_a_dashboard_find_one_payment_in_any_order() {
+    let dash = json!({ "kind": "petrol", "trip": { "trip_tenths": 51_500, "trip_sure": true, "time": null } });
+    for slip_first in [true, false] {
+        // The bank books it a day later, and its words say nothing of petrol.
+        let (mut v, _) = bank_with(&[
+            ("2026-12-09", -300_00, "UPI/DEMO HILLTOP/a"),
+            ("2026-12-09", -95_00, "UPI/DEMO SHOP/c"),
+        ]);
+        let hill = Some(v.txn_id("UPI/DEMO HILLTOP/a"));
+        let add = |v: &mut V, slip: bool| match slip {
+            true => kind(v, Some(300.0), Some("2026-12-08"), slip_of(None)),
+            false => kind(v, None, Some("2026-12-08"), dash.clone()),
+        };
+        let (first, second) = (add(&mut v, slip_first), add(&mut v, !slip_first));
+        for id in [&first, &second] {
+            assert_eq!(bill_state(&v, id).1, hill, "slip first: {slip_first}");
+        }
+        let slip = if slip_first { &first } else { &second };
+        let (cmd, _) = v.run("bill.unlink", json!({ "id": slip })).unwrap();
+        assert_eq!(bill_state(&v, slip).0, "rejected");
+        v.run("undo", json!({ "target": cmd })).unwrap();
+        assert_eq!(bill_state(&v, slip), ("linked".into(), hill.clone()));
+        v.healthy();
+    }
+}
+
+#[test]
+fn an_empty_dashboard_has_no_payment_and_is_looked_at_once_more() {
+    let (mut v, _) = bank_with(&[("2026-12-09", -300_00, "UPI/DEMO FUELS/b")]);
+    let waits = |v: &V| pennywise_store::bill_kind::empty_dashboards(&v.v.main).unwrap();
+    let empty = |more: Value| {
+        let mut t =
+            json!({ "trip_tenths": null, "odometer_km": null, "fuel_bars": null, "time": "12:21" });
+        t.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({ "kind": "petrol", "trip": t })
+    };
+    let a = kind(&mut v, None, Some("2026-12-09"), empty(json!({})));
+    assert_eq!(bill_state(&v, &a), ("none".into(), None));
+    assert_eq!(waits(&v), std::slice::from_ref(&a));
+    // Looked at as a bill too, or something was read, or the user said what it is: not again.
+    kind(
+        &mut v,
+        None,
+        Some("2026-12-09"),
+        empty(json!({ "paper": false })),
+    );
+    kind(
+        &mut v,
+        None,
+        Some("2026-12-09"),
+        empty(json!({ "fuel_bars": 3 })),
+    );
+    let own = kind(&mut v, None, Some("2026-12-09"), empty(json!({})));
+    v.run("bill.kind", json!({ "id": own, "kind": "petrol" }))
+        .unwrap();
+    assert_eq!(waits(&v), std::slice::from_ref(&a));
+    v.run("bill.read", json!({ "id": a, "merchant": "Demo Fuels", "date": "2026-12-09", "total": 300.0, "details": slip_of(None) })).unwrap();
+    assert_eq!(
+        bill_state(&v, &a),
+        ("linked".into(), Some(v.txn_id("UPI/DEMO FUELS/b")))
+    );
+    assert_eq!(waits(&v), Vec::<String>::new());
+    v.healthy();
+}
+
+/// The app had put a "dashboard" on a payment by its day. It is a bill of another amount.
+#[test]
+fn a_dashboard_that_is_a_bill_gives_a_guessed_payment_back() {
+    for by_hand in [false, true] {
+        let (mut v, _) = bank_with(&[
+            ("2026-12-09", -450_00, "UPI/DEMO FUELS/b"),
+            ("2026-12-10", -300_00, "UPI/DEMO FUELS/c"),
+        ]);
+        let trip = json!({ "kind": "petrol", "trip": { "trip_tenths": 10, "trip_sure": true } });
+        let a = kind(&mut v, None, Some("2026-12-09"), trip);
+        let wrong = v.txn_id("UPI/DEMO FUELS/b");
+        assert_eq!(bill_state(&v, &a), ("linked".into(), Some(wrong.clone())));
+        if by_hand {
+            v.run("bill.link", json!({ "id": a, "txn_id": wrong }))
+                .unwrap();
+        }
+        v.run("bill.read", json!({ "id": a, "merchant": "Demo Fuels", "date": "2026-12-10", "total": 300.0, "details": slip_of(None) })).unwrap();
+        let want = if by_hand {
+            wrong
+        } else {
+            v.txn_id("UPI/DEMO FUELS/c")
+        };
+        assert_eq!(
+            bill_state(&v, &a),
+            ("linked".into(), Some(want)),
+            "by hand: {by_hand}"
+        );
+    }
+}
+
+/// Only the printed amount and the printed card: no other amount, no other card, no far day.
+#[test]
+fn a_slip_never_asks_about_another_payment() {
+    let (mut v, _) = bank_with(&[
+        ("2026-12-09", -302_00, "UPI/DEMO FUELS/near"),
+        ("2026-11-02", -300_00, "UPI/DEMO FUELS/far"),
+    ]);
+    let a = kind(&mut v, Some(300.0), Some("2026-12-09"), slip_of(None));
+    assert_eq!(bill_state(&v, &a), ("none".into(), None));
+    let (mut v, _) = bank_with(&[("2026-12-09", -300_00, "UPI/DEMO FUELS/b")]);
+    // The other account of the user, this one, and a card that the app does not know.
+    for (card, state) in [("5678", "none"), ("1234", "linked"), ("4444", "linked")] {
+        let a = kind(&mut v, Some(300.0), Some("2026-12-09"), slip_of(Some(card)));
+        assert_eq!(bill_state(&v, &a).0, state, "{card}");
+        v.run("bill.remove", json!({ "id": a })).unwrap();
+    }
+}
+
+/// The photo was made days later. The slip's own day finds the payment, but a day the user typed wins.
+#[test]
+fn a_slip_goes_by_the_day_printed_on_it() {
+    let (mut v, _) = bank_with(&[
+        ("2026-12-01", -300_00, "UPI/DEMO FUELS/a"),
+        ("2026-12-09", -300_00, "UPI/DEMO FUELS/b"),
+    ]);
+    let mut d = slip_of(None);
+    d["printed_on"] = json!("2026-12-01");
+    let a = kind(&mut v, Some(300.0), Some("2026-12-09"), d.clone());
+    assert_eq!(bill_state(&v, &a).1, Some(v.txn_id("UPI/DEMO FUELS/a")));
+}

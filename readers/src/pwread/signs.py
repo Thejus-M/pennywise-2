@@ -44,6 +44,11 @@ def is_pump_slip(text: str) -> bool:
     return sum(bool(re.search(p, text or "", re.I)) for p in _PUMP_SIGNS) >= 3
 
 
+def is_paper(text: str) -> bool:
+    """Words that only a printed bill has: a dashboard shows none of them."""
+    return bool(_BILL_SIGNS.search(text or "")) or sum(bool(re.search(p, text or "", re.I)) for p in _PUMP_SIGNS) >= 2
+
+
 def _points(text: str) -> tuple[dict[str, int], int]:
     """The points of each kind, and how many words only a shop's bill prints."""
     points: dict[str, int] = {}

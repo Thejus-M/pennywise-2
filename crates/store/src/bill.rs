@@ -299,7 +299,19 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
         return Ok(json!({ "id": a.id, "link": "page" }));
     }
     if link_state == "linked" {
-        return Ok(json!({ "id": a.id, "link": "kept" }));
+        // The app chose that payment for a dashboard, by its day alone. It is a bill now: its total tells.
+        let guessed = old["trip"].is_object()
+            && !new("trip")
+            && !locked
+            && tx.query_row(
+                "SELECT source IS 'auto' FROM bill WHERE id = ?1",
+                [&a.id],
+                |r| r.get(0),
+            )?;
+        if !guessed {
+            return Ok(json!({ "id": a.id, "link": "kept" }));
+        }
+        put_link(tx, &a.id, "none", None)?;
     }
     let state = if link_state == "rejected" && found_by(tx, &a.id)? != was_found_by {
         look_again(tx, &a.id)?
@@ -519,8 +531,13 @@ fn link_one(
             .filter(|t| *t >= "2015")
             .and_then(Date::parse)
     };
+    // A pump's slip says its own day. The day the user typed is still the first.
+    let typed = d["edited"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|x| x == "date"));
+    let first = date("printed_on").filter(|_| b.fuel && !typed);
     let mut days: Vec<Date> = Vec::new();
-    for x in [day, date("printed_on"), date("taken")]
+    for x in [first, day, date("printed_on"), date("taken")]
         .into_iter()
         .flatten()
     {
@@ -528,9 +545,27 @@ fn link_one(
             days.push(x);
         }
     }
+    // The card number printed on a pump's slip: one of the user's own cards paid, and no other.
+    let card = match d["fuel"]["card"].as_str() {
+        Some(l4) => tx
+            .query_row(
+                "SELECT last4 FROM account WHERE last4 = ?1 AND deleted_at IS NULL LIMIT 1",
+                [l4],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?,
+        None => None,
+    };
+    let b_fuel = b.fuel;
     let look = |day: Option<Date>, around: i64| -> R<Vec<Cand>> {
         let mut c = candidates(tx, day, around)?;
         c.retain(|t| Some(&t.txn.id) != rejected_txn.as_ref());
+        if let Some(l4) = &card {
+            c.retain(|t| t.last4.as_ref() == Some(l4));
+        }
+        if b_fuel {
+            c.retain(|t| pump_took(&t.txn, total));
+        }
         Ok(c)
     };
     let free = |c: &[Cand]| -> Vec<core::Txn> {
@@ -574,8 +609,9 @@ fn link_one(
     {
         return put_link(tx, id, "suggested", Some((t, core::certainty(*s).into())));
     }
-    // The exact amount further away says more than another amount near by.
-    for x in &days {
+    // The exact amount further away says more than another amount near by. Not for petrol: the
+    // same round amount is paid at every fill.
+    for x in days.iter().filter(|_| !b_fuel) {
         let far = free(&look(Some(*x), WIDE_DAYS)?);
         if let Some(t) = core::nearest_exact(total, *x, WIDE_DAYS, far.iter()) {
             return put_link(tx, id, "suggested", Some((&t.id, 1)));
@@ -585,6 +621,12 @@ fn link_one(
         Some((t, s)) => put_link(tx, id, "suggested", Some((t, core::certainty(*s).into()))),
         None => put_link(tx, id, "none", None),
     }
+}
+
+/// A pump's slip is paid to the paisa, rounded to the rupee, or with the card's surcharge on it.
+fn pump_took(t: &core::Txn, total: i64) -> bool {
+    (-t.amount_minor - total).abs() <= 50
+        || (t.card && pennywise_core::fuel::with_surcharge(-t.amount_minor, total))
 }
 
 /// How far from its day a bill's exact amount is still worth a question.
@@ -638,6 +680,8 @@ pub fn scan(tx: &Transaction) -> R<i64> {
 
 struct Cand {
     txn: core::Txn,
+    /// Of its account.
+    last4: Option<String>,
     /// No other bill linked to it and not a transfer between own accounts.
     free: bool,
 }
@@ -657,7 +701,7 @@ fn candidates(tx: &Transaction, day: Option<Date>, around: i64) -> R<Vec<Cand>> 
           NOT EXISTS (SELECT 1 FROM bill o WHERE o.txn_id = t.id AND o.link_state = 'linked' AND o.deleted_at IS NULL \
            AND coalesce(json_extract(o.details, '$.kind'), 'bill') NOT IN ('upi', 'petrol')) \
           AND NOT EXISTS (SELECT 1 FROM transfer_link l WHERE (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
-           AND l.state = 'linked' AND l.deleted_at IS NULL) \
+           AND l.state = 'linked' AND l.deleted_at IS NULL), a.last4 \
          FROM txn t JOIN account a ON a.id = t.account_id \
          LEFT JOIN d_txn d ON d.txn_id = t.id AND d.line_no = (SELECT min(x.line_no) FROM d_txn x WHERE x.txn_id = t.id) LEFT JOIN payee p ON p.id = d.payee_id \
          WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' AND t.amount_minor < 0 \
@@ -673,12 +717,13 @@ fn candidates(tx: &Transaction, day: Option<Date>, around: i64) -> R<Vec<Cand>> 
                 r.get::<_, String>(3)?,
                 r.get::<_, bool>(4)?,
                 r.get::<_, bool>(5)?,
+                r.get::<_, Option<String>>(6)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(id, d, amount_minor, words, card, free)| {
+        .filter_map(|(id, d, amount_minor, words, card, free, last4)| {
             Date::parse(&d).map(|day| Cand {
                 txn: core::Txn {
                     id,
@@ -687,6 +732,7 @@ fn candidates(tx: &Transaction, day: Option<Date>, around: i64) -> R<Vec<Cand>> 
                     words,
                     card,
                 },
+                last4,
                 free,
             })
         })
@@ -1480,6 +1526,9 @@ pub(crate) fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
             tx.execute_batch("ROLLBACK TO bill_plan; RELEASE bill_plan")?
         }
         Err(e) => return Err(e),
+    }
+    if d["fuel"].is_object() {
+        crate::bill_kind::look_at_dashboards(tx)?;
     }
     Ok(())
 }

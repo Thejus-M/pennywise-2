@@ -216,6 +216,10 @@ pub(crate) fn find(
             ))
         }
         Kind::Petrol => {
+            // Nothing of a dashboard was read: it can be any photo, so nothing is said.
+            if no_dashboard(&d) {
+                return Ok(None);
+            }
             // "2026-12-22 19:51:34": what the camera wrote into the file.
             let taken = d["taken"].as_str().unwrap_or_default();
             let shot = taken.get(..10).and_then(Date::parse);
@@ -252,6 +256,48 @@ pub(crate) fn find(
     }
 }
 
+/// Neither the trip, the total km nor the fuel blocks. The time alone can be the camera's.
+fn no_dashboard(d: &Value) -> bool {
+    ["trip_tenths", "odometer_km", "fuel_bars"]
+        .iter()
+        .all(|k| d["trip"][*k].is_null())
+}
+
+/// Dashboards with nothing on them that the app itself found, and that no reader looked at as a
+/// bill yet (`trip.paper`). A pump's slip was read so until 2026-12-29. Newest first.
+pub fn empty_dashboards(conn: &Connection) -> crate::Result<Vec<String>> {
+    Ok(conn
+        .prepare(
+            "SELECT id FROM bill b WHERE deleted_at IS NULL AND state = 'read' AND error IS NULL AND filed_as IS NULL \
+             AND json_extract(details, '$.kind') = 'petrol' AND json_type(details, '$.kind_set') IS NULL \
+             AND json_array_length(coalesce(json_extract(details, '$.edited'), '[]')) = 0 \
+             AND json_type(details, '$.trip.paper') IS NULL \
+             AND coalesce(json_extract(details, '$.trip.trip_tenths'), json_extract(details, '$.trip.odometer_km'), \
+              json_extract(details, '$.trip.fuel_bars')) IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = b.id AND p.deleted_at IS NULL) \
+             ORDER BY created_at DESC",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The dashboards that wait look again: a pump's slip that got its payment tells of a fill.
+pub(crate) fn look_at_dashboards(tx: &Transaction) -> R<()> {
+    let waiting: Vec<String> = tx
+        .prepare(
+            "SELECT id FROM bill WHERE deleted_at IS NULL AND state = 'read' AND json_extract(details, '$.kind') = 'petrol' \
+             AND link_state IN ('none', 'suggested') AND coalesce(source, 'auto') = 'auto' AND filed_as IS NULL",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in waiting {
+        if crate::bill_page::main_of(tx, &id)?.is_none() {
+            crate::bill::find_payment(tx, &id)?;
+        }
+    }
+    Ok(())
+}
+
 /// The fuel payments of one day and the minute each was made, if anything says:
 /// the bank's text, or a UPI screen linked to it.
 fn fuel_on(tx: &Transaction, day: &str, not: Option<&str>) -> R<Vec<(String, Option<i64>)>> {
@@ -261,11 +307,15 @@ fn fuel_on(tx: &Transaction, day: &str, not: Option<&str>) -> R<Vec<(String, Opt
               (SELECT json_extract(b.details, '$.upi.time') FROM bill b WHERE b.txn_id = t.id AND b.link_state = 'linked' \
                AND b.deleted_at IS NULL AND json_extract(b.details, '$.kind') = 'upi' LIMIT 1), \
               coalesce(c.key = 'transport.fuel' OR lower(c.name) LIKE '%petrol%' OR lower(c.name) LIKE '%fuel%', 0) \
+               OR EXISTS (SELECT 1 FROM bill s WHERE s.txn_id = t.id AND s.link_state = 'linked' AND s.deleted_at IS NULL \
+                AND json_type(s.details, '$.fuel') = 'object') \
              FROM txn t LEFT JOIN d_txn d ON d.txn_id = t.id \
               AND d.line_no = (SELECT min(x.line_no) FROM d_txn x WHERE x.txn_id = t.id) \
              LEFT JOIN category c ON c.id = d.category_id \
              WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' AND t.amount_minor < 0 \
-             AND t.booked_on = ?1 AND t.id IS NOT ?2 ORDER BY t.rowid",
+             AND (t.booked_on = ?1 OR EXISTS (SELECT 1 FROM bill s WHERE s.txn_id = t.id AND s.link_state = 'linked' \
+              AND s.deleted_at IS NULL AND s.bill_on = ?1 AND json_type(s.details, '$.fuel') = 'object')) \
+             AND t.id IS NOT ?2 ORDER BY t.rowid",
         )?
         .query_map(params![day, not], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))

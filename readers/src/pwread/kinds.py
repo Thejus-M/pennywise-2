@@ -20,11 +20,11 @@ import re
 from . import fields as F
 from . import llm
 
-from .signs import AS_BILL, BILL, KINDS, MOVIE, PETROL, SALARY, TRAIN, UPI, _points, detect, is_pump_slip  # noqa: F401
+from .signs import AS_BILL, BILL, KINDS, MOVIE, PETROL, SALARY, TRAIN, UPI, _points, detect, is_paper, is_pump_slip  # noqa: F401
 
 
 KIND_PROMPT = """What is this photo? Choose one:
-"petrol": the instrument panel of a scooter, motorcycle or car (speed, km, fuel bars, clock)
+"petrol": the instrument panel of a scooter, motorcycle or car (speed, km, fuel bars, clock). Never a printed paper: the paper of a petrol pump is "bill"
 "upi": a phone screen of one payment that was made (Google Pay, PhonePe, Paytm, BHIM, a bank app): an amount, who was paid, a UPI ID or a reference number, and no list of things bought
 "salary": a salary slip (earnings, deductions, net pay)
 "train": a train ticket (a printed slip that says INDIAN RAILWAYS or HAPPY JOURNEY, or an IRCTC ticket)
@@ -47,6 +47,8 @@ def ask_kind(image, model: str, on_chunk=None, text: str = "") -> tuple[str, boo
     kind = str(reply.get("kind") or "").strip().lower()
     if kind not in KINDS:
         return BILL, False
+    if kind == PETROL and is_paper(text):
+        return BILL, True
     points, marks = _points(text)
     other = max((n for k, n in points.items() if k != kind), default=0)
     return kind, not (other >= 2 and other > points.get(kind, 0)) and not (kind != BILL and marks >= 2)
@@ -166,6 +168,12 @@ def _near(text: str, value: str | None) -> bool:
     return bool(value) and value in re.sub(r"\D", "", text or "")
 
 
+def printed(text: str, rupees: float) -> bool:
+    """This amount stands in the words of the photo, with or without its paise."""
+    whole, paise = f"{rupees:.2f}".split(".")
+    return bool(re.search(rf"(?<![\d.]){whole}(?:\.{paise}){'?' if paise == '00' else ''}(?![\d.])", (text or "").replace(",", "")))
+
+
 def upi(d: dict, text: str) -> dict:
     vpa = _text(d.get("upi_id"), 80)
     ref = _digits(d.get("ref"), 12)
@@ -246,18 +254,22 @@ def pump_slip(text: str) -> dict | None:
     if not paise or abs(qty * each * 100 - paise) > 100:
         return None
     lines = [" ".join(x.split()) for x in text.splitlines()]
-    top = next((i for i, x in enumerate(lines) if ":" in x), len(lines))
-    name = next((x for x in lines[:top] if _PUMP_NAME.search(x) and not re.search(r"\d", x)), None)
+    # The head of the slip ends at its date. A stray ":" in the logo above the name does not end it.
+    top = next((i for i, x in enumerate(lines) if re.search(r"\b(?:date|time|[mt]id|batch)\b", x, re.I)), len(lines))
+    name = next((x.strip(" .,:;|-_'\"~") for x in lines[:top] if _PUMP_NAME.search(x) and not re.search(r"\d|\w\s*:\s*\w", x)), None)
     product = _after(text, "product|fuel(?:\\s*type)?", r"[A-Za-z][A-Za-z ]{2,20}")
     if not product:
         product = "Diesel" if re.search(r"\bdiesel\b", text, re.I) else "Petrol"
     how = _after(text, r"txn\s*type|payment\s*mode|paid\s*by", r"card|upi|cash|wallet")
     printed = _after(text, "date", r"\d{1,2}[-/.]\w{2,3}[-/.]\d{2,4}")
+    # "CARD: ************1234 CHIP": the four digits after the stars, never a whole number.
+    card = re.search(r"\bcard[^\S\n]*(?:no\.?)?[^\S\n]*[:;.][^\S\n]*(?=\S*[*x#]{4})[^\s\d]{4,}?(\d{4})(?!\d)", text, re.I)
     return {"merchant": _text(name), "date": _date(printed), "time": _clock(_after(text, "time", r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?")),
             "invoice_no": _after(text, r"(?:invoice|bill|receipt)\s*(?:no|number)", r"\w{3,20}"), "total": paise / 100,
             "payment_method": {"upi": "UPI"}.get((how or "").lower(), (how or "").capitalize()) or None,
             "items": [{"description": product.strip().capitalize(), "qty": qty, "unit": "L", "rate": each, "amount": paise / 100}],
-            "fuel": {"pump": _after(text, r"pump\s*(?:no|id)?", r"\d{1,3}\b"), "nozzle": _after(text, r"nozzle\s*(?:no|id)?", r"\d{1,3}\b")}}
+            "fuel": {"pump": _after(text, r"pump\s*(?:no|id)?", r"\d{1,3}\b"), "nozzle": _after(text, r"nozzle\s*(?:no|id)?", r"\d{1,3}\b"),
+                     **({"card": card.group(1)} if card else {})}}
 
 
 def pump_line(text: str) -> dict | None:
@@ -296,8 +308,16 @@ def petrol(d: dict, text: str) -> dict:
             "odometer_km": int(odo) if 0 < len(odo) <= 6 else None, "fuel_bars": bars, "fuel_max": most}
 
 
+NO_DASHBOARD = "no dashboard was found in this photo"
+
 DISPLAY_PROMPT = """Find the small LCD screen of the instrument panel: the lit display with the digits and the fuel
 gauge. Reply with only JSON: {"box_2d": [y1, x1, y2, x2]} with whole numbers from 0 to 1000."""
+
+
+def no_dashboard(line: dict) -> bool:
+    """Nothing of a dashboard was read. The time alone says nothing: it can be the camera's."""
+    t = line.get("trip") or {}
+    return all(t.get(k) is None for k in ("trip_tenths", "odometer_km", "fuel_bars"))
 
 
 def display(image, model: str) -> list:
@@ -380,7 +400,9 @@ def read(kind: str, image, text: str, model: str, source: str, on_chunk=None) ->
     else:
         p = petrol(reply, text)
         out.update(trip=p, merchant=None, time=p["time"])
-        if p["trip_tenths"] is None:
+        if no_dashboard(out):
+            out["warnings"].append(NO_DASHBOARD)
+        elif p["trip_tenths"] is None:
             out["warnings"].append("the trip distance could not be read")
         elif not p["trip_sure"]:
             out["warnings"].append("the decimal point of the trip distance is not clear")

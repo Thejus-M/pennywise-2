@@ -590,6 +590,33 @@ async fn drop_copies(db: &UserDb) {
     }
 }
 
+/// A pump's slip could be taken for a dashboard, with every field empty. Each of those photos is
+/// read once more, one after the other: a new photo of the user goes in between.
+async fn dashboards_again(st: &AppState, db: &UserDb) {
+    let ids = db
+        .with(|v| Ok(pennywise_store::bill_kind::empty_dashboards(&v.main)?))
+        .await
+        .unwrap_or_default();
+    for id in ids.into_iter().take(12) {
+        spawn_read(st.clone(), db.clone(), id.clone());
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let m = st
+                .inner
+                .bill_live
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !busy(&m, &id) {
+                break;
+            }
+        }
+        // Locked meanwhile: the next start goes on from here.
+        if db.with(|_| Ok(())).await.is_err() {
+            return;
+        }
+    }
+}
+
 /// Look for copies, then cut the pictures of the older bills, one at a time and never beside the
 /// reader. Once for each vault while the server runs; a bill that was looked at
 /// is not looked at again.
@@ -617,6 +644,7 @@ fn crop_old(st: &AppState, db: &UserDb) {
         if let Ok(_turn) = st.inner.readers.acquire().await {
             same_photos(&st, &db, None).await;
         }
+        dashboards_again(&st, &db).await;
         if st.cfg().cropper.is_empty()
             || !crate::tune::mine(&db).await.is_ok_and(|s| s.on("item_cut"))
         {
