@@ -705,6 +705,15 @@ pub async fn rules(db: UserDb) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "rules": r })))
 }
 
+/// `GET /api/v1/views/rules/why/{id}`: the rules that nearly fit a payment with no category.
+pub async fn rules_why(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let near = db
+        .read(move |v| Ok(pennywise_store::rule::why_not(&v.main, &id)?))
+        .await?
+        .ok_or_else(crate::error::ApiError::not_found)?;
+    Ok(Json(json!({ "near": near })))
+}
+
 /// `POST /api/v1/views/rules/preview`: what a draft rule would match. Reads only.
 pub async fn rules_preview(
     db: UserDb,

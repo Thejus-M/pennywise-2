@@ -1,9 +1,13 @@
 //! What a payment row shows: the counterparty's name and the payer's own
-//! remark, read from the bank's narration. An exact port of the Omarchy
-//! widget's `txdb/keys.py` (`parsed_counterparty`, `display_counterparty`,
-//! `note`), the same rules as its `Model.js`. Names keep the bank's own case,
-//! as the widget shows them. `tools/import/parity.py` checks this port
-//! against the widget's own code on real rows.
+//! remark, read from the bank's narration. The names are an exact port of the
+//! Omarchy widget's `txdb/keys.py` (`parsed_counterparty`, `display_counterparty`),
+//! the same rules as its `Model.js`. Names keep the bank's own case, as the
+//! widget shows them. `tools/import/parity.py` checks them against the widget's
+//! own code on real rows. [`note`] starts from the widget's `note` and knows more:
+//! text an app or a bank writes by itself is no remark of the payer.
+//!
+//! [`note`] is the one answer to "does this payment have a remark?": the screen,
+//! the rules ("has no note") and the AI all ask it.
 //!
 //! Display only: payee keys still come from [`crate::payee::parse`].
 
@@ -39,6 +43,16 @@ static HDFC_LOOSE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)^UPI-(?P<name>.+?)-(?P<vpa>\S+@[A-Za-z0-9.]+)-(?P<ifsc>[A-Za-z]{4}0[A-Za-z0-9]{6})-(?P<ref>\d+)(?:-(?P<remark>.*))?$",
     )
 });
+/// `IMPS-<ref>-<name>-<bank>-<masked account>-<remark>`.
+static HDFC_IMPS: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)^IMPS-\d+-.*-[A-Z]{4}-[X*\d]+-(.*)$"));
+/// Any bank: `UPI/DR/<ref>/<name>/<bank>/<upi id>/<remark>`.
+static SLASH_UPI: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)\bUPI/(?:DR|CR)/\d+/[^/]*/[^/]*/[^/]*(?:/([^/]*))?"));
+/// ICICI savings: `UPI/<name>/<upi id>/<remark>/<bank>/<ref>/...`.
+static UPI_ID_THIRD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^UPI/[^/]*/[^/]*@[^/]*/([^/]*)"));
+static BANK_NAME: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)^[a-z .&]+ bank( of [a-z ]+)?( ltd| limited)?\.?( [a-z]{1,3})?$"));
 static HDFC_PLAIN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^UPI-(?P<name>[^@]+)$"));
 
 fn clean(s: &str) -> String {
@@ -83,33 +97,96 @@ fn parsed(bank: &str, text: &str) -> Option<(String, String)> {
     }
 }
 
-/// Empty or boilerplate remarks, including ones the bank cut short ("NO RE").
+/// Whole remarks that a payment app writes when the payer typed nothing. Only texts that no
+/// person types: "payment", "transfer" or "order" alone stay remarks.
+const APP_FILLER: &[&str] = &[
+    "UPI",
+    "NA",
+    "N/A",
+    "UPI INTENT",
+    "UPIINTENT",
+    "ADD MONEY",
+    "MANDATEEXECUTE",
+    "MANDATEREQUEST",
+    "PAID VIA CRED",
+    "PAYMENT ON CRED",
+    "PAID VIA NAVI UPI",
+    "PAID VIA SUPERMONEY",
+    "PAYMENT FROM PHONEPE",
+    "PAYMENT THROUGH PHONEPE",
+    "SENT USING PAYTM",
+    "SENT USING PAYTM UPI",
+    "PAY TO BHARATPE MERCHANT",
+    "GENERATING DYNAMIC QR",
+];
+/// A bank cuts a long remark (HDFC after 18 letters): from this many letters on, the start of a
+/// filler is that filler.
+const CUT: usize = 14;
+
+/// A remark that says nothing: empty, only signs, or an app's own words, also when the bank cut
+/// it short ("NO RE", "PAYMENT FROM PHONE").
 pub fn boilerplate(note: &str) -> bool {
-    let n = note.to_uppercase();
-    matches!(n.as_str(), "" | "UPI" | "NO REMARK" | "NO REMARKS")
-        || (n.chars().count() >= 2 && "NO REMARKS".starts_with(&n))
+    let n = clean(note).to_uppercase();
+    let long = n.chars().count();
+    !n.chars().any(char::is_alphanumeric)
+        || (long >= 2 && "NO REMARKS".starts_with(&n))
+        || APP_FILLER
+            .iter()
+            .any(|f| *f == n || (long >= CUT && f.starts_with(&n)))
 }
 
-/// The widget's `note`.
+/// The remark that the payer typed, empty when there is none.
 pub fn note(bank: &str, text: &str) -> String {
+    let r = remark(bank, text);
+    if boilerplate(&r) { String::new() } else { r }
+}
+
+fn remark(bank: &str, text: &str) -> String {
+    if bank == "AXIS"
+        && let Some(c) = AXIS_UPI.captures(text)
+    {
+        // Two forms: `<name>/<bank>/<remark>` and `<name>/<remark>/<bank>`.
+        let (a, b) = (g(&c, 2), g(&c, 3));
+        return if BANK_NAME.is_match(&b) && !BANK_NAME.is_match(&a) {
+            a
+        } else {
+            b
+        };
+    }
     if let Some((_, r)) = parsed(bank, text) {
-        return if boilerplate(&r) { String::new() } else { r };
+        return r;
+    }
+    if bank == "HDFC" {
+        // A hyphen in the name or in the UPI id.
+        if let Some(c) = HDFC_LOOSE.captures(text) {
+            return clean(c.name("remark").map_or("", |m| m.as_str()));
+        }
+        if let Some(c) = HDFC_IMPS.captures(text) {
+            return g(&c, 1);
+        }
+        // What follows the reference is the bank's own text.
+        let up = text.to_ascii_uppercase();
+        if up.starts_with("NEFT ") || up.starts_with("RTGS ") {
+            return String::new();
+        }
+    }
+    // An ICICI card: `UPI-<ref>-<shop>`. The shop is no remark.
+    if bank == "ICICI" && text.starts_with("UPI-") {
+        return String::new();
+    }
+    if let Some(c) = SLASH_UPI
+        .captures(text)
+        .or_else(|| UPI_ID_THIRD.captures(text))
+    {
+        return g(&c, 1).trim_end_matches('-').trim().to_string();
     }
     let Some(last) = LONG_DIGITS.find_iter(text).last() else {
         return String::new();
     };
-    let t = text[last.end()..]
+    text[last.end()..]
         .trim_start_matches(|c: char| c == '-' || c.is_whitespace())
         .trim()
-        .to_string();
-    if matches!(
-        t.to_uppercase().as_str(),
-        "" | "UPI" | "NO REMARK" | "NO REMARKS"
-    ) {
-        String::new()
-    } else {
-        t
-    }
+        .to_string()
 }
 
 /// The widget's `display_counterparty` name.
@@ -279,5 +356,97 @@ mod tests {
         assert_eq!(note("HDFC", "ACH D- 1234567890-LIC PREMIUM"), "LIC PREMIUM");
         assert!(boilerplate("no re"));
         assert!(!boilerplate("rent"));
+    }
+
+    #[test]
+    fn text_an_app_writes_is_no_remark() {
+        for r in [
+            "UPI",
+            "upi intent",
+            "Paid via CRED",
+            "SENT USING PAYTM U",
+            "PAYMENT FROM PHONE",
+            "Payment  from PhonePe",
+            "NA",
+            "...",
+            "-",
+        ] {
+            assert!(boilerplate(r), "{r}");
+        }
+        for r in [
+            "payment",
+            "order",
+            "payment from Asha",
+            "sent",
+            "cred bill",
+            "naan",
+            "money",
+        ] {
+            assert!(!boilerplate(r), "{r}");
+        }
+    }
+
+    #[test]
+    fn a_hyphen_in_the_upi_id_is_no_remark() {
+        let up = |end: &str| format!("UPI-ASHA NAIR-asha-1@okaxis-SBIN0001234-612345678901{end}");
+        assert_eq!(note("HDFC", &up("-UPI")), "");
+        assert_eq!(note("HDFC", &up("")), "");
+        assert_eq!(note("HDFC", &up("-PAYMENT FROM PHONE")), "");
+        assert_eq!(note("HDFC", &up("-dinner - Goa")), "dinner - Goa");
+        assert_eq!(note("HDFC", &up("-order 12345678")), "order 12345678");
+        assert_eq!(
+            note(
+                "HDFC",
+                "UPI-ANNE-MARIE D-anne@ybl-SBIN0001234-612345678901-UPI"
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn remarks_of_other_texts_and_banks() {
+        let none = [
+            (
+                "HDFC",
+                "NEFT CR-UTIB0001234-ACME LTD-ASHA NAIR-AXISN12345678901 NETBANK",
+            ),
+            ("HDFC", "IMPS-612345678901-RAVI K-UTIB-XXXXXXX1234-NA"),
+            ("ICICI", "UPI-612345678901-DEMO STORES"),
+            (
+                "ICICI",
+                "UPI/ASHA NAIR/asha@okaxis/UPI/AXIS BANK/612345678901/abc12",
+            ),
+            (
+                "SBI",
+                "TO TRANSFER-UPI/DR/412345678901/RAMESH K/SBIN/ramesh@oksbi/UPI--",
+            ),
+            ("AXIS", "UPI/P2A/512345678901/ASHA NAIR/UPI/HDFC BANK LTD"),
+            ("", "SOME SHOP PUNE"),
+        ];
+        for (b, t) in none {
+            assert_eq!(note(b, t), "", "{t}");
+        }
+        let some = [
+            ("HDFC", "IMPS-612345678901-RAVI K-UTIB-XXXXXXX1234-RENT DEC"),
+            (
+                "ICICI",
+                "UPI/ASHA NAIR/asha@okaxis/RENT DEC/AXIS BANK/612345678901/abc12",
+            ),
+            (
+                "SBI",
+                "TO TRANSFER-UPI/DR/412345678901/RAMESH K/SBIN/ramesh@oksbi/RENT DEC--",
+            ),
+            (
+                "AXIS",
+                "UPI/P2A/512345678901/ASHA NAIR/RENT DEC/HDFC BANK LTD",
+            ),
+            (
+                "AXIS",
+                "UPI/P2M/512345678901/SWIGGY/YES BANK/RENT DEC//P2V/",
+            ),
+        ];
+        for (b, t) in some {
+            assert_eq!(note(b, t), "RENT DEC", "{t}");
+        }
     }
 }

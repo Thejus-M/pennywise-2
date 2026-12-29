@@ -35,6 +35,7 @@
 	import FuelBack from '#lib/vehicles/FuelBack.svelte';
 	import VehicleTag from '#lib/vehicles/VehicleTag.svelte';
 	import { isPetrol } from '#lib/vehicles/vehicles.ts';
+	import WhyNoRule from '#lib/rules/WhyNoRule.svelte';
 	import RecurringForm from '#lib/recurring/RecurringForm.svelte';
 	import SplitLines from './SplitLines.svelte';
 
@@ -361,6 +362,8 @@
 			<button type="button" class="morebtn" aria-expanded={more} onclick={toggleMore}>{more ? 'Less' : 'More'}<Icon name={more ? 'up' : 'down'} size={14} /></button>
 		</div>
 		{#if t.ai && !reviewing}<AiLine {t} />{/if}
+		<!-- Only the AI's category, or none: the rules may have missed it. -->
+		{#if !store.offline && (!t.category || (t.ai && !t.ai.change)) && !t.split}<WhyNoRule {t} />{/if}
 	{/if}
 
 	{#if noteShown || noting || more}

@@ -99,6 +99,7 @@ routes! {
     GET "/api/v1/views/goods" Vault api::goods;
     GET "/api/v1/views/activity" Vault api::activity;
     GET "/api/v1/views/rules" Vault api::rules;
+    GET "/api/v1/views/rules/why/{id}" Vault api::rules_why;
     POST "/api/v1/views/rules/preview" Vault api::rules_preview;
     GET "/api/v1/views/trips" Vault api::trips;
     GET "/api/v1/views/vehicles" Vault vehicles::list;

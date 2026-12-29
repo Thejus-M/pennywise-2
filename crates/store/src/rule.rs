@@ -5,8 +5,8 @@
 
 use crate::command::CmdError;
 use crate::{NOW_SQL, new_id};
-use pennywise_core::rule::{Facts, Rule};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use pennywise_core::rule::{Facts, Miss, Rule};
+use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -271,13 +271,19 @@ pub struct RuleView {
     pub rule: Rule,
     /// Payments this rule decides today.
     pub matches: i64,
+    /// Its category was hidden or removed: the user has to choose another one.
+    pub broken: bool,
 }
 
 /// Every rule (also switched off), in order, with how many payments each decides.
 pub fn list(conn: &Connection) -> crate::Result<Vec<RuleView>> {
     let mut st = conn.prepare(
         "SELECT r.id, r.name, r.position, r.enabled, r.cond, r.act, \
-         (SELECT count(*) FROM d_rule_hit h WHERE h.rule_id = r.id) \
+         (SELECT count(*) FROM d_rule_hit h WHERE h.rule_id = r.id), \
+         json_extract(r.act, '$.category_id') IS NOT NULL AND NOT EXISTS ( \
+           SELECT 1 FROM category c LEFT JOIN category p ON p.id = c.parent_id \
+           WHERE c.id = json_extract(r.act, '$.category_id') AND c.deleted_at IS NULL AND c.archived_at IS NULL \
+           AND p.deleted_at IS NULL AND p.archived_at IS NULL) \
          FROM custom_rule r WHERE r.deleted_at IS NULL ORDER BY r.position, r.created_at, r.id",
     )?;
     let rows = st
@@ -290,12 +296,14 @@ pub fn list(conn: &Connection) -> crate::Result<Vec<RuleView>> {
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
                 r.get(6)?,
+                r.get(7)?,
             ))
         })?
-        .collect::<rusqlite::Result<Vec<(String, String, i64, bool, String, String, i64)>>>()?;
+        .collect::<rusqlite::Result<Vec<(String, String, i64, bool, String, String, i64, bool)>>>(
+        )?;
     Ok(rows
         .into_iter()
-        .filter_map(|(id, name, position, enabled, c, a, matches)| {
+        .filter_map(|(id, name, position, enabled, c, a, matches, broken)| {
             Some(RuleView {
                 id,
                 name,
@@ -306,6 +314,7 @@ pub fn list(conn: &Connection) -> crate::Result<Vec<RuleView>> {
                     act: serde_json::from_str(&a).ok()?,
                 },
                 matches,
+                broken,
             })
         })
         .collect())
@@ -329,77 +338,145 @@ pub struct Preview {
     pub examples: Vec<Example>,
 }
 
+/// A payment as a rule sees it, from the tables.
+struct Row {
+    id: String,
+    account: String,
+    amount: i64,
+    text: String,
+    rail: String,
+    on: String,
+    added_at: String,
+    note: String,
+    bank: String,
+    names: String,
+    /// The category the user picked by hand.
+    hand: bool,
+    category: Option<String>,
+}
+
+impl Row {
+    fn facts(&self) -> Facts<'_> {
+        Facts {
+            account_id: &self.account,
+            bank: pennywise_core::display::bank_code(&self.bank),
+            amount_minor: self.amount,
+            text: &self.text,
+            payee: &self.names,
+            rail: &self.rail,
+            date: &self.on,
+            added_at: &self.added_at,
+            note: &self.note,
+        }
+    }
+}
+
+/// Every payment, newest first, or only one.
+fn rows(conn: &Connection, only: Option<&str>) -> R<Vec<Row>> {
+    let mut st = conn.prepare(
+        "SELECT t.id, t.account_id, t.amount_minor, t.text, t.rail, t.booked_on, t.created_at, \
+         coalesce(u.note, ''), coalesce(a.institution, a.name), \
+         (SELECT p.name FROM payee p WHERE p.id = u.payee_id), \
+         (SELECT p.name FROM d_txn d JOIN payee p ON p.id = d.payee_id WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1), \
+         u.category_id IS NOT NULL, \
+         (SELECT d.category_id FROM d_txn d WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1) \
+         FROM txn t JOIN account a ON a.id = t.account_id \
+         LEFT JOIN txn_user u ON u.txn_id = t.id AND u.deleted_at IS NULL \
+         WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
+         AND (?1 IS NULL OR t.id = ?1) \
+         ORDER BY t.booked_on DESC, t.id DESC",
+    )?;
+    let rows = st
+        .query_map([only], |r| {
+            let (text, bank): (String, String) = (r.get(3)?, r.get(8)?);
+            let (picked, known): (Option<String>, Option<String>) = (r.get(9)?, r.get(10)?);
+            Ok(Row {
+                id: r.get(0)?,
+                account: r.get(1)?,
+                amount: r.get(2)?,
+                names: names(&bank, &text, &[picked.as_deref(), known.as_deref()]),
+                text,
+                rail: r.get(4)?,
+                on: r.get(5)?,
+                added_at: r.get(6)?,
+                note: r.get(7)?,
+                bank,
+                hand: r.get(11)?,
+                category: r.get(12)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
 /// What a draft rule would match among today's payments. Reads only.
 pub fn preview(conn: &Connection, rule: &Rule) -> R<Preview> {
     rule.check().map_err(rejected)?;
-    let mut st = conn.prepare(
-        "SELECT t.id, t.account_id, t.amount_minor, t.text, t.rail, t.booked_on, \
-         coalesce((SELECT p.name FROM txn_user u JOIN payee p ON p.id = u.payee_id \
-                   WHERE u.txn_id = t.id AND u.deleted_at IS NULL), ''), \
-         EXISTS (SELECT 1 FROM txn_user u WHERE u.txn_id = t.id AND u.deleted_at IS NULL AND u.category_id IS NOT NULL), \
-         (SELECT d.category_id FROM d_txn d WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1), \
-         (SELECT coalesce(a.institution, a.name) FROM account a WHERE a.id = t.account_id), \
-         (SELECT p.name FROM d_txn d JOIN payee p ON p.id = d.payee_id WHERE d.txn_id = t.id ORDER BY d.line_no LIMIT 1) \
-         FROM txn t WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' \
-         ORDER BY t.booked_on DESC, t.id DESC",
-    )?;
     let mut out = Preview {
         matches: 0,
         protected: 0,
         examples: Vec::new(),
     };
-    let rows = st.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, bool>(7)?,
-            r.get::<_, Option<String>>(8)?,
-            r.get::<_, String>(9)?,
-            r.get::<_, Option<String>>(10)?,
-        ))
-    })?;
-    for row in rows {
-        let (id, account, amount, text, rail, on, payee, hand, cat, bank, known) = row?;
-        let payee = names(&bank, &text, &[Some(&payee), known.as_deref()]);
-        let note: String = conn
-            .query_row(
-                "SELECT coalesce(note, '') FROM txn_user WHERE txn_id = ?1 AND deleted_at IS NULL",
-                [&id],
-                |r| r.get(0),
-            )
-            .optional()?
-            .unwrap_or_default();
-        let f = Facts {
-            account_id: &account,
-            amount_minor: amount,
-            text: &text,
-            payee: &payee,
-            rail: &rail,
-            date: &on,
-            added_at: "",
-            note: &note,
-        };
-        if !rule.matches(&f) {
+    for row in rows(conn, None)? {
+        if !rule.matches(&row.facts()) {
             continue;
         }
         out.matches += 1;
-        if hand {
-            out.protected += 1;
-        }
+        out.protected += i64::from(row.hand);
         if out.examples.len() < 5 {
             out.examples.push(Example {
-                txn_id: id,
-                text,
-                amount_minor: amount,
-                booked_on: on,
-                category_id: cat,
+                txn_id: row.id,
+                text: row.text,
+                amount_minor: row.amount,
+                booked_on: row.on,
+                category_id: row.category,
             });
         }
     }
     Ok(out)
+}
+
+/// A rule that nearly fits a payment, and the one condition that stops it.
+#[derive(Debug, Serialize)]
+pub struct WhyNot {
+    pub rule_id: String,
+    pub name: String,
+    pub miss: Miss,
+}
+
+/// The rules that would give this payment a category but for one condition. Only for a payment
+/// that has none, or only the AI's, and that a rule may file (no transfer, refund or split).
+/// None: there is no such payment.
+pub fn why_not(conn: &Connection, txn_id: &str) -> crate::Result<Option<Vec<WhyNot>>> {
+    let Some(row) = rows(conn, Some(txn_id))
+        .map_err(|e| crate::Error::Invalid(e.to_string()))?
+        .pop()
+    else {
+        return Ok(None);
+    };
+    let open: bool = conn.query_row(
+        "SELECT count(*) = 1 AND sum(d.category_id IS NULL OR (d.cat_source = 'guess' AND NOT d.reviewed)) = 1 \
+         AND sum(coalesce(d.flow, '') IN ('transfer', 'refund')) = 0 \
+         AND NOT EXISTS (SELECT 1 FROM txn_alloc x WHERE x.txn_id = ?1 AND x.deleted_at IS NULL) \
+         FROM d_txn d WHERE d.txn_id = ?1",
+        [txn_id],
+        |r| Ok(r.get::<_, Option<bool>>(0)?.unwrap_or(false)),
+    )?;
+    if !open {
+        return Ok(Some(Vec::new()));
+    }
+    let f = row.facts();
+    let near = list(conn)?
+        .into_iter()
+        .filter(|r| r.enabled && !r.broken && r.rule.act.category_id.is_some())
+        .filter_map(|r| {
+            Some(WhyNot {
+                miss: r.rule.near(&f)?,
+                rule_id: r.id,
+                name: r.name,
+            })
+        })
+        .take(3)
+        .collect();
+    Ok(Some(near))
 }
