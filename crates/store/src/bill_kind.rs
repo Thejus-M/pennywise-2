@@ -264,21 +264,45 @@ fn no_dashboard(d: &Value) -> bool {
 }
 
 /// Dashboards with nothing on them that the app itself found, and that no reader looked at as a
-/// bill yet (`trip.paper`). A pump's slip was read so until 2026-12-29. Newest first.
+/// bill yet (`trip.paper`). A pump's slip was read so until 2026-12-29. Newest first; one that the
+/// reader failed on (it was off, or no model answered) comes last, at the next start again.
 pub fn empty_dashboards(conn: &Connection) -> crate::Result<Vec<String>> {
     Ok(conn
         .prepare(
-            "SELECT id FROM bill b WHERE deleted_at IS NULL AND state = 'read' AND error IS NULL AND filed_as IS NULL \
+            "SELECT id FROM bill b WHERE deleted_at IS NULL AND state = 'read' AND filed_as IS NULL \
              AND json_extract(details, '$.kind') = 'petrol' AND json_type(details, '$.kind_set') IS NULL \
              AND json_array_length(coalesce(json_extract(details, '$.edited'), '[]')) = 0 \
              AND json_type(details, '$.trip.paper') IS NULL \
              AND coalesce(json_extract(details, '$.trip.trip_tenths'), json_extract(details, '$.trip.odometer_km'), \
               json_extract(details, '$.trip.fuel_bars')) IS NULL \
              AND NOT EXISTS (SELECT 1 FROM bill_page p WHERE p.page_id = b.id AND p.deleted_at IS NULL) \
-             ORDER BY created_at DESC",
+             ORDER BY error IS NOT NULL, created_at DESC",
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+/// A pump's slip left this payment. A dashboard that the app put there (often by that slip alone) looks
+/// again: the payment's own words can still tell, or the slip's new payment.
+pub(crate) fn slip_left(tx: &Transaction, slip: &str, txn: Option<&str>) -> R<()> {
+    let Some(txn) = txn else { return Ok(()) };
+    if !details(tx, slip)?["fuel"].is_object() {
+        return Ok(());
+    }
+    let beside: Vec<String> = tx
+        .prepare(
+            "SELECT id FROM bill WHERE txn_id = ?1 AND id <> ?2 AND link_state = 'linked' AND source = 'auto' \
+             AND deleted_at IS NULL AND state = 'read' AND json_extract(details, '$.kind') = 'petrol'",
+        )?
+        .query_map([txn, slip], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in beside {
+        if !crate::bill::in_locked_period(tx, &id)? {
+            crate::bill::put_link(tx, &id, "none", None)?;
+            crate::bill::find_payment(tx, &id)?;
+        }
+    }
+    Ok(())
 }
 
 /// The dashboards that wait look again: a pump's slip that got its payment tells of a fill.
@@ -314,7 +338,9 @@ fn fuel_on(tx: &Transaction, day: &str, not: Option<&str>) -> R<Vec<(String, Opt
              LEFT JOIN category c ON c.id = d.category_id \
              WHERE t.deleted_at IS NULL AND t.merged_into IS NULL AND t.status <> 'void' AND t.amount_minor < 0 \
              AND (t.booked_on = ?1 OR EXISTS (SELECT 1 FROM bill s WHERE s.txn_id = t.id AND s.link_state = 'linked' \
-              AND s.deleted_at IS NULL AND s.bill_on = ?1 AND json_type(s.details, '$.fuel') = 'object')) \
+              AND s.deleted_at IS NULL AND json_type(s.details, '$.fuel') = 'object' \
+              AND ?1 = CASE WHEN EXISTS (SELECT 1 FROM json_each(s.details, '$.edited') e WHERE e.value = 'date') THEN s.bill_on \
+                ELSE coalesce(substr(json_extract(s.details, '$.printed_on'), 1, 10), s.bill_on) END)) \
              AND t.id IS NOT ?2 ORDER BY t.rowid",
         )?
         .query_map(params![day, not], |r| {

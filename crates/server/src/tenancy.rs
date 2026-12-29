@@ -414,17 +414,21 @@ pub(crate) fn unlock(st: &AppState, who: &Unlocked) -> ApiResult<()> {
     Ok(())
 }
 
-/// Get a vault's main file (or its photos) into memory, see [`Vault::read_ahead`]. One file at a time,
-/// because two at once on one disk are slower than one after the other; not again within two minutes.
+/// Get a vault's main file (or its photos) into memory, see [`Vault::read_ahead`]; not again within two
+/// minutes. Each file has a lock of its own: a login waits for its own file, never for the photos or
+/// for the vault of somebody else.
 fn read_ahead(st: &AppState, vault_id: &str, photos: bool) {
-    static DONE: Mutex<Option<HashMap<(String, bool), Instant>>> = Mutex::new(None);
-    let mut done = DONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let done = done.get_or_insert_default();
-    let key = (vault_id.to_string(), photos);
-    if done
-        .get(&key)
-        .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
-    {
+    type Last = Arc<Mutex<Option<Instant>>>;
+    static FILES: Mutex<Option<HashMap<(String, bool), Last>>> = Mutex::new(None);
+    let file = FILES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_default()
+        .entry((vault_id.to_string(), photos))
+        .or_default()
+        .clone();
+    let mut last = file.lock().unwrap_or_else(PoisonError::into_inner);
+    if last.is_some_and(|t| t.elapsed() < Duration::from_secs(120)) {
         return;
     }
     let t = Instant::now();
@@ -435,7 +439,7 @@ fn read_ahead(st: &AppState, vault_id: &str, photos: bool) {
         }
         Err(e) => tracing::warn!(error = %e, "a vault could not be read ahead"),
     }
-    done.insert(key, Instant::now());
+    *last = Some(Instant::now());
 }
 
 /// Somebody is at the door (the server starts, a login page opens): read the vaults ahead that are not

@@ -5640,3 +5640,73 @@ fn the_category_scan_says_whether_it_changed_a_payment() {
     assert_eq!(scan(&mut v)["changed"], true);
     assert_eq!(scan(&mut v)["changed"], false);
 }
+
+/// Hunt 17: a slip and a dashboard never take a payment of another day by themselves, and the
+/// dashboard goes with the slip that brought it.
+#[test]
+fn a_slip_of_another_day_only_asks_and_its_dashboard_goes_with_it() {
+    const NEXT: &str = "UPI/DEMO FUELS/next";
+    const OWN: &str = "UPI/DEMO HILLTOP/own";
+    let next = ("2026-12-09", -300_00, NEXT);
+    let own = ("2026-12-01", -300_00, OWN);
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    more(&mut v, &conn, &[next]);
+    // Printed on the 1st, the photo is of the 9th, and only the next fill is there.
+    let mut d = slip_of(None);
+    d["printed_on"] = json!("2026-12-01");
+    let slip = kind(&mut v, Some(300.0), Some("2026-12-09"), d);
+    assert_eq!(bill_state(&v, &slip).0, "suggested");
+    more(&mut v, &conn, &[own, next]);
+    let (own, next) = (v.txn_id(OWN), v.txn_id(NEXT));
+    assert_eq!(bill_state(&v, &slip), ("linked".into(), Some(own.clone())));
+    // A dashboard of the photo's day is not of that slip; one of the slip's own day is.
+    let dash = json!({ "kind": "petrol", "trip": { "trip_tenths": 51_500, "trip_sure": true, "time": null } });
+    let ninth = kind(&mut v, None, Some("2026-12-09"), dash.clone());
+    assert_eq!(bill_state(&v, &ninth).1, Some(next.clone()));
+    let first = kind(&mut v, None, Some("2026-12-01"), dash);
+    let on_own = ("linked".to_string(), Some(own.clone()));
+    assert_eq!(bill_state(&v, &first), on_own);
+    // The payment's words say nothing of petrol: only the slip did.
+    let link = json!({ "id": slip, "txn_id": next });
+    for (name, args) in [
+        ("bill.unlink", json!({ "id": slip })),
+        ("bill.remove", json!({ "id": slip })),
+        ("bill.link", link),
+    ] {
+        let (cmd, _) = v.run(name, args).unwrap();
+        assert_ne!(bill_state(&v, &first).1, Some(own.clone()), "{name}");
+        v.healthy();
+        v.run("undo", json!({ "target": cmd })).unwrap();
+        assert_eq!(bill_state(&v, &first), on_own, "{name} undone");
+        assert_eq!(bill_state(&v, &slip), on_own, "{name} undone");
+        v.healthy();
+    }
+}
+
+/// "Read it as a bill" finds no total: the payment stays. And a reader that was off is asked again.
+#[test]
+fn a_poor_second_reading_loses_nothing() {
+    let (mut v, _) = bank_with(&[("2026-12-09", -450_00, "UPI/DEMO FUELS/b")]);
+    let trip = json!({ "kind": "petrol", "trip": { "trip_tenths": 10, "trip_sure": true } });
+    let a = kind(&mut v, None, Some("2026-12-09"), trip);
+    let on = ("linked".to_string(), Some(v.txn_id("UPI/DEMO FUELS/b")));
+    assert_eq!(bill_state(&v, &a), on);
+    v.run("bill.kind", json!({ "id": a, "kind": "bill" }))
+        .unwrap();
+    v.run(
+        "bill.read",
+        json!({ "id": a, "details": { "kind": "bill" } }),
+    )
+    .unwrap();
+    assert_eq!(bill_state(&v, &a), on);
+    let none = json!({ "kind": "petrol", "trip": { "trip_tenths": null, "odometer_km": null, "fuel_bars": null } });
+    let b = kind(&mut v, None, Some("2026-12-09"), none);
+    v.run("bill.failed", json!({ "id": b, "error": "no model" }))
+        .unwrap();
+    let waits = pennywise_store::bill_kind::empty_dashboards(&v.v.main).unwrap();
+    assert_eq!(waits, [b]);
+}

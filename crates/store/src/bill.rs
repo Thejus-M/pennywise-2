@@ -300,11 +300,12 @@ pub fn read(tx: &Transaction, a: &Read) -> R<Value> {
     }
     if link_state == "linked" {
         // The app chose that payment for a dashboard, by its day alone. It is a bill now: its total tells.
+        // With no total nothing better can be found, so the payment stays.
         let guessed = old["trip"].is_object()
             && !new("trip")
             && !locked
             && tx.query_row(
-                "SELECT source IS 'auto' FROM bill WHERE id = ?1",
+                "SELECT source IS 'auto' AND total_minor IS NOT NULL FROM bill WHERE id = ?1",
                 [&a.id],
                 |r| r.get(0),
             )?;
@@ -573,10 +574,16 @@ fn link_one(
     };
     // Pennywise 1's strict rules first (only payments with no bill, not transfers).
     let mut seen = None;
+    // The slip says its day: a payment of the photo's day can be the next fill, so it is only a question.
+    let mut other_day = None;
     for x in &days {
         let txns = look(Some(*x), core::MAX_DAYS)?;
         b.day = Some(*x);
         if let Some((t, how)) = core::strict_pick(&b, &free(&txns)) {
+            if first.is_some_and(|f| f != *x) {
+                other_day.get_or_insert(t.to_string());
+                continue;
+            }
             tx.execute(
                 &format!(
                     "UPDATE bill SET link_state = 'linked', txn_id = ?2, certainty = 3, source = 'auto', \
@@ -608,6 +615,9 @@ fn link_one(
         && exact(t)
     {
         return put_link(tx, id, "suggested", Some((t, core::certainty(*s).into())));
+    }
+    if let Some(t) = &other_day {
+        return put_link(tx, id, "suggested", Some((t, 1)));
     }
     // The exact amount further away says more than another amount near by. Not for petrol: the
     // same round amount is paid at every fill.
@@ -1068,6 +1078,7 @@ pub(crate) fn whole_bill(tx: &Transaction, id: &str) -> R<(String, Option<String
 pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
     whole_bill(tx, &a.id)?;
     live_txn(tx, &a.txn_id)?;
+    let (_, before) = live_bill(tx, &a.id)?;
     tx.execute(
         &format!(
             "UPDATE bill SET link_state = 'linked', txn_id = ?2, certainty = 3, source = 'user', filed_as = NULL, \
@@ -1075,6 +1086,9 @@ pub fn link(tx: &Transaction, a: &Link) -> R<Value> {
         ),
         params![a.id, a.txn_id],
     )?;
+    if before.as_ref() != Some(&a.txn_id) {
+        crate::bill_kind::slip_left(tx, &a.id, before.as_deref())?;
+    }
     after_link(tx, &a.id)?;
     Ok(json!({ "id": a.id }))
 }
@@ -1105,6 +1119,7 @@ pub fn unlink(tx: &Transaction, a: &BillId) -> R<Value> {
         ),
         params![a.id, txn],
     )?;
+    crate::bill_kind::slip_left(tx, &a.id, txn.as_deref())?;
     Ok(json!({ "id": a.id }))
 }
 
@@ -1151,12 +1166,13 @@ pub fn file(tx: &Transaction, a: &File) -> R<Value> {
 
 /// `bill.remove`: the bill is hidden (soft); undo brings it back.
 pub fn remove(tx: &Transaction, a: &BillId) -> R<Value> {
-    live_bill(tx, &a.id)?;
+    let (_, txn) = live_bill(tx, &a.id)?;
     crate::bill_page::on_remove(tx, &a.id)?;
     tx.execute(
         &format!("UPDATE bill SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE id = ?1"),
         [&a.id],
     )?;
+    crate::bill_kind::slip_left(tx, &a.id, txn.as_deref())?;
     Ok(json!({ "id": a.id }))
 }
 
