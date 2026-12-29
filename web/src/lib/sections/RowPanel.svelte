@@ -34,7 +34,8 @@
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import FuelBack from '#lib/vehicles/FuelBack.svelte';
 	import VehicleTag from '#lib/vehicles/VehicleTag.svelte';
-	import { isPetrol } from '#lib/vehicles/vehicles.ts';
+	import FuelCard from '#lib/vehicles/FuelCard.svelte';
+	import { fuelPhotos, isPetrol } from '#lib/vehicles/vehicles.ts';
 	import WhyNoRule from '#lib/rules/WhyNoRule.svelte';
 	import RecurringForm from '#lib/recurring/RecurringForm.svelte';
 	import SplitLines from './SplitLines.svelte';
@@ -118,7 +119,10 @@
 		if (!more && store.infoId === own.id) store.infoId = null;
 	}
 	/** The other photos of this payment: a UPI screen, a petrol dashboard. */
-	const others = $derived<any[]>((store.receiptsByTxn[t.id] ?? []).filter((r: any) => r.id !== receipt?.id));
+	/** A petrol payment: one card tells its slip, its dashboard and its vehicle. */
+	const fuel = $derived(out && !isLeg ? fuelPhotos(t, store.receiptsByTxn[t.id] ?? []) : null);
+	const inCard = $derived((r: any) => !!r && (r.id === fuel?.slip?.id || r.id === fuel?.dash?.id));
+	const others = $derived<any[]>((store.receiptsByTxn[t.id] ?? []).filter((r: any) => r.id !== receipt?.id && !inCard(r)));
 	const items = $derived((receipt?.items ?? []).length);
 	const split = $derived<any>(t.split ?? null);
 	// The avatar fan: everyone on the split or picked on the bill, "You" first.
@@ -369,11 +373,12 @@
 	{#if noteShown || noting || more}
 		<div class="note" class:empty={!noteShown}><TxnMark kind="note" size={18} /><div>{@render noteField()}</div></div>
 	{/if}
-	{#if out && !isLeg && !reviewing}<FuelBack {t} /><VehicleTag {t} bind:picking={onVehicle} />{/if}
+	{#if out && !isLeg && !reviewing}{#if fuel}<FuelCard {t} photos={fuel} bind:picking={onVehicle} />{:else}<FuelBack {t} /><VehicleTag {t} bind:picking={onVehicle} />{/if}{/if}
 	{#if folds && more}<div class="edit" transition:slide={{ duration: reduced() ? 0 : 240, easing: quintOut }}>{@render facts()}{@render doing()}</div>{/if}
 	{#if !folds}{@render facts()}{@render state()}{/if}
 
-	{#if receipt && side}
+	{#if inCard(receipt)}<!-- the petrol card tells it -->
+	{:else if receipt && side}
 		<section>
 			<div class="top"><h3>{kindOf(receipt).label}{#if items}{' · '}{items} {items === 1 ? 'item' : 'items'}{/if}</h3>
 				<span class="acts"><Button small kind="quiet" onclick={() => store.openViewer(receipt.id)}>Open</Button><Menu items={billMenu} label="More about the bill" /></span></div>

@@ -142,7 +142,7 @@
 	<h3>From your payments</h3>
 	<ul>{#each paidShown as p, i (p.name)}{@render row(p, i + (isNew ? 1 : 0) + fresh.length + before.length, p.lastDate ? day(p.lastDate) : '')}{/each}</ul>
 	{#if paidShown.length < paid.length}<Button kind="quiet" onclick={() => (all = true)}>Show all {paid.length}</Button>{/if}
-{:else if none && !store.failed.includes('people') && !q}
+{:else if none && !on.length && !store.failed.includes('people') && !q}
 	<p class="hint first">Type the name of the first person.</p>
 {/if}
 

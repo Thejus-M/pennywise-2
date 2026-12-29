@@ -1,5 +1,6 @@
 // The user's vehicles: which payments are petrol, and what a vehicle costs. Pure functions.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { noDashboard } from '#lib/receipts/kinds.ts';
 import type { IconName } from '#lib/ui/Icon.svelte';
 
 export type Vehicle = {
@@ -17,7 +18,7 @@ export const iconOf = (kind: string): IconName => KINDS.find((k) => k.id === kin
 export const photoOf = (v: Vehicle): string => (v.picture ? `/api/v1/vehicles/${v.id}/photo?v=${v.picture}` : '');
 
 /** The model, the year and the number plate, whatever is known. */
-export const lineOf = (v: Vehicle): string => [v.model, v.year, v.plate].filter(Boolean).join(' · ');
+export const lineOf = (v: Vehicle): string => [v.model?.trim().toLowerCase() === v.name.trim().toLowerCase() ? null : v.model, v.year, v.plate].filter(Boolean).join(' · ');
 const STATES: Record<string, string> = {
 	AN: 'Andaman and Nicobar', AP: 'Andhra Pradesh', AR: 'Arunachal Pradesh', AS: 'Assam', BR: 'Bihar', CG: 'Chhattisgarh', CH: 'Chandigarh', DD: 'Dadra, Nagar Haveli, Daman and Diu',
 	DL: 'Delhi', GA: 'Goa', GJ: 'Gujarat', HP: 'Himachal Pradesh', HR: 'Haryana', JH: 'Jharkhand', JK: 'Jammu and Kashmir', KA: 'Karnataka', KL: 'Kerala', LA: 'Ladakh', LD: 'Lakshadweep',
@@ -38,6 +39,18 @@ export const factsOf = (v: Vehicle): string => [FUELS.find(([id]) => id === v.fu
 export function isPetrol(t: any, receipts: any[] = []): boolean {
 	if (!(t.amount < 0) || t.transferId || t.transferSelf || t.refundOf !== undefined || /surcharge/i.test(t.merchant ?? '')) return false;
 	return /\b(petrol|fuel|diesel)\b/i.test(`${t.category ?? ''} ${t.subcategory ?? ''}`) || receipts.some((r) => r.kind === 'petrol' || !!r.fuel);
+}
+
+/** The photos that the petrol card tells: the pump's slip and the dashboard, each when it was read. */
+export type FuelPhotos = { slip: any | null; dash: any | null };
+/** Null: nothing for a card, the payment shows as any other one. */
+export function fuelPhotos(t: any, bills: any[]): FuelPhotos | null {
+	if (!isPetrol(t, bills)) return null;
+	const read = bills.filter((r) => !r.scanning && r.readState !== 'failed');
+	// A slip with more than the petrol on it (oil, a bottle of water) shows as the bill it is.
+	const slip = read.find((r) => r.kind !== 'petrol' && r.fuel && (r.items ?? []).length <= 1) ?? null;
+	const dash = read.find((r) => r.kind === 'petrol' && !noDashboard(r)) ?? null;
+	return slip || dash || t.fuelBack ? { slip, dash } : null;
 }
 
 const paise = (n: number) => Math.round(n * 100) / 100;
