@@ -5,9 +5,11 @@
 //! yes (`guess.accept`) or no. Every answer is checked again here against the vault's real categories and the sign of
 //! the payment, so a name the model made up never reaches the ledger.
 
+use pennywise_core::display;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap};
 
 /// The flows a guess may never touch: the money is not spending or income.
 const NOT_GUESSED: &str = "('transfer', 'lent', 'repaid', 'refund', 'reimbursement', 'loan_disbursal', 'adjustment', 'borrowed')";
@@ -22,9 +24,19 @@ const NOTED_DAYS: i64 = 90;
 const OVER: &str = "CASE WHEN d.category_id IS NOT NULL AND d.cat_source <> 'guess' \
      THEN d.category_id || ':' || d.cat_source END";
 
+/// The name in `category_guess.model` of a category taken from the user's own
+/// earlier picks, not from a model.
+const PAST: &str = "past";
+
+/// A UPI id that this many payees share belongs to a payment company.
+const GATEWAY: usize = 3;
+
 /// The payments to ask about on our own, newest first, never a transfer, a
 /// split or a voided one:
 /// - no category yet, and never asked before;
+/// - no category, asked with no answer, and there are new facts since: a note,
+///   a bill, another pick of the user for this payee (`facts`). What was asked
+///   before facts were kept is asked once more when it is not old;
 /// - a note (the user's own, else the payer's UPI remark) the model has not
 ///   read, also when a rule, a receipt or the user gave a category;
 /// - an old guess that never said why.
@@ -40,6 +52,10 @@ pub fn candidates(conn: &Connection, limit: usize) -> crate::Result<Vec<Value>> 
     )?;
     rows.retain(|(_, a)| match (&a.asked, a.note.is_empty()) {
         (None, no_note) => a.over.is_none() || !no_note,
+        (Some(_), _) if a.unanswered && a.over.is_none() && a.facts_seen.is_some() => {
+            a.facts_seen.as_deref() != Some(a.facts.as_str())
+        }
+        (Some(_), _) if a.unanswered && a.over.is_none() && a.recent && !a.rejected => true,
         // Asked before this column existed: only a guess with no reason.
         (Some(None), _) => a.no_reason,
         (Some(Some(seen)), no_note) => !no_note && *seen != a.note,
@@ -67,9 +83,376 @@ struct Ask {
     asked: Option<Option<String>>,
     /// A guess in use that never said why.
     no_reason: bool,
+    /// Asked, and no answer is in use.
+    unanswered: bool,
+    /// The user said no to an answer.
+    rejected: bool,
+    recent: bool,
+    /// What there is to know now, and what there was when it was asked.
+    facts: String,
+    facts_seen: Option<String>,
+}
+
+/// Every payment of the vault, to find those with the same payee or the same UPI id.
+struct Ledger {
+    all: Vec<Pay>,
+    by_id: HashMap<String, usize>,
+    by_payee: HashMap<String, Vec<usize>>,
+    by_upi: HashMap<String, Vec<usize>>,
+}
+
+struct Pay {
+    id: String,
+    on: String,
+    amount: i64,
+    payee: Option<String>,
+    upi: Option<String>,
+    /// Its category, its name, and whether the user picked it for this payment.
+    category: Option<(String, String)>,
+    picked: bool,
+    note: String,
+}
+
+/// Who a payment is with: the payee it has, else the name in the bank's text.
+fn payee_of(known: Option<String>, text: &str) -> Option<String> {
+    known.or_else(|| pennywise_core::payee::parse(text).map(|p| format!("key:{}", p.key)))
+}
+
+impl Ledger {
+    fn load(conn: &Connection) -> crate::Result<Ledger> {
+        let mut st = conn.prepare(
+            "SELECT d.txn_id, d.booked_on, d.amount_minor, d.payee_id, t.text, \
+              CASE WHEN d.cat_source <> 'guess' THEN d.category_id END, \
+              (SELECT coalesce(cp.name || ' / ', '') || c.name FROM category c LEFT JOIN category cp ON cp.id = c.parent_id \
+               WHERE c.id = d.category_id), \
+              d.cat_source = 'txn', trim(coalesce(u.note, '')), coalesce(a.institution, a.name) \
+             FROM d_txn d JOIN txn t ON t.id = d.txn_id JOIN account a ON a.id = t.account_id \
+             LEFT JOIN txn_user u ON u.txn_id = d.txn_id AND u.deleted_at IS NULL \
+             WHERE d.line_no = 0 AND d.amount_minor <> 0 ORDER BY d.booked_on DESC, d.txn_id DESC",
+        )?;
+        let all = st
+            .query_map([], |r| {
+                let text: String = r.get(4)?;
+                let cat: Option<String> = r.get(5)?;
+                let note: String = r.get(8)?;
+                let bank: String = r.get(9)?;
+                Ok(Pay {
+                    id: r.get(0)?,
+                    on: r.get(1)?,
+                    amount: r.get(2)?,
+                    payee: payee_of(r.get(3)?, &text),
+                    upi: display::upi_id(&text),
+                    category: cat.zip(r.get::<_, Option<String>>(6)?),
+                    picked: r.get(7)?,
+                    note: if note.is_empty() {
+                        display::note(display::bank_code(&bank), &text)
+                    } else {
+                        note
+                    },
+                })
+            })?
+            .collect::<Result<Vec<Pay>, _>>()?;
+        let mut by_payee: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_upi: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_id = HashMap::new();
+        for (i, p) in all.iter().enumerate() {
+            by_id.insert(p.id.clone(), i);
+            if let Some(k) = &p.payee {
+                by_payee.entry(k.clone()).or_default().push(i);
+            }
+            if let Some(k) = &p.upi {
+                by_upi.entry(k.clone()).or_default().push(i);
+            }
+        }
+        by_upi.retain(|_, v| {
+            let who: BTreeSet<_> = v.iter().map(|i| &all[*i].payee).collect();
+            who.len() < GATEWAY
+        });
+        Ok(Ledger {
+            all,
+            by_id,
+            by_payee,
+            by_upi,
+        })
+    }
+
+    fn get(&self, id: &str) -> Option<&Pay> {
+        self.by_id.get(id).map(|i| &self.all[*i])
+    }
+
+    /// The other payments with the same payee or UPI id and the money in the
+    /// same direction, newest first.
+    fn others(&self, id: &str) -> Vec<&Pay> {
+        let Some(me) = self.get(id) else {
+            return Vec::new();
+        };
+        let of = |m: &HashMap<String, Vec<usize>>, k: &Option<String>| {
+            k.as_ref()
+                .and_then(|k| m.get(k))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut at: BTreeSet<usize> = of(&self.by_payee, &me.payee).into_iter().collect();
+        at.extend(of(&self.by_upi, &me.upi));
+        at.into_iter()
+            .map(|i| &self.all[i])
+            .filter(|p| p.id != id && (p.amount < 0) == (me.amount < 0))
+            .collect()
+    }
+}
+
+/// The categories the user picked by hand on these payments.
+fn picks(others: &[&Pay]) -> BTreeSet<String> {
+    others
+        .iter()
+        .filter(|p| p.picked)
+        .filter_map(|p| p.category.as_ref().map(|(id, _)| id.clone()))
+        .collect()
+}
+
+/// Did this change touch a pick of the user, the payee of a picked payment, or
+/// take a payment away? Then every payment that waits for a category is looked at.
+pub(crate) fn picks_changed(tx: &rusqlite::Transaction, before: i64) -> crate::Result<bool> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM history WHERE seq > ?1 AND ( \
+              (tbl = 'txn_user' \
+               AND (json_extract(old, '$.category_id') IS NOT json_extract(new, '$.category_id') \
+                OR (coalesce(json_extract(new, '$.category_id'), json_extract(old, '$.category_id')) IS NOT NULL \
+                 AND (json_extract(old, '$.payee_id') IS NOT json_extract(new, '$.payee_id') \
+                  OR json_extract(old, '$.deleted_at') IS NOT json_extract(new, '$.deleted_at'))))) \
+              OR (tbl = 'txn' AND op <> 'insert') OR tbl IN ('txn_alloc', 'transfer_link')))",
+        )?
+        .query_row([before], |r| r.get(0))?)
+}
+
+/// The clue of a row for the model: the payee's other payments.
+const HISTORY: usize = 8;
+
+/// UPI payments with no category, no note and no bill take the category the
+/// user picked for the same payee or UPI id, when those picks agree. It waits
+/// for a yes like an answer of the AI. One that no longer agrees goes. Returns
+/// the payments that changed; their derived rows are up to date. `only`: look at
+/// no other payment than these.
+pub(crate) fn from_past(
+    tx: &rusqlite::Transaction,
+    only: Option<&BTreeSet<String>>,
+) -> crate::Result<Vec<String>> {
+    let on: bool = tx
+        .query_row(
+            "SELECT value FROM setting WHERE key = 'guess.auto' AND deleted_at IS NULL",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .is_none_or(|v| v.trim() != "false");
+    let has_facts: bool = tx.query_row(
+        "SELECT count(*) > 0 FROM pragma_table_info('category_guess') WHERE name = 'facts_seen'",
+        [],
+        |r| r.get(0),
+    )?;
+    if !on || !has_facts {
+        return Ok(Vec::new());
+    }
+    struct Open {
+        id: String,
+        text: String,
+        rail: String,
+        amount: i64,
+        payee: Option<String>,
+        /// It has a note: that says what it is.
+        clue: bool,
+        now: Option<String>,
+        rejected: String,
+        bank: String,
+    }
+    // One payment by its id is quick; a look at all of them is not.
+    let which = if only.is_some() {
+        "d.txn_id IN (SELECT value FROM json_each(?1))"
+    } else {
+        "?1 IS NULL"
+    };
+    let open: Vec<Open> = tx
+        .prepare_cached(&format!(
+            "SELECT d.txn_id, t.text, t.rail, d.amount_minor, d.payee_id, trim(coalesce(u.note, '')) <> '', \
+              CASE WHEN g.model = 'past' THEN g.category_id END, coalesce(g.rejected, '[]'), \
+              (SELECT coalesce(a.institution, a.name) FROM account a WHERE a.id = t.account_id) \
+             FROM d_txn d CROSS JOIN txn t ON t.id = d.txn_id \
+             LEFT JOIN txn_user u ON u.txn_id = d.txn_id AND u.deleted_at IS NULL \
+             LEFT JOIN category_guess g ON g.txn_id = d.txn_id \
+             WHERE {which} AND d.line_no = 0 AND d.amount_minor <> 0 AND NOT d.reviewed \
+              AND (d.category_id IS NULL OR (d.cat_source = 'guess' AND g.model = 'past')) \
+              AND (d.flow IS NULL OR d.cat_source = 'guess' OR d.flow NOT IN {NOT_GUESSED}) \
+              AND t.status IN ('settled', 'pending')",
+        ))?
+        .query_map([only.map(|o| json!(o).to_string())], |r| {
+            let text: String = r.get(1)?;
+            Ok(Open {
+                id: r.get(0)?,
+                payee: r.get(4)?,
+                text,
+                rail: r.get(2)?,
+                amount: r.get(3)?,
+                clue: r.get(5)?,
+                now: r.get(6)?,
+                rejected: r.get(7)?,
+                bank: r.get(8)?,
+            })
+        })?
+        .filter(|o| o.as_ref().map_or(true, |o| display::is_upi(&o.rail, &o.text)))
+        .collect::<Result<_, _>>()?;
+    if open.is_empty() {
+        return Ok(Vec::new());
+    }
+    // A split or a transfer is not filed, and a bill says itself what was bought.
+    let other = |id: &str| -> rusqlite::Result<bool> {
+        tx.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM bill WHERE txn_id = ?1 AND link_state = 'linked' AND deleted_at IS NULL) \
+             OR EXISTS (SELECT 1 FROM split WHERE txn_id = ?1 AND deleted_at IS NULL) \
+             OR EXISTS (SELECT 1 FROM transfer_link WHERE (out_txn_id = ?1 OR in_txn_id = ?1) AND deleted_at IS NULL)",
+        )?
+        .query_row([id], |r| r.get(0))
+    };
+    // Only the user's picks are read: this runs with every pick.
+    struct Pick {
+        amount: i64,
+        payee: Option<String>,
+        upi: Option<String>,
+        category: String,
+    }
+    // For one payment only the picks that can be its own are read out of their text.
+    let (one, payee, upi) = match open.as_slice() {
+        [o] => (true, o.payee.as_ref(), display::upi_id(&o.text)),
+        _ => (false, None, None),
+    };
+    let picked: Vec<Pick> = tx
+        .prepare_cached(
+            "SELECT d.amount_minor, d.payee_id, t.text, d.category_id FROM d_txn d JOIN txn t ON t.id = d.txn_id \
+             WHERE d.line_no = 0 AND d.cat_source = 'txn' AND d.category_id IS NOT NULL \
+              AND (NOT ?3 OR d.payee_id IS ?1 OR (?2 IS NOT NULL AND instr(lower(t.text), ?2) > 0))",
+        )?
+        .query_map(params![payee, upi, one], |r| {
+            let text: String = r.get(2)?;
+            Ok(Pick {
+                amount: r.get(0)?,
+                payee: payee_of(r.get(1)?, &text),
+                upi: display::upi_id(&text),
+                category: r.get(3)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut changed = Vec::new();
+    for mut o in open {
+        o.payee = payee_of(o.payee, &o.text);
+        let upi = display::upi_id(&o.text);
+        let mut shared = None; // is the UPI id a payment company's? Looked up once
+        let mut mine = BTreeSet::new();
+        let mut n = 0;
+        for p in &picked {
+            if (p.amount < 0) != (o.amount < 0) {
+                continue;
+            }
+            let same = p.payee.is_some() && p.payee == o.payee
+                || match &upi {
+                    Some(u) if p.upi.as_ref() == Some(u) => {
+                        if shared.is_none() {
+                            shared = Some(is_gateway(tx, u)?);
+                        }
+                        shared == Some(false)
+                    }
+                    _ => false,
+                };
+            if same {
+                n += 1;
+                mine.insert(p.category.clone());
+            }
+        }
+        let live = |c: &String| -> rusqlite::Result<bool> {
+            tx.prepare_cached(
+                "SELECT count(*) > 0 FROM category WHERE id = ?1 AND deleted_at IS NULL AND archived_at IS NULL",
+            )?
+            .query_row([c], |r| r.get(0))
+        };
+        let agreed = match mine.first() {
+            Some(c)
+                if mine.len() == 1
+                    && !o.clue
+                    && !o.rejected.contains(c.as_str())
+                    && live(c)?
+                    && display::note(display::bank_code(&o.bank), &o.text).is_empty()
+                    && !other(&o.id)? =>
+            {
+                Some(c.clone())
+            }
+            _ => None,
+        };
+        if agreed == o.now {
+            continue;
+        }
+        if let Some(c) = &agreed {
+            let reason = format!(
+                "You chose it for {n} other {} with this payee.",
+                if n == 1 { "payment" } else { "payments" }
+            );
+            tx.execute(
+                &format!(
+                    "INSERT INTO category_guess (txn_id, category_id, model, created_at, reason, note_seen, facts_seen) \
+                     VALUES (?1, ?2, '{PAST}', {NOW}, ?3, '', ?4) \
+                     ON CONFLICT (txn_id) DO UPDATE SET category_id = excluded.category_id, model = excluded.model, \
+                     created_at = excluded.created_at, reason = excluded.reason, over = NULL, \
+                     note_seen = excluded.note_seen, facts_seen = excluded.facts_seen"
+                ),
+                params![o.id, c, reason, facts("", None, &mine)],
+            )?;
+        } else {
+            // The picks do not agree any more: as if it was never asked.
+            tx.execute(
+                "DELETE FROM category_guess WHERE txn_id = ?1 AND rejected = '[]'",
+                [&o.id],
+            )?;
+            tx.execute(
+                "UPDATE category_guess SET category_id = NULL, reason = NULL, facts_seen = '' WHERE txn_id = ?1",
+                [&o.id],
+            )?;
+        }
+        changed.push(o.id);
+    }
+    if !changed.is_empty() {
+        crate::derive::refresh_txns_in(tx, &changed)?;
+    }
+    Ok(changed)
+}
+
+/// Does this UPI id stand in the texts of several payees? Then it is a payment
+/// company's, and says nothing about who was paid.
+fn is_gateway(conn: &Connection, upi: &str) -> crate::Result<bool> {
+    let who: BTreeSet<Option<String>> = conn
+        .prepare_cached(
+            "SELECT DISTINCT d.payee_id, t.text FROM txn t JOIN d_txn d ON d.txn_id = t.id \
+             WHERE instr(lower(t.text), ?1) > 0",
+        )?
+        .query_map([upi], |r| Ok(payee_of(r.get(0)?, &r.get::<_, String>(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(who.len() >= GATEWAY)
+}
+
+/// [`from_past`] on its own, for payments that came before it was there.
+pub fn use_past(conn: &Connection) -> crate::Result<usize> {
+    let tx = crate::db::write_tx(conn)?;
+    let n = from_past(&tx, None)?.len();
+    tx.commit()?;
+    Ok(n)
+}
+
+/// What there is to know about a payment, to see later whether it changed.
+/// Only the user's words and picks and the bill: never an answer of the AI, so
+/// that asking cannot give a reason to ask again.
+fn facts(note: &str, bill: Option<&str>, picks: &BTreeSet<String>) -> String {
+    json!([note, bill, picks]).to_string()
 }
 
 fn rows_of(conn: &Connection, which: &str, ids: Option<&str>) -> crate::Result<Vec<(Value, Ask)>> {
+    let all = Ledger::load(conn)?;
     let mut st = conn.prepare(&format!(
         "SELECT d.txn_id, d.amount_minor, t.text, t.rail, u.note, p.name, \
           (SELECT json_object('merchant', b.merchant, 'time', json_extract(b.details, '$.time'), \
@@ -86,7 +469,13 @@ fn rows_of(conn: &Connection, which: &str, ids: Option<&str>) -> crate::Result<V
             WHERE c.id = d.category_id) END, \
           (SELECT json_group_array(coalesce(cp.name || ' / ', '') || c.name) \
            FROM json_each(coalesce(g.rejected, '[]')) j JOIN category c ON c.id = j.value \
-           LEFT JOIN category cp ON cp.id = c.parent_id) \
+           LEFT JOIN category cp ON cp.id = c.parent_id), \
+          d.booked_on, \
+          (SELECT json_extract(b.details, '$.time') FROM bill b WHERE b.txn_id = d.txn_id AND b.link_state = 'linked' \
+           AND b.deleted_at IS NULL AND json_extract(b.details, '$.time') IS NOT NULL ORDER BY b.created_at LIMIT 1), \
+          g.txn_id IS NOT NULL AND g.category_id IS NULL, g.facts_seen, \
+          d.booked_on >= date('now', '-{NOTED_DAYS} days'), \
+          coalesce(g.model = '{PAST}' AND g.category_id IS NOT NULL, 0) \
          FROM d_txn d JOIN txn t ON t.id = d.txn_id \
          LEFT JOIN txn_user u ON u.txn_id = d.txn_id \
          LEFT JOIN payee p ON p.id = d.payee_id \
@@ -105,8 +494,10 @@ fn rows_of(conn: &Connection, which: &str, ids: Option<&str>) -> crate::Result<V
             let inst: Option<String> = r.get(7)?;
             let note: Option<String> = r.get(4)?;
             // The payer's own UPI remark, read from the narration the way a row shows it.
-            let bank = pennywise_core::display::bank_code(inst.as_deref().unwrap_or(""));
-            let remark = pennywise_core::display::shown(bank, &text).remark;
+            let bank = display::bank_code(inst.as_deref().unwrap_or(""));
+            let remark = display::note(bank, &text);
+            let id: String = r.get(0)?;
+            let others = all.others(&id);
             let over: Option<String> = r.get(8)?;
             let note_now = note
                 .as_deref()
@@ -122,10 +513,29 @@ fn rows_of(conn: &Connection, which: &str, ids: Option<&str>) -> crate::Result<V
                     .get::<_, bool>(9)?
                     .then_some(r.get::<_, Option<String>>(10)?),
                 no_reason: r.get(11)?,
+                unanswered: r.get(16)?,
+                rejected: rejected != "[]",
+                facts: facts(&note_now, bill.as_deref(), &picks(&others)),
+                facts_seen: r.get(17)?,
+                recent: r.get(18)?,
             };
+            let history: Vec<Value> = others
+                .iter()
+                .take(HISTORY)
+                .map(|p| {
+                    json!({"on": p.on, "amount_minor": p.amount,
+                           "category": p.category.as_ref().map(|(_, name)| name),
+                           "note": (!p.note.is_empty()).then_some(&p.note)})
+                })
+                .collect();
             let v = json!({
-                "id": r.get::<_, String>(0)?,
+                "id": id,
                 "amount_minor": r.get::<_, i64>(1)?,
+                "on": r.get::<_, String>(14)?,
+                "time": r.get::<_, Option<String>>(15)?,
+                "history": history,
+                "facts": ask.facts,
+                "past": r.get::<_, bool>(19)?,
                 "text": text,
                 "remark": (!remark.is_empty()).then_some(remark),
                 "rail": r.get::<_, String>(3)?,
@@ -303,6 +713,15 @@ fn save_in(
             continue;
         }
         let over = over.flatten();
+        // The same when the user's pick for this payee filed it meanwhile.
+        let past: bool = conn.query_row(
+            "SELECT count(*) > 0 FROM category_guess WHERE txn_id = ?1 AND model = ?2 AND category_id IS NOT NULL",
+            params![id, PAST],
+            |r| r.get(0),
+        )?;
+        if past && row["past"] != json!(true) {
+            continue;
+        }
         let rejected: Vec<String> = conn
             .query_row(
                 "SELECT rejected FROM category_guess WHERE txn_id = ?1",
@@ -333,15 +752,16 @@ fn save_in(
         // No answer this time keeps an earlier one that is in use.
         conn.execute(
             &format!(
-                "INSERT INTO category_guess (txn_id, category_id, model, created_at, reason, over, note_seen) \
-                 VALUES (?1, ?2, ?3, {NOW}, ?4, ?5, ?6) \
+                "INSERT INTO category_guess (txn_id, category_id, model, created_at, reason, over, note_seen, facts_seen) \
+                 VALUES (?1, ?2, ?3, {NOW}, ?4, ?5, ?6, ?7) \
                  ON CONFLICT (txn_id) DO UPDATE SET \
                  category_id = coalesce(excluded.category_id, category_id), \
                  reason = CASE WHEN excluded.category_id IS NULL THEN coalesce(reason, '') ELSE excluded.reason END, \
                  created_at = CASE WHEN excluded.category_id IS NULL THEN created_at ELSE excluded.created_at END, \
-                 model = excluded.model, over = excluded.over, note_seen = excluded.note_seen"
+                 model = CASE WHEN excluded.category_id IS NULL AND model = '{PAST}' THEN model ELSE excluded.model END, \
+                 over = excluded.over, note_seen = excluded.note_seen, facts_seen = excluded.facts_seen"
             ),
-            params![id, cid, model, reason, over, s(row, "note_now")],
+            params![id, cid, model, reason, over, s(row, "note_now"), row["facts"].as_str()],
         )?;
         touched.push(id);
     }
@@ -512,6 +932,26 @@ pub fn answer(conn: &Connection, txn_id: &str) -> crate::Result<&'static str> {
         |r| r.get(0),
     )?;
     Ok(if same { "same" } else { "none" })
+}
+
+/// UPI payments that the AI looked at and found no clue for: only the user can
+/// say what they are.
+pub fn no_clue(conn: &Connection) -> crate::Result<Vec<String>> {
+    let mut st = conn.prepare(
+        "SELECT g.txn_id, t.rail, t.text FROM category_guess g JOIN d_txn d ON d.txn_id = g.txn_id AND d.line_no = 0 \
+         JOIN txn t ON t.id = g.txn_id WHERE g.category_id IS NULL AND g.rejected = '[]' AND d.category_id IS NULL \
+         ORDER BY d.booked_on DESC LIMIT 2000",
+    )?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })?
+        .collect::<Result<Vec<(String, String, String)>, _>>()?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, rail, text)| display::is_upi(rail, text))
+        .map(|(id, ..)| id)
+        .collect())
 }
 
 /// How many payments could still be asked about.

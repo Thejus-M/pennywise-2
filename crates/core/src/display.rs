@@ -223,6 +223,30 @@ pub fn shown(bank: &str, text: &str) -> Shown {
     }
 }
 
+static UPI_ID: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)(?:^|[/\s-])([a-z0-9._]+@[a-z][a-z0-9.]*)(?:[/\s-]|$)"));
+
+/// A UPI payment, by its rail or by the bank's text (most banks give only the text).
+pub fn is_upi(rail: &str, text: &str) -> bool {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bUPI\b"));
+    rail.starts_with("upi") || text.starts_with("UPI") || WORD.is_match(text)
+}
+
+/// The other side's UPI id in small letters. One that the bank hides in part ("****1@ybl") is
+/// not told: two people can have it.
+pub fn upi_id(text: &str) -> Option<String> {
+    if !text.contains('@') {
+        return None;
+    }
+    let whole = HDFC_LOOSE
+        .captures(text)
+        .and_then(|c| c.name("vpa").map(|m| m.as_str().to_lowercase()));
+    match whole {
+        Some(v) => (!v.contains('*')).then_some(v),
+        None => UPI_ID.captures(text).map(|c| c[1].to_lowercase()),
+    }
+}
+
 static SHOP_WORDS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\b(pvt|private|priv|ltd|limited|llp|stores?|mart|market|supermarket|hotels?|restaurants?|cafe|bakery|bakers|enterprises?|agenc(y|ies)|services?|traders?|trading|ventures|technolog\w*|medicals?|pharma\w*|hospital\w*|clinic|fuels?|petro\w*|motors|textiles|jewel\w*|foods?|kitchen|bistro|tea|juice|shop|centre|center|solutions|industries|payments?|merchant|razorpay|paytm|bharatpe|phonepe|amazon|swiggy|zomato|flipkart|blinkit|zepto|uber|rapido|cred|club|bank|insurance|finance|college|school|academy|hostel|pg|rent(al|als)?|travels?|tours|recharge|metro|railways?|electricity|upi ?lite|gpay|google|wallet|self|own account|transfer)\b",
@@ -401,6 +425,23 @@ mod tests {
             ),
             ""
         );
+    }
+
+    #[test]
+    fn the_upi_id_of_a_text() {
+        let id = |t: &str| upi_id(t).unwrap_or_default();
+        assert_eq!(
+            id("UPI-ASHA NAIR-Asha-1@OKAXIS-SBIN0001234-612345678901-UPI"),
+            "asha-1@okaxis"
+        );
+        assert_eq!(
+            id("UPI- TRANSFER TO 40123456789 UPI/DR/412345678901/RAMESH K/SBIN/ramesh@oksbi/UPI"),
+            "ramesh@oksbi"
+        );
+        assert_eq!(id("UPI-ASHA-******12@ybl-SBIN0001234-612345678901-UPI"), "");
+        assert_eq!(id("SOME SHOP PUNE"), "");
+        assert!(is_upi("unknown", "UPI/P2M/1/x") && is_upi("upi_lite", "x"));
+        assert!(!is_upi("unknown", "CUPID STORES"));
     }
 
     #[test]

@@ -338,7 +338,7 @@ fn migration_17_widens_the_banks_and_keeps_every_row() {
 
     let v = Vault::open(dir.path(), &id, &dek).unwrap();
     assert!(!v.versions().unwrap().pending());
-    assert_eq!(migrate::version(&v.main).unwrap(), 40);
+    assert_eq!(migrate::version(&v.main).unwrap(), 41);
     for (q, n) in before {
         assert_eq!(count(&v.main, q), n, "{q}");
     }
@@ -1178,4 +1178,182 @@ fn a_payment_says_which_rule_nearly_fits_and_a_rule_without_its_category_is_brok
         .unwrap();
     assert!(list(&t.v.main).unwrap()[0].broken);
     assert_eq!(near(&t, &ids[1]), [], "a broken rule is no advice");
+}
+
+/// Money out by UPI: `(name, UPI id, remark)` for each day of December.
+fn hdfc_money_out(who: &[(&str, &str, &str)]) -> (V, Vec<String>) {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "hdfc" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let n = who.len() as i64;
+    let lines = who.iter().enumerate().map(|(i, (name, upi, remark))| {
+        line(
+            &format!("2026-12-{:02}", i + 1),
+            -100_00,
+            &format!("UPI-{name}-{upi}-UTIB0000001-6123456789{i:02}-{remark}"),
+            (n - i as i64) * 100_00,
+            0,
+        )
+    });
+    let r = read(lines.collect(), 100_00, &format!("2026-12-{n:02}"));
+    t.import(&conn, &r).unwrap();
+    let ids = all_ids(&t);
+    (t, ids)
+}
+
+fn expense(t: &V, at: i64) -> (String, String) {
+    t.v.main
+        .query_row(
+            "SELECT id, name FROM category WHERE flow_default = 'expense' AND parent_id IS NULL AND archived_at IS NULL \
+             ORDER BY id LIMIT 1 OFFSET ?1",
+            [at],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn the_users_own_pick_files_the_payees_other_upi_payments_while_the_picks_agree() {
+    use pennywise_store::guess;
+    let asha = ("ASHA NAIR", "asha-1@okaxis", "UPI");
+    let (mut t, ids) = hdfc_money_out(&[
+        asha,
+        asha,
+        ("ASHA N", "asha-1@okaxis", "PAID VIA CRED"), // another name, the same UPI id
+        ("ASHA NAIR", "asha-1@okaxis", "as we said"), // says what it is
+        ("RAVI KUMAR", "ravi@ybl", "UPI"),
+        asha,
+    ]);
+    let (one, _) = expense(&t, 0);
+    let (two, _) = expense(&t, 1);
+    let of = |t: &V, i: usize| {
+        guess::of_txn(&t.v.main, &ids[i])
+            .unwrap()
+            .map(|g| g.category_id)
+    };
+    let (cmd, _) = t
+        .run(
+            "txn.categorise",
+            json!({ "id": ids[0], "category_id": one }),
+        )
+        .unwrap();
+    assert_eq!(
+        sources(&t),
+        ["txn", "guess", "guess", "none", "none", "guess"]
+    );
+    let g = guess::of_txn(&t.v.main, &ids[1]).unwrap().unwrap();
+    assert_eq!((g.category_id.as_str(), g.change), (one.as_str(), false));
+    assert_eq!(
+        g.reason,
+        "You chose it for 1 other payment with this payee."
+    );
+    // It waits for a yes, and the AI is not asked about it.
+    let open: Vec<_> = guess::candidates(&t.v.main, 100)
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(open, [ids[4].clone(), ids[3].clone()]);
+    t.healthy();
+
+    // The undo of the pick takes them back.
+    t.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(sources(&t), ["none"; 6]);
+    t.run(
+        "txn.categorise",
+        json!({ "id": ids[0], "category_id": one }),
+    )
+    .unwrap();
+    // A no counts for that payment, for good.
+    guess::dismiss(&t.v.main, &ids[1..2]).unwrap();
+    t.run("txn.note", json!({ "id": ids[4], "note": "x" }))
+        .unwrap();
+    assert_eq!((of(&t, 1), of(&t, 2)), (None, Some(one.clone())));
+    // A second pick that differs: nothing is sure any more.
+    let (cmd, _) = t
+        .run(
+            "txn.categorise",
+            json!({ "id": ids[5], "category_id": two }),
+        )
+        .unwrap();
+    assert_eq!(of(&t, 2), None);
+    t.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(of(&t, 2), Some(one));
+    t.healthy();
+}
+
+#[test]
+fn a_payment_with_no_answer_is_asked_again_only_with_new_facts() {
+    use pennywise_store::guess;
+    let asha = ("ASHA NAIR", "asha@okaxis", "UPI");
+    let (mut t, ids) = hdfc_money_out(&[asha, asha, asha, ("RAVI KUMAR", "ravi@ybl", "UPI")]);
+    // The last 90 days of the real clock do not matter once facts are kept.
+    let open = |t: &V| -> Vec<Value> { guess::candidates(&t.v.main, 100).unwrap() };
+    let none = |t: &V| {
+        let rows = open(t);
+        let r: Vec<Value> = rows
+            .iter()
+            .map(|r| json!({ "id": r["id"], "category": "" }))
+            .collect();
+        guess::save(&t.v.main, "m", &rows, &r).unwrap();
+    };
+    assert_eq!(open(&t).len(), 4);
+    none(&t);
+    assert_eq!(open(&t).len(), 0);
+    assert_eq!(guess::no_clue(&t.v.main).unwrap().len(), 4);
+    // An answer for another payment, or a review, is no new fact.
+    t.run("txn.review", json!({ "id": ids[3], "reviewed": true }))
+        .unwrap();
+    assert_eq!(open(&t).len(), 0);
+    // Two picks that differ: a clue, but not a sure one. Asked once, with the history.
+    let (one, name) = expense(&t, 0);
+    let (two, _) = expense(&t, 1);
+    t.run(
+        "txn.categorise",
+        json!({ "id": ids[0], "category_id": one }),
+    )
+    .unwrap();
+    t.run(
+        "txn.categorise",
+        json!({ "id": ids[1], "category_id": two }),
+    )
+    .unwrap();
+    let rows = open(&t);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], json!(ids[2]));
+    assert_eq!(rows[0]["on"], "2026-12-03");
+    let past = rows[0]["history"].as_array().unwrap();
+    assert_eq!(past.len(), 2);
+    assert_eq!(
+        (&past[1]["on"], &past[1]["category"]),
+        (&json!("2026-12-01"), &json!(name))
+    );
+    none(&t);
+    assert_eq!(open(&t).len(), 0, "never in a loop");
+    // A note is a new fact.
+    t.run("txn.note", json!({ "id": ids[3], "note": "tea" }))
+        .unwrap();
+    assert_eq!(open(&t).len(), 1);
+    none(&t);
+    assert_eq!(open(&t).len(), 0);
+    // The model thinks while the user picks: the pick files it, the answer comes too late.
+    t.run("txn.note", json!({ "id": ids[3], "note": "" }))
+        .unwrap();
+    let late = guess::asked(&t.v.main, &ids[2..3]).unwrap();
+    t.run(
+        "txn.categorise",
+        json!({ "id": ids[1], "category_id": one }),
+    )
+    .unwrap();
+    let (_, other) = expense(&t, 2);
+    let r = [json!({ "id": ids[2], "category": other })];
+    guess::save(&t.v.main, "m", &late, &r).unwrap();
+    assert_eq!(
+        guess::of_txn(&t.v.main, &ids[2])
+            .unwrap()
+            .unwrap()
+            .category_id,
+        one
+    );
+    t.healthy();
 }

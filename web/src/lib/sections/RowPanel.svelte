@@ -358,7 +358,7 @@
 
 	{#if folds}
 		<div class="head">
-			<span class="incat" class:none={!t.category}>{#if t.categoryParts}<CatAvatar parts={t.categoryParts} size={26} badge={false} /><span>{t.categoryParts.map((p: any) => p.subcategory || p.category || 'No category').join(', ')}</span>{:else}{#if t.category}<CatIcon {glyph} size={18} />{/if}<span>{t.category || ''}{#if t.subcategory}{' › '}{t.subcategory}{/if}</span>{/if}</span>
+			<span class="incat" class:none={!t.category}>{#if t.categoryParts}<CatAvatar parts={t.categoryParts} size={26} badge={false} /><span>{t.categoryParts.map((p: any) => p.subcategory || p.category || 'No category').join(', ')}</span>{:else}{#if t.category}<CatIcon {glyph} size={18} />{/if}{#if t.noClue && !t.category && !store.offline}<Button small kind="tonal" title="The AI found no clue. Your pick also files the next payments of this payee." onclick={() => (store.want = { id: t.id, what: 'category' })}>No clue: pick one</Button>{:else}<span>{t.category || ''}{#if t.subcategory}{' › '}{t.subcategory}{/if}</span>{/if}{/if}</span>
 			<button type="button" class="morebtn" aria-expanded={more} onclick={toggleMore}>{more ? 'Less' : 'More'}<Icon name={more ? 'up' : 'down'} size={14} /></button>
 		</div>
 		{#if t.ai && !reviewing}<AiLine {t} />{/if}
