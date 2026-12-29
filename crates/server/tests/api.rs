@@ -89,6 +89,7 @@ read -r otp
 case "$otp" in *111111*) echo '{"t":"need_otp","digits":6,"channel":"sms","hint":"again"}'; read -r otp;; esac
 case "$otp" in *123456*) ;; *) echo '{"t":"error","code":"fetch","msg":"wrong otp"}'; exit 1;; esac
 case "$hello" in *anu-bank-pass*) ;; *) echo '{"t":"error","code":"fetch","msg":"wrong login"}'; exit 1;; esac
+case "$hello" in *'"open_cards":['*) ;; *) echo '{"t":"error","code":"fetch","msg":"no list of cards"}'; exit 1;; esac
 case "$hello" in *'"session_state":null'*|*'"session_state":"cHJvZmlsZQ=="'*) ;; *) echo '{"t":"error","code":"fetch","msg":"profile lost"}'; exit 1;; esac
 echo '{"t":"account","ext_ref":"sbi:savings:1234","kind":"savings","last4":"1234","name":"SBI savings","currency":"INR"}'
 echo '{"t":"line","ext_ref":"sbi:savings:1234","posted_on":"2026-04-02","text":"CANARY-anu-''7f3c2e91","amount_minor":-25000,"balance_minor":75000,"status_hint":"settled","ordinal":0,"raw":"250.00"}'

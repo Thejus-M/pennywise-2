@@ -163,6 +163,12 @@ def _pills(page) -> int:
         return 0
 
 
+def _not_read(known: list[str], seen: set[str], told: list[str]) -> list[str]:
+    """A warning for each card of the vault that this login did not read, unless one names it already."""
+    return [f"ICICI card ••{c} was not read in this fetch. Does this login still show it?"
+            for c in known if c not in seen and not any(f"••{c}" in w for w in told)]
+
+
 def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
               first_day: dict[str, str] | None = None, bills: dict[str, dict] | None = None) -> tuple[int, list[str]]:
     text = reader._text(page)
@@ -321,6 +327,7 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                     warnings.append(f"ICICI card {i + 1}: {exc.message}")
             if not seen:
                 raise FetchError("No ICICI card could be read.")
+            warnings.extend(_not_read(hello.get("open_cards") or [], seen, warnings))
             history = hello.get("history_from") or {}
             if needs_statements(window_from):
                 # Full read only: the card page lists only recent months;
