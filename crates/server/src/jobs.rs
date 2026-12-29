@@ -531,7 +531,7 @@ pub async fn start(
         ));
     }
     let cid = connector_id.clone();
-    let (bank, mut secret, window, profile, history) = db
+    let (bank, mut secret, window, profile, history, cards) = db
         .with(move |v| {
             let bank = bank::connector_bank(&v.main, &cid)?.ok_or_else(ApiError::not_found)?;
             // A QR bank (and INDmoney) has no login to send: the user scans
@@ -550,6 +550,7 @@ pub async fn start(
             };
             let profile = bank::profile(&v.blobs, &cid)?;
             let history = bank::history_from(&v.main, &cid)?;
+            let cards = bank::open_cards(&v.main, &cid)?;
             Ok((
                 bank,
                 secret,
@@ -560,6 +561,7 @@ pub async fn start(
                 },
                 profile,
                 history,
+                cards,
             ))
         })
         .await?;
@@ -579,6 +581,7 @@ pub async fn start(
         "t": "hello", "protocol": 1, "connector": bank, "credentials": secret,
         "window": { "from": window },
         "history_from": history,
+        "open_cards": cards,
         "session_state": profile.map(|p| data_encoding::BASE64.encode(&p)),
     });
     launch(

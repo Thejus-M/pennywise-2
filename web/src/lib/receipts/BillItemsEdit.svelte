@@ -1,4 +1,5 @@
 <script lang="ts">
+	import DayInput from '#lib/ui/DayInput.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	// Edit the lines of a bill from the payment's edit panel: shop, date, total,
 	// and each item's name, quantity and price. Same save as the receipt page.
@@ -34,7 +35,7 @@
 	<div class="items">
 		<div class="head-fields">
 			<label><span>Shop</span><input bind:value={head.merchant} placeholder="Shop name" /></label>
-			<label><span>Date</span><input type="date" bind:value={head.date} /></label>
+			<div class="f"><span>Date</span><DayInput label="Date" bind:value={head.date} /></div>
 			<label><span>Total</span><input class="num" bind:value={head.total} inputmode="decimal" /></label>
 		</div>
 		<BillEditor bind:rows target={parseAmount(head.total)} saveLabel="Save items" onsave={save} ondone={() => (open = false)} oncancel={() => (open = false)} />
@@ -53,13 +54,13 @@
 		grid-template-columns: 1fr 1fr 96px;
 		gap: 8px;
 	}
-	.head-fields label {
+	.head-fields label, .f {
 		display: grid;
 		gap: 2px;
 		font-size: 12px;
 		color: var(--dim-2);
 	}
-	.head-fields input {
+	.head-fields input, .f :global(.day > input) {
 		height: 40px;
 		padding: 0 10px;
 		border-radius: var(--r-md);

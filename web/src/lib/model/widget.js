@@ -62,17 +62,14 @@ function formatDate(iso) {
   return out
 }
 
-// THE time format of the whole widget: 12-hour, "8:15 PM". `hhmm` is "HH:MM"
-// (24 hour, as stored; seconds are ignored). Anything else is handed back as is.
+// THE time format of the whole app: 24-hour, "20:15". `hhmm` is "HH:MM" (as stored;
+// seconds are ignored). Anything else is handed back as is. The widget says "8:15 PM".
 function formatClock(hhmm) {
   var m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(String(hhmm || "").trim())
   if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return String(hhmm || "")
-  var h = Number(m[1])
-  return ((h % 12) || 12) + ":" + m[2] + " " + (h < 12 ? "AM" : "PM")
+  return _pad2(Number(m[1])) + ":" + m[2]
 }
 
-// The inverse, for the edit box: "8:15 PM", "8.15pm", "20:15" -> "20:15" (the
-// stored form). "" for an empty box, null when it is not a real time.
 function formatFullDate(dateIso) {
   var parts = dateIso.split("-")
   var d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))

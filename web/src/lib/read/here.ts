@@ -1,4 +1,4 @@
-// Reading a bill on this device, for the time without the server. A PDF with text needs nothing.
+// Reading a bill on this device: a first look, before the server's full reading. A PDF with text needs nothing.
 // A photo needs two small models and their engine: they are downloaded once, when the user asks.
 import { isPdf, pdfPages, pdfText } from '#lib/pdf.ts';
 import type { Hello } from './worker.ts';
@@ -10,6 +10,10 @@ export const SIZE_MB = 28;
 /** A page of a bill has more letters than this; less is a picture with a caption. */
 const TEXT = 40;
 const SIDE = 2000;
+/** An old phone needs half a minute for a long bill. After this it is stuck. */
+const MOST_MS = 120_000;
+/** The reason that the switch in Settings can change. */
+export const NO_READER = 'The reader is not on this device.';
 
 let worker: Worker | undefined;
 let engine: Promise<string> | undefined;
@@ -27,7 +31,7 @@ function start(): Promise<string> {
 			const w = waits.get(data.id);
 			waits.delete(data.id);
 			if (data.lines) w?.ok(data.lines);
-			else w?.no(new Error(data.error));
+			else w?.no(new Error('The reader stopped on this device. It can need more memory than is free.')), close();
 		};
 	}));
 }
@@ -40,13 +44,23 @@ function close() {
 	waits.clear();
 }
 
-/** Can this browser do it at all? */
-export const canRead = () => typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined' && typeof caches !== 'undefined';
+/** Why this browser cannot do it at all; '' when it can. */
+export const whyNot = () =>
+	globalThis.isSecureContext === false ? 'This address is not encrypted, so the browser cannot keep the reader.'
+	: typeof Worker === 'undefined' || typeof WebAssembly === 'undefined' || typeof caches === 'undefined' ? 'This browser cannot run the reader.'
+	: '';
+export const canRead = () => !whyNot();
 
 export async function hasModels(): Promise<boolean> {
 	if (!canRead()) return false;
-	const c = await caches.open(CACHE).catch(() => null);
-	return !!c && (await c.keys()).length === MODELS.length + 1;
+	try {
+		if (!(await caches.has(CACHE))) return false;
+		const have = (await (await caches.open(CACHE)).keys()).map((k) => new URL(k.url).pathname);
+		// The engine can be the one of an older build: `readHere` gets the new one.
+		return MODELS.every((m) => have.includes(m)) && have.length > MODELS.length;
+	} catch {
+		return false;
+	}
 }
 
 /** Download what is missing. `done`: 0 to 1. */
@@ -93,35 +107,52 @@ async function pixels(file: Blob) {
 	return { data, w, h };
 }
 
-/** The printed lines of a photo or PDF; null when this device cannot read it (no models, or a password). */
-export async function readHere(file: File): Promise<string[] | null> {
-	let photo: Blob = file;
-	if (isPdf(file)) {
-		const text = await pdfText(file);
-		if (!text) return null;
-		if (text.join('').length >= TEXT) return text;
-		photo = (await pdfPages(file, async () => null))[0];
-	}
-	if (!(await hasModels())) return null;
+/** The picture of a photo or of the first page of a PDF; the text itself when the PDF has it. */
+async function open(file: File): Promise<Blob | string[]> {
+	if (!isPdf(file)) return file;
+	const text = await pdfText(file);
+	if (!text) throw new Error('This PDF has a password, or it does not open.');
+	return text.join('').length >= TEXT ? text : (await pdfPages(file, async () => null))[0];
+}
+
+/** The printed lines of a photo or PDF. It throws the reason, in words for the user, when this device cannot read it. */
+export async function readHere(file: File): Promise<string[]> {
+	const photo = await open(file);
+	if (Array.isArray(photo)) return photo;
+	if (!(await hasModels())) throw new Error(whyNot() || NO_READER);
 	clearTimeout(idle);
+	let late: ReturnType<typeof setTimeout> | undefined;
 	try {
-		await start();
-		if (!loaded) {
-			const c = await caches.open(CACHE);
-			// The engine of the build that was open when the models came: any build's worker takes it only when it is its own.
-			const [wasm, ...models] = await Promise.all([await start(), ...MODELS].map(async (u) => (await c.match(u))?.arrayBuffer()));
-			if (!wasm || models.some((m) => !m)) return null;
-			worker!.postMessage({ models, wasm }, [wasm, ...(models as ArrayBuffer[])]);
-			loaded = true;
-		}
-		const pic = await pixels(photo);
+		if (!loaded) await load();
+		const pic = await pixels(photo).catch(() => {
+			throw new Error('This browser cannot open this kind of photo.');
+		});
 		const id = ++n;
 		return await new Promise<string[]>((ok, no) => {
 			waits.set(id, { ok, no });
+			late = setTimeout(() => (no(new Error('It took too long on this device.')), close()), MOST_MS);
 			worker!.postMessage({ id, pic }, [pic.data.buffer]);
 		});
 	} finally {
+		clearTimeout(late);
 		clearTimeout(idle);
 		if (!waits.size) idle = setTimeout(close, 30_000);
 	}
+}
+async function load() {
+	const all = [await start(), ...MODELS];
+	const c = await caches.open(CACHE);
+	const files = async () => await Promise.all(all.map(async (u) => (await c.match(u))?.arrayBuffer()));
+	let got = await files();
+	if (got.some((f) => !f)) {
+		// A new build of the app brought a new engine: the old one does not fit it.
+		await getModels(() => undefined).catch(() => {
+			throw new Error('The reader needs a small update, and the server does not answer.');
+		});
+		got = await files();
+	}
+	if (got.some((f) => !f)) throw new Error(NO_READER);
+	const [wasm, ...models] = got as ArrayBuffer[];
+	worker!.postMessage({ models, wasm }, [wasm, ...models]);
+	loaded = true;
 }

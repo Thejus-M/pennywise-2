@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 pub const MAIN_LABEL: &str = "pw2/main";
 pub const BLOBS_LABEL: &str = "pw2/blobs";
+/// Most that [`Vault::read_ahead`] reads of one file.
+const AHEAD_MOST: u64 = 1 << 29;
 pub const MAIN_FILE: &str = "main.db";
 pub const BLOBS_FILE: &str = "blobs.db";
 
@@ -218,6 +220,43 @@ impl Vault {
             blobs,
             dir,
         })
+    }
+
+    /// Read the main file of a vault (or its photos) once from start to end, so that the system holds it
+    /// in memory. The lists jump all over the file: on a disk that turns, a vault nobody used for some
+    /// hours took 10 to 20 s for the first page, and one pass in order takes two or three. The bytes
+    /// stay encrypted, so this needs no key, and the system drops them when it needs the memory.
+    /// Gives the number of bytes.
+    pub fn read_ahead(root: &Path, vault_id: &str, photos: bool) -> Result<u64> {
+        use std::io::Read;
+        let dir = dir_for(root, vault_id)?;
+        let file = if photos { BLOBS_FILE } else { MAIN_FILE };
+        let mut buf = vec![0; 1 << 20];
+        let mut all = 0;
+        for name in [file.to_string(), format!("{file}-wal")] {
+            let Ok(f) = std::fs::File::open(dir.join(name)) else {
+                continue;
+            };
+            let mut f = f.take(AHEAD_MOST);
+            loop {
+                match f.read(&mut buf)? {
+                    0 => break,
+                    n => all += n as u64,
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    /// The vaults there are, by the names of their folders.
+    pub fn ids(root: &Path) -> Vec<String> {
+        std::fs::read_dir(root.join("vaults"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|d| d.file_name().into_string().ok())
+            .filter(|id| dir_for(root, id).is_ok_and(|d| d.join(MAIN_FILE).is_file()))
+            .collect()
     }
 
     /// One more connection to a vault that is open (and migrated) already, for reading only:

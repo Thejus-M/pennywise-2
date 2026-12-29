@@ -12,7 +12,7 @@ use pennywise_store::{guess, model_time, settings};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
@@ -35,9 +35,27 @@ pub struct Run {
     asked: Vec<String>,
     /// Something changed while a round ran: look again when it ends.
     again: bool,
+    /// Runs that failed one after the other, and when the next one may start by
+    /// itself.
+    fails: u32,
+    retry_at: Option<Instant>,
     /// What came of the payments asked about by hand: "waiting", "same" (the
     /// AI agrees with the category) or "none".
     answers: serde_json::Map<String, Value>,
+}
+
+/// The pause after a run that failed: 5 minutes, then 10, 20, 40 and an hour.
+fn pause(fails: u32) -> Duration {
+    Duration::from_secs(60 * (5 << fails.clamp(1, 5).saturating_sub(1)).min(60))
+}
+/// After so many it waits until the user does something.
+const MOST_FAILS: u32 = 8;
+
+impl Run {
+    /// May a run start that nobody asked for?
+    fn may_start(&self) -> bool {
+        !self.running && self.retry_at.is_none_or(|t| Instant::now() >= t)
+    }
 }
 
 /// A vault setting: the newest guess the user has seen on the card at the top.
@@ -72,12 +90,20 @@ pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
                 guess::n_open(&v.main)?,
                 settings::get(&v.main, SEEN)?,
                 guess::reasons(&v.main)?,
+                guess::no_clue(&v.main)?,
             ))
         })
         .await?;
-    let (list, open, seen_at, reasons) = &*lists;
+    let (list, open, seen_at, reasons, no_clue) = &*lists;
     let mut run = before;
-    if run.is_none() && *open > 0 && crate::tune::mine(&db).await?.on("ai_auto") {
+    // Payments wait for an answer: new ones, new facts about an old one, or the
+    // rest of a run that failed a while ago.
+    if run
+        .as_ref()
+        .is_none_or(|r| r.may_start() && r.fails <= MOST_FAILS)
+        && *open > 0
+        && crate::tune::mine(&db).await?.on("ai_auto")
+    {
         kick(st.clone(), db.clone(), Vec::new());
         run = get();
     }
@@ -94,6 +120,7 @@ pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
         "newest": newest,
         "guesses": list,
         "reasons": reasons,
+        "no_clue": no_clue,
         "open": open,
         "run": { "running": run.running, "done": run.done, "total": run.total, "kept": run.kept,
                  "error": run.error, "answers": run.answers },
@@ -184,6 +211,33 @@ pub(crate) fn by_itself(st: &AppState, db: &UserDb) {
     });
 }
 
+/// The user changed something: a pick, a note or a bill can be the clue for a
+/// payment that got no answer.
+pub(crate) fn look_again(st: &AppState, db: &UserDb) {
+    if st.cfg().reader.is_empty() || db.demo {
+        return;
+    }
+    let (st, db) = (st.clone(), db.clone().quiet());
+    tokio::spawn(async move {
+        let may = st
+            .inner
+            .guess_live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(db.vault_id())
+            .is_none_or(|r| r.may_start() || r.running);
+        if may
+            && crate::tune::mine(&db).await.is_ok_and(|s| s.on("ai_auto"))
+            && db
+                .read(|v| Ok(guess::n_open(&v.main)?))
+                .await
+                .is_ok_and(|n| n > 0)
+        {
+            kick(st, db, Vec::new());
+        }
+    });
+}
+
 /// Start a run in the background; one that works already looks again when it
 /// ends. Called after a bank fetch saves payments, after a note is written, and
 /// when a vault is first looked at with payments waiting.
@@ -212,6 +266,7 @@ pub fn kick(st: AppState, db: UserDb, ids: Vec<String>) {
         *r = Run {
             running: true,
             asked: std::mem::take(&mut r.asked),
+            fails: r.fails,
             ..Run::default()
         };
     }
@@ -222,6 +277,7 @@ pub fn kick(st: AppState, db: UserDb, ids: Vec<String>) {
                 tracing::warn!("a category guess run stopped early");
             }
             let mut more = false;
+            let mut wait = None;
             set(&st, &vault, |r| {
                 more = err.is_none() && (r.again || !r.asked.is_empty());
                 r.again = false;
@@ -229,13 +285,34 @@ pub fn kick(st: AppState, db: UserDb, ids: Vec<String>) {
                 if err.is_some() {
                     // Asked for by hand and not done: the error says so.
                     r.asked.clear();
+                    r.fails += 1;
+                    let p = pause(r.fails);
+                    r.retry_at = Some(Instant::now() + p);
+                    wait = (r.fails <= MOST_FAILS).then_some(p);
+                } else {
+                    r.fails = 0;
+                    r.retry_at = None;
                 }
                 r.error = err;
             });
             db.changed().await;
+            if let Some(p) = wait {
+                try_later(st.clone(), db.clone(), p);
+            }
             if !more {
                 return;
             }
+        }
+    });
+}
+
+/// One more try after the pause. A vault that is locked then is left alone: the
+/// next look at it starts the run.
+fn try_later(st: AppState, db: UserDb, pause: Duration) {
+    tokio::spawn(async move {
+        tokio::time::sleep(pause).await;
+        if let Some(open) = db.reopened() {
+            look_again(&st, &open);
         }
     });
 }
@@ -291,6 +368,8 @@ async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
     let ids = by_hand.clone();
     let req = db
         .with(move |v| {
+            // First what the user's own picks say.
+            guess::use_past(&v.main)?;
             let rows = if ids.is_empty() {
                 guess::candidates(&v.main, MAX_ROWS)?
             } else {
@@ -407,7 +486,13 @@ async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
                         .with(move |v| Ok(model_time::add(&v.main, &m, None)?))
                         .await;
                 }
-                Some("done") => return Ok(()),
+                Some("done") => {
+                    // The model failed on these: they were not saved, so the next run has them.
+                    return match m.get("failed").and_then(Value::as_u64).unwrap_or(0) {
+                        0 => Ok(()),
+                        n => Err(format!("the AI gave no usable answer for {n} payments")),
+                    };
+                }
                 Some("error") => {
                     let msg = m
                         .get("msg")
@@ -439,4 +524,23 @@ async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
         return Ok(());
     };
     out.unwrap_or_else(|_| Err("the guess took too long".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_run_waits_longer_each_time_and_a_new_one_may_start_after_it() {
+        let min = |n| pause(n).as_secs() / 60;
+        assert_eq!([1, 2, 3, 4, 5, 9].map(min), [5, 10, 20, 40, 60, 60]);
+        let mut r = Run::default();
+        assert!(r.may_start());
+        r.retry_at = Some(Instant::now() + pause(1));
+        assert!(!r.may_start());
+        r.retry_at = Some(Instant::now());
+        assert!(r.may_start());
+        r.running = true;
+        assert!(!r.may_start());
+    }
 }

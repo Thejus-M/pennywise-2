@@ -21,7 +21,7 @@ MAX_BYTES = 15 * 1024 * 1024
 FIELDS = (
     "merchant", "date", "time", "gstin", "invoice_no", "total", "subtotal", "discount", "round_off",
     "tax_total", "items", "fees", "taxes", "platform", "order_id", "delivery_date", "payment_method", "printed_total",
-    "saved", "category", "confidence", "warnings", "method", "kind", "kind_sure", "ticket",
+    "saved", "category", "confidence", "warnings", "method", "kind", "kind_sure", "ticket", "fuel",
 )
 
 

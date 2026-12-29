@@ -1,7 +1,7 @@
 // Custom rules: the draft the editor edits, the JSON the server takes, and the sentence that
 // reads a rule back to the person. Matching itself runs on the server (crates/core/src/rule.rs).
 
-import { rupees } from '../format.ts';
+import { dayWords, rupees } from '../format.ts';
 export type Cond = {
 	account_ids: string[];
 	direction: 'in' | 'out' | null;
@@ -55,8 +55,30 @@ export function whenText(c: Cond, n: Names): string {
 	if (c.rails.length) out.push(`by ${list(c.rails)}`);
 	if (c.no_note) out.push('has no note');
 	if (c.day_from || c.day_to) out.push(`${c.day_from ?? 'start'} to ${c.day_to ?? 'now'}`);
+	if (c.added_after) out.push(newOnly(c.added_after));
 	return out.join(' · ');
 }
+
+/** The moment is UTC; the day is the one on the person's own clock. */
+export function newOnly(at: string): string {
+	const d = new Date(at);
+	return Number.isNaN(d.getTime()) ? 'only new payments' : `only new payments since ${dayWords(d, d.getFullYear() !== new Date().getFullYear())}`;
+}
+
+/** A rule that fits a payment but for one condition (crates/core/src/rule.rs, Miss). */
+export type Near = { rule_id: string; name: string; miss: string };
+const MISS: Record<string, string> = {
+	account: 'is for another account.',
+	direction: 'is for money in the other direction.',
+	amount: 'is for other amounts.',
+	rail: 'is for another way to pay.',
+	old: 'works only on new payments. This one came before it.',
+	day: 'is for other dates.',
+	note: 'is for payments with no note. This one has a note.',
+	payee: 'looks for another name.',
+	text: 'looks for other words in the bank text.'
+};
+export const whyText = (miss: string) => MISS[miss] ?? 'does not fit.';
 
 /** "→ Gifts in · add to Goa trip" */
 export function doText(a: Act, n: Names): string {

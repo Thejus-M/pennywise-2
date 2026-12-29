@@ -1,7 +1,7 @@
 // Small helpers for the Trips screens: dates, quick picks, how many payments a trip takes, wording.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { monthOf } from '../format.ts';
+import { dayWords } from '../format.ts';
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const parse = (s: string) => {
@@ -42,15 +42,12 @@ export function paymentsIn(transactions: any[], start: string, end: string, skip
 export const overlapOf = (trips: any[], start: string, end: string, skip: number | null = null) =>
 	start && end ? (trips.find((t) => t.id !== skip && t.start <= end && t.end >= start) ?? null) : null;
 
-/** "12–18 Dec", "28 Nov – 3 Dec", with the year when it is not this year. */
+/** "12-Dec – 18-Dec", with the year when it is not this year. */
 export function rangeLabel(start: string, end: string, thisYear: number): string {
 	const a = parse(start), b = parse(end);
-	const mon = (d: Date) => monthOf(iso(d), true);
-	const yr = (d: Date) => (d.getFullYear() !== thisYear ? ' ' + d.getFullYear() : '');
-	if (start === end) return `${a.getDate()} ${mon(a)}${yr(a)}`;
-	if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()) return `${a.getDate()}–${b.getDate()} ${mon(b)}${yr(b)}`;
-	if (a.getFullYear() === b.getFullYear()) return `${a.getDate()} ${mon(a)} – ${b.getDate()} ${mon(b)}${yr(b)}`;
-	return `${a.getDate()} ${mon(a)} ${a.getFullYear()} – ${b.getDate()} ${mon(b)} ${b.getFullYear()}`;
+	const split = a.getFullYear() !== b.getFullYear();
+	const last = dayWords(b, split || b.getFullYear() !== thisYear);
+	return start === end ? last : `${dayWords(a, split)} – ${last}`;
 }
 
 /** The one line under a trip's name: "Day 3 of 7", "In 12 days · 7 days", "7 days". */

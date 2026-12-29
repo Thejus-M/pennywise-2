@@ -18,6 +18,7 @@ The server checks every answer again against the real category ids; this module
 only drops what can never be right (an unknown name, the wrong sign)."""
 from __future__ import annotations
 
+import datetime
 import json
 import re
 import sys
@@ -37,6 +38,7 @@ FIELD_MAX = 200
 TAUGHT_MAX = 40
 MAX_ROWS = 200
 REASON_MAX = 120
+HISTORY_MAX = 8
 
 SYSTEM = (
     "You label Indian bank payments (UPI, cards, net banking). For each numbered row choose ONE "
@@ -44,7 +46,9 @@ SYSTEM = (
     "category from the \"Money out\" list; a money-in row one from the \"Money in\" list. "
     "\"Money out\" and \"Money in\" are only section labels, never answers. "
     "A UPI payment to or from a person (a personal name, no shop) is about what the UPI remark or "
-    "my note says; with no such clue, answer \"\". Use the bank text, the payee, the UPI remark, "
+    "my note says. With neither, look at \"earlier\" (other payments with the same payee, and the "
+    "category I gave them), then at the amount, the day and the time: when they fit one category "
+    "well, give it; when they do not, answer \"\". Use the bank text, the payee, the UPI remark, "
     "my note (written by the owner: trust it) and the bill (the itemised receipt for this very "
     "payment: the strongest clue). For a meal, use the time on the bill. "
     "When my note or the remark says what was bought, that decides, even when the shop name says otherwise. "
@@ -117,6 +121,35 @@ def bill_text(bill) -> str:
     return ("bill: " + ", ".join(bits)) if bits else ""
 
 
+def history_text(history) -> str:
+    """The payee's other payments, newest first, with what the owner called them."""
+    bits = []
+    for h in (history or [])[:HISTORY_MAX]:
+        if not isinstance(h, dict):
+            continue
+        amount = int(h.get("amount_minor") or 0)
+        bit = f"{clip(h.get('on'), 10)} {'out' if amount < 0 else 'in'} Rs {abs(amount) / 100:.2f}"
+        if h.get("category"):
+            bit += f" = {clip(h['category'], 80)}"
+        if h.get("note"):
+            bit += f' ("{clip(h["note"], 60)}")'
+        bits.append(bit)
+    return ("earlier: " + "; ".join(bits)) if bits else ""
+
+
+def when_text(row: dict) -> str:
+    """ "Saturday 2026-12-05, 21:14 (dinner time)": the time only when a photo shows it."""
+    try:
+        day = datetime.date.fromisoformat(str(row.get("on") or "")[:10])
+    except ValueError:
+        return ""
+    text = f"on {day:%A} {day.isoformat()}"
+    if row.get("time"):
+        meal = meal_period(str(row["time"])) or ""
+        text += f", {clip(row['time'], 8)}" + (f" ({meal} time)" if meal else "")
+    return text
+
+
 def row_line(n: int, row: dict) -> str:
     amount = int(row.get("amount_minor") or 0)
     parts = [f"{n}. {'MONEY OUT' if amount < 0 else 'MONEY IN'} Rs {abs(amount) / 100:.2f}"]
@@ -127,8 +160,11 @@ def row_line(n: int, row: dict) -> str:
     b = bill_text(row.get("bill"))
     if b:
         parts.append(b)
-    if row.get("rail"):
+    if row.get("rail") and row["rail"] != "unknown":
         parts.append(f"paid by {clip(row['rail'], 20)}")
+    for extra in (when_text(row), history_text(row.get("history"))):
+        if extra:
+            parts.append(extra)
     # The category it has now ("now") is left out: told of it, the model only repeats it.
     if row.get("not"):
         parts.append("not: " + "; ".join(clip(n, 80) for n in row["not"][-5:]))
@@ -259,11 +295,9 @@ def reachable() -> bool:
         return False
 
 
-def none_for(rows):
-    return [{"id": r.get("id"), "category": "", "subcategory": "", "reason": ""} for r in rows]
-
-
 def guess_batch(rows, categories, taught, gen=generate) -> list[dict]:
+    """The answers. A row the model failed on is not in them: the server asks about it
+    again later, where an empty category says "looked at, no clue"."""
     prompt = build_prompt(rows, categories, taught)
     last = None
     for _ in range(2):
@@ -281,9 +315,9 @@ def guess_batch(rows, categories, taught, gen=generate) -> list[dict]:
             try:
                 res += parse_results(gen(build_prompt(part, categories, taught), CAPPED_NUM_PREDICT), part, categories)
             except GuessError:
-                res += none_for(part)
+                continue
         return res
-    return none_for(rows)
+    return []
 
 
 def ready() -> bool:
@@ -301,7 +335,7 @@ def run(req: dict, gen=generate, check=ready) -> int:
         out(t="error", msg=NO_MODEL)
         return 1
     started = time.monotonic()
-    done = 0
+    done = failed = 0
     for i in range(0, len(rows), BATCH):
         batch = rows[i:i + BATCH]
         try:
@@ -310,6 +344,7 @@ def run(req: dict, gen=generate, check=ready) -> int:
             out(t="error", msg=str(e))
             return 1
         done += len(batch)
+        failed += len(batch) - len(res)
         out(t="guess", results=res, done=done, total=len(rows), model=_answered_by)
-    out(t="done", done=done, total=len(rows), model=_answered_by, seconds=round(time.monotonic() - started, 1))
+    out(t="done", done=done, total=len(rows), failed=failed, model=_answered_by, seconds=round(time.monotonic() - started, 1))
     return 0

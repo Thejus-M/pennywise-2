@@ -83,7 +83,7 @@ def _pick_date(page: Page, field_selector: str, target: date) -> None:
     # Angular Material labels each day cell with its full date, e.g. "October 8, 2025".
     cell = calendar.locator(f'[aria-label="{target:%B} {target.day}, {target.year}"]').first
     if not cell.count() or cell.get_attribute("aria-disabled") == "true":
-        fail(page, config.OUTPUT_DIR, "calendar", f"{target:%d %b %Y} can't be picked in the calendar")
+        fail(page, config.OUTPUT_DIR, "calendar", f"{target:%d-%b-%y} can't be picked in the calendar")
     cell.click(timeout=10000)
     calendar.wait_for(state="hidden", timeout=10000)
     value = page.locator(field_selector).input_value()
@@ -93,7 +93,7 @@ def _pick_date(page: Page, field_selector: str, target: date) -> None:
                 return
         except ValueError:
             continue
-    fail(page, config.OUTPUT_DIR, "calendar", f"The date field shows {value!r} instead of {target:%d %b %Y}")
+    fail(page, config.OUTPUT_DIR, "calendar", f"The date field shows {value!r} instead of {target:%d-%b-%y}")
 
 
 OVERLAP_DAYS = 7

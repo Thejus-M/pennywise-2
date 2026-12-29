@@ -54,6 +54,9 @@ const MAIN: &[&str] = &[
     include_str!("../migrations/main/0037_split_refunds.sql"),
     include_str!("../migrations/main/0038_split_refunds_again.sql"),
     include_str!("../migrations/main/0039_rules_see_the_shown_name.sql"),
+    include_str!("../migrations/main/0040_one_way_to_read_a_remark.sql"),
+    include_str!("../migrations/main/0041_activity_indexes.sql"),
+    include_str!("../migrations/main/0042_guess_facts.sql"),
 ];
 const BLOBS: &[&str] = &[
     include_str!("../migrations/blobs/0001_blobs.sql"),
@@ -63,6 +66,7 @@ const BLOBS: &[&str] = &[
     include_str!("../migrations/blobs/0005_fetch_photo.sql"),
     include_str!("../migrations/blobs/0006_look.sql"),
     include_str!("../migrations/blobs/0007_small.sql"),
+    include_str!("../migrations/blobs/0008_photo_fact.sql"),
 ];
 const SYSTEM: &[&str] = &[
     include_str!("../migrations/system/0001_auth.sql"),

@@ -50,6 +50,7 @@ pub mod model_time;
 pub mod opening;
 pub mod payee;
 pub mod person;
+pub mod photo_fact;
 pub mod plan;
 pub mod recurring;
 pub mod refund;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import DayInput from '#lib/ui/DayInput.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	// One online order: when it comes, and from that day "Received it?". Used on
 	// the bill, on the payment's panel and on Home (there the line names the order).
@@ -29,7 +30,7 @@
 <div class="dl" class:ask={d.ask} class:named>
 	{#if dating}
 		<form onsubmit={(e) => { e.preventDefault(); if (day) say('date', day); dating = false; }}>
-			<label>Arrives by <!-- svelte-ignore a11y_autofocus --><input type="date" bind:value={day} required autofocus onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); dating = false; } }} /></label>
+			<div class="f">Arrives by <DayInput label="Arrives by" bind:value={day} ahead required autofocus onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); dating = false; } }} /></div>
 			<span class="acts"><Button kind="tonal" type="submit">Save</Button><Button onclick={() => (dating = false)}>Cancel</Button></span>
 		</form>
 	{:else}
@@ -78,7 +79,7 @@
 	.what span { font-size: 13px; font-weight: 500; color: var(--dim-2); }
 	.acts { flex: none; display: flex; align-items: center; gap: 6px; }
 	form { flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 4px 4px 4px 0; }
-	label { display: inline-flex; align-items: center; gap: 8px; }
-	input { min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: var(--raised); color: var(--fg); font: inherit; }
-	@media (pointer: coarse) { input { min-height: 44px; } }
+	.f { display: inline-flex; align-items: center; gap: 8px; }
+	.f :global(.day > input) { min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: var(--raised); color: var(--fg); font: inherit; }
+	@media (pointer: coarse) { .f :global(.day > input) { min-height: 44px; } }
 </style>

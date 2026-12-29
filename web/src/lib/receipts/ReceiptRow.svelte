@@ -9,6 +9,8 @@
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import type { Delivery } from './delivery.ts';
 	import { kindLine, kindOf, kindTitle } from './kinds.ts';
+	import { looks } from '#lib/read/looks.svelte.ts';
+	import { factsOf, lookWords } from './first-look.ts';
 	import { billCategory, billPeople, stateMark, taxTotal } from './bill-list.ts';
 
 	let {
@@ -39,6 +41,9 @@
 	} = $props();
 
 	const mark = $derived(stateMark(r));
+	/** What this device saw on it, until the server has read it. */
+	const look = $derived(r.scanning || r.readState === 'failed' ? looks.at[r.id] : undefined);
+	const seen = $derived(look ? (look.state === 'done' ? [factsOf(look.first), 'first look'].filter(Boolean).join(' · ') : look.state === 'none' && !wide ? look.why : lookWords(look).text) : '');
 	const photos = $derived(1 + (r.pages?.length ?? 0));
 	const coming = $derived(d?.state === 'waiting' ? (d.ask ? 'Received it?' : `By ${M.formatDate(d.dueOn)}`) : '');
 	const cat = $derived(billCategory(r, txn));
@@ -47,7 +52,7 @@
 	const tax = $derived(taxTotal(r));
 	const items = $derived<any[]>(r.items ?? []);
 	const payee = $derived(txn ? M.transactionDisplayName(txn, store.merchantNames) : '');
-	const name = $derived(kindTitle(r) || payee || (r.scanning ? 'New photo' : r.readState === 'failed' ? 'Unread bill' : 'Bill'));
+	const name = $derived(kindTitle(r) || payee || look?.first?.shop || (r.scanning ? 'New photo' : r.readState === 'failed' ? 'Unread bill' : 'Bill'));
 	const hasPhoto = $derived(!!(r.thumbPath || r.storedPath));
 	const kind = $derived(kindOf(r));
 	const rs = (n: number) => '₹' + M.formatGrouped(Math.abs(Number(n) || 0));
@@ -103,8 +108,8 @@
 
 	<button type="button" class="main" data-bill-row aria-label="{verb} the bill from {name}{r.date ? ', ' + M.formatDate(r.date) : ''}{r.total != null ? ', ' + rs(r.total) : ''}, {mark.label}{photos > 1 ? `, ${photos} photos` : ''}{coming ? `, delivery: ${coming}` : ''}" onclick={onopen} onkeydown={keys}>
 		<span class="name">{name}</span>
-		{#if wide}<span class="sub">{@render extras()}{names || (r.scanning ? 'The photo is being read' : r.readState === 'failed' ? 'The photo could not be read. Open it to type the bill': '')}</span>
-		{:else}<span class="sub">{@render extras()}{[r.date ? M.formatDate(r.date) : '', owed ? `${rs(owed)} owed` : '', kind.id === 'bill' ? count : kindLine(r)].filter(Boolean).join(' · ')}</span>{/if}
+		{#if wide}<span class="sub">{@render extras()}{names || seen || (r.scanning ? 'The photo is being read' : r.readState === 'failed' ? 'The photo could not be read. Open it to type the bill': '')}</span>
+		{:else}<span class="sub">{@render extras()}{[r.date && !seen ? M.formatDate(r.date) : '', owed ? `${rs(owed)} owed` : '', kind.id === 'bill' ? count : kindLine(r), seen].filter(Boolean).join(' · ')}</span>{/if}
 	</button>
 
 	{#if wide}

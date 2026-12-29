@@ -20,6 +20,7 @@
 	import DeliveryLine from './DeliveryLine.svelte';
 	import JoinPicker from './JoinPicker.svelte';
 	import { deliveryOf } from './delivery.ts';
+	import FuelBack from '#lib/vehicles/FuelBack.svelte';
 	import LinkedPayment from './LinkedPayment.svelte';
 	import BillBoard from './BillBoard.svelte';
 	import KindBody from './KindBody.svelte';
@@ -27,6 +28,8 @@
 	import { kindOf, kindTitle, needsLink } from './kinds.ts';
 	import Menu, { type MenuItem } from '#lib/ui/Menu.svelte';
 	import PhotoPane from './PhotoPane.svelte';
+	import PhotoFacts from './PhotoFacts.svelte';
+	import type { PhotoInfo } from './photo-info.ts';
 	import { checkLine, slipLines } from './bill-lines.ts';
 	import { billCategory, stateMark, sumsHold } from './bill-list.ts';
 
@@ -164,7 +167,7 @@
 	}
 	let picking = $state(false);
 	let active = $state<string | null>(null);
-	let info = $state<{ mime: string; bytes: number; width: number | null; height: number | null; taken: string | null; camera: string | null } | null>(null);
+	let info = $state.raw<PhotoInfo | null | false>(null);
 	let showInfo = $state(false);
 	let body = $state<HTMLElement>();
 	let stepped = false;
@@ -187,10 +190,9 @@
 		const id = photo;
 		if (showInfo && !info) {
 			const got = await fetch(store.photoUrl(id) + '/info', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-			if (photo === id) info = got;
+			if (photo === id) info = got ?? false;
 		}
 	}
-	const kb = (n: number) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 	function showPhoto(i: number) {
 		shot = i;
 		info = null;
@@ -587,6 +589,7 @@
 									{#each others as o (o.id)}
 										<button type="button" class="also" onclick={() => sure(() => (store.viewerId = o.id))}><Icon name={kindOf(o).icon} size={16} /><span>This payment also has: <b>{kindOf(o).label.toLowerCase()}</b></span><Icon name="right" size={14} /></button>
 									{/each}
+									{#if txn && !linking}<FuelBack t={txn} />{/if}
 									{#if held}
 										<div class="ask" role="alertdialog" aria-label="The split is not saved">
 											<span>The split is not saved.</span>
@@ -661,16 +664,7 @@
 {/if}
 
 {#snippet facts()}
-	<dl class="facts" transition:collapse={{ duration: 180 }}>
-		{#if info}
-			<dt>Taken</dt><dd>{info.taken ?? 'Not in the photo'}</dd>
-			<dt>Camera</dt><dd>{info.camera ?? 'Not in the photo'}</dd>
-			<dt>Size</dt><dd>{info.width && info.height ? `${info.width} × ${info.height}, ` : ''}{kb(info.bytes)}</dd>
-			<dt>Type</dt><dd>{info.mime}</dd>
-		{:else}
-			<dt>Photo</dt><dd>No info to show</dd>
-		{/if}
-	</dl>
+	<div class="facts" transition:collapse={{ duration: 180 }}><PhotoFacts {info} /></div>
 {/snippet}
 
 <style>
@@ -744,10 +738,8 @@
 	.pick { display: grid; gap: 10px; justify-items: start; }
 	.pick > :global(.picker) { width: 100%; }
 	.later { margin: -2px 4px 0; font-size: 13px; color: var(--dim-2); }
-	.facts { margin: 0; padding: 10px 14px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 18px; font-size: 13px; background: var(--surface); border-radius: var(--r-md); }
-	.photo-pane .facts { margin: 0 8px 8px; }
-	.facts dt { color: var(--dim-2); }
-	.facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+	.facts { padding: 10px 14px; font-size: 13px; background: var(--surface); border-radius: var(--r-md); }
+	.photo-pane .facts { margin: 0 8px 8px; max-height: 45dvh; overflow-y: auto; }
 
 	.mini { position: fixed; z-index: 70; right: 20px; bottom: 20px; width: 300px; display: flex; align-items: center; gap: 4px; padding: 8px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev), inset 0 0 0 1px var(--hairline); cursor: grab; touch-action: none; user-select: none; }
 	.mini:active { cursor: grabbing; }

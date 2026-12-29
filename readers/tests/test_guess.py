@@ -63,3 +63,31 @@ def test_cut_off_reply_is_split_in_two(capsys):
 def test_no_ollama_is_a_clear_error(capsys):
     assert guess.run({"rows": ROWS, "categories": CATS}, gen=None, check=lambda: False) == 1
     assert "No model is free" in capsys.readouterr().out
+
+
+def test_a_person_with_no_remark_brings_history_amount_day_and_time():
+    row = {"id": "p", "amount_minor": -25000, "text": "UPI-ASHA NAIR-asha@okaxis", "on": "2026-12-05", "time": "21:14",
+           "rail": "unknown",
+           "history": [{"on": "2026-11-28", "amount_minor": -24000, "category": "Food out / Dinner", "note": "thali"},
+                       {"on": "2026-11-21", "amount_minor": -26000, "category": None, "note": None}]}
+    line = guess.row_line(1, row)
+    assert "on Saturday 2026-12-05, 21:14 (dinner time)" in line
+    assert 'earlier: 2026-11-28 out Rs 240.00 = Food out / Dinner ("thali"); 2026-11-21 out Rs 260.00' in line
+    assert "unknown" not in line
+    # Without a photo there is no time, and with no other payment no history.
+    line = guess.row_line(1, {**row, "time": None, "history": []})
+    assert "2026-12-05 |" in line + " |" and "earlier" not in line and "time)" not in line
+
+
+def test_rows_the_model_failed_on_are_not_answered(capsys):
+    def gen(prompt, budget=guess.NUM_PREDICT):
+        return "not json"
+
+    assert guess.run({"t": "guess", "rows": ROWS, "categories": CATS}, gen=gen, check=lambda: True) == 0
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert lines[0]["results"] == [] and lines[-1]["failed"] == 3
+    # "No clue" is an answer.
+    assert guess.run({"t": "guess", "rows": ROWS[:1], "categories": CATS},
+                     gen=lambda p, b=0: '{"results":[{"i":1,"category":""}]}', check=lambda: True) == 0
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert lines[0]["results"][0]["category"] == "" and lines[-1]["failed"] == 0

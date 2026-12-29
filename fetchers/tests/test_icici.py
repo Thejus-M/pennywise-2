@@ -386,3 +386,45 @@ def test_a_card_never_gets_the_figures_or_rows_of_the_card_before(page, monkeypa
     figures, rows = fetch._drawn(page)
     assert (reader.open_card(page), figures["totalDue"].endswith("2,000")) == ("5678", True)
     assert "Beta" in str(rows) and "Alpha" not in str(rows)
+
+
+def test_a_known_card_that_was_not_read_is_named():
+    known = ["1234", "5678", "9012"]
+    assert fetch._not_read(known, {"1234", "5678", "9012"}, []) == []
+    assert fetch._not_read([], {"1234"}, []) == []  # an older server sends no list
+    [note] = fetch._not_read(known, {"1234", "9012"}, ["ICICI card 2: the card did not open"])
+    assert "••5678" in note and "not read" in note
+    # A warning that names the card already is enough; the digits inside an amount are no name.
+    assert fetch._not_read(known, {"1234", "9012"}, ["ICICI card ••5678: no limit"]) == []
+    assert len(fetch._not_read(known, {"1234", "9012"}, ["the bill of ₹5678 was not read"])) == 1
+
+
+def test_the_fetch_checks_the_known_cards_after_the_row(page, monkeypatch, tmp_path):
+    """The whole fetch on a made-up page: the row shows two cards, the vault knows a third."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace as Fake
+    # The test's own page takes the place of a new browser.
+    context = Fake(new_page=lambda: page, close=lambda: None)
+    browser = Fake(new_context=lambda **k: context, close=lambda: None)
+    monkeypatch.setattr("playwright.sync_api.sync_playwright",
+                        lambda: nullcontext(Fake(chromium=Fake(launch=lambda **k: browser))))
+    for name in ("attach", "logged_in", "last", "keep", "trouble"):
+        monkeypatch.setattr(fetch.screen, name, lambda *a, **k: None)
+    monkeypatch.setattr(fetch, "install_page_guards", lambda *a: None)
+    monkeypatch.setattr(fetch.reader, "load_all_transactions", lambda page, **k: ([], True))
+    monkeypatch.setattr(fetch.login, "credentials_login", lambda *a, **k: True)
+    monkeypatch.setattr(fetch, "_open_card_page", lambda ch, p: p.set_content(TWO_CARDS))
+    monkeypatch.setattr(fetch, "_log_out", lambda p: None)
+    monkeypatch.setattr(fetch, "needs_statements", lambda w: False)
+
+    class Ch:
+        def send(self, t, **m):
+            pass
+
+        def poll(self, *a, **k):
+            return None
+
+    hello = {"credentials": {"username": "demo", "password": "demo"}, "window": {"from": "2026-12-20"},
+             "open_cards": ["1234", "5678", "9012"]}
+    out = fetch.run(Ch(), hello, tmp_path)
+    assert [w for w in out["warnings"] if "not read" in w] == ["ICICI card ••9012 was not read in this fetch. Does this login still show it?"]

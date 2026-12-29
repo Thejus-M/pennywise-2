@@ -81,7 +81,7 @@ def test_a_year_with_nothing_ends_the_walk_without_a_warning(hdfc):
 def test_a_year_that_fails_is_named_and_the_newer_ones_count(hdfc, bad, why):
     (rows, warnings), asked = hdfc({**files(), 2024: bad})
     assert len(rows) == 6 and len(asked) == 4
-    assert "before 01 Apr 2025" in warnings[0] and why in warnings[0]
+    assert "before 01-Apr-25" in warnings[0] and why in warnings[0]
 
 
 def test_a_missing_year_between_two_is_not_hidden():

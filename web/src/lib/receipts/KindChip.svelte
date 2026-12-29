@@ -22,7 +22,7 @@
 		if (back) root?.querySelector<HTMLElement>('button')?.focus();
 	}
 	$effect(() => {
-		if (open) untrack(() => rows()[KINDS.indexOf(k)]?.focus());
+		if (open) untrack(() => rows()[KINDS.findIndex((x) => x.id === k.id)]?.focus());
 	});
 	$effect(() => {
 		void receipt.id;
@@ -65,7 +65,7 @@
 		<div class="menu" role="menu" aria-label="What is this photo?" bind:this={menu} use:float={{ side: 'left' }} in:popIn={{ duration: 160, scale: 0.96 }}>
 			{#each KINDS as x (x.id)}
 				<button type="button" role="menuitemradio" aria-checked={x.id === k.id} class:armed={armed === x.id} onclick={() => pick(x.id)}>
-					<Icon name={x.icon} size={17} /><span>{armed === x.id ? 'Read again as this?' : x.id === k.id && unsure ? `Yes, a ${x.label.toLowerCase()}` : x.label}</span>{#if x.id === k.id && !unsure}<Icon name="check" size={15} />{/if}
+					<Icon name={x.icon} size={17} /><span>{armed === x.id ? 'Read again as this?' : x.id === k.id && unsure ? `Yes, a ${k.label.toLowerCase()}` : (x.pick ?? x.label)}</span>{#if x.id === k.id && !unsure}<Icon name="check" size={15} />{/if}
 				</button>
 			{/each}
 		</div>

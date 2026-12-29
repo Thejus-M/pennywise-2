@@ -96,6 +96,23 @@ impl Keep {
 }
 
 impl Entry {
+    /// A scan by the server itself. Most find nothing new and only leave a line in the command log:
+    /// then the lists that the first page just worked out stay good. `f` says whether it changed
+    /// something that the history does not hold. True: there is news for the open pages.
+    fn scan(&self, f: &mut dyn FnMut(&mut Vault) -> bool) -> bool {
+        let mut g = self.saving();
+        let Some(v) = g.vault.as_mut() else {
+            return false;
+        };
+        let was = settings::last_seq(&v.main).ok();
+        let more = f(v);
+        let news = more || was.is_none() || settings::last_seq(&v.main).ok() != was;
+        if !news {
+            g.before = saves(&g.vault);
+        }
+        news
+    }
+
     /// The first reader that is free.
     fn reader(&self) -> std::sync::MutexGuard<'_, Option<Vault>> {
         use std::sync::TryLockError::{Poisoned, WouldBlock};
@@ -387,6 +404,7 @@ pub(crate) fn unlock(st: &AppState, who: &Unlocked) -> ApiResult<()> {
     if st.inner.registry.use_open(&who.vault_id) {
         return Ok(());
     }
+    read_ahead(st, &who.vault_id, false);
     let vault = open_vault(st, who)?;
     let reader = || Vault::open_reader(&st.cfg().data, &who.vault_id, &who.dek);
     let readers = [reader()?, reader()?, reader()?, reader()?];
@@ -394,6 +412,54 @@ pub(crate) fn unlock(st: &AppState, who: &Unlocked) -> ApiResult<()> {
     st.inner.registry.insert(vault, readers);
     after_unlock(st, who.vault_id.clone());
     Ok(())
+}
+
+/// Get a vault's main file (or its photos) into memory, see [`Vault::read_ahead`]; not again within two
+/// minutes. Each file has a lock of its own: a login waits for its own file, never for the photos or
+/// for the vault of somebody else.
+fn read_ahead(st: &AppState, vault_id: &str, photos: bool) {
+    type Last = Arc<Mutex<Option<Instant>>>;
+    static FILES: Mutex<Option<HashMap<(String, bool), Last>>> = Mutex::new(None);
+    let file = FILES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_default()
+        .entry((vault_id.to_string(), photos))
+        .or_default()
+        .clone();
+    let mut last = file.lock().unwrap_or_else(PoisonError::into_inner);
+    if last.is_some_and(|t| t.elapsed() < Duration::from_secs(120)) {
+        return;
+    }
+    let t = Instant::now();
+    match Vault::read_ahead(&st.cfg().data, vault_id, photos) {
+        Ok(bytes) => {
+            let ms = t.elapsed().as_millis() as u64;
+            tracing::info!(mb = bytes / 1_000_000, ms, photos, "vault read ahead");
+        }
+        Err(e) => tracing::warn!(error = %e, "a vault could not be read ahead"),
+    }
+    *last = Some(Instant::now());
+}
+
+/// Somebody is at the door (the server starts, a login page opens): read the vaults ahead that are not
+/// open, while the password is typed. The photos come after all main files.
+pub(crate) fn expect(st: &AppState, ids: Vec<String>) {
+    let ids: Vec<String> = ids
+        .into_iter()
+        .filter(|id| !st.inner.registry.is_open(id))
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let st = st.clone();
+    std::thread::spawn(move || {
+        for photos in [false, true] {
+            for id in &ids {
+                read_ahead(&st, id, photos);
+            }
+        }
+    });
 }
 
 fn open_vault(st: &AppState, who: &Unlocked) -> ApiResult<Vault> {
@@ -417,31 +483,35 @@ fn after_unlock(st: &AppState, vault_id: String) {
     let st = st.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(6));
-        let run = |name: &str, f: &mut dyn FnMut(&mut Vault)| {
+        read_ahead(&st, &vault_id, true);
+        let news = std::cell::Cell::new(false);
+        let run = |name: &str, f: &mut dyn FnMut(&mut Vault) -> bool| {
             let Some(e) = st.inner.registry.get(&vault_id) else {
                 return;
             };
-            let mut g = e.saving();
-            let Some(v) = g.vault.as_mut() else { return };
             let t = Instant::now();
-            f(v);
+            news.set(e.scan(f) || news.get());
             tracing::info!(
                 step = name,
                 ms = t.elapsed().as_millis() as u64,
                 "after unlock"
             );
         };
-        run("check", &mut |v| match check::ledger(&v.main) {
-            Ok(p) if !p.is_empty() => {
-                tracing::warn!(problems = p.len(), "vault check found problems")
+        run("check", &mut |v| {
+            match check::ledger(&v.main) {
+                Ok(p) if !p.is_empty() => {
+                    tracing::warn!(problems = p.len(), "vault check found problems")
+                }
+                Ok(_) => {}
+                Err(e) => tracing::error!(error = %e, "vault check failed"),
             }
-            Ok(_) => {}
-            Err(e) => tracing::error!(error = %e, "vault check failed"),
+            false
         });
         run("transfer.scan", &mut |v| {
             if let Err(e) = UserDb::auto_cmd(v, "transfer.scan", &serde_json::json!({})) {
                 tracing::warn!(error = ?e, "transfer scan after unlock failed");
             }
+            false
         });
         // Once each, so an undo of one stays: totals that were read as items, and
         // links that a new kind of bill dropped.
@@ -463,6 +533,7 @@ fn after_unlock(st: &AppState, vault_id: String) {
                 {
                     tracing::warn!(error = ?e, step = name, "a repair after unlock failed");
                 }
+                false
             });
         }
         run("why_waiting", &mut |v| {
@@ -471,18 +542,26 @@ fn after_unlock(st: &AppState, vault_id: String) {
             {
                 tracing::info!(?why, "bills that wait for a payment");
             }
+            false
         });
-        run("guess_scan", &mut |v| {
-            if let Err(e) = UserDb::auto_cmd(v, "bill.guess_scan", &serde_json::json!({})) {
+        run("guess_scan", &mut |v| match UserDb::auto_cmd(
+            v,
+            "bill.guess_scan",
+            &serde_json::json!({}),
+        ) {
+            Ok(r) => r["changed"] != serde_json::json!(false),
+            Err(e) => {
                 tracing::warn!(error = ?e, "bill category scan failed");
+                true
             }
         });
-        // Tell the open screens the scans may have changed something.
-        if let Some(seq) = st
-            .inner
-            .registry
-            .peek(&vault_id, |v| settings::last_seq(&v.main).ok())
-            .flatten()
+        // Tell the open screens when the scans changed something: they ask for every list again.
+        if news.get()
+            && let Some(seq) = st
+                .inner
+                .registry
+                .peek(&vault_id, |v| settings::last_seq(&v.main).ok())
+                .flatten()
         {
             st.notify(&vault_id, seq);
         }
@@ -794,8 +873,9 @@ impl UserDb {
         self.read(|v| Ok(views::accounts(&v.main)?)).await
     }
 
-    pub async fn health(&self) -> ApiResult<Vec<held::AccountHealth>> {
-        self.read(|v| Ok(held::health(&v.main)?)).await
+    pub async fn health(&self) -> ApiResult<Arc<Vec<held::AccountHealth>>> {
+        self.read_kept("health", |v| Ok(held::health(&v.main)?))
+            .await
     }
 
     pub async fn held(&self) -> ApiResult<Vec<held::HeldView>> {
@@ -1128,6 +1208,43 @@ mod tests {
         };
         e.aside(main).1.unwrap();
         assert!(e.kept::<i32>("n").is_none());
+    }
+
+    /// A scan that finds nothing leaves the lists of the first page; one that changes a payment, or
+    /// says that it changed something else, takes them away.
+    #[test]
+    fn a_scan_with_no_news_leaves_the_kept_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::now_v7().to_string();
+        let key = pennywise_crypto::Dek::generate().unwrap();
+        let mut e = empty();
+        let mut v = Vault::create(dir.path(), &id, &key).unwrap();
+        ledger::seed(&mut v.main).unwrap();
+        e.vault = Mutex::new(Some(v));
+        let none = serde_json::json!({});
+        let keep = || e.keep(e.changes(), "n".into(), Arc::new(1));
+        let kept = || e.kept::<i32>("n").is_some();
+        keep();
+        assert!(!e.scan(&mut |v| {
+            UserDb::auto_cmd(v, "transfer.scan", &none).unwrap();
+            UserDb::auto_cmd(v, "bill.guess_scan", &none).unwrap()["changed"] != false
+        }));
+        assert!(kept());
+        assert!(e.scan(&mut |_| true));
+        // Saved by the closure, so the lists go as well.
+        assert!(e.scan(&mut |v| {
+            let args = serde_json::json!({ "key": "theme", "value": "dark" });
+            UserDb::auto_cmd(v, "setting.set", &args).unwrap();
+            false
+        }));
+        assert!(!kept());
+        assert_eq!(Vault::ids(dir.path()), [id.as_str()]);
+        for photos in [false, true] {
+            assert!(Vault::read_ahead(dir.path(), &id, photos).unwrap() > 4_000);
+        }
+        assert!(Vault::read_ahead(dir.path(), "../x", false).is_err());
+        e.close();
+        assert!(!e.scan(&mut |_| true));
     }
 
     /// More lists at once than readers: each waits for the first free one.

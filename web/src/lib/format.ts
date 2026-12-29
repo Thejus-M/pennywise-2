@@ -1,4 +1,5 @@
-// Days and times, one way on every page, always in local time.
+// Days and times, one way on every page, always in local time: 29-Dec, 29-Dec-25 and 20:15, no other order.
+import { parseDay } from './model/widget.js';
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -38,10 +39,35 @@ export function time(v: string | Date): string {
 export function moment(v: string, now = new Date()): string {
 	return Number.isNaN(local(v).getTime()) ? v : `${day(isoDay(v), now)} ${time(v)}`;
 }
-/** "18 Dec", with the year when asked: for a range, "12 – 18 Dec". */
+/** "04-Dec", or "04-Dec-26" when the year is asked for: a range has it at its end, "12-Dec – 18-Dec-26". */
 export function dayWords(v: string | Date, year = false): string {
 	const d = local(v);
-	return `${d.getDate()} ${MON[d.getMonth()]}${year ? ' ' + d.getFullYear() : ''}`;
+	return `${two(d.getDate())}-${MON[d.getMonth()]}${year ? '-' + two(d.getFullYear() % 100) : ''}`;
+}
+/** A day in a field, always with its year: "29-Dec-26". */
+export const dayField = (v: string): string => (v ? dayWords(v, true) : '');
+/** What a person types for a day ("29-12-26", "29-Dec", "29/12") as 2026-12-29; '' when it is no day. */
+export function readDay(text: string, now = new Date(), ahead = false): string {
+	const d = parseDay(text, isoDay(now));
+	// No year typed: the nearest such day ("02-Jan" on 29-Dec is next week), or with `ahead` the next one.
+	if (!d || !/^\s*\d{1,2}[-/. ]?(\d{1,2}|[a-z]+)\s*$/i.test(text)) return d;
+	const today = local(isoDay(now)).getTime();
+	const near = [-1, 0, 1]
+		.map((n) => parseDay(`${d.slice(8)}-${d.slice(5, 7)}-${now.getFullYear() + n}`, isoDay(now)))
+		.filter((v) => v && (!ahead || local(v).getTime() >= today))
+		.sort((a, b) => Math.abs(local(a).getTime() - today) - Math.abs(local(b).getTime() - today));
+	return near[0] ?? d;
+}
+/** What a person types for a time ("20:15", "2015", "8.15 pm") as "20:15"; '' when it is no time. */
+export function readTime(text: string): string {
+	const m = /^(\d{1,2})[:. ]?(\d{2})(?::\d{2})?\s*([ap])?\.?(?:m\.?)?$/i.exec(text.trim());
+	if (!m) return '';
+	let h = Number(m[1]);
+	if (m[3]) {
+		if (h < 1 || h > 12) return '';
+		h = (h % 12) + (m[3].toLowerCase() === 'p' ? 12 : 0);
+	}
+	return h > 23 || Number(m[2]) > 59 ? '' : `${two(h)}:${m[2]}`;
 }
 /** "December" of 2026-12 or of a day in it; `short`: "Dec". */
 export function monthOf(v: string, short = false): string {

@@ -27,7 +27,7 @@ export const iconOf = (label: string): IconName => ICONS[label] ?? 'info';
 const NOTHING = new Set(['Not set', 'No category', 'No vehicle', 'Nobody', '']);
 const RUPEES = String.raw`[-−+]?₹[\d,]+(?:\.\d+)?`;
 const AMOUNT = new RegExp(`^${RUPEES}$`);
-const BILL = new RegExp(String.raw`^(Linked|Suggested|Unlinked|Removed|Items or split edited): (.+?)(?: (${RUPEES}))?(?:, (\d\d-[A-Z][a-z]{2}(?:-\d{4})?))?(?: \(([a-z ]+)\))?$`);
+const BILL = new RegExp(String.raw`^(Linked|Suggested|Unlinked|Removed|Items or split edited): (.+?)(?: (${RUPEES}))?(?:, (\d\d-[A-Z][a-z]{2}(?:-\d{2}(?:\d{2})?)?))?(?: \(([a-z ]+)\))?$`);
 const PERSON = new RegExp(`^(Added|Removed) (.+?)(?: (${RUPEES}))?$`);
 const PAID = new RegExp(String.raw`^(.+?) (paid back|marked as not paid back)(?: (${RUPEES}))?$`);
 const MATCH = new RegExp(String.raw`^(No longer matched with|Matched with|Might match|Not a match with) (.+?) (${RUPEES}) \((.*)\)$`);

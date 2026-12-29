@@ -338,7 +338,7 @@ fn migration_17_widens_the_banks_and_keeps_every_row() {
 
     let v = Vault::open(dir.path(), &id, &dek).unwrap();
     assert!(!v.versions().unwrap().pending());
-    assert_eq!(migrate::version(&v.main).unwrap(), 39);
+    assert_eq!(migrate::version(&v.main).unwrap(), 42);
     for (q, n) in before {
         assert_eq!(count(&v.main, q), n, "{q}");
     }
@@ -965,6 +965,441 @@ fn a_rule_finds_the_name_on_the_screen_in_the_payments_that_come_later() {
     );
 }
 
+/// The fetcher is told which cards are in use, to name one that the bank's page did not show.
+#[test]
+fn only_cards_in_use_are_missed() {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "icici" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    assert!(bank::open_cards(&t.v.main, &conn).unwrap().is_empty());
+    for (id, kind, last4, archived, gone) in [
+        ("a", "credit_card", "1234", false, false),
+        ("b", "credit_card", "5678", false, false),
+        ("c", "credit_card", "9012", true, false),
+        ("d", "savings", "3456", false, false),
+        ("e", "credit_card", "7890", false, true),
+    ] {
+        let day = "2026-12-01T00:00:00.000Z";
+        let class = if kind == "savings" {
+            "asset"
+        } else {
+            "liability"
+        };
+        let sql = "INSERT INTO account (id, name, kind, class, tracking, liquidity, purpose, last4, opening_date, \
+                   archived_at, created_at, updated_at, deleted_at) \
+                   VALUES (?1, ?1, ?2, ?3, 'ledger', 'instant', 'spending', ?4, '2026-12-01', ?5, ?6, ?6, ?7)";
+        let (put_away, deleted) = (archived.then_some(day), gone.then_some(day));
+        let row = rusqlite::params![id, kind, class, last4, put_away, day, deleted];
+        t.v.main.execute(sql, row).unwrap();
+        let sql = "INSERT INTO connector_account (id, connector_id, ext_ref, account_id, created_at, updated_at) \
+                   VALUES (?1, ?2, ?1, ?1, ?3, ?3)";
+        t.v.main.execute(sql, [id, &conn, day]).unwrap();
+    }
+    assert_eq!(
+        bank::open_cards(&t.v.main, &conn).unwrap(),
+        ["1234", "5678"]
+    );
+    assert!(
+        bank::open_cards(&t.v.main, "another bank")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// An HDFC account with money in from Asha (her UPI id has a hyphen), and the ids of its account
+/// and payments, oldest first.
+fn hdfc_money_in(remarks: &[&str]) -> (V, String, String, Vec<String>) {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "hdfc" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    t.import(&conn, &money_in(remarks, 0)).unwrap();
+    let ids = all_ids(&t);
+    let account =
+        t.v.main
+            .query_row("SELECT id FROM account WHERE kind = 'savings'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    (t, conn, account, ids)
+}
+
+fn money_in(remarks: &[&str], from: usize) -> Read {
+    let bal = |i: usize| (i as i64 + 1) * 100_00;
+    let lines: Vec<ReadLine> = remarks
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let i = i + from;
+            line(
+                &format!("2026-12-{:02}", i + 1),
+                100_00,
+                &format!("UPI-ASHA NAIR-asha-1@okaxis-UTIB0000001-6123456789{i:02}-{r}"),
+                bal(i),
+                0,
+            )
+        })
+        .collect();
+    let n = from + remarks.len();
+    read(lines, bal(n - 1), &format!("2026-12-{n:02}"))
+}
+
+fn all_ids(t: &V) -> Vec<String> {
+    t.v.main
+        .prepare("SELECT id FROM txn ORDER BY booked_on")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// The category's source of each payment: "custom" when a rule gave it.
+fn sources(t: &V) -> Vec<String> {
+    t.v.main
+        .prepare("SELECT cat_source FROM d_txn ORDER BY booked_on")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn income(t: &V) -> (String, String, String) {
+    t.v.main
+        .query_row(
+            "SELECT id, name, (SELECT x.id FROM category x WHERE x.flow_default = 'income' AND x.parent_id IS NULL \
+             AND x.archived_at IS NULL AND x.id <> c.id ORDER BY x.id LIMIT 1) \
+             FROM category c WHERE flow_default = 'income' AND parent_id IS NULL AND archived_at IS NULL \
+             ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_change_of_a_rule_reaches_all_payments_and_waiting_ai_answers_at_once() {
+    use pennywise_store::guess;
+    let (mut t, _, account, ids) =
+        hdfc_money_in(&["UPI", "SENT USING PAYTM U", "PAID VIA CRED", "rent dec"]);
+    let (cat, name, other) = income(&t);
+    let rows = guess::asked(&t.v.main, &ids).unwrap();
+    let answers: Vec<Value> = ids
+        .iter()
+        .map(|i| json!({ "id": i, "category": name, "reason": "x" }))
+        .collect();
+    guess::save(&t.v.main, "m", &rows, &answers).unwrap();
+    let waiting = |t: &V| guess::list(&t.v.main).unwrap().len();
+    assert_eq!((waiting(&t), sources(&t)), (4, vec!["guess".into(); 4]));
+
+    let rule = |c: &str| {
+        json!({ "name": "Settlement", "cond": { "account_ids": [account], "direction": "in", "no_note": true },
+                "act": { "category_id": c } })
+    };
+    let by_rule = ["custom", "custom", "custom", "guess"];
+    let (_, r) = t.run("rule.add", rule(&other)).unwrap();
+    let id = r["id"].as_str().unwrap().to_string();
+    assert_eq!(sources(&t), by_rule);
+    assert_eq!(
+        waiting(&t),
+        1,
+        "the rule's payments no longer wait for a yes"
+    );
+
+    // Off and on again, an edit, a move and an undo: each time at once.
+    t.run("rule.enable", json!({ "id": id, "enabled": false }))
+        .unwrap();
+    assert_eq!((waiting(&t), sources(&t)), (4, vec!["guess".into(); 4]));
+    t.run("rule.enable", json!({ "id": id, "enabled": true }))
+        .unwrap();
+    assert_eq!(sources(&t), by_rule);
+    let mut wide = rule(&other);
+    wide["id"] = json!(id);
+    wide["cond"]["no_note"] = json!(false);
+    let (edit, _) = t.run("rule.update", wide).unwrap();
+    assert_eq!((waiting(&t), sources(&t)), (0, vec!["custom".into(); 4]));
+    t.run("undo", json!({ "target": edit })).unwrap();
+    assert_eq!((waiting(&t), sources(&t).join(" ")), (1, by_rule.join(" ")));
+
+    let (_, second) = t.run("rule.add", rule(&cat)).unwrap();
+    let first = |t: &V| -> String {
+        t.v.main
+            .query_row(
+                "SELECT category_id FROM d_txn WHERE txn_id = ?1",
+                [&ids[0]],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(first(&t), other);
+    let (moved, _) = t
+        .run("rule.move", json!({ "id": second["id"], "by": -1 }))
+        .unwrap();
+    assert_eq!(first(&t), cat);
+    t.run("undo", json!({ "target": moved })).unwrap();
+    assert_eq!(first(&t), other);
+    t.run("rule.remove", json!({ "id": second["id"] })).unwrap();
+    t.run("rule.remove", json!({ "id": id })).unwrap();
+    assert_eq!((waiting(&t), sources(&t)), (4, vec!["guess".into(); 4]));
+    t.healthy();
+}
+
+#[test]
+fn a_rule_for_new_payments_keeps_its_day_until_it_is_opened_to_old_ones() {
+    let (mut t, conn, account, _) = hdfc_money_in(&["UPI", "UPI"]);
+    let (_, _, cat) = income(&t);
+    let body = json!({ "name": "In", "from_now": true, "cond": { "account_ids": [account], "direction": "in", "no_note": true },
+                       "act": { "category_id": cat } });
+    let (_, r) = t.run("rule.add", body.clone()).unwrap();
+    t.import(&conn, &money_in(&["UPI", "UPI"], 2)).unwrap();
+    assert_eq!(sources(&t), ["none", "none", "custom", "custom"]);
+    let since = |t: &V| {
+        pennywise_store::rule::list(&t.v.main).unwrap()[0]
+            .rule
+            .cond
+            .added_after
+            .clone()
+    };
+    let made = since(&t);
+    assert!(made.is_some());
+    // An edit does not move the day forward: what it filed stays filed.
+    let mut edit = body;
+    edit["id"] = r["id"].clone();
+    edit["name"] = json!("Money in");
+    t.run("rule.update", edit.clone()).unwrap();
+    assert_eq!(since(&t), made);
+    assert_eq!(sources(&t), ["none", "none", "custom", "custom"]);
+    // "Use on old payments too".
+    edit["from_now"] = json!(false);
+    let (opened, _) = t.run("rule.update", edit).unwrap();
+    assert_eq!(since(&t), None);
+    assert_eq!(sources(&t), ["custom"; 4]);
+    t.run("undo", json!({ "target": opened })).unwrap();
+    assert_eq!(since(&t), made);
+    assert_eq!(sources(&t), ["none", "none", "custom", "custom"]);
+    t.healthy();
+}
+
+#[test]
+fn a_payment_says_which_rule_nearly_fits_and_a_rule_without_its_category_is_broken() {
+    use pennywise_core::rule::Miss;
+    use pennywise_store::rule::{list, why_not};
+    let (mut t, _, account, ids) = hdfc_money_in(&["UPI", "rent dec"]);
+    let (_, _, cat) = income(&t);
+    t.run(
+        "rule.add",
+        json!({ "name": "In", "cond": { "account_ids": [account], "direction": "in", "no_note": true },
+                "act": { "category_id": cat } }),
+    )
+    .unwrap();
+    let near = |t: &V, id: &str| -> Vec<(String, Miss)> {
+        why_not(&t.v.main, id)
+            .unwrap()
+            .expect("a payment")
+            .into_iter()
+            .map(|w| (w.name, w.miss))
+            .collect()
+    };
+    assert_eq!(near(&t, &ids[0]), [], "a rule filed it");
+    assert!(why_not(&t.v.main, "nobody's").unwrap().is_none());
+    assert_eq!(near(&t, &ids[1]), [("In".to_string(), Miss::Note)]);
+    // A pick of the user needs no reason.
+    let (picked, _) = t
+        .run(
+            "txn.categorise",
+            json!({ "id": ids[1], "category_id": cat }),
+        )
+        .unwrap();
+    assert_eq!(near(&t, &ids[1]), []);
+    t.run("undo", json!({ "target": picked })).unwrap();
+    assert_eq!(near(&t, &ids[1]).len(), 1);
+
+    assert!(!list(&t.v.main).unwrap()[0].broken);
+    t.run("category.archive", json!({ "id": cat, "archived": true }))
+        .unwrap();
+    let r = &list(&t.v.main).unwrap()[0];
+    assert!(r.hidden && !r.broken, "it still files payments");
+    assert_eq!(near(&t, &ids[1]).len(), 1);
+}
+
+/// Money out by UPI: `(name, UPI id, remark)` for each day of December.
+fn hdfc_money_out(who: &[(&str, &str, &str)]) -> (V, Vec<String>) {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "hdfc" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let n = who.len() as i64;
+    let lines = who.iter().enumerate().map(|(i, (name, upi, remark))| {
+        line(
+            &format!("2026-12-{:02}", i + 1),
+            -100_00,
+            &format!("UPI-{name}-{upi}-UTIB0000001-6123456789{i:02}-{remark}"),
+            (n - i as i64) * 100_00,
+            0,
+        )
+    });
+    let r = read(lines.collect(), 100_00, &format!("2026-12-{n:02}"));
+    t.import(&conn, &r).unwrap();
+    let ids = all_ids(&t);
+    (t, ids)
+}
+
+fn expense(t: &V, at: i64) -> (String, String) {
+    t.v.main
+        .query_row(
+            "SELECT id, name FROM category WHERE flow_default = 'expense' AND parent_id IS NULL AND archived_at IS NULL \
+             ORDER BY id LIMIT 1 OFFSET ?1",
+            [at],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn the_users_own_pick_files_the_payees_other_upi_payments_while_the_picks_agree() {
+    use pennywise_store::guess;
+    let asha = ("ASHA NAIR", "asha-1@okaxis", "UPI");
+    let (mut t, ids) = hdfc_money_out(&[
+        asha,
+        asha,
+        ("ASHA N", "asha-1@okaxis", "PAID VIA CRED"), // another name, the same UPI id
+        ("ASHA NAIR", "asha-1@okaxis", "as we said"), // says what it is
+        ("RAVI KUMAR", "ravi@ybl", "UPI"),
+        asha,
+    ]);
+    let (one, _) = expense(&t, 0);
+    let (two, _) = expense(&t, 1);
+    let of = |t: &V, i: usize| {
+        guess::of_txn(&t.v.main, &ids[i])
+            .unwrap()
+            .map(|g| g.category_id)
+    };
+    let (cmd, _) = t
+        .run(
+            "txn.categorise",
+            json!({ "id": ids[0], "category_id": one }),
+        )
+        .unwrap();
+    assert_eq!(
+        sources(&t),
+        ["txn", "guess", "guess", "none", "none", "guess"]
+    );
+    let g = guess::of_txn(&t.v.main, &ids[1]).unwrap().unwrap();
+    assert_eq!((g.category_id.as_str(), g.change), (one.as_str(), false));
+    assert_eq!(
+        g.reason,
+        "You chose it for 1 other payment with this payee."
+    );
+    // It waits for a yes, and the AI is not asked about it.
+    let open: Vec<_> = guess::candidates(&t.v.main, 100)
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(open, [ids[4].clone(), ids[3].clone()]);
+    t.healthy();
+
+    // The undo of the pick takes them back.
+    t.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(sources(&t), ["none"; 6]);
+    t.run(
+        "txn.categorise",
+        json!({ "id": ids[0], "category_id": one }),
+    )
+    .unwrap();
+    // A no counts for that payment, for good.
+    guess::dismiss(&t.v.main, &ids[1..2]).unwrap();
+    t.run("txn.note", json!({ "id": ids[4], "note": "x" }))
+        .unwrap();
+    assert_eq!((of(&t, 1), of(&t, 2)), (None, Some(one.clone())));
+    // A second pick that differs: nothing is sure any more.
+    let (cmd, _) = t
+        .run(
+            "txn.categorise",
+            json!({ "id": ids[5], "category_id": two }),
+        )
+        .unwrap();
+    assert_eq!(of(&t, 2), None);
+    t.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(of(&t, 2), Some(one));
+    t.healthy();
+}
+
+#[test]
+fn a_payment_with_no_answer_is_asked_again_only_with_new_facts() {
+    use pennywise_store::guess;
+    let asha = ("ASHA NAIR", "asha@okaxis", "UPI");
+    let (mut t, ids) = hdfc_money_out(&[asha, asha, asha, ("RAVI KUMAR", "ravi@ybl", "UPI")]);
+    // The last 90 days of the real clock do not matter once facts are kept.
+    let open = |t: &V| -> Vec<Value> { guess::candidates(&t.v.main, 100).unwrap() };
+    let none = |t: &V| {
+        let rows = open(t);
+        let r: Vec<Value> = rows
+            .iter()
+            .map(|r| json!({ "id": r["id"], "category": "" }))
+            .collect();
+        guess::save(&t.v.main, "m", &rows, &r).unwrap();
+    };
+    assert_eq!(open(&t).len(), 4);
+    none(&t);
+    assert_eq!(open(&t).len(), 0);
+    assert_eq!(guess::no_clue(&t.v.main).unwrap().len(), 4);
+    // An answer for another payment, or a review, is no new fact.
+    t.run("txn.review", json!({ "id": ids[3], "reviewed": true }))
+        .unwrap();
+    assert_eq!(open(&t).len(), 0);
+    // Two picks that differ: a clue, but not a sure one. Asked once, with the history.
+    let (one, name) = expense(&t, 0);
+    let (two, _) = expense(&t, 1);
+    t.run(
+        "txn.categorise",
+        json!({ "id": ids[0], "category_id": one }),
+    )
+    .unwrap();
+    t.run(
+        "txn.categorise",
+        json!({ "id": ids[1], "category_id": two }),
+    )
+    .unwrap();
+    let rows = open(&t);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], json!(ids[2]));
+    assert_eq!(rows[0]["on"], "2026-12-03");
+    let past = rows[0]["history"].as_array().unwrap();
+    assert_eq!(past.len(), 2);
+    assert_eq!(
+        (&past[1]["on"], &past[1]["category"]),
+        (&json!("2026-12-01"), &json!(name))
+    );
+    none(&t);
+    assert_eq!(open(&t).len(), 0, "never in a loop");
+    // A note is a new fact.
+    t.run("txn.note", json!({ "id": ids[3], "note": "tea" }))
+        .unwrap();
+    assert_eq!(open(&t).len(), 1);
+    none(&t);
+    assert_eq!(open(&t).len(), 0);
+    // The model thinks while the user picks: the pick files it, the answer comes too late.
+    t.run("txn.note", json!({ "id": ids[3], "note": "" }))
+        .unwrap();
+    let late = guess::asked(&t.v.main, &ids[2..3]).unwrap();
+    t.run(
+        "txn.categorise",
+        json!({ "id": ids[1], "category_id": one }),
+    )
+    .unwrap();
+    let (_, other) = expense(&t, 2);
+    let r = [json!({ "id": ids[2], "category": other })];
+    guess::save(&t.v.main, "m", &late, &r).unwrap();
+    assert_eq!(
+        guess::of_txn(&t.v.main, &ids[2])
+            .unwrap()
+            .unwrap()
+            .category_id,
+        one
+    );
+    t.healthy();
+}
+
 /// "New" is for what a fetch added, for half an hour. A payment typed by hand never has it.
 #[test]
 fn a_fetched_payment_is_new_for_half_an_hour() {
@@ -996,4 +1431,38 @@ fn a_fetched_payment_is_new_for_half_an_hour() {
     let args = json!({ "account_id": cash, "booked_on": "2026-12-09", "direction": "out", "amount": "5.00", "text": "BUS" });
     t.run("txn.create", args).unwrap();
     assert_eq!(new(&t), ["BOOK SHOP"]);
+}
+
+/// SBI cuts the app's own words to "Paid". Nobody typed them, so they do not send a payment that the
+/// owner's choice filed to the model.
+#[test]
+fn the_banks_own_word_does_not_send_a_filed_payment_to_the_model() {
+    use pennywise_store::guess;
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "sbi" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let lines = ["UPI", "Paid", "Sent", "as we said"]
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let text = format!("UPI/DR/41234567890{i}/RAMESH K/SBIN/rameshk@ok/{w}");
+            line(
+                &format!("2026-12-0{}", i + 1),
+                -100_00,
+                &text,
+                (4 - i as i64) * 100_00,
+                0,
+            )
+        });
+    let r = read(lines.collect(), 100_00, "2026-12-04");
+    t.import(&conn, &r).unwrap();
+    let ids = all_ids(&t);
+    let (one, _) = expense(&t, 0);
+    let pick = json!({ "id": ids[0], "category_id": one });
+    t.run("txn.categorise", pick).unwrap();
+    assert_eq!(sources(&t), ["txn", "guess", "guess", "none"]);
+    let open = guess::candidates(&t.v.main, 100).unwrap();
+    let open: Vec<_> = open.iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(open, [ids[3].as_str()], "only the one with a typed remark");
+    t.healthy();
 }

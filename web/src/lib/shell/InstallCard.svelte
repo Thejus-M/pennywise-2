@@ -8,20 +8,40 @@
 	import { ago } from '#lib/insights.ts';
 
 	import Switch from '#lib/ui/Switch.svelte';
-	import { canRead, dropModels, getModels, hasModels, SIZE_MB } from '#lib/read/here.ts';
+	import { canRead, dropModels, getModels, SIZE_MB, whyNot } from '#lib/read/here.ts';
 
-	let reads = $state(false);
+	import { looks } from '#lib/read/looks.svelte.ts';
+	import { tryHere } from '#lib/read/try.ts';
+	import { factsOf } from '#lib/receipts/first-look.ts';
+
+	const reads = $derived(looks.on);
 	let part = $state(-1);
 	let why = $state('');
-	void hasModels().then((h) => (reads = h));
+	void looks.check();
+	/** The made-up bill: is it read right on this device? */
+	let trying = $state(false);
+	let tried = $state<{ ok: boolean; text: string } | null>(null);
+	async function tryIt() {
+		if (trying) return;
+		[trying, tried] = [true, null];
+		try {
+			const { ok, seconds, first } = await tryHere();
+			const got = [first.shop, factsOf(first)].filter(Boolean).join(' · ');
+			tried = { ok, text: ok ? `It works: ${got}. It took ${seconds.toFixed(1)} s.` : `This device read it wrong${got ? `: ${got}` : ''}. Use the server's reading.` };
+		} catch (e) {
+			tried = { ok: false, text: (e as Error).message };
+		} finally {
+			trying = false;
+		}
+	}
 	async function readBills(on: boolean) {
 		if (part >= 0) return;
-		why = '';
-		if (!on) return void (await dropModels(), (reads = false));
+		[why, tried] = ['', null];
+		if (!on) return void (await dropModels(), await looks.check());
 		part = 0;
 		try {
 			await getModels((p) => (part = p));
-			reads = true;
+			if (!(await looks.check())) why = 'The browser did not keep the download. This device may be full.';
 		} catch (e) {
 			why = (e as Error).message;
 		} finally {
@@ -71,21 +91,32 @@
 		<p class="cap">Nothing. Log out and log in once to start.</p>
 	{/if}
 </section>
-{#if device.ready() && canRead()}
-	<section class="card wide" id="read-here">
+<section class="card wide" id="read-here">
+	{#if canRead()}
 		<Switch label="Read bills on this device" checked={reads || part >= 0} disabled={store.offline && !reads} onchange={(v) => void readBills(v)}
-			hint="With no server, a waiting photo shows its total and the payment that fits. The server reads it fully later. PDFs with text need no download." />
+			hint="Each new photo gets a first look here at once: the shop, the day, the total and the payment that fits. The server's full reading takes its place. PDFs with text need no download." />
 		{#if part >= 0}<p role="status">Downloading… {Math.round(part * 100)}%</p>
-		{:else if why}<p class="bad">{why}</p>
-		{:else if !reads}<p>One download of {SIZE_MB} MB.</p>{/if}
-	</section>
-{/if}
+		{:else if why}<p class="bad" role="alert">{why}</p>
+		{:else if !reads}<p>One download of {SIZE_MB} MB.</p>
+		{:else}
+			<div class="try">
+				<p role="status" class:bad={tried && !tried.ok}>{trying ? 'Reading a made-up bill…' : (tried?.text ?? 'Ready. Try it with a made-up bill.')}</p>
+				<Button busy={trying} onclick={() => void tryIt()}>{tried ? 'Try it again' : 'Try it'}</Button>
+			</div>
+		{/if}
+	{:else}
+		<h3>Read bills on this device</h3>
+		<p>{whyNot()}{#if way === 'safe' && safeOrigin}&nbsp;Open <a href={safeOrigin}>{safeOrigin.replace('https://', '')}</a> instead.{/if}</p>
+	{/if}
+</section>
 
 <style>
 
 	.bad { color: var(--debit); }
 	.card { justify-items: start; }
 	.wide { justify-items: stretch; }
+	.try { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+	.try p { flex: 1 1 200px; }
 	p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--dim-1); overflow-wrap: anywhere; }
 	a { color: var(--accent-text); }
 </style>

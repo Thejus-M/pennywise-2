@@ -146,6 +146,30 @@ pub fn fy_start_month(conn: &Connection) -> Result<u8> {
 
 /// Update derived rows for what the current command changed (history after `before`).
 pub fn apply(tx: &Transaction, before: i64) -> std::result::Result<(), CmdError> {
+    match follow(tx, before)? {
+        // A pick, or its undo, also files the payee's payments that have no category.
+        Followed::All => {
+            crate::guess::from_past(tx, None)?;
+        }
+        Followed::Txns(ids) => {
+            // Without a new pick, only the payments that changed can take one.
+            let only = (!crate::guess::picks_changed(tx, before)?).then_some(&ids);
+            crate::guess::from_past(tx, only)?;
+        }
+        Followed::None => {}
+    }
+    Ok(())
+}
+
+/// What was worked out again.
+enum Followed {
+    None,
+    All,
+    Txns(BTreeSet<String>),
+}
+
+/// Work out again what this change touched.
+fn follow(tx: &Transaction, before: i64) -> std::result::Result<Followed, CmdError> {
     let mut st = tx.prepare("SELECT DISTINCT tbl, row_key FROM history WHERE seq > ?1")?;
     let touched = st
         .query_map([before], |r| {
@@ -159,7 +183,7 @@ pub fn apply(tx: &Transaction, before: i64) -> std::result::Result<(), CmdError>
         |r| r.get(0),
     )?;
     if touched.is_empty() || !ledger {
-        return Ok(()); // nothing changed, or a vault not yet migrated to the ledger
+        return Ok(Followed::None); // nothing changed, or a vault not yet migrated to the ledger
     }
     // The row copies of a bill's items and a split's picks follow every change (an undo too).
     for (tbl, key) in &touched {
@@ -176,7 +200,8 @@ pub fn apply(tx: &Transaction, before: i64) -> std::result::Result<(), CmdError>
         .iter()
         .any(|(t, _)| REBUILD_ALL.contains(&t.as_str()))
     {
-        return Ok(rebuild_all(tx)?);
+        rebuild_all(tx)?;
+        return Ok(Followed::All);
     }
     let mut txns = BTreeSet::new();
     let mut accounts = BTreeSet::new();
@@ -273,7 +298,11 @@ pub fn apply(tx: &Transaction, before: i64) -> std::result::Result<(), CmdError>
     for a in &accounts {
         refresh_balance(tx, a)?;
     }
-    Ok(())
+    Ok(if txns.is_empty() {
+        Followed::None
+    } else {
+        Followed::Txns(txns)
+    })
 }
 
 /// A purchase's linked refunds.
@@ -540,11 +569,15 @@ fn rule_for(
     if ctx.rules.is_empty() {
         return Ok(None);
     }
-    let names = if ctx
-        .rules
-        .iter()
-        .any(|(_, r)| !r.cond.payee_contains.is_empty())
-    {
+    let on_name = |(_, r): &(String, pennywise_core::rule::Rule)| !r.cond.payee_contains.is_empty();
+    let by_name = ctx.rules.iter().any(on_name);
+    let bank: String = if by_name || ctx.rules.iter().any(|(_, r)| r.cond.no_note) {
+        tx.prepare_cached("SELECT coalesce(institution, name) FROM account WHERE id = ?1")?
+            .query_row([b.account], |r| r.get(0))?
+    } else {
+        String::new()
+    };
+    let names = if by_name {
         let named = pennywise_core::payee::parse(b.text)
             .and_then(|p| ctx.payees.get(&p.key))
             .map(|(_, _, name)| name.as_str());
@@ -555,9 +588,6 @@ fn rule_for(
                 .optional()?,
             None => None,
         };
-        let bank: String = tx
-            .prepare_cached("SELECT coalesce(institution, name) FROM account WHERE id = ?1")?
-            .query_row([b.account], |r| r.get(0))?;
         crate::rule::names(&bank, b.text, &[picked.as_deref(), named])
     } else {
         String::new()
@@ -572,6 +602,7 @@ fn rule_for(
     };
     let facts = pennywise_core::rule::Facts {
         account_id: b.account,
+        bank: pennywise_core::display::bank_code(&bank),
         amount_minor: b.amount,
         text: b.text,
         payee: &names,

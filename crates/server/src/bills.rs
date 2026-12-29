@@ -13,7 +13,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use pennywise_store::{bill, bill_page, delivery};
+use pennywise_store::{bill, bill_page, delivery, photo_fact};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::process::Stdio;
@@ -238,13 +238,40 @@ pub struct UploadQuery {
     weak: Option<u8>,
 }
 
+/// What the app says about the file, for "Photo info": percent-encoded JSON in a header, because a name in
+/// the address could end in the log of a proxy. Not usable: left out, the photo counts.
+fn came(h: &HeaderMap) -> photo_fact::Came {
+    h.get("x-pw-photo")
+        .filter(|v| v.len() <= 4096)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| {
+            let mut out = Vec::with_capacity(s.len());
+            let mut b = s.bytes();
+            while let Some(c) = b.next() {
+                out.push(if c != b'%' {
+                    c
+                } else {
+                    let hex = [b.next()?, b.next()?];
+                    u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?
+                });
+            }
+            serde_json::from_slice(&out).ok()
+        })
+        .unwrap_or_default()
+}
+
 /// `POST /api/v1/bills`: the body is the photo itself.
 pub async fn upload(
     State(st): State<AppState>,
     db: UserDb,
     Query(q): Query<UploadQuery>,
+    headers: HeaderMap,
     body: Body,
 ) -> ApiResult<Json<Value>> {
+    let mut came = came(&headers);
+    if q.read == Some(0) {
+        came.way = Some("import".into());
+    }
     let bytes = axum::body::to_bytes(body, MAX_PHOTO)
         .await
         .map_err(|_| ApiError::invalid("the photo is larger than 12 MB"))?;
@@ -253,6 +280,7 @@ pub async fn upload(
     let (id, new) = db
         .with(move |v| {
             let blob = bill::put_photo(&v.blobs, &bytes, mime)?;
+            photo_fact::keep(&v.blobs, &blob, &photo_fact::read(&bytes), came)?;
             // The very same photo again: the bill that is here already is meant, unless it is the
             // bill of another payment. An import (`read=0`) brings its own reading: always a bill of its own.
             if q.page_of.is_none()
@@ -429,6 +457,9 @@ pub async fn photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
 /// `GET /api/v1/bills/{id}/photo/small`: the photo for a list. It is made one time and kept in the vault.
 pub async fn small_photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
     let id2 = id.clone();
+    // A page asks for dozens of these at once: two at a time, so that its lists always find a reader.
+    static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let turn = READS.acquire().await;
     let (blob, jpeg) = db
         .read(move |v| bill::small_photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found))
         .await?;
@@ -438,6 +469,7 @@ pub async fn small_photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Respon
     let (mime, bytes) = db
         .read(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
         .await?;
+    drop(turn);
     if jpeg.is_some() {
         return Ok(picture(&mime, bytes));
     }
@@ -515,20 +547,32 @@ fn picture(mime: &str, bytes: Vec<u8>) -> Response {
     (h, bytes).into_response()
 }
 
-/// `GET /api/v1/bills/{id}/photo/info`: size, camera and time taken.
+/// `GET /api/v1/bills/{id}/photo/info`: what the photo says about itself, and how it came here. A photo
+/// from before this was kept is read now, once.
 pub async fn photo_info(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let (mime, bytes) = db
-        .read(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
+    let (blob, mut info, bytes) = db
+        .read(move |v| {
+            let (blob, info) =
+                photo_fact::view(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found)?;
+            let bytes = match info["photo"].is_null() {
+                true => bill::photo(&v.main, &v.blobs, &id)?.map(|(_, b)| b),
+                false => None,
+            };
+            Ok((blob, info, bytes))
+        })
         .await?;
-    let i = pennywise_store::exif::photo_info(&bytes);
-    Ok(Json(json!({
-        "mime": mime,
-        "bytes": bytes.len(),
-        "width": i.width,
-        "height": i.height,
-        "taken": i.taken,
-        "camera": i.camera,
-    })))
+    if let Some(bytes) = bytes {
+        let facts = photo_fact::read(&bytes);
+        info["photo"] = facts.clone();
+        // The answer does not wait for a save that is running.
+        tokio::spawn(async move {
+            let none = photo_fact::Came::default();
+            let _ = db
+                .aside(move |v| Ok(photo_fact::keep(&v.blobs, &blob, &facts, none)?))
+                .await;
+        });
+    }
+    Ok(Json(info))
 }
 
 /// `GET /api/v1/bills/{id}/items/{line}/photo`.
@@ -590,21 +634,50 @@ async fn drop_copies(db: &UserDb) {
     }
 }
 
+/// A pump's slip could be taken for a dashboard, with every field empty. Each of those photos is
+/// read once more, one after the other: a new photo of the user goes in between.
+async fn dashboards_again(st: &AppState, db: &UserDb) {
+    let ids = db
+        .with(|v| Ok(pennywise_store::bill_kind::empty_dashboards(&v.main)?))
+        .await
+        .unwrap_or_default();
+    for id in ids.into_iter().take(12) {
+        spawn_read(st.clone(), db.clone(), id.clone());
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let m = st
+                .inner
+                .bill_live
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !busy(&m, &id) {
+                break;
+            }
+        }
+        // Locked meanwhile: the next start goes on from here.
+        if db.with(|_| Ok(())).await.is_err() {
+            return;
+        }
+    }
+}
+
+fn looked(st: &AppState) -> std::sync::MutexGuard<'_, Vec<String>> {
+    st.inner
+        .looked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Look for copies, then cut the pictures of the older bills, one at a time and never beside the
 /// reader. Once for each vault while the server runs; a bill that was looked at
 /// is not looked at again.
 fn crop_old(st: &AppState, db: &UserDb) {
-    static BUSY: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let list = || {
-        BUSY.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
     let vault = db.vault_id().to_string();
     if db.demo {
         return;
     }
     {
-        let mut l = list();
+        let mut l = looked(st);
         if l.contains(&vault) {
             return;
         }
@@ -617,6 +690,7 @@ fn crop_old(st: &AppState, db: &UserDb) {
         if let Ok(_turn) = st.inner.readers.acquire().await {
             same_photos(&st, &db, None).await;
         }
+        dashboards_again(&st, &db).await;
         if st.cfg().cropper.is_empty()
             || !crate::tune::mine(&db).await.is_ok_and(|s| s.on("item_cut"))
         {
@@ -637,7 +711,7 @@ fn crop_old(st: &AppState, db: &UserDb) {
             }
         }
         if ids.is_err() {
-            list().retain(|v| *v != vault);
+            looked(&st).retain(|v| *v != vault);
         }
     });
 }
@@ -1262,23 +1336,34 @@ pub(crate) fn brought(st: AppState, db: UserDb, id: String) {
 
 /// True when one of the two went away.
 async fn drop_twin(db: &UserDb, a: String, b: String) -> bool {
-    let r = db
-        .with(move |v| {
+    // Mostly there is nothing to drop: a reader finds that out, and nobody waits for the vault.
+    let look = db
+        .read(move |v| {
             let alike = [pennywise_core::bill_join::pair_key(&a, &b)].into();
             let pairs: Vec<Value> = pennywise_store::bill_copy::find_with(&v.main, &alike)?
                 .into_iter()
                 .filter(|(k, d)| [k, d].iter().all(|x| **x == a || **x == b))
                 .map(|(keep, drop)| json!({ "keep": keep, "drop": drop }))
                 .collect();
-            if !pairs.is_empty() {
-                let args = json!({ "pairs": pairs, "same_picture": true });
-                return Ok(UserDb::server_cmd(v, "bill.drop_copies", &args)?["n"] != json!(0));
+            if pairs.is_empty() {
+                let why = pennywise_store::bill_copy::why_both(&v.main, &a, &b)?;
+                tracing::info!(why, "two bills with the same picture both stay");
             }
-            let why = pennywise_store::bill_copy::why_both(&v.main, &a, &b)?;
-            tracing::info!(why, "two bills with the same picture both stay");
-            Ok(false)
+            Ok(pairs)
         })
         .await;
+    // The command looks at the pairs once more: a change in between is seen.
+    let r = match look {
+        Ok(pairs) if pairs.is_empty() => Ok(false),
+        Ok(pairs) => {
+            db.with(move |v| {
+                let args = json!({ "pairs": pairs, "same_picture": true });
+                Ok(UserDb::server_cmd(v, "bill.drop_copies", &args)?["n"] != json!(0))
+            })
+            .await
+        }
+        Err(e) => Err(e),
+    };
     if r.is_err() {
         tracing::warn!("a copy of a bill photo could not be put away");
     }

@@ -68,7 +68,7 @@ pub async fn insights(db: UserDb, Query(q): Query<InsightsQ>) -> ApiResult<Json<
 pub async fn accounts(db: UserDb) -> ApiResult<Json<Value>> {
     let accounts = db.accounts().await?;
     let health = db.health().await?;
-    Ok(Json(json!({ "accounts": accounts, "health": health })))
+    Ok(Json(json!({ "accounts": accounts, "health": *health })))
 }
 
 /// `GET /api/v1/views/accounts/{id}/audit`: the ledger against the bank, day by day.
@@ -237,6 +237,8 @@ pub async fn command(
     let out = db.command(req).await?;
     if let Some(id) = noted {
         crate::guess::note_changed(state, db, id).await;
+    } else {
+        crate::guess::look_again(&state, &db);
     }
     Ok(Json(out))
 }
@@ -703,6 +705,15 @@ pub async fn rules(db: UserDb) -> ApiResult<Json<Value>> {
         .read(|v| Ok(pennywise_store::rule::list(&v.main)?))
         .await?;
     Ok(Json(json!({ "rules": r })))
+}
+
+/// `GET /api/v1/views/rules/why/{id}`: the rules that nearly fit a payment with no category.
+pub async fn rules_why(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let near = db
+        .read(move |v| Ok(pennywise_store::rule::why_not(&v.main, &id)?))
+        .await?
+        .ok_or_else(crate::error::ApiError::not_found)?;
+    Ok(Json(json!({ "near": near })))
 }
 
 /// `POST /api/v1/views/rules/preview`: what a draft rule would match. Reads only.

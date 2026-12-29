@@ -38,9 +38,9 @@ export const READ_WAIT = 20_000;
 /** An older browser cannot join two signals: the time limit alone then. */
 const either = (a?: AbortSignal, b?: AbortSignal) => (a && b && 'any' in AbortSignal ? AbortSignal.any([a, b]) : (a ?? b));
 
-export async function p2<T = any>(path: string, opts: { method?: string; body?: unknown; raw?: Blob; timeout?: number; /** Stops the question: its answer is not needed any more. */ signal?: AbortSignal; /** Also when the page closes now. */ keepalive?: boolean } = {}): Promise<T> {
+export async function p2<T = any>(path: string, opts: { method?: string; body?: unknown; raw?: Blob; timeout?: number; /** Stops the question: its answer is not needed any more. */ signal?: AbortSignal; /** Also when the page closes now. */ keepalive?: boolean; /** More headers. */ headers?: Record<string, string> } = {}): Promise<T> {
 	const method = opts.method ?? (opts.body !== undefined || opts.raw ? 'POST' : 'GET');
-	const headers: Record<string, string> = {};
+	const headers: Record<string, string> = { ...opts.headers };
 	if (opts.body !== undefined) headers['content-type'] = 'application/json';
 	if (opts.raw) headers['content-type'] = opts.raw.type || 'application/octet-stream';
 	if (method !== 'GET') headers['x-pw-csrf'] = csrf;

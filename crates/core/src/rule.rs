@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default)]
 pub struct Facts<'a> {
     pub account_id: &'a str,
+    /// The account's bank ([`crate::display::bank_code`]): how its text is read.
+    pub bank: &'a str,
     /// Signed: money in is positive.
     pub amount_minor: i64,
     /// The narration as the bank wrote it.
@@ -78,16 +80,62 @@ impl Act {
     }
 }
 
-/// The bank text carries a remark the payer typed. HDFC UPI text is
-/// `UPI-<name>-<vpa>-<ifsc>-<ref>-<remark>`; "NO REMARK" and "UPI" mean none.
-pub fn has_remark(text: &str) -> bool {
-    let parts: Vec<&str> = text.split('-').collect();
-    if parts.len() <= 5 {
-        return false;
-    }
-    let r = parts[5..].join("-");
-    let r = r.trim();
-    !(r.is_empty() || r.eq_ignore_ascii_case("no remark") || r.eq_ignore_ascii_case("upi"))
+/// A condition that a payment does not fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Miss {
+    Account,
+    Direction,
+    Amount,
+    Rail,
+    /// Saved before the rule was made to work on new payments only.
+    Old,
+    Day,
+    /// It has a note of the user or a remark.
+    Note,
+    Payee,
+    Text,
+}
+
+impl Miss {
+    /// In the order they are looked at: the cheap ones first.
+    const ALL: [Miss; 9] = [
+        Miss::Account,
+        Miss::Direction,
+        Miss::Amount,
+        Miss::Rail,
+        Miss::Old,
+        Miss::Day,
+        Miss::Note,
+        Miss::Payee,
+        Miss::Text,
+    ];
+}
+
+/// Any letter case; two spaces are one.
+fn plain(s: &str) -> String {
+    let lines = s
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "));
+    lines.collect::<Vec<_>>().join("\n").to_lowercase()
+}
+
+/// A name with its dots as spaces and with no dots: "A.K. Rao" is "A K Rao" and "AK Rao".
+fn dotless(s: &str) -> [String; 2] {
+    [plain(&s.replace('.', " ")), plain(&s.replace('.', ""))]
+}
+
+fn has_name(names: &str, words: &[String]) -> bool {
+    let hay = dotless(names);
+    words.iter().any(|w| {
+        let w = dotless(w);
+        (0..2).any(|i| !w[i].is_empty() && hay[i].contains(&w[i]))
+    })
+}
+
+fn has_text(text: &str, words: &[String]) -> bool {
+    let hay = plain(text);
+    words.iter().any(|w| hay.contains(&plain(w)))
 }
 
 fn day_ok(s: &Option<String>) -> bool {
@@ -128,6 +176,9 @@ impl Rule {
         if words.clone().any(|w| w.trim().is_empty()) {
             return Err("A word to look for is empty.");
         }
+        if c.payee_contains.iter().any(|w| dotless(w)[1].is_empty()) {
+            return Err("A name to look for has only dots.");
+        }
         if words.into_iter().any(|w| w.chars().count() > 60) {
             return Err("A word to look for is too long.");
         }
@@ -136,51 +187,61 @@ impl Rule {
 
     /// Does a payment fit every condition?
     pub fn matches(&self, f: &Facts) -> bool {
+        self.misses(f).next().is_none()
+    }
+
+    /// The conditions that a payment does not fit, worked out one by one.
+    pub fn misses<'a>(&'a self, f: &'a Facts) -> impl Iterator<Item = Miss> + 'a {
+        Miss::ALL.into_iter().filter(|m| self.fails(*m, f))
+    }
+
+    /// The one condition that keeps this rule off a payment, when it nearly fits. None when it
+    /// fits, when more than one stops it, or when it is about something else: a rule on other
+    /// names, or on the other direction, is near only when one of its words was found.
+    pub fn near(&self, f: &Facts) -> Option<Miss> {
+        let mut all = self.misses(f);
+        let (one, more) = (all.next()?, all.next());
+        if more.is_some() {
+            return None;
+        }
         let c = &self.cond;
-        if !c.account_ids.is_empty() && !c.account_ids.iter().any(|a| a == f.account_id) {
-            return false;
-        }
-        match c.direction.as_deref() {
-            Some("in") if f.amount_minor <= 0 => return false,
-            Some("out") if f.amount_minor >= 0 => return false,
-            _ => {}
-        }
+        let word_found = (one != Miss::Payee && !c.payee_contains.is_empty())
+            || (one != Miss::Text && !c.text_contains.is_empty());
+        let close = matches!(one, Miss::Amount | Miss::Old | Miss::Day | Miss::Note);
+        (close || word_found).then_some(one)
+    }
+
+    fn fails(&self, m: Miss, f: &Facts) -> bool {
+        let c = &self.cond;
         let size = f.amount_minor.abs();
-        if c.amount_min.is_some_and(|m| size < m) || c.amount_max.is_some_and(|m| size > m) {
-            return false;
-        }
-        // Any letter case; two spaces are one.
-        let plain = |s: &str| {
-            let lines = s
-                .lines()
-                .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "));
-            lines.collect::<Vec<_>>().join("\n").to_lowercase()
-        };
-        let has = |hay: &str, words: &[String]| {
-            if words.is_empty() {
-                return true;
+        match m {
+            Miss::Account => {
+                !c.account_ids.is_empty() && !c.account_ids.iter().any(|a| a == f.account_id)
             }
-            let hay = plain(hay);
-            words.iter().any(|w| hay.contains(&plain(w.trim())))
-        };
-        if !has(f.payee, &c.payee_contains) || !has(f.text, &c.text_contains) {
-            return false;
+            Miss::Direction => match c.direction.as_deref() {
+                Some("in") => f.amount_minor <= 0,
+                Some("out") => f.amount_minor >= 0,
+                _ => false,
+            },
+            Miss::Amount => {
+                c.amount_min.is_some_and(|m| size < m) || c.amount_max.is_some_and(|m| size > m)
+            }
+            Miss::Rail => {
+                !c.rails.is_empty() && !c.rails.iter().any(|r| r.eq_ignore_ascii_case(f.rail))
+            }
+            Miss::Old => c.added_after.as_deref().is_some_and(|t| f.added_at < t),
+            Miss::Day => {
+                c.day_from.as_deref().is_some_and(|d| f.date < d)
+                    || c.day_to.as_deref().is_some_and(|d| f.date > d)
+            }
+            Miss::Note => {
+                c.no_note
+                    && (!f.note.trim().is_empty()
+                        || !crate::display::typed(f.bank, f.text).is_empty())
+            }
+            Miss::Payee => !c.payee_contains.is_empty() && !has_name(f.payee, &c.payee_contains),
+            Miss::Text => !c.text_contains.is_empty() && !has_text(f.text, &c.text_contains),
         }
-        if !c.rails.is_empty() && !c.rails.iter().any(|r| r.eq_ignore_ascii_case(f.rail)) {
-            return false;
-        }
-        if c.no_note && (!f.note.trim().is_empty() || has_remark(f.text)) {
-            return false;
-        }
-        if c.added_after.as_deref().is_some_and(|t| f.added_at < t) {
-            return false;
-        }
-        if c.day_from.as_deref().is_some_and(|d| f.date < d)
-            || c.day_to.as_deref().is_some_and(|d| f.date > d)
-        {
-            return false;
-        }
-        true
     }
 }
 
@@ -216,6 +277,7 @@ mod tests {
     fn facts<'a>() -> Facts<'a> {
         Facts {
             account_id: "sbi",
+            bank: "SBI",
             amount_minor: 50_000,
             text: "UPI/CR/123/RAVI KUMAR/YESB/ravi@ybl/gift",
             payee: "Ravi Kumar",
@@ -296,14 +358,80 @@ mod tests {
             ..Cond::default()
         });
         let mut f = facts();
+        f.bank = "HDFC";
+        f.text = "UPI-RAVI-r@okhdfc-HDFC0001-412345678901-UPI";
         assert!(r.matches(&f));
         f.note = "dinner";
         assert!(!r.matches(&f));
         f.note = "";
-        f.text = "UPI-RAVI-r@okhdfc-HDFC0001-4123-DINNER";
+        f.text = "UPI-RAVI-r@okhdfc-HDFC0001-412345678901-DINNER";
         assert!(!r.matches(&f));
-        f.text = "UPI-RAVI-r@okhdfc-HDFC0001-4123-NO REMARK";
+        f.text = "UPI-RAVI-r@okhdfc-HDFC0001-412345678901-NO REMARK";
         assert!(r.matches(&f));
+        // A hyphen in the UPI id, and what an app writes by itself.
+        f.text = "UPI-RAVI-ravi-1@okhdfc-HDFC0001234-412345678901-UPI";
+        assert!(r.matches(&f));
+        f.text = "UPI-RAVI-r@okhdfc-HDFC0001234-412345678901-SENT USING PAYTM U";
+        assert!(r.matches(&f));
+    }
+
+    #[test]
+    fn a_name_ignores_case_spaces_and_dots() {
+        let r = |w: &str| {
+            rule(Cond {
+                payee_contains: vec![w.into()],
+                ..Cond::default()
+            })
+        };
+        let mut f = facts();
+        f.payee = "Dr.Asha  K. Nair";
+        for w in ["dr asha", "DR. ASHA", "asha k nair", "Asha K.  Nair"] {
+            assert!(r(w).matches(&f), "{w}");
+        }
+        f.payee = "A.K. Rao";
+        assert!(r("ak rao").matches(&f) && r("a k rao").matches(&f));
+        assert!(!r("ravi").matches(&f));
+        // Only dots would find every name.
+        assert!(!r(".").matches(&f));
+        assert!(r(".").check().is_err());
+    }
+
+    #[test]
+    fn near_names_the_one_condition_that_stops_a_rule() {
+        let near = |c: Cond, f: &Facts| rule(c).near(f);
+        // Account wide, money in, no note: only the note stops it.
+        let wide = Cond {
+            account_ids: vec!["sbi".into()],
+            direction: Some("in".into()),
+            no_note: true,
+            ..Cond::default()
+        };
+        let mut f = facts();
+        f.note = "dinner";
+        assert_eq!(near(wide.clone(), &f), Some(Miss::Note));
+        // Two reasons, or another account: not near.
+        f.amount_minor = -1;
+        assert_eq!(near(wide.clone(), &f), None);
+        f = facts();
+        f.text = "NO REMARK";
+        assert_eq!(near(wide.clone(), &f), None); // fits
+        f.account_id = "hdfc";
+        assert_eq!(near(wide, &f), None);
+        // Other words: every payment misses those.
+        let word = |p: &str, t: &str| Cond {
+            direction: Some("in".into()),
+            payee_contains: vec![p.into()],
+            text_contains: vec![t.into()],
+            ..Cond::default()
+        };
+        assert_eq!(near(word("ravi", "rent"), &facts()), Some(Miss::Text));
+        assert_eq!(near(word("asha", "rent"), &facts()), None);
+        let mut only = word("asha", "");
+        only.text_contains.clear();
+        assert_eq!(near(only, &facts()), None);
+        let mut out = word("ravi", "gift");
+        out.direction = Some("out".into());
+        assert_eq!(near(out, &facts()), Some(Miss::Direction));
     }
 
     #[test]

@@ -22,9 +22,9 @@
 	import { settings } from '#lib/settings/state.svelte.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import { p2, command, commandWithId } from '#lib/p2/client.ts';
-	import { emptyRule, whenText, doText, problem, toBody, toPaise, words, type Rule, type Names } from '#lib/rules/rules.ts';
+	import { emptyRule, newOnly, whenText, doText, problem, toBody, toPaise, words, type Rule, type Names } from '#lib/rules/rules.ts';
 
-	type View = { id: string; name: string; position: number; enabled: boolean; rule: Rule; matches: number };
+	type View = { id: string; name: string; position: number; enabled: boolean; rule: Rule; matches: number; broken?: boolean; hidden?: boolean };
 	let rules = $state<View[]>([]);
 	let accounts = $state<any[]>([]);
 	let cats = $state<any[]>([]);
@@ -101,9 +101,11 @@
 	/** The closed row: what the rule does and the words it looks for; the whole condition shows on a tap. */
 	const short = (rule: Rule) => {
 		const c = rule.cond;
-		const look = [...c.payee_contains, ...c.text_contains].join(', ') || upper(whenText({ ...c, no_note: false }, names)) || 'Any payment';
+		const look = [...c.payee_contains, ...c.text_contains].join(', ') || upper(whenText({ ...c, no_note: false, added_after: null }, names)) || 'Any payment';
 		return [upper(gist(rule)), look].join(' · ');
 	};
+	/** What keeps a payment out without a word of it on the payment: on its own line, so that a phone does not cut it off. */
+	const limits = ({ cond: c }: Rule) => upper([c.no_note ? 'no note' : '', c.added_after ? newOnly(c.added_after) : ''].filter(Boolean).join(' · '));
 	const upper = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 	const dur = () => ({ duration: reduced() ? 0 : 200, easing: quintOut });
 	const dirty = $derived(editing !== null && JSON.stringify([name, current, scope]) !== opened);
@@ -167,6 +169,21 @@
 			store.toast((e as Error).message, 'debit');
 		}
 	}
+	/** "New payments only" ends: the rule stays as it is and works on all payments. */
+	async function openToOld(r: View) {
+		busy = true;
+		try {
+			const cmd = await commandWithId('rule.update', { id: r.id, ...toBody(r.rule, r.name), from_now: false });
+			await load();
+			await store.refresh(true);
+			const n = (rules.find((x) => x.id === r.id)?.matches ?? r.matches) - r.matches;
+			store.toast(n > 0 ? `${n} old ${n === 1 ? 'payment follows' : 'payments follow'} the rule now.` : 'The rule works on all payments. No old payment fits.', 'credit', undefined, 'rule', () => void act('undo', { target: cmd }));
+		} catch (e) {
+			store.toast(`Could not save: ${(e as Error).message}`, 'debit');
+		} finally {
+			busy = false;
+		}
+	}
 	const shownRules = $derived(rules.map((r, i) => ({ r, i })).filter(({ r }) => !find.trim() || `${r.name} ${whenText(r.rule.cond, names)} ${doText(r.rule.act, names)}`.toLowerCase().includes(find.trim().toLowerCase())));
 	const more = $derived(draft.cond.account_ids.length > 0 || draft.cond.no_note);
 	const toggleAcc = (id: string) => {
@@ -199,18 +216,19 @@
 				<button type="button" class="main" class:off={!r.enabled} class:open={isOpen} aria-expanded={isOpen} onclick={() => (shown = isOpen ? '' : r.id)}>
 					{#if c.category}<CatAvatar category={c.category} sub={c.sub} amount={r.rule.cond.direction === 'in' ? 1 : -1} size={44} badge={false} />
 					{:else}<span class="ic"><Icon name={r.rule.act.trip_id ? 'plane' : 'check'} size={18} /></span>{/if}
-					<span class="txt"><b>{r.name}</b><span class="sub">{isOpen ? upper(whenText(r.rule.cond, names) || 'any payment') : short(r.rule)}</span></span>
+					<span class="txt"><b>{r.name}</b><span class="sub" class:gone={r.broken}>{r.broken && !isOpen ? 'Its category was removed' : isOpen ? upper(whenText(r.rule.cond, names) || 'any payment') : short(r.rule)}</span>{#if !isOpen && !r.broken && limits(r.rule)}<span class="sub whole">{limits(r.rule)}</span>{/if}</span>
 					<span class="count num" class:none={!r.matches || !r.enabled} aria-label={r.enabled ? `${r.matches} ${r.matches === 1 ? 'payment' : 'payments'}` : 'Off'}>{r.enabled ? r.matches : 'Off'}</span>
 					<span class="chev" class:up={isOpen}><Icon name="down" size={16} /></span>
 				</button>
 				{#if isOpen}
 					<div class="more" transition:slide={dur()}>
-						<p><span class="lab">Then</span> <span>{doText(r.rule.act, names)}</span></p>
+						{#if r.broken}<p class="gone">Its category was removed. Choose another one.</p>
+						{:else}<p><span class="lab">Then</span> <span>{doText(r.rule.act, names)}</span></p>{#if r.hidden}<p class="lab">This category is hidden. The rule still puts payments in it.</p>{/if}{/if}
 						<p><span class="lab">Fits</span> <span>{r.matches} {r.matches === 1 ? 'payment' : 'payments'}</span></p>
-						{#if r.rule.cond.added_after}<p class="lab">New payments only.</p>{/if}
 						{#if rules.length > 1}<p class="lab">Rule {i + 1} of {rules.length}. A rule above it goes first.</p>{/if}
 						<Switch label="This rule is on" checked={r.enabled} onchange={(on) => act('rule.enable', { id: r.id, enabled: on })} />
 						<div class="acts">
+							{#if r.rule.cond.added_after}<Button small kind="tonal" {busy} disabled={store.offline} onclick={() => openToOld(r)}>Use on old payments too</Button>{/if}
 							<Button small icon="pencil" label="Change {r.name}" onclick={() => open(r)}>Change</Button>
 							{#if i > 0}<Button small kind="quiet" icon="up" label="Move {r.name} up" onclick={() => act('rule.move', { id: r.id, by: -1 })}>Up</Button>{/if}
 							{#if i < rules.length - 1}<Button small kind="quiet" icon="down" label="Move {r.name} down" onclick={() => act('rule.move', { id: r.id, by: 1 })}>Down</Button>{/if}
@@ -295,8 +313,9 @@
 	.txt { flex: 1; min-width: 0; display: grid; gap: 3px; }
 	.txt b, .txt .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	/* Open: the whole condition shows. */
-	.open .txt b, .open .txt .sub { white-space: normal; overflow-wrap: anywhere; }
+	.open .txt b, .open .txt .sub, .txt .whole, .txt .gone { white-space: normal; overflow-wrap: anywhere; }
 	.txt b { font-size: 16px; font-weight: 600; line-height: 22px; }
+	.gone, .txt .gone { color: var(--debit); }
 	.sub { color: var(--dim-1); font-size: 14px; line-height: 20px; }
 	.count { flex: none; min-width: 34px; padding: 3px 10px; border-radius: 999px; background: var(--chip); font-size: 13px; font-weight: 700; line-height: 20px; text-align: center; }
 	.count.none { color: var(--dim-2); }

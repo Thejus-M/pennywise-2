@@ -773,7 +773,7 @@ pub fn fill(v: &mut crate::vault::Vault, today: Date) -> crate::Result<()> {
             _ => note,
         };
         f.db.execute(
-            "INSERT INTO category_guess (txn_id, category_id, model, reason, note_seen, over, created_at) \
+            "INSERT OR REPLACE INTO category_guess (txn_id, category_id, model, reason, note_seen, over, created_at) \
              SELECT ?1, coalesce((SELECT id FROM category WHERE key = ?2), \
               (SELECT id FROM category WHERE key = substr(?2, 1, instr(?2, '.') - 1))), 'gemma4:e2b', ?3, ?4, \
               (SELECT category_id || ':' || cat_source FROM d_txn WHERE txn_id = ?1 AND line_no = 0 AND category_id IS NOT NULL), \

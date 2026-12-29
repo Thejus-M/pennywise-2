@@ -2,6 +2,9 @@
 	// What happens to a photo that is being read: is it in line, does the model load, does it work, how many
 	// tokens, how fast. `lines`: the bill as the model writes it, too.
 	import BillSlip from './BillSlip.svelte';
+	import FirstLook from './FirstLook.svelte';
+	import { looks } from '#lib/read/looks.svelte.ts';
+	import { store } from '#lib/store.svelte.ts';
 	import { LiveBill } from './live-bill.svelte.ts';
 	import { STEPS } from './read-status.ts';
 	import { billFromReply, parsePartialJson } from './scan-stream.ts';
@@ -20,6 +23,8 @@
 		void said;
 		if (box && !free) box.scrollTop = box.scrollHeight;
 	});
+	/** Linked already: the bill shows its payment. */
+	const txn = $derived(store.receipts.find((r: any) => r.id === id)?.transactionId ?? '');
 	/** An item whose name is not written yet does not show. */
 	const bill = $derived.by(() => {
 		const o = lines && live?.text ? parsePartialJson(live.text) : null;
@@ -31,6 +36,7 @@
 </script>
 
 <div class="rs">
+	{#if looks.at[id]}<FirstLook look={looks.at[id]} linked={txn} onlink={txn ? undefined : (to) => void store.linkReceipt(id, to)} />{/if}
 	<!-- Only the step is read aloud, not each second. -->
 	<p class="head" role="status">{lost ? 'The server does not answer' : (w?.head ?? 'Reading the photo')}</p>
 	{#if w}

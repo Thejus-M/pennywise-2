@@ -87,7 +87,7 @@ def _read_window(ch: Channel, page, start: date, end: date, halvings: int = 2) -
     middle = start + (end - start) // 2
     out: list[transactions.Txn] = []
     for a, b in ((start, middle), (middle + timedelta(days=1), end)):
-        ch.send("progress", stage="savings", msg=f"Reading fewer Axis days at once, {a:%d %b %Y} to {b:%d %b %Y}…")
+        ch.send("progress", stage="savings", msg=f"Reading fewer Axis days at once, {a:%d-%b-%y} to {b:%d-%b-%y}…")
         statements.set_date_range(page, a, b)
         out.extend(_read_window(ch, page, a, b, halvings - 1))
     transactions.check_complete(out, expected)  # the halves hold all of it and follow on
