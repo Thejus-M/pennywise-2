@@ -317,7 +317,18 @@ impl T {
     }
 
     async fn upload(&self, who: &Who, path: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
+        self.upload_as(who, path, bytes, "").await
+    }
+    /// `came`: what the app says about the file (the x-pw-photo header).
+    async fn upload_as(
+        &self,
+        who: &Who,
+        path: &str,
+        bytes: Vec<u8>,
+        came: &str,
+    ) -> (StatusCode, Value) {
         let req = Request::builder()
+            .header("x-pw-photo", came)
             .method("POST")
             .uri(path)
             .header(header::ORIGIN, ORIGIN)
@@ -3081,4 +3092,90 @@ async fn a_late_code_is_not_for_a_bank_that_starts_after_the_stop() {
     tokio::time::sleep(Duration::from_millis(3000)).await;
     let j = t.job_now(&boss, &axis).await;
     assert_eq!(j["status"], json!("need_otp"), "{j}");
+}
+
+/// A made-up JPEG with a camera, a time and a place (15.5 N, 73.01 W).
+fn photo_with_a_place() -> Vec<u8> {
+    let w = |v: u32| v.to_le_bytes();
+    let entry = |tag: u16, kind: u16, n: u32, v: [u8; 4]| {
+        [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &w(n), &v].concat()
+    };
+    let frac = |v: [u32; 6]| v.iter().flat_map(|x| w(*x)).collect::<Vec<u8>>();
+    // The main directory (4 entries) ends at 62, the time's one at 80 + 20, the place's one at 154.
+    let t = [
+        b"II*\0".to_vec(),
+        w(8).to_vec(),
+        4u16.to_le_bytes().to_vec(),
+        entry(0x0110, 2, 4, *b"X1a\0"),
+        entry(0x0131, 2, 3, *b"OS\0\0"),
+        entry(0x8769, 4, 1, w(62)),
+        entry(0x8825, 4, 1, w(100)),
+        w(0).to_vec(),
+        1u16.to_le_bytes().to_vec(),
+        entry(0x9003, 2, 20, w(80)),
+        w(0).to_vec(),
+        b"2026:12:22 19:51:34\0".to_vec(),
+        4u16.to_le_bytes().to_vec(),
+        entry(1, 2, 2, *b"N\0\0\0"),
+        entry(2, 5, 3, w(154)),
+        entry(3, 2, 2, *b"W\0\0\0"),
+        entry(4, 5, 3, w(178)),
+        w(0).to_vec(),
+        frac([15, 1, 30, 1, 0, 1]),
+        frac([73, 1, 0, 1, 36, 1]),
+    ]
+    .concat();
+    let app1 = [b"Exif\0\0".to_vec(), t].concat();
+    let mut j = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    j.extend((app1.len() as u16 + 2).to_be_bytes());
+    j.extend(app1);
+    j.extend([0xFF, 0xDA]);
+    j.resize(3000, 7);
+    j
+}
+
+/// What a photo says about itself is kept in the vault, for its owner only, and changes no bill.
+#[tokio::test]
+async fn photo_info_is_kept_and_private_and_changes_nothing() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    t.signup(&boss, "anu", "anu-long-password-1").await;
+    let anu = t.login("anu", "anu-long-password-1").await;
+    let name = "%7B%22name%22%3A%22IMG%20%E0%A4%9A%E0%A4%BE%E0%A4%AF.jpg%22%7D";
+    let (s, r) = t
+        .upload_as(&boss, "/api/v1/bills?read=0", photo_with_a_place(), name)
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let info = format!("/api/v1/bills/{}/photo/info", r["id"].as_str().unwrap());
+    let before = t.call("GET", "/api/v1/views/bills", &boss, None).await.body;
+    let got = t.call("GET", &info, &boss, None).await.body;
+    assert_eq!(got["photo"]["place"]["lat"], json!(15.5));
+    assert_eq!(got["photo"]["place"]["lon"], json!(-73.01));
+    assert_eq!(got["photo"]["taken"], json!("2026-12-22 19:51:34"));
+    assert_eq!(got["photo"]["camera"], json!("X1a"));
+    assert_eq!(got["name"], json!("IMG चाय.jpg"));
+    assert_eq!(got["way"], json!("import"));
+    assert_eq!(got["bytes"], json!(3000));
+    assert_eq!(
+        t.call("GET", &info, &anu, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    // The place is in no list, and looking changes no bill.
+    let after = t.call("GET", "/api/v1/views/bills", &boss, None).await.body;
+    assert_eq!(before["bills"], after["bills"]);
+    for path in ["/api/v1/views/bills", "/api/v1/views/activity"] {
+        let all = t.call("GET", path, &boss, None).await.body.to_string();
+        assert!(!all.contains("73.01") && !all.contains("IMG "), "{path}");
+    }
+    // What the app says can be nonsense: the photo counts.
+    for bad in ["%", "%zz", "%E0%A4", "[1]", "{\"name\":5}", "plain"] {
+        let mut p = photo_with_a_place();
+        p.extend(bad.as_bytes());
+        let (s, r) = t.upload_as(&boss, "/api/v1/bills?read=0", p, bad).await;
+        assert_eq!(s, StatusCode::OK, "{bad}");
+        let info = format!("/api/v1/bills/{}/photo/info", r["id"].as_str().unwrap());
+        let got = t.call("GET", &info, &boss, None).await.body;
+        assert_eq!(got["name"], Value::Null);
+        assert_eq!(got["photo"]["place"]["lat"], json!(15.5));
+    }
 }

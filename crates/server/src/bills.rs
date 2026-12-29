@@ -13,7 +13,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use pennywise_store::{bill, bill_page, delivery};
+use pennywise_store::{bill, bill_page, delivery, photo_fact};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::process::Stdio;
@@ -238,13 +238,40 @@ pub struct UploadQuery {
     weak: Option<u8>,
 }
 
+/// What the app says about the file, for "Photo info": percent-encoded JSON in a header, because a name in
+/// the address could end in the log of a proxy. Not usable: left out, the photo counts.
+fn came(h: &HeaderMap) -> photo_fact::Came {
+    h.get("x-pw-photo")
+        .filter(|v| v.len() <= 4096)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| {
+            let mut out = Vec::with_capacity(s.len());
+            let mut b = s.bytes();
+            while let Some(c) = b.next() {
+                out.push(if c != b'%' {
+                    c
+                } else {
+                    let hex = [b.next()?, b.next()?];
+                    u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?
+                });
+            }
+            serde_json::from_slice(&out).ok()
+        })
+        .unwrap_or_default()
+}
+
 /// `POST /api/v1/bills`: the body is the photo itself.
 pub async fn upload(
     State(st): State<AppState>,
     db: UserDb,
     Query(q): Query<UploadQuery>,
+    headers: HeaderMap,
     body: Body,
 ) -> ApiResult<Json<Value>> {
+    let mut came = came(&headers);
+    if q.read == Some(0) {
+        came.way = Some("import".into());
+    }
     let bytes = axum::body::to_bytes(body, MAX_PHOTO)
         .await
         .map_err(|_| ApiError::invalid("the photo is larger than 12 MB"))?;
@@ -253,6 +280,7 @@ pub async fn upload(
     let (id, new) = db
         .with(move |v| {
             let blob = bill::put_photo(&v.blobs, &bytes, mime)?;
+            photo_fact::keep(&v.blobs, &blob, &photo_fact::read(&bytes), came)?;
             // The very same photo again: the bill that is here already is meant, unless it is the
             // bill of another payment. An import (`read=0`) brings its own reading: always a bill of its own.
             if q.page_of.is_none()
@@ -519,20 +547,32 @@ fn picture(mime: &str, bytes: Vec<u8>) -> Response {
     (h, bytes).into_response()
 }
 
-/// `GET /api/v1/bills/{id}/photo/info`: size, camera and time taken.
+/// `GET /api/v1/bills/{id}/photo/info`: what the photo says about itself, and how it came here. A photo
+/// from before this was kept is read now, once.
 pub async fn photo_info(db: UserDb, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let (mime, bytes) = db
-        .read(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
+    let (blob, mut info, bytes) = db
+        .read(move |v| {
+            let (blob, info) =
+                photo_fact::view(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found)?;
+            let bytes = match info["photo"].is_null() {
+                true => bill::photo(&v.main, &v.blobs, &id)?.map(|(_, b)| b),
+                false => None,
+            };
+            Ok((blob, info, bytes))
+        })
         .await?;
-    let i = pennywise_store::exif::photo_info(&bytes);
-    Ok(Json(json!({
-        "mime": mime,
-        "bytes": bytes.len(),
-        "width": i.width,
-        "height": i.height,
-        "taken": i.taken,
-        "camera": i.camera,
-    })))
+    if let Some(bytes) = bytes {
+        let facts = photo_fact::read(&bytes);
+        info["photo"] = facts.clone();
+        // The answer does not wait for a save that is running.
+        tokio::spawn(async move {
+            let none = photo_fact::Came::default();
+            let _ = db
+                .aside(move |v| Ok(photo_fact::keep(&v.blobs, &blob, &facts, none)?))
+                .await;
+        });
+    }
+    Ok(Json(info))
 }
 
 /// `GET /api/v1/bills/{id}/items/{line}/photo`.

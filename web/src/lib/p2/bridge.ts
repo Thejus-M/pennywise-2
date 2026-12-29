@@ -8,6 +8,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { withCameraData } from '#lib/photo-data.ts';
 import { loggedOut } from '#lib/auth/fingerprint.ts';
 import { isPdf, pdfPages } from '../pdf.ts';
 import { askOf } from '#lib/shell/ask.ts';
@@ -601,7 +602,7 @@ async function asUploadable(file: File): Promise<Blob> {
 	bmp.close();
 	for (const quality of [0.9, 0.8, 0.65]) {
 		const out = await canvas.convertToBlob({ type: 'image/jpeg', quality });
-		if (out.size <= MAX_BYTES) return out;
+		if (out.size <= MAX_BYTES) return await withCameraData(out, file);
 	}
 	throw new BridgeError(400, `"${file.name}" is too large, even made smaller.`);
 }
@@ -629,21 +630,31 @@ export function madeAt(file: { name: string; lastModified: number }, now = Date.
 	return { taken: say(new Date(file.lastModified)), weak: true };
 }
 
+/** What a header can carry of it. A name can hold half a letter: that must not stop the upload. */
+function about(v: { name: string; way?: string }): string {
+	try {
+		return encodeURIComponent(JSON.stringify({ ...v, name: [...v.name].slice(0, 200).join('') }));
+	} catch {
+		return '';
+	}
+}
 /** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server).
- *  With `pageOf`, the photo is one more page of that bill. */
-export async function uploadBill(file: File, txnId?: string, pageOf?: string, password: (wrong: boolean) => Promise<string | null> = async () => null): Promise<{ file: string; scanning: boolean; here: boolean }> {
+ *  With `pageOf`, the photo is one more page of that bill. `came`: what "Photo info" says about its way here. */
+export async function uploadBill(file: File, txnId?: string, pageOf?: string, password: (wrong: boolean) => Promise<string | null> = async () => null, came: { name?: string; way?: string } = {}): Promise<{ file: string; scanning: boolean; here: boolean }> {
 	if (isPdf(file)) {
 		// Each page is a photo of the same bill. Sent again after a break, the server knows the pages it has.
 		const [first, ...rest] = await pdfPages(file, password);
-		const bill = await uploadBill(first, txnId, pageOf);
-		for (const p of rest) await uploadBill(p, undefined, pageOf ?? bill.file);
+		const page = (n: number) => ({ name: file.name, way: `pdf ${n}/${rest.length + 1}` });
+		const bill = await uploadBill(first, txnId, pageOf, undefined, page(1));
+		for (const [n, p] of rest.entries()) await uploadBill(p, undefined, pageOf ?? bill.file, undefined, page(n + 2));
 		return bill;
 	}
 	try {
 		const raw = await asUploadable(file);
 		const { taken, weak } = madeAt(file);
 		const q = new URLSearchParams({ ...(txnId ? { txn: txnId } : {}), ...(pageOf ? { page_of: pageOf } : {}), ...(taken ? { taken } : {}), ...(weak ? { weak: '1' } : {}) }).toString();
-		const r = await p2(`/bills${q ? '?' + q : ''}`, { raw });
+		// For "Photo info". In a header: an address with a name in it could end in a log.
+		const r = await p2(`/bills${q ? '?' + q : ''}`, { raw, headers: { 'x-pw-photo': about({ name: file.name, ...came }) } });
 		invalidate();
 		emit('snapshot', {});
 		return { file: r.id, scanning: !r.here, here: !!r.here };
