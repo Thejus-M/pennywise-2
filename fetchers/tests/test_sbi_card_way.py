@@ -161,7 +161,7 @@ def test_a_limit_that_is_not_sure_is_no_limit():
 
 @pytest.mark.parametrize("faces, all_owed, uses", [
     (1, "₹ 900", True), (2, "₹ 700.50", False),
-    (0, "₹ 700.50", True),   # no face on the page, but the tile owes what this card owes
+    (0, "₹ 700.50", False),   # the tile owes what this card owes: the other card can owe nothing
     (0, "₹ 900", False), (0, "", False)])
 def test_the_tile_is_this_cards_only_when_the_page_says_so(page, monkeypatch, faces, all_owed, uses):
     page.set_content("".join(f"<div class=cc-card>XXXX 900{i}</div>" for i in range(faces)) + "<p>Card</p>")

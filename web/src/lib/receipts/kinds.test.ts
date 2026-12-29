@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { kindLine, kindOf, kindTitle, mainBill, monthName, needsLink, slotOf, spaced } from './kinds.ts';
+import { kindLine, kindOf, kindTitle, mainBill, monthName, needsLink, noDashboard, slotOf, spaced } from './kinds.ts';
 import { joinCandidates, linkCandidates, stateMark, takenFor } from './bill-list.ts';
 
 const bill = { id: 'b', kind: 'bill', items: [{ description: 'Dal' }] };
@@ -11,6 +11,12 @@ describe('kinds of bill photos', () => {
 	it('an old bill, or a kind this version does not know, is a shop bill', () => {
 		expect(kindOf({}).id).toBe('bill');
 		expect(kindOf({ kind: 'boat' }).id).toBe('bill');
+	});
+	it('the slip of a pump has its own name, and a photo with no dashboard says so', () => {
+		expect([kindOf({ kind: 'bill', fuel: {} }).label, kindOf(bill).label, kindOf({ kind: 'bill', fuel: {} }).id]).toEqual(['Petrol bill', 'Shop bill', 'bill']);
+		const empty = { ...dash, trip: { trip_tenths: null, time: '12:21' } };
+		expect([noDashboard(empty), noDashboard(dash), noDashboard({ ...empty, scanning: true }), noDashboard(bill)]).toEqual([true, false, false, false]);
+		expect(kindLine(empty)).toBe('No dashboard was found in this photo');
 	});
 	it('the shop bill leads a payment; a dashboard never does', () => {
 		expect(mainBill([dash, item, bill])).toBe(bill);

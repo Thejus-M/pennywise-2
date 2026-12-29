@@ -75,6 +75,8 @@ pub(crate) struct Inner {
     pub readers: Semaphore,
     /// Bills being read: what the model wrote so far (memory only).
     pub bill_live: crate::bills::LiveMap,
+    /// Vaults whose older bills were looked at since the start (`bills::crop_old`).
+    pub looked: Mutex<Vec<String>>,
     pub guess_live: crate::guess::GuessMap,
     /// Built calendar feeds (memory only).
     pub feeds: crate::feed::Feeds,
@@ -98,6 +100,7 @@ impl AppState {
                 jobs: Default::default(),
                 readers: Semaphore::new(1),
                 bill_live: Default::default(),
+                looked: Default::default(),
                 guess_live: Default::default(),
                 feeds: Default::default(),
                 tune,
@@ -242,6 +245,12 @@ impl AppState {
                 let _ = tokio::task::spawn_blocking(move || s2.sweep_idle()).await;
             }
         })
+    }
+
+    /// Read the vaults ahead that are not open: at the start, and when a login page opens.
+    pub fn expect_a_login(&self) {
+        let ids = pennywise_store::vault::Vault::ids(&self.cfg().data);
+        crate::tenancy::expect(self, ids);
     }
 
     pub(crate) fn notify(&self, vault_id: &str, seq: i64) {

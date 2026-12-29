@@ -239,6 +239,19 @@ pub fn history_from(
     Ok(out)
 }
 
+/// The last 4 digits of the connector's credit cards that are in use: a fetcher tells which one of
+/// them the bank's page did not show. A card that the user put away is not missed.
+pub fn open_cards(conn: &Connection, connector_id: &str) -> crate::Result<Vec<String>> {
+    let mut st = conn.prepare(
+        "SELECT DISTINCT a.last4 FROM connector_account ca JOIN account a ON a.id = ca.account_id \
+         WHERE ca.connector_id = ?1 AND ca.deleted_at IS NULL AND a.deleted_at IS NULL \
+           AND a.archived_at IS NULL AND a.kind = 'credit_card' AND a.last4 IS NOT NULL ORDER BY 1",
+    )?;
+    Ok(st
+        .query_map([connector_id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 // ------------------------------------------------------------------ fetch log
 
 /// Fetches kept per bank in the log (a ring: the oldest slot is overwritten).

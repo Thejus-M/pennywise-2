@@ -141,7 +141,7 @@ def test_a_pump_slip_needs_no_model(monkeypatch):
     assert kinds.detect(PUMP) == ("bill", True)
     s = kinds.pump_line(PUMP)
     assert (s["merchant"], s["date"], s["time"], s["invoice_no"]) == ("DEMO HILL FUELS", "2026-04-02", "12:20", "000123")
-    assert (s["total"], s["payment_method"], s["fuel"]) == (251.25, "Card", {"pump": "6", "nozzle": "11"})
+    assert (s["total"], s["payment_method"], s["fuel"]) == (251.25, "Card", {"pump": "6", "nozzle": "11", "card": "0000"})
     item = s["items"][0]
     assert (item["description"], item["qty"], item["unit"], item["rate"]) == ("Petrol", 2.5, "L", 100.5)
     assert s["category"] == {"category": "Transport", "subcategory": "Petrol"}
@@ -194,3 +194,83 @@ def test_a_ticket_has_a_short_question_and_needs_no_category_call(monkeypatch, t
     assert got.total == 648 and got.date == "2026-12-01" and got.ticket["date"] == "2026-12-04"
     assert got.category["category"] == "Entertainment" and got.category["subcategory"] == "Movies"
     assert got.warnings == []
+
+
+def test_the_card_of_a_slip_is_its_last_four_only():
+    line = "CARD: ************0000 CHIP"
+    for new, want in [("CARD; ******+#x++x0011 CHIP", "0011"), ("CARD NO: XXXXXXXXXXXX0012", "0012"), ("CARD: 0000000000000012", None),
+                      ("CARD: 12", None), ("Paid by CARD", None)]:
+        assert kinds.pump_line(PUMP.replace(line, new))["fuel"].get("card") == want, new
+
+
+@pytest.mark.parametrize("text, kind", [("Nozzle No: 1\nQuantity 2.5 Ltr", "bill"), ("GSTIN", "bill"), ("TRIP 157", "petrol"), ("", "petrol")])
+def test_a_printed_paper_is_never_a_dashboard(monkeypatch, text, kind):
+    monkeypatch.setattr(kinds.llm, "generate_json", lambda *a, **k: {"kind": "petrol"})
+    monkeypatch.setattr(kinds.llm, "_encode", lambda *a: (b"", (1, 1)))
+    assert kinds.ask_kind(object(), "m", None, text)[0] == kind
+
+
+def photo(monkeypatch, tmp_path, words, replies, kind=None, size=(1300, 1300)):
+    """A photo through the whole reader: its words, and what the model says to each question."""
+    from PIL import Image
+
+    from pwread import llm, parse
+
+    asked = []
+
+    def model(_m, prompt, **_kw):
+        what = next(k for k, sign in (("kind", "What is this photo"), ("display", "small LCD"), ("petrol", "instrument panel of a scooter"),
+                                      ("bill", "")) if sign in prompt)
+        asked.append(what)
+        return dict(replies.get(what) or {})
+    monkeypatch.setattr(llm, "generate_json", model)
+    monkeypatch.setattr(parse, "classify", lambda *a, **k: None)
+    monkeypatch.setattr(parse, "text_of", lambda *a, **k: words[0])
+    monkeypatch.setattr(parse, "large_text", lambda *a: words[-1])
+    path = tmp_path / "p.png"
+    Image.new("RGB", size, "white").save(path)
+    got, _ = parse.read_photo(path, "H-vision-llm-gemma", kind=kind, meta={"taken": "2026-04-03 10:00:00"})
+    return got, asked
+
+
+BILL = {"merchant": "DEMO HILL FUELS", "items": [{"description": "Petrol", "qty": 2.5, "rate": 100.5, "amount": 251.25}], "total": 251.25}
+NOTHING = {"trip": None, "time": None}
+
+
+def test_a_slip_the_model_takes_for_a_dashboard_is_read_as_a_bill(monkeypatch, tmp_path):
+    got, asked = photo(monkeypatch, tmp_path, ["blurred words of some paper, amount 251.25 and more"], {"kind": {"kind": "petrol"}, "petrol": NOTHING, "bill": BILL})
+    assert (got.kind, got.kind_sure, got.total) == ("bill", False, 251.25) and "petrol" in asked and "bill" in asked
+
+
+def test_a_dashboard_that_is_not_clear_stays_one(monkeypatch, tmp_path):
+    # A total that is nowhere in the words is made up.
+    got, _ = photo(monkeypatch, tmp_path, ["ECO 12:21 some words that stand on the panel of it"], {"kind": {"kind": "petrol"}, "petrol": NOTHING, "bill": BILL})
+    assert got["kind"] == "petrol" and got["trip"]["paper"] is False and kinds.NO_DASHBOARD in got["warnings"]
+    got, asked = photo(monkeypatch, tmp_path, [""], {"kind": {"kind": "petrol"}, "petrol": {"trip": "157.7", "trip_point": True}, "bill": BILL})
+    assert got["trip"]["trip_tenths"] == 1577 and "bill" not in asked
+
+
+def test_a_kind_the_user_chose_is_kept_and_says_what_is_missing(monkeypatch, tmp_path):
+    got, asked = photo(monkeypatch, tmp_path, [PUMP], {"petrol": NOTHING, "bill": BILL}, kind="petrol")
+    assert got["kind"] == "petrol" and kinds.NO_DASHBOARD in got["warnings"] and "bill" not in asked
+
+
+def test_small_print_is_read_again_larger(monkeypatch, tmp_path):
+    got, asked = photo(monkeypatch, tmp_path, ["DEM", PUMP], {})
+    assert got["method"] == "pump-slip" and asked == []
+
+
+def test_a_slip_that_the_model_read_is_a_pump_slip_too(monkeypatch, tmp_path):
+    from pwread.run import bill_json
+
+    got, _ = photo(monkeypatch, tmp_path, [PUMP.replace("251.25", "281.25")], {"bill": BILL})
+    assert got.kind == "bill" and bill_json(got)["fuel"] == {}
+
+
+def test_an_amount_in_the_words():
+    assert kinds.printed("Total 1,251.25", 1251.25) and kinds.printed("Rs 300", 300) and kinds.printed("300.00", 300)
+    assert not kinds.printed("1300", 300) and not kinds.printed("251.20", 251.25) and not kinds.printed("", 1)
+
+
+def test_the_name_stands_after_a_stray_mark_of_the_logo():
+    assert kinds.pump_line(PUMP.replace("IndianOil", "In: O;l"))["merchant"] == "DEMO HILL FUELS"

@@ -73,6 +73,7 @@ class Parse:
     parts_ok: bool | None = None         # None: not checkable; False: parts do not add up to the printed total
     kind: str | None = None              # what the photo is (kinds.py)
     kind_sure: bool = True
+    fuel: dict | None = None             # a petrol pump's slip: its pump, nozzle and card, if known
     ticket: dict | None = None           # a movie ticket's film, show and seats
     raw_text: str = ""
     meta: dict = field(default_factory=dict)      # what the photo file knows (src/meta.py)

@@ -132,6 +132,32 @@ def _full_name(page, last4: str) -> str:
     return ""
 
 
+def _drawn(page) -> tuple[dict, list]:
+    """What the page shows of a card now: its figures and its rows."""
+    figures = reader.card_details(reader._text(page))
+    return {k: v for k, v in figures.items() if k not in ("last4", "number", "cardName")}, reader.rows_now(page)
+
+
+def _all_of_it(page, before: tuple[dict, list], wait_s: float) -> None:
+    """The page draws the face, the figures and the rows one by one, and keeps those of the card before until
+    then. So: until both are new and stand still for some reads. Two cards can owe nothing both, have no rows
+    both, or have one equal row: then the whole wait counts. Only rows of the card before, or its debt to the
+    rupee, are never right."""
+    last, same = None, 0
+    for _ in range(int(wait_s) + 1):
+        now = _drawn(page)
+        same = same + 1 if now == last else 0
+        new = now[0] != before[0] and now[1] != before[1] and not any(r in before[1] for r in now[1])
+        if new and same >= 3:
+            return
+        last = now
+        page.wait_for_timeout(1000)
+    if last[1] and all(r in before[1] for r in last[1]):
+        raise FetchError("the page kept the payments of the card before it, so this card was not read.")
+    if last[0] == before[0] and money(last[0].get("totalDue")):
+        raise FetchError("the page kept the figures of the card before it, so this card was not read.")
+
+
 def _show_card(page, index: int, wait_s: float = 20) -> None:
     """Clicks the card's pill (never the eye toggle, which asks for an OTP), and waits until its face is there:
     the page keeps the card before it for some seconds."""
@@ -139,6 +165,7 @@ def _show_card(page, index: int, wait_s: float = 20) -> None:
     if EYE.search(pill.get_attribute("class") or ""):
         raise FetchError("A card pill looks like the eye toggle; not clicked.")
     want = _pill_last4(page, index)
+    face, before = reader.open_card(page), _drawn(page)
     for _ in range(2):
         if not reader._click(pill, f"card pill {index + 1}"):
             raise FetchError(f"Could not open card {index + 1} of ICICI's card list.")
@@ -149,6 +176,9 @@ def _show_card(page, index: int, wait_s: float = 20) -> None:
         for _ in range(int(wait_s)):
             shown = reader.open_card(page)
             if want is None or shown == want:
+                # No face at the start: the page still drew the card that is open.
+                if face is not None and shown != face:
+                    _all_of_it(page, before, wait_s)
                 return
             page.wait_for_timeout(1000)
     if shown is None:
@@ -161,6 +191,12 @@ def _pills(page) -> int:
         return page.locator(PILLS).count()
     except PlaywrightError:
         return 0
+
+
+def _not_read(known: list[str], seen: set[str], told: list[str]) -> list[str]:
+    """A warning for each card of the vault that this login did not read, unless one names it already."""
+    return [f"ICICI card ••{c} was not read in this fetch. Does this login still show it?"
+            for c in known if c not in seen and not any(f"••{c}" in w for w in told)]
 
 
 def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
@@ -182,6 +218,9 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
     else:
         # The first fetch: every row the page still lists.
         txns, _complete = reader.load_all_transactions(page, max_clicks=1000, max_age_days=10**6)
+    # The page changed under the read: the figures are of one card and the rows of another.
+    if (shown := reader.open_card(page)) and shown != last4:
+        raise FetchError(f"the page went from card ••{last4} to ••{shown} during the read, so it was not saved.")
     lines, warnings = card_lines(txns, window_from)
     if first_day is not None and lines:
         first_day[last4] = lines[0]["date"]
@@ -321,6 +360,7 @@ def run(ch: Channel, hello: dict, workdir: Path) -> dict:
                     warnings.append(f"ICICI card {i + 1}: {exc.message}")
             if not seen:
                 raise FetchError("No ICICI card could be read.")
+            warnings.extend(_not_read(hello.get("open_cards") or [], seen, warnings))
             history = hello.get("history_from") or {}
             if needs_statements(window_from):
                 # Full read only: the card page lists only recent months;

@@ -68,7 +68,7 @@ pub async fn insights(db: UserDb, Query(q): Query<InsightsQ>) -> ApiResult<Json<
 pub async fn accounts(db: UserDb) -> ApiResult<Json<Value>> {
     let accounts = db.accounts().await?;
     let health = db.health().await?;
-    Ok(Json(json!({ "accounts": accounts, "health": health })))
+    Ok(Json(json!({ "accounts": accounts, "health": *health })))
 }
 
 /// `GET /api/v1/views/accounts/{id}/audit`: the ledger against the bank, day by day.
