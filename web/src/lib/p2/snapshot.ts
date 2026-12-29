@@ -349,6 +349,7 @@ export function buildSnapshot(v: Views): Any {
 			flow: r.flow,
 			tracked: !r.to_review,
 			locked: r.locked,
+			...(r.added_at ? { addedAt: Date.parse(r.added_at) } : {}),
 			recurring: r.recurring,
 			people: r.people,
 			bills: r.bills,

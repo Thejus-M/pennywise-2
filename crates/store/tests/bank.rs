@@ -964,3 +964,36 @@ fn a_rule_finds_the_name_on_the_screen_in_the_payments_that_come_later() {
         2
     );
 }
+
+/// "New" is for what a fetch added, for half an hour. A payment typed by hand never has it.
+#[test]
+fn a_fetched_payment_is_new_for_half_an_hour() {
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "sbi" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let tea = line("2026-12-08", -100_00, "TEA SHOP", 900_00, 0);
+    let book = line("2026-12-09", -200_00, "BOOK SHOP", 700_00, 0);
+    let new = |t: &V| -> Vec<String> {
+        views::txns(&t.v.main, &Default::default())
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.added_at.is_some())
+            .map(|r| r.text)
+            .collect()
+    };
+    t.import(&conn, &read(vec![tea.clone()], 900_00, "2026-12-08"))
+        .unwrap();
+    assert_eq!(new(&t), ["TEA SHOP"]);
+    let old = "UPDATE txn SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-31 minutes')";
+    t.v.main.execute(old, []).unwrap();
+    assert_eq!(new(&t), Vec::<String>::new());
+    // The next fetch reads the old one again: only the other one is new.
+    t.import(&conn, &read(vec![tea, book], 700_00, "2026-12-09"))
+        .unwrap();
+    assert_eq!(new(&t), ["BOOK SHOP"]);
+    let args = json!({ "name": "Cash", "kind": "cash", "opening_date": "2026-12-01" });
+    let cash = t.run("account.create", args).unwrap().1["id"].clone();
+    let args = json!({ "account_id": cash, "booked_on": "2026-12-09", "direction": "out", "amount": "5.00", "text": "BUS" });
+    t.run("txn.create", args).unwrap();
+    assert_eq!(new(&t), ["BOOK SHOP"]);
+}
