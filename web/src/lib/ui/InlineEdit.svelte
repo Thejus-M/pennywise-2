@@ -6,7 +6,7 @@
 	import { onDestroy, tick, type Snippet } from 'svelte';
 	import { parseAmount } from '#lib/receipts/bill-lines.ts';
 	import { empties } from '#lib/receipts/empties.ts';
-	import { day, readDay, readTime } from '#lib/format.ts';
+	import { dayField, readDay, readTime } from '#lib/format.ts';
 	import PickDay from './PickDay.svelte';
 
 	let {
@@ -79,7 +79,7 @@
 
 	export async function start() {
 		if (editing || !editable) return;
-		draft = opened = kind === 'date' && raw ? day(raw) : kind === 'time' ? readTime(raw) || raw : raw;
+		draft = opened = kind === 'date' ? dayField(raw) : kind === 'time' ? readTime(raw) || raw : raw;
 		error = '';
 		save = onsave; // the one of now: the props may be of another payment when the field closes
 		editing = true;
@@ -129,7 +129,7 @@
 	}
 	async function keep(t: string) {
 		if ((await save(t || null)) !== false || gone || editing) return;
-		draft = kind === 'date' && t ? day(t) : t;
+		draft = kind === 'date' ? dayField(t) : t;
 		error = 'Not saved. The text is still here.';
 		editing = true;
 	}
@@ -186,7 +186,7 @@
 			oninput={() => (error = '')}
 			onkeydown={key}
 		/>
-		{#if kind === 'date'}<PickDay value={readDay(draft)} label={label.toLowerCase()} onpick={(d) => { draft = day(d); error = ''; field?.focus(); }} />{/if}
+		{#if kind === 'date'}<PickDay value={readDay(draft)} label={label.toLowerCase()} onpick={(d) => { draft = dayField(d); error = ''; field?.focus(); }} />{/if}
 		{#if names?.length}<datalist id={listId}>{#each names as n (n)}<option value={n}></option>{/each}</datalist>{/if}
 		{/if}
 		{#if max && draft.length > max * 0.9}<span class="count">{max - draft.length} left</span>{/if}

@@ -44,8 +44,20 @@ export function dayWords(v: string | Date, year = false): string {
 	const d = local(v);
 	return `${two(d.getDate())}-${MON[d.getMonth()]}${year ? '-' + two(d.getFullYear() % 100) : ''}`;
 }
+/** A day in a field, always with its year: "29-Dec-26". */
+export const dayField = (v: string): string => (v ? dayWords(v, true) : '');
 /** What a person types for a day ("29-12-26", "29-Dec", "29/12") as 2026-12-29; '' when it is no day. */
-export const readDay = (text: string, now = new Date()): string => parseDay(text, isoDay(now));
+export function readDay(text: string, now = new Date(), ahead = false): string {
+	const d = parseDay(text, isoDay(now));
+	// No year typed: the nearest such day ("02-Jan" on 29-Dec is next week), or with `ahead` the next one.
+	if (!d || !/^\s*\d{1,2}[-/. ]?(\d{1,2}|[a-z]+)\s*$/i.test(text)) return d;
+	const today = local(isoDay(now)).getTime();
+	const near = [-1, 0, 1]
+		.map((n) => parseDay(`${d.slice(8)}-${d.slice(5, 7)}-${now.getFullYear() + n}`, isoDay(now)))
+		.filter((v) => v && (!ahead || local(v).getTime() >= today))
+		.sort((a, b) => Math.abs(local(a).getTime() - today) - Math.abs(local(b).getTime() - today));
+	return near[0] ?? d;
+}
 /** What a person types for a time ("20:15", "2015", "8.15 pm") as "20:15"; '' when it is no time. */
 export function readTime(text: string): string {
 	const m = /^(\d{1,2})[:. ]?(\d{2})(?::\d{2})?\s*([ap])?\.?(?:m\.?)?$/i.exec(text.trim());

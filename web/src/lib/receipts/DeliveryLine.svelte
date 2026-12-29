@@ -30,7 +30,7 @@
 <div class="dl" class:ask={d.ask} class:named>
 	{#if dating}
 		<form onsubmit={(e) => { e.preventDefault(); if (day) say('date', day); dating = false; }}>
-			<div class="f">Arrives by <DayInput label="Arrives by" bind:value={day} required autofocus onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); dating = false; } }} /></div>
+			<div class="f">Arrives by <DayInput label="Arrives by" bind:value={day} ahead required autofocus onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); dating = false; } }} /></div>
 			<span class="acts"><Button kind="tonal" type="submit">Save</Button><Button onclick={() => (dating = false)}>Cancel</Button></span>
 		</form>
 	{:else}

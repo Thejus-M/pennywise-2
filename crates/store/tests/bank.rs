@@ -1432,3 +1432,37 @@ fn a_fetched_payment_is_new_for_half_an_hour() {
     t.run("txn.create", args).unwrap();
     assert_eq!(new(&t), ["BOOK SHOP"]);
 }
+
+/// SBI cuts the app's own words to "Paid". Nobody typed them, so they do not send a payment that the
+/// owner's choice filed to the model.
+#[test]
+fn the_banks_own_word_does_not_send_a_filed_payment_to_the_model() {
+    use pennywise_store::guess;
+    let mut t = vault();
+    let (_, r) = t.run("bank.add", json!({ "bank": "sbi" })).unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let lines = ["UPI", "Paid", "Sent", "as we said"]
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let text = format!("UPI/DR/41234567890{i}/RAMESH K/SBIN/rameshk@ok/{w}");
+            line(
+                &format!("2026-12-0{}", i + 1),
+                -100_00,
+                &text,
+                (4 - i as i64) * 100_00,
+                0,
+            )
+        });
+    let r = read(lines.collect(), 100_00, "2026-12-04");
+    t.import(&conn, &r).unwrap();
+    let ids = all_ids(&t);
+    let (one, _) = expense(&t, 0);
+    let pick = json!({ "id": ids[0], "category_id": one });
+    t.run("txn.categorise", pick).unwrap();
+    assert_eq!(sources(&t), ["txn", "guess", "guess", "none"]);
+    let open = guess::candidates(&t.v.main, 100).unwrap();
+    let open: Vec<_> = open.iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(open, [ids[3].as_str()], "only the one with a typed remark");
+    t.healthy();
+}

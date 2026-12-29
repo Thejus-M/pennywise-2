@@ -778,7 +778,7 @@ def read_older_periods(page: Page, seen: list[CardTxn], on_status=None) -> list[
             return out
         oldest = oldest_selectable(page)
         if on_status and oldest:
-            on_status("reading-transactions", f"Card: SBI shows payments from {oldest:%d %b %Y}.")
+            on_status("reading-transactions", f"Card: SBI shows payments from {oldest:%d-%b-%y}.")
         end = date.today() - timedelta(days=1)
         empty = 0
         for n in range(MAX_YEARS * 2):
@@ -790,7 +790,7 @@ def read_older_periods(page: Page, seen: list[CardTxn], on_status=None) -> list[
             if oldest and start < oldest:
                 start = oldest
             if on_status:
-                on_status("reading-transactions", f"Card: reading {start:%d %b %Y} to {end:%d %b %Y}…")
+                on_status("reading-transactions", f"Card: reading {start:%d-%b-%y} to {end:%d-%b-%y}…")
             rows = _show_range(page, start, end, n)
             if rows is None:
                 if on_status:

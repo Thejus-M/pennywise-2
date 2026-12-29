@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { globSync, readFileSync } from 'node:fs';
 import { formatClock } from './model/widget.js';
-import { day, dayLong, dayWords, grouped, isoDay, moment, monthOf, readDay, readTime, rupees, time } from './format';
+import { day, dayField, dayLong, dayWords, grouped, isoDay, moment, monthOf, readDay, readTime, rupees, time } from './format';
 
 const now = new Date(2026, 11, 23, 12);
 describe('days and times', () => {
@@ -46,6 +46,17 @@ describe('what a person types', () => {
 		const now = new Date(2026, 11, 29);
 		for (const t of ['29-12-26', '29-12', '29-Dec', '29/12/2026', '29 dec 26']) expect(readDay(t, now), t).toBe('2026-12-29');
 		for (const t of ['12-29-26', '31-11-26', 'soon', '']) expect(readDay(t, now), t).toBe('');
+	});
+	it('takes the nearest such day when no year is typed, or the next one', () => {
+		const dec = new Date(2026, 11, 29), jan = new Date(2027, 0, 2);
+		expect(readDay('02-Jan', dec)).toBe('2027-01-02');
+		expect(readDay('2-1', dec)).toBe('2027-01-02');
+		expect(readDay('29-Dec', jan)).toBe('2026-12-29');
+		expect(readDay('29-Dec', jan, true)).toBe('2027-12-29');
+		expect(readDay('28-Dec', dec, true)).toBe('2027-12-28');
+		expect(readDay('02-01-26', dec)).toBe('2026-01-02');
+		expect(readDay('29-Feb', new Date(2028, 0, 5))).toBe('2028-02-29');
+		expect(dayField('2026-01-02')).toBe('02-Jan-26');
 	});
 	it('reads a time and writes it in 24 hours', () => {
 		for (const t of ['20:15', '2015', '20.15', '8:15 pm', '8.15pm', '20:15:09']) expect(readTime(t), t).toBe('20:15');

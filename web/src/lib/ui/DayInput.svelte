@@ -1,21 +1,22 @@
 <script lang="ts">
 	// A day in a form: "29-Dec" or "29-12-26" typed, or picked in the calendar. It holds the stored form, 2026-12-29.
 	import { untrack } from 'svelte';
-	import { day, readDay } from '#lib/format.ts';
+	import { dayField, readDay } from '#lib/format.ts';
 	import PickDay from './PickDay.svelte';
-	let { value = $bindable(''), label, required = false, autofocus = false, onkeydown }: { value?: string; label: string; required?: boolean; autofocus?: boolean; onkeydown?: (e: KeyboardEvent) => void } = $props();
-	const say = (v: string) => (v ? day(v) : '');
+	let { value = $bindable(''), label, required = false, autofocus = false, ahead = false, onkeydown }: { value?: string; label: string; required?: boolean; autofocus?: boolean; /** The day is still to come: a day with no year is the next one. */ ahead?: boolean; onkeydown?: (e: KeyboardEvent) => void } = $props();
+	const say = dayField;
+	const read = (t: string) => readDay(t, new Date(), ahead);
 	let text = $state(untrack(() => say(value)));
 	let el = $state<HTMLInputElement>();
 	// A day set from outside shows; what is being typed stays.
 	$effect(() => {
 		const v = value;
-		untrack(() => { if (readDay(text) !== v) text = say(v); });
+		untrack(() => { if (read(text) !== v) text = say(v); });
 	});
-	const wrong = $derived(text.trim() !== '' && !readDay(text));
+	const wrong = $derived(text.trim() !== '' && !read(text));
 	$effect(() => el?.setCustomValidity(wrong ? 'Type a day, like 29-12-26 or 29-Dec' : ''));
 	function typed() {
-		const d = readDay(text);
+		const d = read(text);
 		if (d || !text.trim()) value = d;
 	}
 </script>

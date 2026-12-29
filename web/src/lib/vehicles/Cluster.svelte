@@ -60,7 +60,7 @@
 				{#if left.length > 1}
 					<ul {@attach toEnd}>
 						{#each left.slice(0, 14).reverse() as f (f.t.id)}<li><button type="button" onclick={() => openTransaction(f.t.id)} aria-label="{M.formatFullDate(f.t.date)}: {f.bars} of {f.most} bars left">
-							<span class="cells">{#each { length: f.most } as _, i (i)}<i class:on={f.most - i <= f.bars} class:low={f.bars <= 1}></i>{/each}</span><small>{M.formatDate(f.t.date).split('-').slice(0, 2).join(' ')}</small>
+							<span class="cells">{#each { length: f.most } as _, i (i)}<i class:on={f.most - i <= f.bars} class:low={f.bars <= 1}></i>{/each}</span><small>{M.formatDate(f.t.date).slice(0, 6)}</small>
 						</button></li>{/each}
 					</ul>
 				{/if}
@@ -80,7 +80,7 @@
 				{#each road as f, i (f.t.id)}
 					{#if i}<span class="gap" style="flex-grow:{f.km ? 0.35 + f.km / far : 0.35}">{#if f.km}<small class="num">{Math.round(f.km)} km</small>{/if}</span>{/if}
 					<button type="button" class="post" aria-label="{M.formatFullDate(f.t.date)}, {rs(f.net)}{f.perKm ? `, ₹${f.perKm.toFixed(2)} for each km` : ''}" onclick={() => openTransaction(f.t.id)}>
-						<b class="num">{rs(f.net)}</b><i style="height:{Math.round(14 + (f.net / top) * 46)}px"></i><small>{M.formatDate(f.t.date).split('-').slice(0, 2).join(' ')}</small>
+						<b class="num">{rs(f.net)}</b><i style="height:{Math.round(14 + (f.net / top) * 46)}px"></i><small>{M.formatDate(f.t.date).slice(0, 6)}</small>
 					</button>
 				{/each}
 			</div>

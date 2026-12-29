@@ -503,7 +503,9 @@ fn rows_of(conn: &Connection, which: &str, ids: Option<&str>) -> crate::Result<V
                 .as_deref()
                 .map(str::trim)
                 .filter(|n| !n.is_empty())
-                .unwrap_or(remark.trim())
+                // Filed by the owner's own choice: nobody typed a remark, so what stands there is
+                // the bank's word ("Paid"), and it is no news to ask the model about.
+                .unwrap_or(if r.get(19)? { "" } else { remark.trim() })
                 .to_string();
             let rejected: String = r.get(13)?;
             let ask = Ask {
