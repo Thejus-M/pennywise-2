@@ -1545,8 +1545,33 @@ pub fn guess_scan(tx: &Transaction) -> R<Value> {
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    let before = worked_out(tx, &ids)?;
     crate::derive::refresh_txns_in(tx, &ids)?;
-    Ok(json!({ "payments": ids.len() }))
+    let changed = worked_out(tx, &ids)? != before;
+    Ok(json!({ "payments": ids.len(), "changed": changed }))
+}
+
+/// The derived rows of these payments. They have no history, so only this tells whether a scan
+/// changed one.
+fn worked_out(
+    tx: &Transaction,
+    ids: &[String],
+) -> rusqlite::Result<Vec<Vec<rusqlite::types::Value>>> {
+    let mut out = Vec::new();
+    for sql in [
+        "SELECT * FROM d_txn WHERE txn_id = ?1 ORDER BY line_no",
+        "SELECT * FROM d_rule_hit WHERE txn_id = ?1 ORDER BY rule_id",
+    ] {
+        let mut st = tx.prepare_cached(sql)?;
+        let n = st.column_count();
+        for id in ids {
+            let mut rows = st.query([id])?;
+            while let Some(r) = rows.next()? {
+                out.push((0..n).map(|i| r.get(i)).collect::<rusqlite::Result<_>>()?);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `bill.drop_totals` (once, at unlock): receipts read earlier can hold their

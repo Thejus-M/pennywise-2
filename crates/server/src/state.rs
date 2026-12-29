@@ -244,6 +244,12 @@ impl AppState {
         })
     }
 
+    /// Read the vaults ahead that are not open: at the start, and when a login page opens.
+    pub fn expect_a_login(&self) {
+        let ids = pennywise_store::vault::Vault::ids(&self.cfg().data);
+        crate::tenancy::expect(self, ids);
+    }
+
     pub(crate) fn notify(&self, vault_id: &str, seq: i64) {
         let map = self
             .inner

@@ -169,6 +169,8 @@ pub struct UnlockReq {
 /// `GET /api/v1/auth/demo`: the demo login, when the server offers one (R14).
 /// The password is public on purpose: the vault holds made-up data only.
 pub async fn demo(State(state): State<AppState>) -> Json<serde_json::Value> {
+    // The login page asks this first.
+    state.expect_a_login();
     // Offered only once the demo vault is filled (it is built after the server starts listening).
     if state.cfg().demo && state.demo_ready() {
         Json(json!({
@@ -325,6 +327,8 @@ pub async fn session(
     a: Authed,
 ) -> ApiResult<Json<serde_json::Value>> {
     let uid = a.session.user_id.clone();
+    // A locked vault: the password comes next. An open one is left alone.
+    crate::tenancy::expect(&state, vec![a.session.vault_id.clone()]);
     let totp = state
         .blocking(move |st| Ok(st.system(|s| s.totp_enabled(&uid))?))
         .await?;

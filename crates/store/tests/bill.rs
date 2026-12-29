@@ -5484,3 +5484,93 @@ fn a_slip_goes_by_the_day_printed_on_it() {
     let a = kind(&mut v, Some(300.0), Some("2026-12-09"), d.clone());
     assert_eq!(bill_state(&v, &a).1, Some(v.txn_id("UPI/DEMO FUELS/a")));
 }
+
+/// Old imports saved each waiting bill again as it was, with its pictures inside. The log says nothing
+/// about such a save, tells a real change as before, and knows what changed later.
+#[test]
+fn the_activity_log_passes_over_large_bills_that_did_not_change() {
+    let mut v = bill_vault();
+    let t = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, Some(&t));
+    let read = |v: &mut V, item: &str| {
+        let pic = "A".repeat(300_000);
+        let items = json!([{ "description": item, "amount": 402.0, "photo_png_b64": pic }]);
+        let args = json!({ "id": id, "merchant": "Demo Kirana", "bill_on": "2026-12-09", "total": 402.0,
+                           "details": { "items": items } });
+        v.run("bill.read", args).unwrap().0
+    };
+    let a = read(&mut v, "Dal");
+    let entry = |v: &V, cmd: &str| {
+        pennywise_store::activity::list(&v.v.main, None, 200, None, "all", None)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.cmd_id == cmd)
+    };
+    let first = entry(&v, &a).unwrap();
+    assert_eq!(first.items[0].txn_id, t);
+    // The same again: only the time of the row moves.
+    let noted = v
+        .run("txn.note", json!({ "id": t, "note": "one" }))
+        .unwrap()
+        .0;
+    v.v.main
+        .execute("UPDATE _ctx SET cmd_id = ?1 WHERE id = 1", [&noted])
+        .unwrap();
+    v.v.main
+        .execute(
+            "UPDATE bill SET updated_at = '2026-12-31T00:00:00.000Z' WHERE id = ?1",
+            [&id],
+        )
+        .unwrap();
+    v.v.main
+        .execute_batch(
+            "UPDATE _ctx SET cmd_id = NULL WHERE id = 1; \
+             UPDATE command_log SET seq_to = (SELECT max(seq) FROM history) \
+             WHERE seq_to = (SELECT max(seq_to) FROM command_log)",
+        )
+        .unwrap();
+    let both = entry(&v, &noted).unwrap();
+    let labels = |e: &pennywise_store::activity::Entry| -> Vec<String> {
+        let all = e.items.iter().flat_map(|i| &i.changes);
+        all.map(|c| c.label.clone()).collect()
+    };
+    assert_eq!(labels(&both), ["Note"]);
+    // A reading with other items is told, and the first one then says that it changed later.
+    let b = read(&mut v, "Rice");
+    assert_eq!(labels(&entry(&v, &b).unwrap()), ["Bill"]);
+    assert!(!entry(&v, &b).unwrap().changed_later);
+    v.run("txn.note", json!({ "id": t, "note": "two" }))
+        .unwrap();
+    assert!(entry(&v, &noted).unwrap().changed_later);
+}
+
+/// The scan after an unlock says when it worked nothing out anew: the open pages keep their lists.
+#[test]
+fn the_category_scan_says_whether_it_changed_a_payment() {
+    let mut v = bill_vault();
+    let t = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, Some(&t));
+    let args = json!({ "id": id, "merchant": "Demo Kirana", "bill_on": "2026-12-09", "total": 402.0,
+        "details": { "category": { "category": "Groceries", "subcategory": "" },
+                     "items": [{ "description": "Dal", "amount": 402.0 }] } });
+    v.run("bill.read", args).unwrap();
+    let scan = |v: &mut V| v.run("bill.guess_scan", json!({})).unwrap().1;
+    // A second bill with no category at all: its payment is worked out each time, to the same.
+    let other = v.txn_id(OTHER);
+    let plain = add_bill(&mut v, Some(&other));
+    v.run(
+        "bill.read",
+        json!({ "id": plain, "merchant": "Demo", "total": 402.0, "details": {} }),
+    )
+    .unwrap();
+    assert_eq!(scan(&mut v), json!({ "payments": 1, "changed": false }));
+    // As an older version of the program left it.
+    v.v.main
+        .execute(
+            "UPDATE d_txn SET category_id = NULL WHERE txn_id = ?1",
+            [&t],
+        )
+        .unwrap();
+    assert_eq!(scan(&mut v)["changed"], true);
+    assert_eq!(scan(&mut v)["changed"], false);
+}
