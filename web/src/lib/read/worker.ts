@@ -11,7 +11,7 @@ export type Hello = { engine: string };
 const say = (m: unknown) => (self as unknown as Worker).postMessage(m);
 
 async function open(model: ArrayBuffer): Promise<Run> {
-	const s = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'] });
+	const s = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'], logSeverityLevel: 3 });
 	return async (x, dims) => {
 		const input = new ort.Tensor('float32', x, dims);
 		const out = (await s.run({ [s.inputNames[0]]: input }))[s.outputNames[0]];
