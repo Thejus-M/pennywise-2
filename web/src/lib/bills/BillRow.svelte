@@ -5,7 +5,7 @@
 	import { slide } from 'svelte/transition';
 	import { quintOut, reduced } from '#lib/motion.ts';
 	import { ago } from '#lib/insights.ts';
-	import { billDays, billDetails, billView, canMarkPaid, differenceText, nextBill, payLine, rowLine, unreadText } from '#lib/bills.ts';
+	import { billDays, billDetails, billView, canMarkPaid, differenceText, nextBill, paymentNotes, payLine, rowLine, unreadText } from '#lib/bills.ts';
 	import { store, M } from '#lib/store.svelte.ts';
 	import BankMark from '#lib/ui/BankMark.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -24,7 +24,7 @@
 	const amount = $derived(v.bill.text.replace(/ credit$/, ''));
 	/** "₹3.00 of ₹1,200.00 paid" on a part-paid bill. */
 	const partly = $derived(payLine(c, v).find((x) => / of ₹.* paid$/.test(x)) ?? '');
-	const flag = $derived(differenceText(c) ? `the payments differ from ${c.bank}` : unreadText(c) ? 'a newer bill is not read yet' : '');
+	const flag = $derived(differenceText(c) ? `the payments differ from ${c.bank}` : unreadText(c) ? 'a newer bill is not read yet' : paymentNotes(c).length ? 'a payment to check' : '');
 	const marked = $derived(!!store.bills[c.accountId]?.markedPaid);
 	// In the row already.
 	const SAID = new Set(['Status', 'New spend this cycle', 'Left to pay', 'In credit']);

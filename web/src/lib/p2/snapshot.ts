@@ -202,6 +202,7 @@ export function cardOverview(c: Any, a: Any, bank: string): { overview: Any; mar
 				asOf: page?.as_of ?? a.reading_on ?? '',
 				fetchedAt: page?.fetched_at ?? a.fetched_at ?? '',
 				creditInDoubt: !!c.credit_in_doubt,
+				paymentInDoubt: c.payment_in_doubt ?? '',
 				difference: c.difference
 					? { more: rupees(c.difference.more_minor), since: c.difference.since, canBeUnsettled: !!c.difference.can_be_unsettled }
 					: null

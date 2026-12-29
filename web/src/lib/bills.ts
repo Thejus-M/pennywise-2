@@ -94,7 +94,6 @@ export function billDetails(c: any, pools: any[]): { k: string; v: string }[] {
 /** The bank's own total against the payments, in plain words; '' when they agree. */
 export function differenceText(c: any): string {
 	const d = c?.p2?.difference;
-	if (c?.p2?.creditInDoubt) return `This credit is as large as the last bill, and ${c.bank} does not show it.`;
 	if (!d) return '';
 	const by = money(Math.abs(d.more));
 	return d.more > 0 ? `${c.bank} says ${by} more than the payments here.` : `The payments here are ${by} more than ${c.bank} says.`;
@@ -102,11 +101,19 @@ export function differenceText(c: any): string {
 /** The likely reason, in one line. SBI's total and its list of payments do not change on the same day. */
 export function differenceWhy(c: any): string {
 	const d = c?.p2?.difference;
-	if (c?.p2?.creditInDoubt) return 'The bill may be paid twice, or one payment counts twice.';
 	if (!d) return '';
 	if (c.bank === 'SBI') return 'SBI often updates late. The larger amount is shown.';
 	if (d.canBeUnsettled) return 'A payment is not settled yet, or is missing.';
 	return d.more > 0 ? 'A payment may be missing.' : 'A payment may be here twice, or a refund is missing.';
+}
+
+/** Notes about payments from other accounts that the bank's own page does not settle: [what, why] each. */
+export function paymentNotes(c: any): [string, string][] {
+	const out: [string, string][] = [];
+	const [on, read] = [c?.p2?.paymentInDoubt, c?.p2?.fetchedAt || c?.p2?.asOf];
+	if (on) out.push([`This is ${c.bank}'s total${read ? ' of ' + M.formatDate(String(read).slice(0, 10)) : ''}.`, `Your payment of ${M.formatDate(on)} may not be in it. The next fetch tells.`]);
+	if (c?.p2?.creditInDoubt) out.push(['This bill looks paid twice.', `${c.bank} does not show the second payment yet.`]);
+	return out;
 }
 
 /** A bill that closed after the last fetch: its amount is not known, so it is said, not guessed. */

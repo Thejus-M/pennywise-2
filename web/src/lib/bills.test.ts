@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextBill, payLine, rowLine, billDays, billDetails, billView, canMarkPaid, differenceText, fmtDate, fmtMoney, tidy, unreadText } from './bills';
+import { nextBill, payLine, rowLine, billDays, billDetails, billView, canMarkPaid, differenceText, paymentNotes, fmtDate, fmtMoney, tidy, unreadText } from './bills';
 import { cardOverview, checksOf } from './p2/snapshot';
 import * as M from './model/widget.js';
 
@@ -101,7 +101,10 @@ describe('the card as the server sends it', () => {
 		expect(differenceText(view({ difference: d }).overview)).toBe('HDFC says ₹150.00 more than the payments here.');
 		expect(differenceText(view({ difference: { ...d, more_minor: -15000 } }).overview)).toBe('The payments here are ₹150.00 more than HDFC says.');
 		expect(differenceText(view().overview)).toBe('');
-		expect(differenceText(view({ credit_in_doubt: true }).overview)).toBe('This credit is as large as the last bill, and HDFC does not show it.');
+		expect(paymentNotes(view().overview)).toEqual([]);
+		const told = paymentNotes(view({ payment_in_doubt: '2026-12-27', credit_in_doubt: true }).overview);
+		expect(told.map((t) => t[0])).toEqual([expect.stringMatching(/^This is HDFC's total/), 'This bill looks paid twice.']);
+		expect(told[0][1]).toMatch(/^Your payment of 27-Dec.* may not be in it/);
 		expect(unreadText(view({ unread_bill_on: '2027-01-12' }).overview)).toMatch(/^The bill of 12-Jan/);
 	});
 	it('the balance check names every account that differs', () => {

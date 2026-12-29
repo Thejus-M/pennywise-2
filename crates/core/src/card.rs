@@ -56,19 +56,18 @@ impl BankFigures {
         Some(self.outstanding? - self.purchases? - self.not_billed_yet())
     }
 
-    /// Is a payment of `amount` off the total already? The total moves first: the list, the
-    /// credits and the last payment on the page can be days behind it. `before`: what was
-    /// paid for this bill before that payment.
-    pub fn total_has(&self, amount: i64, before: i64) -> bool {
-        let (Some(owed), Some(bill)) = (self.outstanding, self.statement) else {
-            return false;
-        };
-        match self.bill_left() {
-            // The page splits its total: what is missing of the bill was paid.
-            Some(left) => bill - left > before + amount - GAP_FROM_MINOR,
-            // It does not: less is owed than this payment paid off.
-            None => owed + before < amount - GAP_FROM_MINOR,
+    /// What was paid of the last bill by the page's own split.
+    fn bill_paid(&self) -> Option<i64> {
+        Some(self.statement? - self.bill_left()?)
+    }
+
+    /// The page once a payment in process is taken out of what is not settled yet: what stays
+    /// there is spends of the next bill.
+    pub fn without_process(mut self, in_process: i64) -> BankFigures {
+        if in_process != 0 {
+            self.unsettled = self.unsettled.map(|u| u + in_process);
         }
+        self
     }
 
     /// The same from "unbilled amount" alone, for a card with no known bill.
@@ -110,6 +109,101 @@ pub fn compare(ledger_balance: i64, bank: &BankFigures) -> Option<i64> {
         .map(|h| h - bank.unsettled.unwrap_or(0) + ledger_balance);
     let agree = |d: i64| d.abs() < GAP_FROM_MINOR;
     (!agree(more) && !held.is_some_and(agree)).then_some(more)
+}
+
+/// A payment to the card from another account that has no line on the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Paid {
+    pub amount: i64,
+    /// Booked on the very day of the bank's total.
+    pub same_day: bool,
+}
+
+/// Which payments the bank's total has already.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Taken {
+    /// One for each payment, in the same order.
+    pub has: Vec<bool>,
+    /// The part of them the page calls "not settled yet".
+    pub in_process: i64,
+    /// False: nothing tells, so the bank's total stands as it is, and the user is told.
+    pub sure: bool,
+}
+
+impl Taken {
+    pub fn sum(&self, payments: &[Paid]) -> i64 {
+        let of = self.has.iter().zip(payments).filter(|(has, _)| **has);
+        of.map(|(_, p)| p.amount).sum()
+    }
+}
+
+/// The most payments that are looked at in every combination.
+pub const MOST_PAID: usize = 6;
+
+/// Which of `payments` are off the bank's total? The payer's bank and the card's bank do not
+/// book a payment on the same day, so the days do not tell. The figures do: `less` is how much
+/// less the bank's settled figure is than the card's own list, which has none of these payments
+/// (more than one way to compare: the first that fits counts). It must be some of the payments
+/// to the rupee, or nothing. Never "less than": a refund or a new spend looks like that too.
+/// `listed`: money into the card since the bill that its own list shows.
+pub fn taken(
+    less: &[i64],
+    page: &BankFigures,
+    listed: i64,
+    says_paid: bool,
+    payments: &[Paid],
+) -> Taken {
+    let n = payments.len().min(MOST_PAID);
+    let sum = |pick: usize| -> i64 {
+        let some = payments.iter().take(n).enumerate();
+        some.filter(|(i, _)| pick >> i & 1 == 1)
+            .map(|(_, p)| p.amount)
+            .sum()
+    };
+    let fits = |by: i64, from: usize| {
+        (from..1usize << n).find(|pick| (sum(*pick) - by).abs() < GAP_FROM_MINOR)
+    };
+    let answer = |pick: usize, in_process: i64, sure: bool| Taken {
+        has: (0..payments.len())
+            .map(|i| i < n && pick >> i & 1 == 1)
+            .collect(),
+        in_process,
+        sure: sure || payments.is_empty(),
+    };
+    let all = (1usize << n) - 1;
+    let unsettled = page.unsettled.unwrap_or(0);
+    if let Some(settled) = less.iter().find_map(|l| fits(*l, 0)) {
+        if unsettled <= -GAP_FROM_MINOR {
+            // A payment in process. A spend that is not settled either makes the figure smaller.
+            let rest = |pick: &usize| pick & settled == 0;
+            if let Some(p) = (1..=all)
+                .filter(rest)
+                .find(|p| (sum(*p) + unsettled).abs() < GAP_FROM_MINOR)
+            {
+                return answer(settled | p, sum(p), true);
+            }
+            let could: Vec<usize> = (1..=all)
+                .filter(rest)
+                .filter(|p| sum(*p) >= -unsettled)
+                .collect();
+            return match could.as_slice() {
+                [p] => answer(settled | p, sum(*p), says_paid),
+                _ => answer(all, 0, says_paid && n == 1),
+            };
+        }
+        let hidden = unsettled >= GAP_FROM_MINOR
+            && (0..n).any(|i| settled >> i & 1 == 0 && payments[i].same_day);
+        return if hidden {
+            answer(all, 0, says_paid && n == 1)
+        } else {
+            answer(settled, 0, true)
+        };
+    }
+    // The page's own split of its total: what is missing of the bill was paid.
+    if let Some(pick) = page.bill_paid().and_then(|paid| fits(paid - listed, 0)) {
+        return answer(pick, 0, true);
+    }
+    answer(all, 0, says_paid && n == 1)
 }
 
 /// The bill as the app knows it, when the bank's page does not split its total.
@@ -274,29 +368,62 @@ mod tests {
 
     #[test]
     fn the_total_tells_which_payments_it_has() {
-        let not_paid = page(1_200_00, 0, 0, 1_200_00);
-        assert!(!not_paid.total_has(1_200_00, 0));
-        let paid = page(-40, 0, 0, 1_199_60);
-        assert!(paid.total_has(1_200_00, 0));
-        assert!(
-            !paid.total_has(1_200_00, 1_200_00),
-            "a second payment is another one"
-        );
-        // In process: off the total, and shown as not settled.
-        assert!(page(0, -1_200_00, 0, 1_200_00).total_has(1_200_00, 0));
-        // New spends do not hide it, and a refund is not a payment.
-        assert!(page(5_000_00, 0, 5_000_00, 1_200_00).total_has(1_200_00, 0));
-        assert!(!page(1_100_00, 0, 0, 1_200_00).total_has(1_200_00, 100_00));
-        // A page with no split of its total.
-        let bare = |owed| BankFigures {
-            outstanding: Some(owed),
-            statement: Some(1_200_00),
-            ..Default::default()
+        let p = |amount| Paid {
+            amount,
+            same_day: false,
         };
-        assert!(bare(0).total_has(1_200_00, 0));
-        assert!(!bare(1_200_00).total_has(1_200_00, 0));
-        assert!(!bare(1_100_00).total_has(1_200_00, 100_00));
-        assert!(!BankFigures::default().total_has(1_200_00, 0));
+        let has = |less: &[i64], unsettled: Option<i64>, payments: &[Paid]| {
+            let f = BankFigures {
+                unsettled,
+                ..Default::default()
+            };
+            let t = taken(less, &f, 0, false, payments);
+            (t.sum(payments), t.in_process, t.sure)
+        };
+        let bill = p(4_321_00);
+        // The list and the total agree without it, or only with it (some paise are rounding).
+        assert_eq!(has(&[0], None, &[bill]), (0, 0, true));
+        assert_eq!(has(&[4_320_40], None, &[bill]), (4_321_00, 0, true));
+        // Unequal parts, one of them in the total, in both orders.
+        for parts in [[p(3_000_00), p(1_000_00)], [p(1_000_00), p(3_000_00)]] {
+            assert_eq!(has(&[1_000_00], None, &parts), (1_000_00, 0, true));
+            assert_eq!(has(&[3_000_00], None, &parts), (3_000_00, 0, true));
+            assert_eq!(has(&[4_000_00], None, &parts), (4_000_00, 0, true));
+        }
+        // An unlisted refund explains nothing: the bank's total counts, and it is told.
+        assert_eq!(has(&[1_000_00], None, &[p(5_000_00)]), (5_000_00, 0, false));
+        // The second way to look tells what the first does not.
+        assert_eq!(has(&[70_00, 4_321_00], None, &[bill]), (4_321_00, 0, true));
+        // In process: exactly, or beside spends that are not settled either.
+        assert_eq!(
+            has(&[0], Some(-4_321_00), &[bill]),
+            (4_321_00, 4_321_00, true)
+        );
+        assert_eq!(
+            has(&[0], Some(-3_821_00), &[bill]),
+            (4_321_00, 4_321_00, false)
+        );
+        assert_eq!(
+            has(&[0], Some(-21_00), &[bill]),
+            (4_321_00, 4_321_00, false)
+        );
+        // More in process than was paid: something else is in it.
+        assert_eq!(has(&[0], Some(-9_000_00), &[bill]), (4_321_00, 0, false));
+        // Spends that are not settled can hide a payment of the day itself, not a later one.
+        assert_eq!(has(&[0], Some(500_00), &[bill]), (0, 0, true));
+        let today = Paid {
+            same_day: true,
+            ..bill
+        };
+        assert_eq!(has(&[0], Some(500_00), &[today]), (4_321_00, 0, false));
+        // Nothing but the split of the page, and nothing at all.
+        let split = page(5_000_00, 0, 5_000_00, 4_320_40);
+        assert!(taken(&[], &split, 0, false, &[bill]).sure);
+        let full = page(4_320_40, 0, 0, 4_320_40);
+        assert_eq!(taken(&[], &full, 0, false, &[bill]).sum(&[bill]), 0);
+        assert_eq!(has(&[], None, &[bill]), (4_321_00, 0, false));
+        // "FULLY PAID" says it too.
+        assert!(taken(&[], &BankFigures::default(), 0, true, &[bill]).sure);
     }
 
     /// The same cases as the widget's `billParts` (home.transactions/Model.js):
