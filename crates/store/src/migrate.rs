@@ -56,6 +56,7 @@ const MAIN: &[&str] = &[
     include_str!("../migrations/main/0039_rules_see_the_shown_name.sql"),
     include_str!("../migrations/main/0040_one_way_to_read_a_remark.sql"),
     include_str!("../migrations/main/0041_activity_indexes.sql"),
+    include_str!("../migrations/main/0042_guess_facts.sql"),
 ];
 const BLOBS: &[&str] = &[
     include_str!("../migrations/blobs/0001_blobs.sql"),

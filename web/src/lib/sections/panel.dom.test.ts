@@ -113,3 +113,13 @@ test('a movie ticket looks like a ticket on a laptop too; its menu gives the tab
 	by('More about the bill').click(); await settle();
 	expect(by('Show as a ticket')).toBeTruthy();
 });
+test('a payment the AI found no clue for asks for a pick, and the pick opens', async () => {
+	store.snap = { ...store.snap, transactions: [pay('a', 'Shop A', { noClue: true }), pay('b', 'Shop B', { noClue: true, category: 'Groceries' })] } as any;
+	const c = open();
+	by('No clue: pick one').click(); await settle(); await settle();
+	expect(store.want).toBeNull();
+	expect(document.querySelector('.edit')).toBeTruthy();
+	await unmount(c); await settle();
+	open(1);
+	expect(by('No clue: pick one')).toBeUndefined();
+});

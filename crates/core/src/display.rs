@@ -6,8 +6,10 @@
 //! own code on real rows. [`note`] starts from the widget's `note` and knows more:
 //! text an app or a bank writes by itself is no remark of the payer.
 //!
-//! [`note`] is the one answer to "does this payment have a remark?": the screen,
-//! the rules ("has no note") and the AI all ask it.
+//! [`typed`] is the one answer to "did the payer write a remark?": it reads only
+//! the text forms it knows. The rules ("has no note") ask it. [`note`] is what the
+//! screen shows and the AI reads: for a form that is not known, also the bank's own
+//! words after the last long number.
 //!
 //! Display only: payee keys still come from [`crate::payee::parse`].
 
@@ -46,13 +48,36 @@ static HDFC_LOOSE: LazyLock<Regex> = LazyLock::new(|| {
 /// `IMPS-<ref>-<name>-<bank>-<masked account>-<remark>`.
 static HDFC_IMPS: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)^IMPS-\d+-.*-[A-Z]{4}-[X*\d]+-(.*)$"));
+/// A transfer inside HDFC: `<account>-TPT-<remark>-<name>`; without a remark only the name.
+static HDFC_TPT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\d{8,}-TPT-(.+)-[^-]+$"));
 /// Any bank: `UPI/DR/<ref>/<name>/<bank>/<upi id>/<remark>`.
 static SLASH_UPI: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)\bUPI/(?:DR|CR)/\d+/[^/]*/[^/]*/[^/]*(?:/([^/]*))?"));
+    LazyLock::new(|| re(r"(?i)\bUPI/(?:DR|CR)/\d+/[^/]*/[^/]*/[^/]*(?:/(.*))?"));
 /// ICICI savings: `UPI/<name>/<upi id>/<remark>/<bank>/<ref>/...`.
 static UPI_ID_THIRD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^UPI/[^/]*/[^/]*@[^/]*/([^/]*)"));
-static BANK_NAME: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)^[a-z .&]+ bank( of [a-z ]+)?( ltd| limited)?\.?( [a-z]{1,3})?$"));
+/// ICICI savings, another form: `UPI/<ref>/<remark>/<upi id>/<bank>/...`.
+static UPI_REF_FIRST: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)^UPI/\d{8,}/([^/]*)/[^/\s]*@[^/]*"));
+/// The UPI id and the slash after it, when a slash in the name moved every field.
+static ID_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"^[^/\s@]+@[^/\s@]+(?:/|$)"));
+static BANK_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)^(?:[a-z .&]+ bank( of [a-z ]+)?( ltd| limited)?\.?( [a-z]{1,3})?|bank of (?:baroda|india|maharashtra))$",
+    )
+});
+/// The four letters a bank's branch codes start with.
+const BANK_CODES: &[&str] = &[
+    "AIRP", "AUBL", "BARB", "BDBL", "BKID", "CBIN", "CITI", "CIUB", "CNRB", "CSBK", "DBSS", "DCBL",
+    "DLXB", "ESFB", "ESMF", "FDRL", "FINO", "HDFC", "HSBC", "IBKL", "ICIC", "IDFB", "IDIB", "INDB",
+    "IOBA", "IPOS", "JAKA", "JIOP", "JSFB", "KARB", "KKBK", "KVBL", "MAHB", "NSPB", "PSIB", "PUNB",
+    "PYTM", "RATN", "SBIN", "SCBL", "SIBL", "SRCB", "SVCB", "TJSB", "TMBL", "UBIN", "UCBA", "UJVN",
+    "USFB", "UTIB", "YESB",
+];
+
+fn is_bank(s: &str) -> bool {
+    BANK_CODES.contains(&s) || BANK_NAME.is_match(s)
+}
+
 static HDFC_PLAIN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^UPI-(?P<name>[^@]+)$"));
 
 fn clean(s: &str) -> String {
@@ -118,52 +143,98 @@ const APP_FILLER: &[&str] = &[
     "SENT USING PAYTM UPI",
     "PAY TO BHARATPE MERCHANT",
     "GENERATING DYNAMIC QR",
+    "NIL",
+    // Cut by SBI and Axis after 4 or 6 letters.
+    "PAYM",
+    "PAYMEN",
+    "PAID V",
+    "SENT U",
+    "UPI PAYMENT",
+    "UPI TRANSACTION",
+    "IMPS TRANSACTION",
 ];
 /// A bank cuts a long remark (HDFC after 18 letters): from this many letters on, the start of a
 /// filler is that filler.
-const CUT: usize = 14;
+const CUT: usize = 15;
 
-/// A remark that says nothing: empty, only signs, or an app's own words, also when the bank cut
+/// A remark that says nothing: empty, only signs (an emoji is a remark), or an app's own words, also when the bank cut
 /// it short ("NO RE", "PAYMENT FROM PHONE").
 pub fn boilerplate(note: &str) -> bool {
     let n = clean(note).to_uppercase();
+    let n = n.trim_end_matches(['.', '-']).trim_end();
     let long = n.chars().count();
-    !n.chars().any(char::is_alphanumeric)
-        || (long >= 2 && "NO REMARKS".starts_with(&n))
+    n.chars()
+        .all(|c| c.is_ascii_punctuation() || c.is_whitespace())
+        || (long >= 4 && "NO REMARKS".starts_with(n))
         || APP_FILLER
             .iter()
-            .any(|f| *f == n || (long >= CUT && f.starts_with(&n)))
+            .any(|f| *f == n || (long >= CUT && (f.starts_with(n) || f.replace(' ', "") == n)))
 }
 
-/// The remark that the payer typed, empty when there is none.
+/// The remark to show: what the payer typed, else the bank's own words after the last long
+/// number. Empty when there is none.
 pub fn note(bank: &str, text: &str) -> String {
-    let r = remark(bank, text);
+    let r = known(bank, text).unwrap_or_else(|| tail(bank, text));
     if boilerplate(&r) { String::new() } else { r }
 }
 
-fn remark(bank: &str, text: &str) -> String {
+/// The remark that the payer typed, empty when there is none or when the text has a form that is
+/// not known: the words of a bank must never count as a note of the user.
+pub fn typed(bank: &str, text: &str) -> String {
+    known(bank, text)
+        .filter(|r| !boilerplate(r))
+        // SBI cuts "Paid via ..." and "Sent using ..." of an app to one word.
+        .filter(|r| bank != "SBI" || !["PAID", "SENT"].contains(&r.to_uppercase().as_str()))
+        .unwrap_or_default()
+}
+
+/// The remark field of a text form that is known; `None` for any other text.
+fn known(bank: &str, text: &str) -> Option<String> {
     if bank == "AXIS"
         && let Some(c) = AXIS_UPI.captures(text)
     {
         // Two forms: `<name>/<bank>/<remark>` and `<name>/<remark>/<bank>`.
         let (a, b) = (g(&c, 2), g(&c, 3));
-        return if BANK_NAME.is_match(&b) && !BANK_NAME.is_match(&a) {
-            a
-        } else {
-            b
-        };
+        return Some(if is_bank(&b) && !is_bank(&a) { a } else { b });
     }
     if let Some((_, r)) = parsed(bank, text) {
-        return r;
+        return Some(after_id(&r));
     }
     if bank == "HDFC" {
         // A hyphen in the name or in the UPI id.
         if let Some(c) = HDFC_LOOSE.captures(text) {
-            return clean(c.name("remark").map_or("", |m| m.as_str()));
+            return Some(clean(c.name("remark").map_or("", |m| m.as_str())));
         }
-        if let Some(c) = HDFC_IMPS.captures(text) {
-            return g(&c, 1);
+        if let Some(c) = HDFC_IMPS.captures(text).or_else(|| HDFC_TPT.captures(text)) {
+            return Some(g(&c, 1));
         }
+    }
+    if let Some(c) = SLASH_UPI.captures(text) {
+        let r = after_id(&g(&c, 1));
+        // SBI ends with the remark; another bank can have more fields after it.
+        return Some(match r.split_once('/') {
+            Some((first, _)) if bank != "SBI" => first.trim().to_string(),
+            _ => r,
+        });
+    }
+    UPI_ID_THIRD
+        .captures(text)
+        .or_else(|| UPI_REF_FIRST.captures(text))
+        .map(|c| g(&c, 1))
+}
+
+/// A remark without the UPI id before it and the bank's hyphens after it.
+fn after_id(r: &str) -> String {
+    ID_FIRST
+        .replace(r, "")
+        .trim_end_matches('-')
+        .trim()
+        .to_string()
+}
+
+/// The bank's own words after the last long number of a text.
+fn tail(bank: &str, text: &str) -> String {
+    if bank == "HDFC" {
         // What follows the reference is the bank's own text.
         let up = text.to_ascii_uppercase();
         if up.starts_with("NEFT ") || up.starts_with("RTGS ") {
@@ -173,12 +244,6 @@ fn remark(bank: &str, text: &str) -> String {
     // An ICICI card: `UPI-<ref>-<shop>`. The shop is no remark.
     if bank == "ICICI" && text.starts_with("UPI-") {
         return String::new();
-    }
-    if let Some(c) = SLASH_UPI
-        .captures(text)
-        .or_else(|| UPI_ID_THIRD.captures(text))
-    {
-        return g(&c, 1).trim_end_matches('-').trim().to_string();
     }
     let Some(last) = LONG_DIGITS.find_iter(text).last() else {
         return String::new();
@@ -220,6 +285,30 @@ pub fn shown(bank: &str, text: &str) -> Shown {
     Shown {
         name: display_name(bank, text).filter(|n| !n.is_empty()),
         remark: note(bank, text),
+    }
+}
+
+static UPI_ID: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)(?:^|[/\s-])([a-z0-9._]+@[a-z][a-z0-9.]*)(?:[/\s-]|$)"));
+
+/// A UPI payment, by its rail or by the bank's text (most banks give only the text).
+pub fn is_upi(rail: &str, text: &str) -> bool {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bUPI\b"));
+    rail.starts_with("upi") || text.starts_with("UPI") || WORD.is_match(text)
+}
+
+/// The other side's UPI id in small letters. One that the bank hides in part ("****1@ybl") is
+/// not told: two people can have it.
+pub fn upi_id(text: &str) -> Option<String> {
+    if !text.contains('@') {
+        return None;
+    }
+    let whole = HDFC_LOOSE
+        .captures(text)
+        .and_then(|c| c.name("vpa").map(|m| m.as_str().to_lowercase()));
+    match whole {
+        Some(v) => (!v.contains('*')).then_some(v),
+        None => UPI_ID.captures(text).map(|c| c[1].to_lowercase()),
     }
 }
 
@@ -386,6 +475,57 @@ mod tests {
         }
     }
 
+    /// Made-up texts of every form, `bank|N or R|text`: R has a remark of the payer, N has none.
+    const TEXTS: &str = include_str!("../tests/remarks.txt");
+
+    /// What the rules asked before there was one way to read a remark.
+    fn had_remark(text: &str) -> bool {
+        let parts: Vec<&str> = text.split('-').collect();
+        let r = parts.get(5..).unwrap_or_default().join("-");
+        let r = r.trim();
+        !(r.is_empty() || r.eq_ignore_ascii_case("no remark") || r.eq_ignore_ascii_case("upi"))
+    }
+
+    #[test]
+    fn only_a_remark_of_the_payer_stops_a_rule_for_payments_with_no_note() {
+        let mut n = 0;
+        for l in TEXTS.lines().filter(|l| !l.is_empty()) {
+            let p: Vec<&str> = l.splitn(3, '|').collect();
+            let [bank, want, text] = p[..] else {
+                panic!("{l}")
+            };
+            n += 1;
+            let r = typed(bank, text);
+            assert_eq!(want == "R", !r.is_empty(), "{l}: {r:?}");
+            // A rule that fitted before still fits, or the payer wrote something.
+            assert!(had_remark(text) || r.is_empty() || want == "R", "{l}");
+            if !r.is_empty() {
+                assert_eq!(note(bank, text), r, "{l}");
+            }
+        }
+        assert!(n > 70);
+        let t = |b, x| typed(b, x);
+        assert_eq!(
+            t("AXIS", "UPI/P2A/512345678901/ASHA NAIR/YESB/food bank"),
+            "food bank"
+        );
+        assert_eq!(t("HDFC", "50100012345678-TPT-RENT DEC-RAVI K"), "RENT DEC");
+        assert_eq!(
+            t(
+                "SBI",
+                "TO TRANSFER-UPI/DR/412345678901/RAMESH K/SBIN/ramesh@oksbi/rent/dec--"
+            ),
+            "rent/dec"
+        );
+        assert_eq!(
+            t(
+                "ICICI",
+                "UPI/612345678901/rent dec/asha@okaxis/AXIS BANK/ICIabc12"
+            ),
+            "rent dec"
+        );
+    }
+
     #[test]
     fn a_hyphen_in_the_upi_id_is_no_remark() {
         let up = |end: &str| format!("UPI-ASHA NAIR-asha-1@okaxis-SBIN0001234-612345678901{end}");
@@ -401,6 +541,23 @@ mod tests {
             ),
             ""
         );
+    }
+
+    #[test]
+    fn the_upi_id_of_a_text() {
+        let id = |t: &str| upi_id(t).unwrap_or_default();
+        assert_eq!(
+            id("UPI-ASHA NAIR-Asha-1@OKAXIS-SBIN0001234-612345678901-UPI"),
+            "asha-1@okaxis"
+        );
+        assert_eq!(
+            id("UPI- TRANSFER TO 40123456789 UPI/DR/412345678901/RAMESH K/SBIN/ramesh@oksbi/UPI"),
+            "ramesh@oksbi"
+        );
+        assert_eq!(id("UPI-ASHA-******12@ybl-SBIN0001234-612345678901-UPI"), "");
+        assert_eq!(id("SOME SHOP PUNE"), "");
+        assert!(is_upi("unknown", "UPI/P2M/1/x") && is_upi("upi_lite", "x"));
+        assert!(!is_upi("unknown", "CUPID STORES"));
     }
 
     #[test]

@@ -237,6 +237,8 @@ pub async fn command(
     let out = db.command(req).await?;
     if let Some(id) = noted {
         crate::guess::note_changed(state, db, id).await;
+    } else {
+        crate::guess::look_again(&state, &db);
     }
     Ok(Json(out))
 }

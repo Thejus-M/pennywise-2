@@ -237,7 +237,7 @@ impl Rule {
             Miss::Note => {
                 c.no_note
                     && (!f.note.trim().is_empty()
-                        || !crate::display::note(f.bank, f.text).is_empty())
+                        || !crate::display::typed(f.bank, f.text).is_empty())
             }
             Miss::Payee => !c.payee_contains.is_empty() && !has_name(f.payee, &c.payee_contains),
             Miss::Text => !c.text_contains.is_empty() && !has_text(f.text, &c.text_contains),

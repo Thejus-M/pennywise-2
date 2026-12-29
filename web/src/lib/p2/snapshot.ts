@@ -320,6 +320,7 @@ export function buildSnapshot(v: Views): Any {
 
 	const txnNotes: Record<string, string> = {};
 	const dupes: string[][] = [];
+	const noClue = new Set<string>(v.guesses?.no_clue ?? []);
 	const guessOf = new Map<string, Any>((v.guesses?.guesses ?? []).map((g: Any) => [g.txn_id, g]));
 	const transactions = v.txns.map((r: Any) => {
 		const a = L.accounts.get(r.account_id);
@@ -362,6 +363,7 @@ export function buildSnapshot(v: Views): Any {
 		const g = guessOf.get(r.id);
 		if (g) t.ai = { ...catNames(L, g.category_id), reason: g.reason, change: g.change };
 		else if (v.guesses?.reasons?.[r.id]) t.aiReason = v.guesses.reasons[r.id];
+		else if (noClue.has(r.id)) t.noClue = true;
 		const pair = pairOf.get(r.id);
 		if (pair) t.transferId = pair;
 		// Moved, but the other account is not in Pennywise.

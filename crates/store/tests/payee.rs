@@ -267,7 +267,11 @@ fn teach_merge_and_the_users_word_wins() {
     v.run("undo", json!({ "target": m })).unwrap();
     assert_eq!(counted(&v, RAVI3).1, "none");
     v.run("undo", json!({ "target": c })).unwrap();
-    assert_eq!(counted(&v, RAVI1).1, "none");
+    // No payee rule any more: the user's pick on the other payment is the guess.
+    assert_eq!(
+        counted(&v, RAVI1),
+        (Some("family.gifts".into()), "guess".into())
+    );
     v.healthy();
 }
 
