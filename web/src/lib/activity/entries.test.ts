@@ -56,8 +56,8 @@ test('one shape for every change', () => {
 	expect(one(pair('Category', 'Food', 'No category'))[1]).toMatchObject({ text: 'Food', gone: true, how: 'Removed' });
 	expect(one(pair('Price', '₹20.00', '₹40.00'))[1]).toMatchObject({ text: '', amount: '₹40.00', how: 'was ₹20.00' });
 	expect(one(pair("Asha's share", '₹20.00', '₹40.00'))).toMatchObject(['Split', { text: 'Asha', amount: '₹40.00' }]);
-	expect(one(text('Bill', 'Linked: DEMO, MART (EAST) ₹1,850.00, 12-Dec-2026'))[1]).toEqual({ text: 'DEMO, MART (EAST)', amount: '₹1,850.00', how: 'Linked', gone: false });
-	expect(one(text('Bill', 'Suggested: Demo Mart ₹75.50, 12-Dec-2026 (fairly sure)'))[1]).toMatchObject({ text: 'Demo Mart', amount: '₹75.50', how: 'Suggested, fairly sure' });
+	expect(one(text('Bill', 'Linked: DEMO, MART (EAST) ₹1,850.00, 12-Dec-26'))[1]).toEqual({ text: 'DEMO, MART (EAST)', amount: '₹1,850.00', how: 'Linked', gone: false });
+	expect(one(text('Bill', 'Suggested: Demo Mart ₹75.50, 12-Dec-26 (fairly sure)'))[1]).toMatchObject({ text: 'Demo Mart', amount: '₹75.50', how: 'Suggested, fairly sure' });
 	expect(one(text('Bill', 'Linked: Bill'))[1]).toMatchObject({ text: 'Photo', amount: undefined });
 	expect(one(text('Bill', 'Demo Mart, 3 items'))[1]).toEqual({ text: 'Demo Mart, 3 items' });
 	expect(one(text('Paid back', 'Asha paid back ₹10.00'))[1]).toMatchObject({ text: 'Asha', amount: '₹10.00' });

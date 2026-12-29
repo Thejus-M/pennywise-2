@@ -1,6 +1,6 @@
 <script lang="ts">
 	// A first-day/last-day calendar, the same as the widget's Period calendar (Model.js does the date work).
-	// Type the days (12 Nov, 12-11, 2025-11-12), or click the first day then the last (a third click starts
+	// Type the days (12-Nov, 12-11, 12-11-25), or click the first day then the last (a third click starts
 	// again; a double-click picks one day). Keys on the grid: arrows a day/week, PageUp/PageDown a month,
 	// Home/End the week, T today, Enter/Space picks, Delete clears. The wheel turns the month.
 	import { untrack } from 'svelte';
@@ -110,7 +110,7 @@
 		<label><span>From</span><input
 			bind:value={fromText}
 			class:bad={bad(fromText)}
-			placeholder="12 Nov"
+			placeholder="12-Nov"
 			autocomplete="off"
 			onfocus={() => (fromFocus = true)}
 			onblur={() => { fromFocus = false; typed('from'); }}
@@ -118,7 +118,7 @@
 		<label><span>To</span><input
 			bind:value={toText}
 			class:bad={bad(toText)}
-			placeholder="16 Nov"
+			placeholder="16-Nov"
 			autocomplete="off"
 			onfocus={() => (toFocus = true)}
 			onblur={() => { toFocus = false; typed('to'); }}

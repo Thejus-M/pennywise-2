@@ -20,7 +20,7 @@ describe('custom rules text', () => {
 		r.cond.direction = 'in';
 		r.cond.no_note = true;
 		r.cond.added_after = '2020-12-21T04:48:29.170Z';
-		expect(whenText(r.cond, names)).toBe('money in · has no note · only new payments since 21 Dec 2020');
+		expect(whenText(r.cond, names)).toBe('money in · has no note · only new payments since 21-Dec-20');
 		// The server sets the moment, never the form.
 		expect(toBody(r, 'x').cond).toEqual({ direction: 'in', no_note: true });
 		expect(whyText('note')).toContain('has a note');

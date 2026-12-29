@@ -285,7 +285,7 @@ describe('custom range periods', () => {
 		expect(shiftP('R:2026-11-10:2026-11-16', -1)).toBe('R:2026-11-03:2026-11-09');
 		expect(clipToMonth(p, '2026-12')).toBe('R:2026-12-01:2026-12-05');
 		expect(clipToMonth('R:2026-11-01:2026-12-31', '2026-11')).toBe('2026-11');
-		expect(pName('R:2026-11-10:2026-11-16')).toMatch(/10 Nov.*16 Nov 2026/);
+		expect(pName('R:2026-11-10:2026-11-16')).toMatch(/10-Nov.*16-Nov-26/);
 	});
 });
 

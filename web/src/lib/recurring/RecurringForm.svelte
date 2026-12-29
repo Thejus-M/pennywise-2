@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Add a recurring payment from a payment or from a payee that comes back, or change one.
 	/* eslint-disable @typescript-eslint/no-explicit-any */
+	import DayInput from '#lib/ui/DayInput.svelte';
 	import { untrack } from 'svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -44,7 +45,7 @@
 		<fieldset><legend>Every</legend>
 			<div class="seg">{#each EVERY as [id, word] (id)}<button type="button" aria-pressed={cadence === id} onclick={() => (cadence = id)}>{word}</button>{/each}</div>
 		</fieldset>
-		<label>A day when it is due<input type="date" bind:value={start} /></label>
+		<div class="f">A day when it is due<DayInput label="A day when it is due" bind:value={start} /></div>
 		<p class="hint">The app counts on from this day. It finds the payments in your bank by the payee and the amount.</p>
 		{#if error}<p class="err" role="alert">{error}</p>{/if}
 	</form>
@@ -53,9 +54,9 @@
 
 <style>
 	form { display: grid; gap: 14px; }
-	label { display: grid; gap: 6px; color: var(--dim-1); font-size: 13px; font-weight: 600; }
-	input { min-height: 44px; padding: 0 12px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; font-weight: 500; }
-	input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+	label, .f { display: grid; gap: 6px; color: var(--dim-1); font-size: 13px; font-weight: 600; }
+	input, .f :global(.day > input) { min-height: 44px; padding: 0 12px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; font-weight: 500; }
+	input:focus-visible, .f :global(.day > input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 	fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 	legend { padding: 0 0 6px; color: var(--dim-1); font-size: 13px; font-weight: 600; }
 	.seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }

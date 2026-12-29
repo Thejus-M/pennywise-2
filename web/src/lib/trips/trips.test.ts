@@ -23,8 +23,8 @@ describe('trips helpers', () => {
 		expect(overlapOf([{ id: 1, name: 'Kerala', start: '2026-12-02', end: '2026-12-05' }], '2026-12-04', '2026-12-08')?.name).toBe('Kerala');
 	});
 	it('wording', () => {
-		expect(rangeLabel('2026-12-12', '2026-12-18', 2026)).toBe('12–18 Dec');
-		expect(rangeLabel('2026-11-28', '2026-12-03', 2026)).toBe('28 Nov – 3 Dec');
+		expect(rangeLabel('2026-12-12', '2026-12-18', 2026)).toBe('12-Dec – 18-Dec');
+		expect(rangeLabel('2026-11-28', '2026-12-03', 2026)).toBe('28-Nov – 03-Dec');
 		expect(whenLabel({ status: 'now', dayOf: 3, days: 7 })).toBe('Day 3 of 7');
 		expect(whenLabel({ status: 'planned', startsIn: 12, days: 7 })).toBe('In 12 days · 7 days');
 		expect(budgetBar(950, 1000)).toEqual({ pct: 0.95, tone: 'near' });

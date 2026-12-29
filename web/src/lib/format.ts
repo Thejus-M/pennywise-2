@@ -1,4 +1,5 @@
-// Days and times, one way on every page, always in local time.
+// Days and times, one way on every page, always in local time: 29-Dec, 29-Dec-25 and 20:15, no other order.
+import { parseDay } from './model/widget.js';
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -38,10 +39,23 @@ export function time(v: string | Date): string {
 export function moment(v: string, now = new Date()): string {
 	return Number.isNaN(local(v).getTime()) ? v : `${day(isoDay(v), now)} ${time(v)}`;
 }
-/** "18 Dec", with the year when asked: for a range, "12 – 18 Dec". */
+/** "04-Dec", or "04-Dec-26" when the year is asked for: a range has it at its end, "12-Dec – 18-Dec-26". */
 export function dayWords(v: string | Date, year = false): string {
 	const d = local(v);
-	return `${d.getDate()} ${MON[d.getMonth()]}${year ? ' ' + d.getFullYear() : ''}`;
+	return `${two(d.getDate())}-${MON[d.getMonth()]}${year ? '-' + two(d.getFullYear() % 100) : ''}`;
+}
+/** What a person types for a day ("29-12-26", "29-Dec", "29/12") as 2026-12-29; '' when it is no day. */
+export const readDay = (text: string, now = new Date()): string => parseDay(text, isoDay(now));
+/** What a person types for a time ("20:15", "2015", "8.15 pm") as "20:15"; '' when it is no time. */
+export function readTime(text: string): string {
+	const m = /^(\d{1,2})[:. ]?(\d{2})(?::\d{2})?\s*([ap])?\.?(?:m\.?)?$/i.exec(text.trim());
+	if (!m) return '';
+	let h = Number(m[1]);
+	if (m[3]) {
+		if (h < 1 || h > 12) return '';
+		h = (h % 12) + (m[3].toLowerCase() === 'p' ? 12 : 0);
+	}
+	return h > 23 || Number(m[2]) > 59 ? '' : `${two(h)}:${m[2]}`;
 }
 /** "December" of 2026-12 or of a day in it; `short`: "Dec". */
 export function monthOf(v: string, short = false): string {

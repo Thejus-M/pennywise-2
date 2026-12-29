@@ -19,7 +19,7 @@ test('a row says "no note" and "only new payments", and opens the rule to old on
 		return new Response(JSON.stringify(u.includes('/rules') ? { rules } : u.includes('/categories') ? { categories: [{ id: 'c', name: 'Received' }] } : {}), { status: 200 });
 	});
 	mount(RulesCard, { target: document.body });
-	await vi.waitFor(() => expect(document.body.textContent).toContain('Received · Money inNo note · only new payments since 21 Dec 2020'));
+	await vi.waitFor(() => expect(document.body.textContent).toContain('Received · Money inNo note · only new payments since 21-Dec-20'));
 	expect(document.body.textContent).toContain('Its category is hidden or removed');
 	const by = (t: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.includes(t));
 	by('Settle')!.click(); flushSync();

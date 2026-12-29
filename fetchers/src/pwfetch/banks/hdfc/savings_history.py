@@ -276,7 +276,7 @@ def read_years(page: Page, say: Callable[[str], None], poll: Callable[[], None],
                 poll()
                 page.wait_for_timeout(1500)
         if problem:
-            return rows, [f"HDFC savings before {end + timedelta(days=1):%d %b %Y} was not read: {problem}. "
+            return rows, [f"HDFC savings before {end + timedelta(days=1):%d-%b-%y} was not read: {problem}. "
                           "Fetch all history again."]
         if not got or abs(got[0]["balance"] - got[0]["amount"]) < 0.01:
             break  # nothing older, or this is the account's first payment

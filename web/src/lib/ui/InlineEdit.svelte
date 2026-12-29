@@ -6,6 +6,8 @@
 	import { onDestroy, tick, type Snippet } from 'svelte';
 	import { parseAmount } from '#lib/receipts/bill-lines.ts';
 	import { empties } from '#lib/receipts/empties.ts';
+	import { day, readDay, readTime } from '#lib/format.ts';
+	import PickDay from './PickDay.svelte';
 
 	let {
 		value,
@@ -77,7 +79,7 @@
 
 	export async function start() {
 		if (editing || !editable) return;
-		draft = opened = raw;
+		draft = opened = kind === 'date' && raw ? day(raw) : kind === 'time' ? readTime(raw) || raw : raw;
 		error = '';
 		save = onsave; // the one of now: the props may be of another payment when the field closes
 		editing = true;
@@ -93,6 +95,17 @@
 		// Nothing typed: a newer value that came meanwhile stays.
 		if (t === raw.trim() || (t === opened.trim() && !error)) {
 			editing = false;
+			return true;
+		}
+		if (t && (kind === 'date' || kind === 'time')) {
+			const v = kind === 'date' ? readDay(t) : readTime(t);
+			if (!v) {
+				error = kind === 'date' ? 'Type a day, like 29-12-26 or 29-Dec' : 'Type a time, like 20:15';
+				return false;
+			}
+			error = '';
+			editing = false;
+			if (v !== raw.trim()) void keep(v);
 			return true;
 		}
 		if (!t && !allowEmpty) {
@@ -116,7 +129,7 @@
 	}
 	async function keep(t: string) {
 		if ((await save(t || null)) !== false || gone || editing) return;
-		draft = t;
+		draft = kind === 'date' && t ? day(t) : t;
 		error = 'Not saved. The text is still here.';
 		editing = true;
 	}
@@ -153,14 +166,15 @@
 </script>
 
 {#if editing}
-	<span class="field {align}" class:wide class:ctl={size === 'control'} class:bad={!!error} onfocusout={left} role="presentation">
+	<span class="field {align}" class:wide class:ctl={size === 'control'} class:dated={kind === 'date'} class:bad={!!error} onfocusout={left} role="presentation">
 		{#if lines > 1}
 			<textarea bind:this={field} bind:value={draft} rows={lines} maxlength={max} aria-label={label} aria-invalid={!!error} oninput={() => (error = '')} onkeydown={key}></textarea>
 		{:else}
 		<input
 			bind:this={field}
 			bind:value={draft}
-			type={kind === 'date' || kind === 'time' ? kind : 'text'}
+			type="text"
+			placeholder={kind === 'date' ? 'dd-mm-yy' : kind === 'time' ? '20:15' : undefined}
 			inputmode={kind === 'number' ? 'decimal' : undefined}
 			aria-label={label}
 			aria-invalid={!!error}
@@ -172,6 +186,7 @@
 			oninput={() => (error = '')}
 			onkeydown={key}
 		/>
+		{#if kind === 'date'}<PickDay value={readDay(draft)} label={label.toLowerCase()} onpick={(d) => { draft = day(d); error = ''; field?.focus(); }} />{/if}
 		{#if names?.length}<datalist id={listId}>{#each names as n (n)}<option value={n}></option>{/each}</datalist>{/if}
 		{/if}
 		{#if max && draft.length > max * 0.9}<span class="count">{max - draft.length} left</span>{/if}
@@ -220,6 +235,7 @@
 	.right { text-align: right; }
 	.center { text-align: center; }
 	.field { position: relative; display: inline-block; min-width: 0; max-width: 100%; }
+	.field.dated { display: inline-flex; align-items: center; gap: 2px; }
 	.field.wide { display: block; width: 100%; }
 	input {
 		width: 100%;

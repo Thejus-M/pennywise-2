@@ -318,7 +318,7 @@ fn value<'v>(r: &'v Row, k: &str) -> Option<&'v Value> {
     r.get(k).filter(|v| !v.is_null() && v.as_str() != Some(""))
 }
 
-/// "2026-11-09" as "09-Nov-2026", the way the other pages write a day.
+/// "2026-11-09" as "09-Nov-26", the way the other pages write a day.
 fn day_text(iso: &str) -> String {
     const M: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -329,7 +329,9 @@ fn day_text(iso: &str) -> String {
         p.next().and_then(|m| m.parse::<usize>().ok()),
         p.next(),
     ) {
-        (Some(y), Some(m), Some(d)) if (1..=12).contains(&m) => format!("{d}-{}-{y}", M[m - 1]),
+        (Some(y), Some(m), Some(d)) if (1..=12).contains(&m) => {
+            format!("{d}-{}-{}", M[m - 1], y.get(2..).unwrap_or(y))
+        }
         _ => iso.into(),
     }
 }
@@ -1184,7 +1186,7 @@ mod tests {
 
     #[test]
     fn days_read_like_the_other_pages() {
-        assert_eq!(day_text("2026-11-09"), "09-Nov-2026");
+        assert_eq!(day_text("2026-11-09"), "09-Nov-26");
         assert_eq!(day_text("soon"), "soon");
     }
 }
