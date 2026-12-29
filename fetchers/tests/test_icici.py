@@ -371,18 +371,18 @@ draw(0, [0, 0, 0]);
 </script></body></html>"""
 
 
-@pytest.mark.parametrize("wait", [[0, 4000, 4000], [3500, 5500, 3500], [3500, 3500, 5500], [0, 0, 4000], [0, 0, 60000]])
+@pytest.mark.parametrize("wait", [[0, 4000, 4000], [3500, 5500, 3500], [3500, 3500, 5500], [0, 0, 4000], [0, 60000, 0], [0, 0, 60000]])
 def test_a_card_never_gets_the_figures_or_rows_of_the_card_before(page, monkeypatch, wait):
     from pwfetch.banks.guard import FetchError
     page.set_content(SLOW_CARDS)
     page.wait_for_timeout(200)
     page.evaluate("w => { window.WAIT = w; }", wait)
     fetch._show_card(page, 0, wait_s=4)
-    if wait[2] == 60000:
-        with pytest.raises(FetchError):  # the rows never came: better no card than a wrong one
-            fetch._show_card(page, 1, wait_s=4)
+    if 60000 in wait:
+        with pytest.raises(FetchError):  # a part never came: better no card than a wrong one
+            fetch._show_card(page, 1, wait_s=8)
         return
-    fetch._show_card(page, 1, wait_s=4)
+    fetch._show_card(page, 1, wait_s=8)
     figures, rows = fetch._drawn(page)
     assert (reader.open_card(page), figures["totalDue"].endswith("2,000")) == ("5678", True)
     assert "Beta" in str(rows) and "Alpha" not in str(rows)

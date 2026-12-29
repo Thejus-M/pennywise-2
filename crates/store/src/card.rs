@@ -1568,16 +1568,15 @@ fn less_than_the_list(
 }
 
 /// A payment that came a few days after a bill closed, and is what was left of the bill before,
-/// is for that one. Not when the card's own list has it after that day too: the new bill was made
-/// without it, so it holds what was left.
-fn pay_the_one_before(conn: &Connection, c: &mut CardView) -> crate::Result<()> {
+/// is for that one.
+fn pay_the_one_before(c: &mut CardView) {
     let [new, old, ..] = c.statements.as_mut_slice() else {
-        return Ok(());
+        return;
     };
     let near = |a: i64, b: i64| (a - b).abs() < 2 * rule::GAP_FROM_MINOR;
     let open = old.amount_minor - old.paid_minor;
     if old.paid_marked || open < rule::GAP_FROM_MINOR {
-        return Ok(());
+        return;
     }
     let closed = Date::parse(&new.closes_on);
     let Some(i) = new.payments.iter().position(|p| {
@@ -1588,24 +1587,8 @@ fn pay_the_one_before(conn: &Connection, c: &mut CardView) -> crate::Result<()> 
             && !near(p.amount_minor, new.amount_minor)
             && days.is_some_and(|d| d <= BOOKED_LATE_DAYS)
     }) else {
-        return Ok(());
+        return;
     };
-    let p = &new.payments[i];
-    let listed_after: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM d_txn WHERE account_id = ?1 AND booked_on > ?2 \
-             AND abs(amount_minor - ?3) < 100 AND abs(julianday(booked_on) - julianday(?4)) <= ?5)",
-        params![
-            c.account_id,
-            new.closes_on,
-            p.amount_minor,
-            p.booked_on,
-            BOOKED_LATE_DAYS
-        ],
-        |r| r.get(0),
-    )?;
-    if listed_after {
-        return Ok(());
-    }
     let p = new.payments.remove(i);
     (new.paid_minor, old.paid_minor) = (
         new.paid_minor - p.amount_minor,
@@ -1621,7 +1604,6 @@ fn pay_the_one_before(conn: &Connection, c: &mut CardView) -> crate::Result<()> 
             b.state = state_of(b.amount_minor, b.left_minor, b.paid_minor, b.days_left).into();
         }
     }
-    Ok(())
 }
 
 /// What the card owes now, split into the last bill and this cycle, with the
@@ -1746,14 +1728,25 @@ fn now(conn: &Connection, c: &mut CardView, today: Date) -> crate::Result<()> {
     c.credit_in_doubt = not_on_card > 0 && newest.is_some_and(twice);
     // The payer's bank can book the payment of the bill before after the next bill closed: this one
     // is still open. A payment that the bank's total does not have yet came after this bill, so the
-    // bill holds the old one, and the payment is a part of it.
+    // bill holds the old one, and the payment is a part of it. The same when the total less what was
+    // spent after the bill is below the bill.
+    let spent: i64 = match newest {
+        Some(b) => conn.query_row(
+            "SELECT coalesce(-sum(amount_minor), 0) FROM d_txn \
+             WHERE account_id = ?1 AND booked_on > ?2 AND amount_minor < 0",
+            params![c.account_id, b.closes_on],
+            |r| r.get(0),
+        )?,
+        None => 0,
+    };
     let of_before = not_on_card == 0
-        && same.as_ref().is_some_and(|b| {
-            let bank = page.and_then(|p| p.figures.outstanding);
+        && same.as_ref().zip(page).is_some_and(|(b, p)| {
+            let waits = p.figures.unsettled.unwrap_or(0).max(0);
+            let bank = p.figures.outstanding.map(|t| t - waits - spent);
             bank.is_some_and(|t| t >= b.amount - rule::GAP_FROM_MINOR)
         });
     if of_before {
-        pay_the_one_before(conn, c)?;
+        pay_the_one_before(c);
     }
     let same = same.map(|b| Same {
         paid: c.statements.first().map_or(b.paid, |n| n.paid_minor),

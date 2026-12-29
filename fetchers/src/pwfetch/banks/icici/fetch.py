@@ -140,18 +140,22 @@ def _drawn(page) -> tuple[dict, list]:
 
 def _all_of_it(page, before: tuple[dict, list], wait_s: float) -> None:
     """The page draws the face, the figures and the rows one by one, and keeps those of the card before until
-    then. So: until both are new and stand still. Two cards can have the same figures, or both no rows: then the
-    whole wait counts. The same rows on two cards are never right."""
-    last = None
+    then. So: until both are new and stand still for some reads. Two cards can owe nothing both, have no rows
+    both, or have one equal row: then the whole wait counts. Only rows of the card before, or its debt to the
+    rupee, are never right."""
+    last, same = None, 0
     for _ in range(int(wait_s) + 1):
         now = _drawn(page)
-        new = now[0] != before[0] and now[1] != before[1]
-        if new and now == last:
+        same = same + 1 if now == last else 0
+        new = now[0] != before[0] and now[1] != before[1] and not any(r in before[1] for r in now[1])
+        if new and same >= 3:
             return
         last = now
         page.wait_for_timeout(1000)
-    if last[1] and last[1] == before[1]:
+    if last[1] and all(r in before[1] for r in last[1]):
         raise FetchError("the page kept the payments of the card before it, so this card was not read.")
+    if last[0] == before[0] and money(last[0].get("totalDue")):
+        raise FetchError("the page kept the figures of the card before it, so this card was not read.")
 
 
 def _show_card(page, index: int, wait_s: float = 20) -> None:
@@ -172,7 +176,8 @@ def _show_card(page, index: int, wait_s: float = 20) -> None:
         for _ in range(int(wait_s)):
             shown = reader.open_card(page)
             if want is None or shown == want:
-                if shown != face:
+                # No face at the start: the page still drew the card that is open.
+                if face is not None and shown != face:
                     _all_of_it(page, before, wait_s)
                 return
             page.wait_for_timeout(1000)
