@@ -77,6 +77,19 @@ def use_printed(parse) -> None:
         parse.warnings = [w for w in parse.warnings if not w.startswith("no date")]
 
 
+def take_turn() -> None:
+    """The photo is ready for the model: the server says when it is free, and which jobs there were ours."""
+    from . import home_llm
+
+    out(t="ready", places=home_llm.places())
+    try:
+        go = json.loads(sys.stdin.readline() or "{}")
+        home_llm._ours.update(int(x) for x in go.get("ours") or [])
+        home_llm.AT = int(go.get("at") or 0)
+    except (ValueError, TypeError, AttributeError):
+        pass
+
+
 def set_categories(cats: list) -> None:
     from . import llm
 
@@ -112,8 +125,9 @@ def find_categories(req: dict) -> int:
 
 
 def main() -> int:
-    from . import llm
+    from . import home_llm, llm
 
+    home_llm.ON_TASK = lambda n: out(t="task", id=n)
     llm.ON_TIMING = lambda t: out(t="timing", **t)
     llm.ON_STATE = lambda s: out(t="state", **s)
     line = sys.stdin.readline()
@@ -123,6 +137,8 @@ def main() -> int:
             from . import tune
 
             tune.use(req.get("set"))
+            if req.get("hold"):
+                llm.TURN = take_turn
             if req.get("t") == "models":
                 out(t="models", **tune.models())
                 return 0

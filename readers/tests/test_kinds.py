@@ -160,10 +160,12 @@ def test_a_shop_bill_is_no_pump_slip():
 def test_the_display_is_cut_out(monkeypatch):
     import numpy as np
     photo = np.zeros((1000, 1000, 3), np.uint8)
-    for box, count in (([400, 300, 600, 700], 2), ([0, 0, 1000, 1000], 0), ("x", 0), ([1, 2], 0)):
-        monkeypatch.setattr(kinds.llm, "generate_json", lambda *a, b=box, **k: {"box_2d": b})
+    for box, count in (((300, 400, 700, 600), 2), ((0, 0, 1000, 1000), 0), (("x",) * 4, 0), ((1, 2), 0)):
+        monkeypatch.setattr(kinds.llm, "generate_json", lambda *a, b=box, **k: dict(zip(("left", "top", "right", "bottom"), b)))
         got = kinds.display(photo, "m")
         assert len(got) == count and all(x.shape[1] == 900 for x in got)
+        # Wide, as the display is: a model that gives x before y cannot turn it on its side.
+        assert all(x.shape[1] > x.shape[0] for x in got)
 
 
 def test_only_what_two_looks_agree_on():

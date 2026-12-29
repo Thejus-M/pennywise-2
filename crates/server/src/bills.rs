@@ -55,6 +55,8 @@ pub struct Live {
     /// Tokens of the question with its photo (about), and of the answer so far.
     tokens_in: u64,
     tokens: u64,
+    /// Tokens of the question that the model has looked at, of all of them.
+    looked: (u64, u64),
 }
 
 impl Live {
@@ -70,17 +72,16 @@ impl Live {
             // It waits for the server at home: another job uses that.
             Some("home") => "home",
             Some("prompt") => "prompt",
+            Some("look") => {
+                self.looked = (
+                    m["done"].as_u64().unwrap_or(0),
+                    m["of"].as_u64().unwrap_or(0),
+                );
+                return;
+            }
             Some("think") => {
                 self.tokens += 1;
-                self.thought
-                    .push_str(m["said"].as_str().unwrap_or_default());
-                if self.thought.len() > 2 * THOUGHT_MAX {
-                    let mut at = self.thought.len() - THOUGHT_MAX;
-                    while !self.thought.is_char_boundary(at) {
-                        at += 1;
-                    }
-                    self.thought.drain(..at);
-                }
+                self.says(m["said"].as_str().unwrap_or_default());
                 "think"
             }
             _ => return,
@@ -102,17 +103,31 @@ impl Live {
                 .collect();
             self.tokens_in = m["tokens_in"].as_u64().unwrap_or(0);
             self.tokens = 0;
+            self.looked = (0, 0);
             self.thought.clear();
             if self.job == "retry" {
                 self.text.clear();
             }
         }
     }
+    /// The model's words beside the bill's own text: the newest ones are kept.
+    fn says(&mut self, t: &str) {
+        self.thought.push_str(t);
+        if self.thought.len() > 2 * THOUGHT_MAX {
+            let mut at = self.thought.len() - THOUGHT_MAX;
+            while !self.thought.is_char_boundary(at) {
+                at += 1;
+            }
+            self.thought.drain(..at);
+        }
+    }
     fn chunk(&mut self, t: &str) {
         self.at("write");
         self.tokens += 1;
-        // The categories come after the bill: they are not a part of its text.
-        if self.job != "classify" && self.text.len() + t.len() <= LIVE_TEXT_MAX {
+        // The categories come after the bill, and the place of a display before it: not a part of its text.
+        if matches!(self.job.as_str(), "classify" | "display" | "kind" | "same") {
+            self.says(t);
+        } else if self.text.len() + t.len() <= LIVE_TEXT_MAX {
             self.text.push_str(t);
         }
     }
@@ -126,6 +141,61 @@ pub(crate) fn one_waits(st: &AppState) -> bool {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .values()
         .any(|l| l.stage == "waiting")
+}
+
+/// Photos of this vault wait for the reader or are with it: the vault stays open for them, also when
+/// the app is closed on every device.
+pub(crate) fn pending(st: &AppState, vault_id: &str) -> bool {
+    st.inner
+        .bill_live
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+        .any(|l| l.vault == vault_id && l.stage != "failed")
+}
+
+/// So many photos can be read at the same time now (a reader says it when it is ready).
+fn places(st: &AppState, n: usize) {
+    let n = n.clamp(1, 4);
+    let mut now = st
+        .inner
+        .places
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if n > *now {
+        st.inner.readers.add_permits(n - *now);
+        st.inner.prepared.add_permits(n - *now);
+        *now = n;
+    }
+    // Fewer: only a turn that is free goes away now, the others at the next look.
+    while *now > n {
+        let (Ok(a), Ok(b)) = (
+            st.inner.readers.try_acquire(),
+            st.inner.prepared.try_acquire(),
+        ) else {
+            break;
+        };
+        a.forget();
+        b.forget();
+        *now -= 1;
+    }
+}
+
+/// Work on pictures that nobody waits for: it goes on when no photo waits or is read.
+async fn after_the_photos(st: &AppState) {
+    loop {
+        let any = st
+            .inner
+            .bill_live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|l| l.stage != "failed");
+        if !any {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
 }
 
 const LIVE_TEXT_MAX: usize = 256 * 1024;
@@ -206,6 +276,7 @@ pub async fn live(
         "stage": l.stage, "text": l.text, "place": place, "of": mine.len(), "behind": behind,
         "step": l.step, "seconds": l.since.elapsed().as_secs(), "job": l.job, "model": l.model, "home": l.home, "why": l.why,
         "tokens_in": l.tokens_in, "tokens": l.tokens, "thought": l.thought,
+        "looked": l.looked.0, "look_of": l.looked.1,
     })))
 }
 
@@ -931,6 +1002,7 @@ fn queue(st: &AppState, db: &UserDb, id: &str) -> bool {
             why: "",
             tokens_in: 0,
             tokens: 0,
+            looked: (0, 0),
         },
     );
     true
@@ -1004,6 +1076,9 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
         let shop = (kind == "bill" || kind == "movie") && !poster;
         let cut = shop && set.on("item_cut") && read && !st.cfg().cropper.is_empty();
         // No items (another kind of photo) is not a fault.
+        if cut {
+            after_the_photos(&st).await;
+        }
         if cut && let Ok(_turn) = st.inner.readers.acquire().await {
             let _ = crop(&st, &db, id).await;
         }
@@ -1056,15 +1131,12 @@ fn bill_args(id: &str, b: Value) -> Value {
 }
 
 async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String> {
-    let _turn = st
+    let _prepared = st
         .inner
-        .readers
+        .prepared
         .acquire()
         .await
         .map_err(|_| "the server is stopping".to_string())?;
-    live_set(st, id, |l| {
-        (l.stage, l.since) = ("reading", std::time::Instant::now())
-    });
     // The same picture is here already, in another file: nothing to read.
     if first_read(db, id).await && same_photos(st, db, Some(id)).await {
         return Err(HERE_ALREADY.into());
@@ -1092,13 +1164,14 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         _ => "bill.jpg",
     };
     let mut req = json!({
-        "t": "read", "name": ext, "categories": cats, "kind": kind, "taken": taken, "weak": weak,
+        "t": "read", "name": ext, "categories": cats, "kind": kind, "taken": taken, "weak": weak, "hold": true,
         "image_b64": data_encoding::BASE64.encode(&photo.1),
     })
     .to_string();
     req.push('\n');
     drop(photo);
-    let mut read = run_reader(st, db, id, req, "bill").await?;
+    let mut turn = None;
+    let mut read = run_reader_held(st, db, id, req, "bill", Some(&mut turn)).await?;
     // One more photo of a bill: which of its lines are on the bill already.
     let (id2, details) = (id.to_string(), read.clone());
     let ask = db
@@ -1111,9 +1184,13 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         })
         .await;
     if let Ok(Some((main, ask))) = ask {
+        if turn.is_none() {
+            turn = st.inner.readers.acquire().await.ok();
+        }
         let names = same_names(st, db, id, &ask).await.unwrap_or_default();
         read["same_lines"] = json!({ "main": main, "names": names });
     }
+    drop(turn);
     Ok(read)
 }
 
@@ -1249,11 +1326,13 @@ async fn first_read(db: &UserDb, id: &str) -> bool {
 
 /// Is a photo here already, in another file (sent again, or brought from the old Pennywise)? The copy
 /// goes away by itself. `only`: this bill; else every bill whose photo was never looked at. True when
-/// `only` was the copy. The caller holds the reader's turn.
+/// `only` was the copy. One at a time: two photos of one picture must not both go.
 async fn same_photos(st: &AppState, db: &UserDb, only: Option<&str>) -> bool {
     if db.demo || st.cfg().reader.is_empty() {
         return false;
     }
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
     let one = only.map(str::to_string);
     let list = db
         .with(move |v| {
@@ -1468,6 +1547,24 @@ pub(crate) async fn run_reader(
     req: String,
     want: &str,
 ) -> Result<Value, String> {
+    run_reader_held(st, db, id, req, want, None).await
+}
+
+/// The newest jobs of the server at home that were ours: the next reader does not wait to see if they
+/// were another program's.
+static OURS: std::sync::Mutex<std::collections::VecDeque<i64>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+/// As `run_reader`. `turn`: a request with `hold` prepares its photo first and asks for the model's turn
+/// only then, so that one photo is prepared while another one is read. The turn stays with the caller.
+async fn run_reader_held<'a>(
+    st: &'a AppState,
+    db: &UserDb,
+    id: &str,
+    req: String,
+    want: &str,
+    turn: Option<&mut Option<tokio::sync::SemaphorePermit<'a>>>,
+) -> Result<Value, String> {
     let argv = &st.cfg().reader;
     let Some((prog, args)) = argv.split_first() else {
         return Err("bill reading is not set up on this server".into());
@@ -1502,8 +1599,14 @@ pub(crate) async fn run_reader(
     let mut stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     let mut stderr = child.stderr.take().expect("piped");
+    let (go, went) = tokio::sync::oneshot::channel::<String>();
+    // With no turn to give, the channel closes at once.
+    let mut go = turn.is_some().then_some(go);
     tokio::spawn(async move {
         let _ = stdin.write_all(req.as_bytes()).await;
+        if let Ok(line) = went.await {
+            let _ = stdin.write_all(line.as_bytes()).await;
+        }
         let _ = stdin.shutdown().await;
     });
     tokio::spawn(async move {
@@ -1511,8 +1614,15 @@ pub(crate) async fn run_reader(
         while matches!(stderr.read(&mut sink).await, Ok(n) if n > 0) {}
     });
     let lines = async {
+        let mut turn = turn;
         let mut r = BufReader::new(stdout).lines();
-        while let Ok(Some(l)) = r.next_line().await {
+        let mut end = tokio::time::Instant::now() + set.read_limit();
+        loop {
+            let l = match tokio::time::timeout_at(end, r.next_line()).await {
+                Err(_) => return Err("reading the bill took too long".to_string()),
+                Ok(Ok(Some(l))) => l,
+                Ok(_) => break,
+            };
             if l.len() > 1_000_000 {
                 return Err("the bill reader sent too much".to_string());
             }
@@ -1521,6 +1631,41 @@ pub(crate) async fn run_reader(
             };
             match m.get("t").and_then(Value::as_str) {
                 Some(t) if t == want => return Ok(m),
+                Some("ready") => {
+                    places(st, m["places"].as_u64().unwrap_or(1) as usize);
+                    let mine = st.inner.readers.acquire().await;
+                    if let (Some(t), Ok(p)) = (turn.as_mut(), mine) {
+                        **t = Some(p);
+                    }
+                    live_set(st, id, |l| {
+                        (l.stage, l.since) = ("reading", std::time::Instant::now())
+                    });
+                    // The wait for the turn is not the reader's time.
+                    end = tokio::time::Instant::now() + set.read_limit();
+                    static AT: std::sync::atomic::AtomicUsize =
+                        std::sync::atomic::AtomicUsize::new(0);
+                    let at = AT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let ours: Vec<i64> = OURS
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .iter()
+                        .copied()
+                        .collect();
+                    if let Some(go) = go.take() {
+                        let _ = go.send(format!("{}\n", json!({ "ours": ours, "at": at })));
+                    }
+                }
+                Some("task") => {
+                    if let Some(n) = m["id"].as_i64() {
+                        let mut q = OURS
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        q.push_back(n);
+                        if q.len() > 16 {
+                            q.pop_front();
+                        }
+                    }
+                }
                 Some("chunk") => {
                     if let Some(t) = m.get("text").and_then(Value::as_str) {
                         live_set(st, id, |l| l.chunk(t));
@@ -1547,10 +1692,10 @@ pub(crate) async fn run_reader(
         }
         Err("the bill reader stopped without an answer".to_string())
     };
-    let out = tokio::time::timeout(set.read_limit(), lines).await;
+    let out = lines.await;
     let _ = child.start_kill();
     let _ = child.wait().await;
-    out.unwrap_or_else(|_| Err("reading the bill took too long".into()))
+    out
 }
 
 #[cfg(test)]

@@ -106,8 +106,9 @@ PETROL_PROMPT = """This is the instrument panel of a scooter, motorcycle or car.
  "trip": the digits of the TRIP reading exactly as shown, as a string, with the decimal point only if you see one,
  "trip_point": true if you clearly see a decimal point in it, else false,
  "odometer": the total km (ODO) as a string of digits, or null,
- "fuel_bars": how many fuel blocks are lit, or null,
- "fuel_max": how many fuel blocks the gauge has, or null}"""
+ "fuel_bars": how many blocks of the fuel gauge are lit, or null,
+ "fuel_max": how many blocks the gauge has, lit and unlit, or null}
+The fuel gauge is a row of small blocks beside a pump sign or between E and F, often low on the right side."""
 
 _PROMPTS = {UPI: UPI_PROMPT, SALARY: SALARY_PROMPT, TRAIN: TRAIN_PROMPT, PETROL: PETROL_PROMPT}
 
@@ -310,8 +311,10 @@ def petrol(d: dict, text: str) -> dict:
 
 NO_DASHBOARD = "no dashboard was found in this photo"
 
+# Four named sides: of a bare list of four, one model gives y first and another x first.
 DISPLAY_PROMPT = """Find the small LCD screen of the instrument panel: the lit display with the digits and the fuel
-gauge. Reply with only JSON: {"box_2d": [y1, x1, y2, x2]} with whole numbers from 0 to 1000."""
+gauge. Reply with only JSON: {"left": x, "top": y, "right": x, "bottom": y}, its four sides as whole numbers
+from 0 to 1000, where 0 is the left or top side of the photo and 1000 its right or bottom side."""
 
 
 def no_dashboard(line: dict) -> bool:
@@ -320,13 +323,14 @@ def no_dashboard(line: dict) -> bool:
     return all(t.get(k) is None for k in ("trip_tenths", "odometer_km", "fuel_bars"))
 
 
-def display(image, model: str) -> list:
+def display(image, model: str, on_chunk=None) -> list:
     """The display cut out of the photo and enlarged, in two sizes, or []. It is a small part of
     the photo: in the whole one the clock and the fuel blocks are too small to read."""
     data, size = llm._encode(image, 768, 500_000)
-    box = llm.generate_json(model, DISPLAY_PROMPT, images=[data], image_sizes=[size], num_predict=200, retries=0,
-                            kind="display", think=False).get("box_2d")
-    if not (isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) and 0 <= v <= 1000 for v in box)):
+    said = llm.generate_json(model, DISPLAY_PROMPT, images=[data], image_sizes=[size], num_predict=200, retries=0,
+                            kind="display", think=False, on_chunk=on_chunk)
+    box = [said.get(k) for k in ("top", "left", "bottom", "right")]
+    if not (all(isinstance(v, (int, float)) and 0 <= v <= 1000 for v in box)):
         return []
     y1, x1, y2, x2 = box
     if not (30 <= y2 - y1 <= 900 and 30 <= x2 - x1 <= 900):
@@ -361,7 +365,7 @@ def read(kind: str, image, text: str, model: str, source: str, on_chunk=None) ->
     reply = {}
     if kind == PETROL:
         looks = []
-        for close in display(image, model):
+        for close in display(image, model, on_chunk):
             data, size = llm._encode(close)
             looks.append(llm.generate_json(model, _PROMPTS[kind], images=[data], image_sizes=[size], num_predict=400,
                                            retries=0, on_chunk=on_chunk, think=False))

@@ -55,7 +55,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(home_llm, "QUIET", 0.05)
     monkeypatch.setattr(home_llm, "LOOK_EVERY", 0.02)
     monkeypatch.setattr(home_llm, "WAIT", 0.0)
-    monkeypatch.setattr(home_llm, "_last_task", None)
+    monkeypatch.setattr(home_llm, "_ours", set())
     monkeypatch.setattr(home_llm, "_gave_up", None)
     yield F
     s.shutdown()
@@ -187,3 +187,38 @@ def test_a_category_answer_that_is_no_use_goes_to_the_local_model(server, monkey
     guess.run({"rows": [{"id": "a", "text": "TEA", "amount_minor": -1000}],
                "categories": [{"name": "Food Out", "type": "expense", "subcategories": []}]})
     assert local
+
+
+def test_a_free_slot_is_taken_and_our_own_last_job_needs_no_wait(server, monkeypatch):
+    slots = [{"id": 0, "is_processing": True, "id_task": 5, "n_ctx": 8000}, {"id": 1, "is_processing": False, "id_task": 9, "n_ctx": 8000}]
+    real = server._json
+    monkeypatch.setattr(server, "_json", lambda self, o: real(self, slots if isinstance(o, list) else o))
+    server.vision = True
+    assert home_llm.places() == 2
+    monkeypatch.setattr(home_llm, "QUIET", 60.0)     # the test would hang here if it looked at the wrong slot
+    monkeypatch.setattr(home_llm, "_ours", {9})
+    told = []
+    monkeypatch.setattr(home_llm, "ON_TASK", told.append)
+    assert home_llm.answer("hi") and server.asked[-1]["id_slot"] == 1 and server.asked[-1]["return_progress"] is True
+    assert told == [9]
+
+
+def test_it_tells_how_much_of_the_photo_it_has_looked_at(server, monkeypatch):
+    def post(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.end_headers()
+        for m in ({"choices": [], "prompt_progress": {"total": 900, "processed": 450}},
+                  {"choices": [{"delta": {"content": "{}"}, "finish_reason": "stop"}]}):
+            self.wfile.write(b"data: " + json.dumps(m).encode() + b"\n\n")
+    monkeypatch.setattr(server, "do_POST", post)
+    seen = []
+    assert home_llm.answer("hi", on_look=lambda a, b: seen.append((a, b))) and seen == [(450, 900)]
+
+
+def test_the_photo_is_prepared_before_the_turn_and_the_turn_is_asked_once(monkeypatch):
+    calls = []
+    monkeypatch.setattr(llm, "TURN", lambda: calls.append(1))
+    llm.take_turn()
+    llm.take_turn()
+    assert calls == [1]

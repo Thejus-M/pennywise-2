@@ -427,6 +427,17 @@ def tell_state(step: str, **more) -> None:
         ON_STATE({"step": step, **more})
 
 
+TURN = None  # run.py: waits until the model is ours. The photo is prepared while another one is read.
+
+
+def take_turn() -> None:
+    """Before the first question of this reader."""
+    global TURN
+    wait, TURN = TURN, None
+    if wait:
+        wait()
+
+
 def loaded(model: str) -> bool:
     """The model is in memory (Ollama's list of running models)."""
     try:
@@ -714,7 +725,9 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
         elif on_chunk:
             on_chunk(piece)
 
-    home = home_llm.answer(prompt, payload.get("images"), num_predict, on_text=heard, on_wait=lambda: tell_state("home"),
+    take_turn()
+    started = time.monotonic()
+    home = home_llm.answer(prompt, payload.get("images"), num_predict, on_text=heard, on_look=lambda done, of: tell_state("look", done=done, of=of), on_wait=lambda: tell_state("home"),
                            on_start=lambda m: tell_state("prompt", model=m, home=True, **asked))
     if home is not None:
         out = _wrap(home["text"])

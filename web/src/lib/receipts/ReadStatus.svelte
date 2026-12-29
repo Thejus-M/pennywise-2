@@ -40,11 +40,11 @@
 	<!-- Only the step is read aloud, not each second. -->
 	<p class="head" role="status">{lost ? 'The server does not answer' : (w?.head ?? 'Reading the photo')}</p>
 	{#if w}
-		<ol aria-hidden="true">{#each STEPS as s, i (s)}<li class:done={i < w.at} class:now={i === w.at}><i></i>{s}</li>{/each}</ol>
+		<ol aria-hidden="true">{#each STEPS as s, i (s)}<li class:done={i < w.at} class:now={i === w.at} class:part={i === w.at && w.seen !== undefined} style:--seen="{(w.seen ?? 0) * 100}%"><i></i>{s}</li>{/each}</ol>
 		{#if w.why}<p class="why">{w.why}</p>{/if}
 		<p class="facts num">{w.facts.join(' · ')}</p>
 	{/if}
-	{#if lines && said}
+	{#if said}
 		<pre bind:this={box} onscroll={() => { if (box) free = box.scrollHeight - box.scrollTop - box.clientHeight > 40; }} aria-label={live?.text ? 'The answer of the model' : 'What the model thinks'}>{said}<i class="cur" aria-hidden="true"></i></pre>
 	{/if}
 	{#if bill}
@@ -64,6 +64,7 @@
 	li.done i { background: var(--accent); }
 	li.now { color: var(--fg); font-weight: 700; }
 	li.now i { background: linear-gradient(90deg, var(--accent) 40%, var(--chip) 60%) 100% 0 / 250% 100%; animation: go 1.6s linear infinite; }
+	li.now.part i { animation: none; background: linear-gradient(90deg, var(--accent) var(--seen), var(--chip) 0); }
 	@keyframes go { to { background-position: 0 0; } }
 	.slip { max-width: 420px; }
 	pre { margin: 0; height: 132px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; line-height: 1.5; padding: 10px; border-radius: var(--r-md); background: var(--chip); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

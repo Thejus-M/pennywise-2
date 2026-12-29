@@ -19,3 +19,10 @@ test('the laptop says why it is not the home server', () => {
 	expect(readWords({ ...l, home: true, why: 'busy' }).why).toBe('Its answer comes after this.');
 	expect(readWords({ stage: 'reading', text: '', step: 'home' }).head).toBe('Waits for the home server');
 });
+
+test('how much of the photo it has looked at shows, before the first word', () => {
+	const w = readWords({ stage: 'reading', text: '', step: 'prompt', job: 'read', home: true, model: 'Demo', looked: 450, look_of: 900 });
+	expect([w.seen, w.head]).toEqual([0.5, 'The model looks at the photo']);
+	expect(w.facts.join(' · ')).toContain('50% seen: 450 of 900 tokens');
+	expect(readWords({ stage: 'reading', text: '', step: 'prompt' }).seen).toBeUndefined();
+});

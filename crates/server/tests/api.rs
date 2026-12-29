@@ -144,6 +144,19 @@ case "$req" in *'"image_b64":"/9j/4AAAZGFzaGJvYXJk'*) echo run >> "$(dirname "$0
 case "$req" in *'"image_b64":"/9j/4AAAAAAAAAAA'*) echo run >> "$(dirname "$0")/crash.runs"; sleep 0.3; exit 1;; esac
 case "$req" in *'"image_b64":"/9j/'*) ;; *) echo '{"t":"error","msg":"no photo"}'; exit 1;; esac
 case "$req" in *'"categories":[{'*) ;; *) echo '{"t":"error","msg":"no categories"}'; exit 1;; esac
+# A reader that prepares its photo first: it says so, and waits for the model's turn.
+if [ -e "$(dirname "$0")/places" ]; then
+  case "$req" in *'"hold":true'*) ;; *) echo '{"t":"error","msg":"no hold"}'; exit 1;; esac
+  echo ready >> "$(dirname "$0")/turns"
+  echo "{\"t\":\"ready\",\"places\":$(cat "$(dirname "$0")/places")}"
+  read -r go
+  echo "go $go" >> "$(dirname "$0")/turns"
+  echo '{"t":"state","step":"prompt","model":"fake-model","home":true,"job":"read","tokens_in":9}'
+  echo '{"t":"state","step":"look","done":450,"of":900}'
+  sleep 1.5
+  echo '{"t":"task","id":77}'
+  echo done >> "$(dirname "$0")/turns"
+fi
 echo '{"t":"progress","msg":"Reading the bill"}'
 echo '{"t":"state","step":"prompt","model":"fake-model","home":false,"job":"read","tokens_in":1234}'
 if [ -e "$(dirname "$0")/slow-guess" ]; then sleep 2; fi
@@ -2204,6 +2217,7 @@ async fn a_photo_goes_before_a_category_run() {
     let t = setup(1000);
     let slow = t.dir.path().join("slow-guess");
     std::fs::write(&slow, "").unwrap();
+    std::fs::write(t.dir.path().join("places"), "1").unwrap();
     let boss = t.login("boss", "boss-long-password").await;
     fetch_at_qr(&t, &boss).await;
     scan(&t);
@@ -3178,4 +3192,118 @@ async fn photo_info_is_kept_and_private_and_changes_nothing() {
         assert_eq!(got["name"], Value::Null);
         assert_eq!(got["photo"]["place"]["lat"], json!(15.5));
     }
+}
+
+async fn photos(t: &T, who: &Who, from: u8, n: u8) -> Vec<String> {
+    let mut ids = Vec::new();
+    for i in from..from + n {
+        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+        jpeg.extend(format!("made-up photo {i}").repeat(40 + i as usize).bytes());
+        let (st, r) = t.upload(who, "/api/v1/bills", jpeg).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        ids.push(r["id"].as_str().unwrap().to_string());
+    }
+    ids
+}
+
+fn turns(t: &T) -> Vec<String> {
+    std::fs::read_to_string(t.dir.path().join("turns"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.split(' ').next().unwrap().to_string())
+        .collect()
+}
+
+/// The next photo is prepared while one is read, and starts right after it. The vault stays open for
+/// the photos that wait, though every device is gone.
+#[tokio::test]
+async fn photos_follow_each_other_at_once_and_go_on_when_the_app_is_closed() {
+    let t = setup(1000);
+    std::fs::write(t.dir.path().join("places"), "1").unwrap();
+    let boss = t.login("boss", "boss-long-password").await;
+    let ids = photos(&t, &boss, 1, 3).await;
+    let mut seen = Value::Null;
+    for _ in 0..100 {
+        for id in &ids {
+            let r = t
+                .call("GET", &format!("/api/v1/bills/{id}/live"), &boss, None)
+                .await
+                .body;
+            if r["look_of"] == json!(900) {
+                seen = r;
+            }
+        }
+        if !seen.is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(seen["looked"], json!(450), "{seen}");
+    // Nobody asks for anything now: the vault must not lock.
+    for _ in 0..200 {
+        assert_eq!(t.state.sweep_idle_after(Duration::from_millis(1)), 0);
+        if turns(&t).iter().filter(|x| *x == "done").count() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let said = turns(&t);
+    assert_eq!(said.iter().filter(|x| *x == "done").count(), 3, "{said:?}");
+    // One at a time with the model, and the second was ready before the first was done.
+    let first_done = said.iter().position(|x| x == "done").unwrap();
+    assert_eq!(
+        said[..first_done].iter().filter(|x| *x == "ready").count(),
+        2,
+        "{said:?}"
+    );
+    assert_eq!(
+        said[..first_done].iter().filter(|x| *x == "go").count(),
+        1,
+        "{said:?}"
+    );
+    // The next reader knows which job was ours: it does not wait to find that out.
+    let all = std::fs::read_to_string(t.dir.path().join("turns")).unwrap();
+    assert!(
+        all.lines()
+            .rfind(|l| l.starts_with("go"))
+            .unwrap()
+            .contains("77"),
+        "{all}"
+    );
+    for _ in 0..100 {
+        let b = t.call("GET", "/api/v1/views/bills", &boss, None).await.body;
+        let read = b["bills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|b| b["state"] == json!("read"))
+            .count();
+        if read == 3 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("not every photo was read");
+}
+
+/// A server at home with two places reads two photos at the same time.
+#[tokio::test]
+async fn two_places_read_two_photos_together() {
+    let t = setup(1000);
+    std::fs::write(t.dir.path().join("places"), "2").unwrap();
+    let boss = t.login("boss", "boss-long-password").await;
+    photos(&t, &boss, 1, 4).await;
+    for _ in 0..200 {
+        if turns(&t).iter().filter(|x| *x == "done").count() == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let said = turns(&t);
+    let first_done = said.iter().position(|x| x == "done").unwrap();
+    assert_eq!(
+        said[..first_done].iter().filter(|x| *x == "go").count(),
+        2,
+        "{said:?}"
+    );
 }

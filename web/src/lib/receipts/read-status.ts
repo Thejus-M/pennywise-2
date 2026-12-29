@@ -2,9 +2,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { grouped } from '#lib/format.ts';
 export type ReadLive = {
-	stage: string; text: string; place?: number; of?: number; behind?: string; step?: string; seconds?: number; job?: string; model?: string; home?: boolean; /** Why it is not the home server. */ why?: string; tokens_in?: number; tokens?: number; /** The model's own words before its answer. */ thought?: string;
+	stage: string; text: string; place?: number; of?: number; behind?: string; step?: string; seconds?: number; job?: string; model?: string; home?: boolean; /** Why it is not the home server. */ why?: string; tokens_in?: number; tokens?: number; /** The model's own words before its answer. */ thought?: string; /** Tokens of the question, with the photo, that it has looked at. */ looked?: number; look_of?: number;
 };
-export type ReadWords = { /** 0 waits, 1 loads, 2 looks, 3 writes. */ at: number; head: string; why: string; facts: string[] };
+export type ReadWords = { /** 0 waits, 1 loads, 2 looks, 3 writes. */ at: number; head: string; why: string; facts: string[]; /** 0 to 1: how much of the photo it has looked at. */ seen?: number };
 
 export const STEPS = ['In line', 'Model', 'Photo', 'Answer'];
 const time = (s: number) => (s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`);
@@ -27,7 +27,9 @@ export function readWords(l: ReadLive): ReadWords {
 	const n = l.tokens ?? 0;
 	const facts: string[] = [];
 	if (l.model) facts.push(`${l.model.replace(/ \(home server\)$/, '')}, ${l.home ? 'on the home server' : 'on the laptop'}`);
-	if (l.tokens_in) facts.push(`about ${grouped(l.tokens_in, 0)} tokens in`);
+	const seen = l.look_of ? Math.min(1, (l.looked ?? 0) / l.look_of) : undefined;
+	if (l.look_of && l.step === 'prompt') facts.push(`${Math.round(seen! * 100)}% seen: ${grouped(l.looked ?? 0, 0)} of ${grouped(l.look_of, 0)} tokens`);
+	else if (l.tokens_in) facts.push(`about ${grouped(l.tokens_in, 0)} tokens in`);
 	if (n) facts.push(`${grouped(n, 0)} tokens out`);
 	if (l.stage === 'waiting') {
 		const before = (l.place ?? 1) - 1;
@@ -45,7 +47,7 @@ export function readWords(l: ReadLive): ReadWords {
 		case 'load':
 			return { at: 1, head: 'The model is loading', why: [here, 'The model goes into the memory first. This takes a minute or two the first time.'].filter(Boolean).join(' '), facts };
 		case 'prompt':
-			return { at: 2, head: cats ? 'The model reads the items' : 'The model looks at the photo', why: cats ? 'The bill is read. Now it finds the categories.' : [here, `It looks at all of the photo before it writes the first word${l.home ? '' : ', and that is slow on this computer'}.`].filter(Boolean).join(' '), facts };
+			return { at: 2, seen, head: cats ? 'The model reads the items' : l.job === 'display' ? 'The model looks for the display' : 'The model looks at the photo', why: cats ? 'The bill is read. Now it finds the categories.' : [here, `It looks at all of the photo before it writes the first word${l.home ? '' : ', and that is slow on this computer'}.`].filter(Boolean).join(' '), facts };
 		case 'think':
 			return { at: 3, head: 'The model thinks', why: [here, 'Its answer comes after this.'].filter(Boolean).join(' '), facts: rate(facts, n, s) };
 		case 'write': {
