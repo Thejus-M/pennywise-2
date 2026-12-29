@@ -253,6 +253,9 @@ pub struct TxnRow {
     pub bills: i64,
     /// In a checked and locked period of its account.
     pub locked: bool,
+    /// When a fetch added it, for the first half hour: the row says "New" until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -335,7 +338,9 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
          EXISTS (SELECT 1 FROM recurring rc WHERE rc.payee_id = d0.payee_id AND rc.deleted_at IS NULL \
           AND rc.ended_on IS NULL), l.source AS link_source, \
          (SELECT f.purchase_txn_id FROM refund_link f WHERE f.refund_txn_id = t.id AND f.deleted_at IS NULL \
-          AND f.state IN ('linked', 'suggested') LIMIT 1) AS refund_of \
+          AND f.state IN ('linked', 'suggested') LIMIT 1) AS refund_of, \
+         CASE WHEN t.origin = 'import' AND t.created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 minutes') \
+          THEN t.created_at END AS added_at \
          FROM txn t \
          LEFT JOIN transfer_link l ON l.deleted_at IS NULL AND l.state <> 'rejected' \
               AND (l.out_txn_id = t.id OR l.in_txn_id = t.id) \
@@ -431,6 +436,7 @@ pub fn txns(conn: &Connection, f: &TxnFilter) -> Result<Vec<TxnRow>> {
                         .map(|s| s.split('\u{1f}').map(str::to_string).collect())
                         .unwrap_or_default(),
                     recurring: r.get(27)?,
+                    added_at: r.get("added_at")?,
                     bill_category_id: None,
                 })
             },

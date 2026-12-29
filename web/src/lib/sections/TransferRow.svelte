@@ -80,7 +80,7 @@
 			<span class="how" class:amber={meta.tone === 'amber' && !lite} title={certainty ? `Match: ${certainty}` : ''}>
 				{#if fee > 0}<span title="Bank charge, counted as spending">+{short(fee)} fee</span>{/if}
 				{tag}{#if meta.pips && !lite}<MatchDots {lit} word={certainty} />{/if}
-				{#if x.isNew}<b>new</b>{/if}
+				{#if x.isNew || store.isNew(x.out) || store.isNew(x.in)}<b title="A fetch added it in the last 30 minutes">New</b>{/if}
 			</span>
 		</span>
 	</div>

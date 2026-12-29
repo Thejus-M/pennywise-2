@@ -160,6 +160,7 @@
 				<span class="name">
 					{#if !t.tracked && !store.cashewTracks}<span class="new" title="Not reviewed yet"><span class="sr">Not reviewed yet</span></span>{/if}
 					<span class="text">{name}</span>
+					{#if store.isNew(t)}<span class="tag added" title="A fetch added it in the last 30 minutes">New</span>{/if}
 					{#if cmark}{#if cmark.tone === 'ok'}<span class="cmark ok" title={cmark.tip}>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d={cmark.d} /></svg>
 						</span>{:else}<button
@@ -394,6 +395,11 @@
 		border-radius: var(--r-sm);
 		background: color-mix(in srgb, var(--pending) 18%, transparent);
 		color: var(--pending);
+	}
+	.tag.added {
+		flex: none;
+		background: color-mix(in srgb, var(--accent) 20%, transparent);
+		color: var(--accent-text);
 	}
 	.bal {
 		flex: none;

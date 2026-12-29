@@ -169,6 +169,10 @@ class Store {
 		for (const c of Object.values(this.balanceChecks)) if (c?.bank === bank) n += c?.problems ?? 0;
 		return n;
 	}
+	/** Added by a fetch in the last half hour? The tag goes away by itself, also on a page left open. */
+	isNew(t: Any): boolean {
+		return !!t?.addedAt && this.now - t.addedAt < 30 * 60_000;
+	}
 	/** The freshness dot of one bank (b: a /api/banks entry). */
 	freshOf(b: Any): Freshness {
 		return freshness(this.lastFetched[b.txdb], this.fetchStatus[b.id]?.stage, this.now, this.staleHours, this.bankProblems(b.txdb) > 0);
