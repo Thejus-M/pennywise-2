@@ -81,7 +81,7 @@
 					</span>
 					<button class="quiet" class:sure={sure === x.id} onclick={() => { if (sure !== x.id) return void (sure = x.id); sure = ''; void store.dropWaiting(x.id); }}>{sure === x.id ? 'Yes, delete it' : 'Remove'}</button>
 				</div>
-				<FirstLook look={l} shop={false} linked={picked[x.id] ?? ''} onlink={(to) => void link(x.id, to)} />
+				<FirstLook id={x.id} look={l} shop={false} linked={picked[x.id] ?? ''} onlink={(to) => void link(x.id, to)} />
 			</li>
 		{/each}
 	</ul>

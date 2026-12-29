@@ -17,6 +17,7 @@ import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import * as device from '#lib/device.ts';
 import { isPdf } from '#lib/pdf.ts';
 import { looks } from '#lib/read/looks.svelte.ts';
+import { splits } from '#lib/read/splits.svelte.ts';
 import { limitTotal } from '#lib/bills/pools.ts';
 import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
 
@@ -356,6 +357,7 @@ class Store {
 
 	init() {
 		void looks.check();
+		void splits.read();
 		this.stopped = false; // the login page stops the store before the first login
 		// Data saved on this device first (device.ts), then the server.
 		Promise.all([device.getSaved(SNAP_KEY), device.getSaved('savedAt'), this.restoreSmall()]).then(([cached, at]) => {
@@ -558,6 +560,7 @@ class Store {
 		this.stopped = true;
 		this.source?.close();
 		looks.clear();
+		splits.clear();
 		this.snap = null;
 		this.etag = null;
 		this.banks = [];
@@ -1637,6 +1640,7 @@ class Store {
 						await device.dropOut(x.id);
 						if (up.here) looks.drop(x.id);
 						else looks.move(x.id, up.file);
+						await splits.move(x.id, up.file);
 						return up;
 					});
 					if (!d) continue;
@@ -1669,6 +1673,7 @@ class Store {
 	async dropWaiting(id: string) {
 		await device.alone(() => device.dropOut(id));
 		looks.drop(id);
+		await splits.drop(id);
 		await this.readOutbox();
 	}
 	/** The server's id of the bill; '' when the photo waits on this device; null when it failed. */

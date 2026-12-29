@@ -36,7 +36,7 @@
 </script>
 
 <div class="rs">
-	{#if looks.at[id]}<FirstLook look={looks.at[id]} linked={txn} onlink={txn ? undefined : (to) => void store.linkReceipt(id, to)} />{/if}
+	{#if looks.at[id]}<FirstLook {id} look={looks.at[id]} linked={txn} onlink={txn ? undefined : (to) => void store.linkReceipt(id, to)} />{/if}
 	<!-- Only the step is read aloud, not each second. -->
 	<p class="head" role="status">{lost ? 'The server does not answer' : (w?.head ?? 'Reading the photo')}</p>
 	{#if w}

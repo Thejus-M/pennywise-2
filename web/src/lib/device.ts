@@ -22,6 +22,8 @@ const PHOTO = 'img:';
 /** Bill photos added with no server: they wait here until it has them. */
 const OUT = 'out:';
 const FIRST = 'first:';
+/** A split that the user made on a photo which the server did not read yet, or not take over. */
+const SPLIT = 'split:';
 /** A waiting photo that only an older password opens (it was changed on another device). */
 const OLD = 'old:';
 /** The names that the page saves (store.svelte.ts). */
@@ -243,7 +245,7 @@ export async function changePassword(name: string, old: string, now: string): Pr
 		if (!raw) {
 			// No wrapped key (a session from before this file): the open boxes move to a new key.
 			const open: [string, string][] = [];
-			if (me?.name === name) for (const n of SMALL) {
+			if (me?.name === name) for (const n of [...SMALL, ...(await splitIds()).map((id) => SPLIT + id)]) {
 				const v = await getSaved(n);
 				if (v !== null) open.push([n, v]);
 			}
@@ -464,9 +466,20 @@ export function setFirst(id: string, value: string): Promise<void> {
 	const b = bytes(value);
 	return put(FIRST + id, b, b.length, '', me, OUT + id);
 }
+export const getSplit = (id: string) => getSaved(SPLIT + id);
+/** False: this device has no room for it. */
+export async function setSplit(id: string, value: string): Promise<boolean> {
+	await setSaved(SPLIT + id, value);
+	return (await getSplit(id)) === value;
+}
+export const dropSplit = (id: string) => drop(SPLIT + id);
+export const splitIds = () => idsOf(SPLIT);
+async function idsOf(kind: string, who = me): Promise<string[]> {
+	if (!who) return [];
+	const keys = await tx<IDBValidKey[]>(['meta'], 'readonly', (t) => t.objectStore('meta').getAllKeys(mine(who.name, kind))).catch(() => undefined);
+	return (keys ?? []).map((k) => String(k).slice(who.name.length + 1 + kind.length)).sort();
+}
 /** The ids of the waiting photos, the oldest first. */
 export async function outIds(who = me): Promise<string[]> {
-	if (!who) return [];
-	const keys = await tx<IDBValidKey[]>(['meta'], 'readonly', (t) => t.objectStore('meta').getAllKeys(mine(who.name, OUT))).catch(() => undefined);
-	return (keys ?? []).map((k) => String(k).slice(who.name.length + 1 + OUT.length)).sort();
+	return idsOf(OUT, who);
 }

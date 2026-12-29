@@ -4,9 +4,10 @@
 import { isPdf } from '#lib/pdf.ts';
 import { isoDay } from '#lib/format.ts';
 import { guess, type Guess, type Paid } from './guess.ts';
+import { itemsOf, type Paper } from './items.ts';
 import { hasModels, NO_READER, readHere } from './here.ts';
 
-export type Look = { state: 'wait' | 'read' | 'done' | 'none'; name: string; first: Guess | null; /** Why there is no first look. */ why: string };
+export type Look = { state: 'wait' | 'read' | 'done' | 'none'; name: string; first: Guess | null; /** Its items, to share out now. */ paper?: Paper; /** Why there is no first look. */ why: string };
 /** One photo. `lines` and `keep`: what this device read before (a waiting photo keeps it, encrypted). */
 export type Ask = { file: () => Promise<File | null>; paid: () => Paid[]; lines?: () => Promise<string | null>; keep?: (lines: string) => Promise<void> };
 type Job = Ask & { id: string };
@@ -70,7 +71,8 @@ class Looks {
 			const first = guess(lines, isoDay(new Date(file.lastModified || Date.now()).toISOString()), j.paid(), !isPdf(file));
 			if (!kept && lines.length && here()) await j.keep?.(JSON.stringify(lines));
 			const some = first.total != null || first.shop || first.date;
-			set(some ? { state: 'done', first } : { state: 'none', why: lines.length ? 'No shop, day or total was found in the text.' : 'No text was found in the photo.' });
+			const paper = itemsOf(lines);
+			set(some || paper.items.length ? { state: 'done', first, paper } : { state: 'none', why: lines.length ? 'No shop, day or total was found in the text.' : 'No text was found in the photo.' });
 		} catch (e) {
 			set({ state: 'none', why: (e as Error).message || 'This device could not read it.' });
 		} finally {
