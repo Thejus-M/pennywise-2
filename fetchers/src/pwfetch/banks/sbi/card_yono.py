@@ -54,8 +54,9 @@ NOT_LINKED_TEXT = re.compile(r"do you have a SBI credit card|link now", re.I)
 OPEN_TIMEOUT_S = 90
 # The home page: the tile of the credit cards, and the house that leads there from any other page.
 # No backslash in there: the selector takes "\\s" as the letter s, and the real title ends with a space
-# before its eye, so the tile was never found.
-TILE = "app-relationship-cards .credit-card:has(.title:text-matches('^ *credit cards? *$', 'i'))"
+# before its eye. "CREDIT CARDS (01)": the title can count the cards too, and does so once the eye is open.
+TILE = "app-relationship-cards .credit-card:has(.title:text-matches('^ *credit cards?([^a-z]|$)', 'i'))"
+TILE_AREA = "app-relationship-cards"
 OPEN_POLLS = 24
 HOME = "img.overview_back_button_home:visible, img.home-icon:visible"
 CARD_COMPONENT = "app-cc-landing-page, app-credit-cards"
@@ -66,10 +67,16 @@ _TILE_FIGURES = (("available_limit", re.compile(r"available\s+limit\s*:?\s*₹\s
                  ("total_outstanding", re.compile(r"total\s+o/s\s*:?\s*₹\s*([\d,]+(?:\.\d{1,2})?)(?![\d.,xX]|\s*(?:cr|dr)\b)", re.I)))
 
 
+# The part of the home page from "CREDIT CARDS" to the link of that tile.
+_TILE_WORDS = re.compile(r"credit\s+cards?\b(?:(?!view\s+details).){0,200}?available\s+limit.{0,200}?(?=view\s+details|$)", re.I | re.S)
+
+
 def tile_figures(text: str) -> dict:
     """"Total Available Limit ₹ 5,000.00 Total O/S: ₹ 700.00" of the tile. The two together are about the
     card's limit: a payment that waits is in neither, so the app works it out and says "about"."""
-    return {key: "₹ " + m.group(1) for key, m in ((k, r.search(text or "")) for k, r in _TILE_FIGURES) if m}
+    got = {key: "₹ " + m.group(1) for key, m in ((k, r.search(text or "")) for k, r in _TILE_FIGURES) if m}
+    count = re.search(r"credit\s+cards?\s*\(\s*0*(\d{1,2})\s*\)", text or "", re.I)
+    return {**got, "cards": int(count.group(1))} if got and count else got
 
 
 def cards_on(page: Page) -> int:
@@ -88,10 +95,13 @@ def one_card(page: Page) -> bool:
 
 def limits_of(page: Page, tile: dict, overview: dict, say) -> dict:
     """The limit figures that are this card's and that its page did not print. The tile of the home page adds
-    all SBI cards up, so it counts when there is one card, or when it owes the same as this card."""
+    all SBI cards up, so it counts when there is one card (the page draws one, or the tile counts one), or when
+    it owes the same as this card."""
+    tile = dict(tile)
+    counted = tile.pop("cards", 0)
     if overview.get("credit_limit_total"):
         return {}
-    cards = cards_on(page)
+    cards = cards_on(page) or counted
     owed, all_owed = (re.sub(r"[^\d.]", "", t.get("total_outstanding") or "") for t in (overview, tile))
     same = bool(owed and all_owed) and abs(float(owed) - float(all_owed)) < 1
     got = {k: v for k, v in tile.items() if not overview.get(k)} if cards == 1 or (not cards and same) else {}
@@ -112,10 +122,20 @@ def _read_tile(page: Page, tile, say) -> dict:
     """The figures of the tile. They are hidden ("₹XXXX.xx") until its eye is clicked. The page can put a
     box over it, or draw it again: so three tries, each in another way, and the log says how it ended."""
     def text() -> str:
+        # Its figures come with a new title, and the tile was not found by the old one any more: the
+        # figures were on the screen, and the log said "SBI did not show the limit". So by its words too.
         try:
-            return tile.inner_text(timeout=3000)
+            if tile.count():
+                return tile.inner_text(timeout=3000)
         except PlaywrightError:
-            return ""
+            pass
+        try:
+            for words in page.locator(TILE_AREA).all_inner_texts():
+                if m := _TILE_WORDS.search(words):
+                    return m.group(0)
+        except PlaywrightError:
+            pass
+        return ""
 
     got = tile_figures(text())
     if got:
@@ -137,7 +157,7 @@ def _read_tile(page: Page, tile, say) -> dict:
             page.wait_for_timeout(500)
             got = tile_figures(text())
             # The second figure comes with the first one, or a moment later.
-            if len(got) >= 2:
+            if "available_limit" in got and "total_outstanding" in got:
                 break
             if got:
                 page.wait_for_timeout(1000)

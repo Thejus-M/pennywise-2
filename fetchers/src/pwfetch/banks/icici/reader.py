@@ -204,6 +204,7 @@ _CARD_FIELDS = (
     ("totalLimit", re.compile(r"(?:₹|Rs\.?|INR)?\s?([\d,]+(?:\.\d{2})?)\s*TOTAL (?:CARD |CREDIT )?LIMIT", re.I)),
     ("totalLimit", re.compile(r"(?<!Available )(?:Total |Card |Credit )limit\s*[:\-]?\s*(?:₹|Rs\.?|INR)?\s?([\d,]+(?:\.\d{2})?)", re.I)),
 )
+_FACE = re.compile(r"\d{4}(?:\s+\*{4}){2}\s+(\d{4})(?!\d)")
 _NO_TRANSACTIONS = re.compile(r"no transactions in this billing cycle", re.I)
 _DUE_IN = re.compile(r"DUE IN\s+\d+\s+days?\s+([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2}),?\s+(\d{4})", re.I)
 
@@ -214,10 +215,13 @@ _NAME_ACRONYMS = {"ICICI", "VISA", "HDFC", "SBI", "AXIS", "UPI", "RUPAY", "MASTE
 _CARD_LAST4 = re.compile(r"(?<![\d*])-\s?(\d{4})(?!\d)")
 
 
-def _read_card(text: str) -> dict:
+def _read_card(text: str, last4: str | None = None) -> dict:
     """"Test Shop ICICI Bank VISA -1234 ₹ 0", "Test ... -1234" (the chip
-    cut by CSS) and "Test Card RuPay -5678 ₹ 0" -> name and last four."""
+    cut by CSS) and "Test Card RuPay -5678 ₹ 0" -> name and last four. The row of
+    cards names every card, whichever one is open: `last4` says which one is meant."""
     for m in _CARD_LAST4.finditer(text):
+        if last4 and m.group(1) != last4:
+            continue
         before = re.sub(r"(?:\.{2,}|…)\s*$", "", text[:m.start()].rstrip()).split()
         words: list[str] = []
         for word in reversed(before[-8:]):
@@ -233,7 +237,12 @@ def card_details(text: str) -> dict:
     """The card's figures, read out of the page's visible text. Only what
     is actually there — a field the page did not print is left out rather
     than guessed, so the gap is visible in the printout."""
-    found: dict = _read_card(text)
+    # The number on the face of the card is the open card's. The first name on the page is only
+    # the first card of the row: with two cards the second one was taken for the first.
+    face = _FACE.search(text)
+    found: dict = _read_card(text, face.group(1) if face else None)
+    if face:
+        found["last4"] = face.group(1)
     for name, pattern in _CARD_FIELDS:
         if name in found:
             continue                      # an earlier, stricter spelling already read it
@@ -257,6 +266,12 @@ def card_details(text: str) -> dict:
     if due:                               # "DUE IN 17 days Nov 30, 2026" -> "Due on 30 Nov 2026"
         found["dueText"] = f"Due on {int(due.group(2))} {due.group(1).title()} {due.group(3)}"
     return found
+
+
+def open_card(page) -> str | None:
+    """The last four of the card that is open now, from its face."""
+    m = _FACE.search(_text(page))
+    return m.group(1) if m else None
 
 
 _CYCLE = re.compile(r"Billing cycle\s*\(\s*(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s*-\s*\d{1,2}\s+[A-Za-z]{3}", re.I)
