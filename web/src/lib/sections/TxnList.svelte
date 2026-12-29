@@ -142,6 +142,9 @@
 		(n < 0 ? '-' : n > 0 ? '+' : '') + M.currencySymbol(cur || 'INR') + M.formatGrouped(Math.abs(n));
 </script>
 
+<!-- One box for both: on a page with a gap between its parts, a title of its own beside the list
+     pushed the list down, which hid the title again, and so on, many times a second. -->
+<div class="whole">
 <!-- The day title below is the real one: this copy is for the eye only. -->
 {#if pin?.sectionLabel}
 	<div class="pin" style="top: {under}px" aria-hidden="true"><div class="day"><span>{pin.sectionLabel}</span>{#if Math.round(pin.sectionTotal * 100) !== 0}<span class="num">{money(pin.sectionTotal, pin.sectionCurrency)}</span>{/if}</div></div>
@@ -166,6 +169,7 @@
 			</div>
 		{/if}
 	{/each}
+</div>
 </div>
 
 {#if !store.snap}
@@ -211,7 +215,7 @@
 	/* No height of its own: the rows do not move when it comes. */
 	.pin { position: sticky; z-index: var(--z-sticky); height: 0; }
 	.pin .day { padding: 7px 9px; background: var(--bg); box-shadow: 0 1px 0 var(--sep); }
-	:global(.scroll) > .pin .day { background: var(--surface); }
+	:global(.scroll) > .whole > .pin .day { background: var(--surface); }
 	.empty {
 		margin: 0;
 		padding: 32px 12px;
