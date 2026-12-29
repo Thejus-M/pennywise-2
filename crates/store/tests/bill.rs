@@ -5485,6 +5485,72 @@ fn a_slip_goes_by_the_day_printed_on_it() {
     assert_eq!(bill_state(&v, &a).1, Some(v.txn_id("UPI/DEMO FUELS/a")));
 }
 
+/// The slip, the dashboard and the card's 1% back belong to one petrol payment, in whatever order they
+/// come, and also when the bank tells the payment last. Each can be taken off and put back alone.
+#[test]
+fn slip_dashboard_and_money_back_share_one_payment_in_every_order() {
+    const PUMP: &str = "HP PETROL PUMP";
+    const BACK: &str = "PETRO SURCHARGE WAIVER";
+    let pay = ("2026-12-01", -505_90, PUMP);
+    let back = ("2026-12-09", 5_00, BACK);
+    for order in [
+        "PSDR", "PSRD", "PDSR", "PDRS", "PRSD", "PRDS", "SPDR", "DPSR", "SDPR", "DSPR",
+    ] {
+        let mut v = vault();
+        let (_, r) = v
+            .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+            .unwrap();
+        let conn = r["id"].as_str().unwrap().to_string();
+        let (mut slip, mut dash) = (String::new(), String::new());
+        for step in order.chars() {
+            match step {
+                'P' => more(&mut v, &conn, &[pay]),
+                'R' => more(&mut v, &conn, &[pay, back]),
+                'S' => {
+                    let d = json!({ "kind": "bill", "fuel": { "pump": "6", "nozzle": "11", "card": null },
+                        "items": [{ "description": "Petrol", "qty": 5.0, "unit": "L", "rate": 101.18, "amount": 505.9 }] });
+                    slip = kind(&mut v, Some(505.9), Some("2026-12-01"), d);
+                }
+                _ => {
+                    let d = json!({ "kind": "petrol", "trip": { "trip_tenths": 51_500, "trip_sure": true, "time": null } });
+                    dash = kind(&mut v, None, Some("2026-12-01"), d);
+                }
+            }
+        }
+        let pump = v.txn_id(PUMP);
+        let refund = |v: &V| -> (String, String, String) {
+            let sql = "SELECT id, purchase_txn_id, state FROM refund_link WHERE deleted_at IS NULL";
+            v.v.main
+                .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+        };
+        // What the payment holds: slip, dashboard, money back.
+        let held = |v: &V| {
+            let on = |id: &str| bill_state(v, id) == ("linked".into(), Some(pump.clone()));
+            let r = refund(v);
+            (on(&slip), on(&dash), r.1 == pump && r.2 == "linked")
+        };
+        assert_eq!(held(&v), (true, true, true), "{order}");
+        v.healthy();
+        let link = refund(&v).0;
+        for (name, id, left) in [
+            ("bill.unlink", &slip, (false, true, true)),
+            ("bill.unlink", &dash, (true, false, true)),
+            ("refund.reject", &link, (true, true, false)),
+        ] {
+            let (cmd, _) = v.run(name, json!({ "id": id })).unwrap();
+            assert_eq!(held(&v), left, "{order}: {name}");
+            v.healthy();
+            v.run("undo", json!({ "target": cmd })).unwrap();
+            assert_eq!(held(&v), (true, true, true), "{order}: {name} undone");
+            v.healthy();
+        }
+        // The next fetch brings the same lines and moves nothing.
+        more(&mut v, &conn, &[pay, back]);
+        assert_eq!(held(&v), (true, true, true), "{order}: after a fetch");
+    }
+}
+
 /// Old imports saved each waiting bill again as it was, with its pictures inside. The log says nothing
 /// about such a save, tells a real change as before, and knows what changed later.
 #[test]

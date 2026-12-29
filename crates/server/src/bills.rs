@@ -621,21 +621,23 @@ async fn dashboards_again(st: &AppState, db: &UserDb) {
     }
 }
 
+fn looked(st: &AppState) -> std::sync::MutexGuard<'_, Vec<String>> {
+    st.inner
+        .looked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Look for copies, then cut the pictures of the older bills, one at a time and never beside the
 /// reader. Once for each vault while the server runs; a bill that was looked at
 /// is not looked at again.
 fn crop_old(st: &AppState, db: &UserDb) {
-    static BUSY: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let list = || {
-        BUSY.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
     let vault = db.vault_id().to_string();
     if db.demo {
         return;
     }
     {
-        let mut l = list();
+        let mut l = looked(st);
         if l.contains(&vault) {
             return;
         }
@@ -669,7 +671,7 @@ fn crop_old(st: &AppState, db: &UserDb) {
             }
         }
         if ids.is_err() {
-            list().retain(|v| *v != vault);
+            looked(&st).retain(|v| *v != vault);
         }
     });
 }

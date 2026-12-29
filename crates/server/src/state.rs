@@ -75,6 +75,8 @@ pub(crate) struct Inner {
     pub readers: Semaphore,
     /// Bills being read: what the model wrote so far (memory only).
     pub bill_live: crate::bills::LiveMap,
+    /// Vaults whose older bills were looked at since the start (`bills::crop_old`).
+    pub looked: Mutex<Vec<String>>,
     pub guess_live: crate::guess::GuessMap,
     /// Built calendar feeds (memory only).
     pub feeds: crate::feed::Feeds,
@@ -98,6 +100,7 @@ impl AppState {
                 jobs: Default::default(),
                 readers: Semaphore::new(1),
                 bill_live: Default::default(),
+                looked: Default::default(),
                 guess_live: Default::default(),
                 feeds: Default::default(),
                 tune,

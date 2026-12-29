@@ -20,6 +20,7 @@
 	import DeliveryLine from './DeliveryLine.svelte';
 	import JoinPicker from './JoinPicker.svelte';
 	import { deliveryOf } from './delivery.ts';
+	import FuelBack from '#lib/vehicles/FuelBack.svelte';
 	import LinkedPayment from './LinkedPayment.svelte';
 	import BillBoard from './BillBoard.svelte';
 	import KindBody from './KindBody.svelte';
@@ -587,6 +588,7 @@
 									{#each others as o (o.id)}
 										<button type="button" class="also" onclick={() => sure(() => (store.viewerId = o.id))}><Icon name={kindOf(o).icon} size={16} /><span>This payment also has: <b>{kindOf(o).label.toLowerCase()}</b></span><Icon name="right" size={14} /></button>
 									{/each}
+									{#if txn && !linking}<FuelBack t={txn} />{/if}
 									{#if held}
 										<div class="ask" role="alertdialog" aria-label="The split is not saved">
 											<span>The split is not saved.</span>
