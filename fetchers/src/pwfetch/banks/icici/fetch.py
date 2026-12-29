@@ -132,6 +132,28 @@ def _full_name(page, last4: str) -> str:
     return ""
 
 
+def _drawn(page) -> tuple[dict, list]:
+    """What the page shows of a card now: its figures and its rows."""
+    figures = reader.card_details(reader._text(page))
+    return {k: v for k, v in figures.items() if k not in ("last4", "number", "cardName")}, reader.rows_now(page)
+
+
+def _all_of_it(page, before: tuple[dict, list], wait_s: float) -> None:
+    """The page draws the face, the figures and the rows one by one, and keeps those of the card before until
+    then. So: until both are new and stand still. Two cards can have the same figures, or both no rows: then the
+    whole wait counts. The same rows on two cards are never right."""
+    last = None
+    for _ in range(int(wait_s) + 1):
+        now = _drawn(page)
+        new = now[0] != before[0] and now[1] != before[1]
+        if new and now == last:
+            return
+        last = now
+        page.wait_for_timeout(1000)
+    if last[1] and last[1] == before[1]:
+        raise FetchError("the page kept the payments of the card before it, so this card was not read.")
+
+
 def _show_card(page, index: int, wait_s: float = 20) -> None:
     """Clicks the card's pill (never the eye toggle, which asks for an OTP), and waits until its face is there:
     the page keeps the card before it for some seconds."""
@@ -139,6 +161,7 @@ def _show_card(page, index: int, wait_s: float = 20) -> None:
     if EYE.search(pill.get_attribute("class") or ""):
         raise FetchError("A card pill looks like the eye toggle; not clicked.")
     want = _pill_last4(page, index)
+    face, before = reader.open_card(page), _drawn(page)
     for _ in range(2):
         if not reader._click(pill, f"card pill {index + 1}"):
             raise FetchError(f"Could not open card {index + 1} of ICICI's card list.")
@@ -149,6 +172,8 @@ def _show_card(page, index: int, wait_s: float = 20) -> None:
         for _ in range(int(wait_s)):
             shown = reader.open_card(page)
             if want is None or shown == want:
+                if shown != face:
+                    _all_of_it(page, before, wait_s)
                 return
             page.wait_for_timeout(1000)
     if shown is None:
@@ -182,6 +207,9 @@ def _read_one(ch: Channel, page, window_from: str | None, seen: set[str],
     else:
         # The first fetch: every row the page still lists.
         txns, _complete = reader.load_all_transactions(page, max_clicks=1000, max_age_days=10**6)
+    # The page changed under the read: the figures are of one card and the rows of another.
+    if (shown := reader.open_card(page)) and shown != last4:
+        raise FetchError(f"the page went from card ••{last4} to ••{shown} during the read, so it was not saved.")
     lines, warnings = card_lines(txns, window_from)
     if first_day is not None and lines:
         first_day[last4] = lines[0]["date"]
