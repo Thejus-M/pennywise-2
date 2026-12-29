@@ -271,8 +271,10 @@ pub struct RuleView {
     pub rule: Rule,
     /// Payments this rule decides today.
     pub matches: i64,
-    /// Its category was hidden or removed: the user has to choose another one.
+    /// Its category was removed: the user has to choose another one.
     pub broken: bool,
+    /// Its category is hidden. The rule still files payments there.
+    pub hidden: bool,
 }
 
 /// Every rule (also switched off), in order, with how many payments each decides.
@@ -281,9 +283,10 @@ pub fn list(conn: &Connection) -> crate::Result<Vec<RuleView>> {
         "SELECT r.id, r.name, r.position, r.enabled, r.cond, r.act, \
          (SELECT count(*) FROM d_rule_hit h WHERE h.rule_id = r.id), \
          json_extract(r.act, '$.category_id') IS NOT NULL AND NOT EXISTS ( \
-           SELECT 1 FROM category c LEFT JOIN category p ON p.id = c.parent_id \
-           WHERE c.id = json_extract(r.act, '$.category_id') AND c.deleted_at IS NULL AND c.archived_at IS NULL \
-           AND p.deleted_at IS NULL AND p.archived_at IS NULL) \
+           SELECT 1 FROM category c WHERE c.id = json_extract(r.act, '$.category_id') AND c.deleted_at IS NULL), \
+         EXISTS (SELECT 1 FROM category c LEFT JOIN category p ON p.id = c.parent_id \
+           WHERE c.id = json_extract(r.act, '$.category_id') AND c.deleted_at IS NULL \
+           AND (c.archived_at IS NOT NULL OR p.archived_at IS NOT NULL)) \
          FROM custom_rule r WHERE r.deleted_at IS NULL ORDER BY r.position, r.created_at, r.id",
     )?;
     let rows = st
@@ -296,27 +299,29 @@ pub fn list(conn: &Connection) -> crate::Result<Vec<RuleView>> {
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
                 r.get(6)?,
-                r.get(7)?,
+                (r.get::<_, bool>(7)?, r.get::<_, bool>(8)?),
             ))
         })?
-        .collect::<rusqlite::Result<Vec<(String, String, i64, bool, String, String, i64, bool)>>>(
-        )?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(id, name, position, enabled, c, a, matches, broken)| {
-            Some(RuleView {
-                id,
-                name,
-                position,
-                enabled,
-                rule: Rule {
-                    cond: serde_json::from_str(&c).ok()?,
-                    act: serde_json::from_str(&a).ok()?,
-                },
-                matches,
-                broken,
-            })
-        })
+        .filter_map(
+            |(id, name, position, enabled, c, a, matches, (broken, hidden))| {
+                Some(RuleView {
+                    id,
+                    name,
+                    position,
+                    enabled,
+                    rule: Rule {
+                        cond: serde_json::from_str(&c).ok()?,
+                        act: serde_json::from_str(&a).ok()?,
+                    },
+                    matches,
+                    broken,
+                    hidden,
+                })
+            },
+        )
         .collect())
 }
 

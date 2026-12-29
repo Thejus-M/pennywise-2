@@ -1217,8 +1217,9 @@ fn a_payment_says_which_rule_nearly_fits_and_a_rule_without_its_category_is_brok
     assert!(!list(&t.v.main).unwrap()[0].broken);
     t.run("category.archive", json!({ "id": cat, "archived": true }))
         .unwrap();
-    assert!(list(&t.v.main).unwrap()[0].broken);
-    assert_eq!(near(&t, &ids[1]), [], "a broken rule is no advice");
+    let r = &list(&t.v.main).unwrap()[0];
+    assert!(r.hidden && !r.broken, "it still files payments");
+    assert_eq!(near(&t, &ids[1]).len(), 1);
 }
 
 /// Money out by UPI: `(name, UPI id, remark)` for each day of December.

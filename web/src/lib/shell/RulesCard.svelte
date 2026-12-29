@@ -24,7 +24,7 @@
 	import { p2, command, commandWithId } from '#lib/p2/client.ts';
 	import { emptyRule, newOnly, whenText, doText, problem, toBody, toPaise, words, type Rule, type Names } from '#lib/rules/rules.ts';
 
-	type View = { id: string; name: string; position: number; enabled: boolean; rule: Rule; matches: number; broken?: boolean };
+	type View = { id: string; name: string; position: number; enabled: boolean; rule: Rule; matches: number; broken?: boolean; hidden?: boolean };
 	let rules = $state<View[]>([]);
 	let accounts = $state<any[]>([]);
 	let cats = $state<any[]>([]);
@@ -216,14 +216,14 @@
 				<button type="button" class="main" class:off={!r.enabled} class:open={isOpen} aria-expanded={isOpen} onclick={() => (shown = isOpen ? '' : r.id)}>
 					{#if c.category}<CatAvatar category={c.category} sub={c.sub} amount={r.rule.cond.direction === 'in' ? 1 : -1} size={44} badge={false} />
 					{:else}<span class="ic"><Icon name={r.rule.act.trip_id ? 'plane' : 'check'} size={18} /></span>{/if}
-					<span class="txt"><b>{r.name}</b><span class="sub" class:gone={r.broken}>{r.broken && !isOpen ? 'Its category is hidden or removed' : isOpen ? upper(whenText(r.rule.cond, names) || 'any payment') : short(r.rule)}</span>{#if !isOpen && !r.broken && limits(r.rule)}<span class="sub whole">{limits(r.rule)}</span>{/if}</span>
+					<span class="txt"><b>{r.name}</b><span class="sub" class:gone={r.broken}>{r.broken && !isOpen ? 'Its category was removed' : isOpen ? upper(whenText(r.rule.cond, names) || 'any payment') : short(r.rule)}</span>{#if !isOpen && !r.broken && limits(r.rule)}<span class="sub whole">{limits(r.rule)}</span>{/if}</span>
 					<span class="count num" class:none={!r.matches || !r.enabled} aria-label={r.enabled ? `${r.matches} ${r.matches === 1 ? 'payment' : 'payments'}` : 'Off'}>{r.enabled ? r.matches : 'Off'}</span>
 					<span class="chev" class:up={isOpen}><Icon name="down" size={16} /></span>
 				</button>
 				{#if isOpen}
 					<div class="more" transition:slide={dur()}>
-						{#if r.broken}<p class="gone">Its category is hidden or removed. Choose another one.</p>
-						{:else}<p><span class="lab">Then</span> <span>{doText(r.rule.act, names)}</span></p>{/if}
+						{#if r.broken}<p class="gone">Its category was removed. Choose another one.</p>
+						{:else}<p><span class="lab">Then</span> <span>{doText(r.rule.act, names)}</span></p>{#if r.hidden}<p class="lab">This category is hidden. The rule still puts payments in it.</p>{/if}{/if}
 						<p><span class="lab">Fits</span> <span>{r.matches} {r.matches === 1 ? 'payment' : 'payments'}</span></p>
 						{#if rules.length > 1}<p class="lab">Rule {i + 1} of {rules.length}. A rule above it goes first.</p>{/if}
 						<Switch label="This rule is on" checked={r.enabled} onchange={(on) => act('rule.enable', { id: r.id, enabled: on })} />

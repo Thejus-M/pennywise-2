@@ -379,7 +379,7 @@ pub(crate) fn from_past(
                     && !o.clue
                     && !o.rejected.contains(c.as_str())
                     && live(c)?
-                    && display::note(display::bank_code(&o.bank), &o.text).is_empty()
+                    && display::typed(display::bank_code(&o.bank), &o.text).is_empty()
                     && !other(&o.id)? =>
             {
                 Some(c.clone())

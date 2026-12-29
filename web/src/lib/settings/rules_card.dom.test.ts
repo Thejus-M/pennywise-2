@@ -11,7 +11,7 @@ test('a row says "no note" and "only new payments", and opens the rule to old on
 	const sent: any[] = [];
 	const cond = { direction: 'in', no_note: true, added_after: '2020-12-21T04:48:29.170Z' };
 	const rules = [
-		{ id: 'r', name: 'Settle', position: 0, enabled: true, matches: 1, rule: { cond, act: { category_id: 'c' } } },
+		{ id: 'r', name: 'Settle', position: 0, enabled: true, matches: 1, hidden: true, rule: { cond, act: { category_id: 'c' } } },
 		{ id: 'q', name: 'Lost', position: 1, enabled: true, matches: 0, broken: true, rule: { cond: { payee_contains: ['Shop'] }, act: { category_id: 'gone' } } }
 	];
 	setTransport(async (u, o) => {
@@ -20,10 +20,11 @@ test('a row says "no note" and "only new payments", and opens the rule to old on
 	});
 	mount(RulesCard, { target: document.body });
 	await vi.waitFor(() => expect(document.body.textContent).toContain('Received · Money inNo note · only new payments since 21 Dec 2020'));
-	expect(document.body.textContent).toContain('Its category is hidden or removed');
+	expect(document.body.textContent).toContain('Its category was removed');
 	const by = (t: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.includes(t));
 	by('Settle')!.click(); flushSync();
 	expect(document.body.textContent).toContain('has no note · only new payments since');
+	expect(document.body.textContent).toContain('This category is hidden. The rule still puts payments in it.');
 	by('Use on old payments too')!.click();
 	await vi.waitFor(() => expect(sent).toHaveLength(1));
 	expect(sent[0].name).toBe('rule.update');
