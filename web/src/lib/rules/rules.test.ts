@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { doText, emptyRule, problem, toBody, toPaise, whenText, words } from './rules.ts';
+import { doText, emptyRule, problem, toBody, toPaise, whenText, whyText, words } from './rules.ts';
 
 const names = { accounts: { a1: 'SBI ••4999' }, categories: { c1: 'Gifts in' }, trips: { t1: 'Goa' } };
 
@@ -14,6 +14,16 @@ describe('custom rules text', () => {
 		r.act.trip_id = 't1';
 		expect(whenText(r.cond, names)).toBe('SBI ••4999 · money in · from Ravi · at least ₹100.00');
 		expect(doText(r.act, names)).toBe('category Gifts in · add to Goa');
+	});
+	it('says what keeps a payment out', () => {
+		const r = emptyRule();
+		r.cond.direction = 'in';
+		r.cond.no_note = true;
+		r.cond.added_after = '2020-12-21T04:48:29.170Z';
+		expect(whenText(r.cond, names)).toBe('money in · has no note · only new payments since 21 Dec 2020');
+		// The server sets the moment, never the form.
+		expect(toBody(r, 'x').cond).toEqual({ direction: 'in', no_note: true });
+		expect(whyText('note')).toContain('has a note');
 	});
 	it('says why a draft cannot be saved', () => {
 		const r = emptyRule();

@@ -540,11 +540,15 @@ fn rule_for(
     if ctx.rules.is_empty() {
         return Ok(None);
     }
-    let names = if ctx
-        .rules
-        .iter()
-        .any(|(_, r)| !r.cond.payee_contains.is_empty())
-    {
+    let on_name = |(_, r): &(String, pennywise_core::rule::Rule)| !r.cond.payee_contains.is_empty();
+    let by_name = ctx.rules.iter().any(on_name);
+    let bank: String = if by_name || ctx.rules.iter().any(|(_, r)| r.cond.no_note) {
+        tx.prepare_cached("SELECT coalesce(institution, name) FROM account WHERE id = ?1")?
+            .query_row([b.account], |r| r.get(0))?
+    } else {
+        String::new()
+    };
+    let names = if by_name {
         let named = pennywise_core::payee::parse(b.text)
             .and_then(|p| ctx.payees.get(&p.key))
             .map(|(_, _, name)| name.as_str());
@@ -555,9 +559,6 @@ fn rule_for(
                 .optional()?,
             None => None,
         };
-        let bank: String = tx
-            .prepare_cached("SELECT coalesce(institution, name) FROM account WHERE id = ?1")?
-            .query_row([b.account], |r| r.get(0))?;
         crate::rule::names(&bank, b.text, &[picked.as_deref(), named])
     } else {
         String::new()
@@ -572,6 +573,7 @@ fn rule_for(
     };
     let facts = pennywise_core::rule::Facts {
         account_id: b.account,
+        bank: pennywise_core::display::bank_code(&bank),
         amount_minor: b.amount,
         text: b.text,
         payee: &names,
