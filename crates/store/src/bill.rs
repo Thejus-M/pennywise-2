@@ -1581,14 +1581,14 @@ pub(crate) fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
 }
 
 /// `bill.guess_scan` (at unlock): payments with a linked receipt and no
-/// category of their own are worked out again (`derive::bill_category`), so
+/// category of their own (or one from a rule, which the bill beats) are worked out again (`derive::bill_category`), so
 /// receipts linked by an older version count too.
 pub fn guess_scan(tx: &Transaction) -> R<Value> {
     let ids: Vec<String> = tx
         .prepare(
             "SELECT DISTINCT b.txn_id FROM bill b JOIN d_txn d ON d.txn_id = b.txn_id \
              WHERE b.deleted_at IS NULL AND b.state = 'read' AND b.link_state = 'linked' \
-             AND ((d.category_id IS NULL AND coalesce(d.flow, '') <> 'lent') OR d.cat_source = 'guess')",
+             AND ((d.category_id IS NULL AND coalesce(d.flow, '') <> 'lent') OR d.cat_source IN ('guess', 'custom', 'payee', 'rule'))",
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;

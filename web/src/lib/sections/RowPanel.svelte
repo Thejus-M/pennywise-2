@@ -110,6 +110,12 @@
 
 	// ---- the bill ----------------------------------------------------------
 	const receipt = $derived(store.receiptByTxn[t.id] ?? null);
+	// The UPI slip shows its remark already: a note that says the same is not shown twice.
+	const squash = (x: unknown) => String(x ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+	const sameAsSlip = $derived.by(() => {
+		const n = squash(noteShown);
+		return !!n && (store.receiptsByTxn[t.id] ?? []).some((r: any) => r.kind === 'upi' && !r.scanning && squash(r.upi?.remark) === n);
+	});
 	/** A payment shows its note and its bill; all that can be changed waits under "More". */
 	const folds = $derived(!isLeg);
 	let more = $state(false);
@@ -378,7 +384,7 @@
 		{#if !store.offline && (!t.category || (t.ai && !t.ai.change)) && !t.split}<WhyNoRule {t} />{/if}
 	{/if}
 
-	{#if noteShown || noting || more}
+	{#if (noteShown && !sameAsSlip) || noting || more}
 		<div class="note" class:empty={!noteShown}><TxnMark kind="note" size={18} /><div>{@render noteField()}</div></div>
 	{/if}
 	{#if out && !isLeg && !reviewing}{#if fuel}<FuelCard {t} photos={fuel} bind:picking={onVehicle} />{:else}<FuelBack {t} /><VehicleTag {t} bind:picking={onVehicle} />{/if}{/if}

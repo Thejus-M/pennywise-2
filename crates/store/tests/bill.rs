@@ -5838,3 +5838,24 @@ fn the_kept_upi_screen_keeps_its_own_split() {
             .unwrap();
     assert_eq!(k.as_deref(), Some(r#"["Asha"]"#));
 }
+
+/// A payment that a rule filed before its salary slip came: the scan at unlock files it by the slip.
+#[test]
+fn the_unlock_scan_files_an_old_payment_by_its_slip() {
+    let slip = json!({ "kind": "salary", "salary": { "month": "2026-11", "net": 38_200_00,
+        "gross": 38_200_00, "total_deductions": 0, "earnings": [], "deductions": [] } });
+    let (mut v, conn) = bank_with(&[("2026-11-28", -38_200_00, "NEFT RENT")]);
+    let id = kind(&mut v, None, None, slip);
+    more(
+        &mut v,
+        &conn,
+        &[("2026-11-30", 38_200_00, "NEFT DEMO WORKS SALARY")],
+    );
+    let pay = v.txn_id("NEFT DEMO WORKS SALARY");
+    assert_eq!(bill_state(&v, &id).1, Some(pay.clone()));
+    // As an older version left it: a rule's category on the row.
+    v.v.main.execute("UPDATE d_txn SET cat_source = 'custom', category_id = (SELECT id FROM category WHERE name = 'Friend Settlement' LIMIT 1) WHERE txn_id = ?1", [&pay]).unwrap();
+    v.run("bill.guess_scan", json!({})).unwrap();
+    let cat: Option<String> = v.v.main.query_row("SELECT c.name FROM d_txn d JOIN category c ON c.id = d.category_id WHERE d.txn_id = ?1", [&pay], |r| r.get(0)).unwrap();
+    assert_eq!(cat.as_deref(), Some("Salary"));
+}
