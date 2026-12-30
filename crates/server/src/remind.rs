@@ -116,20 +116,24 @@ fn unix_now() -> i64 {
 /// Every few minutes: plan again for each open vault, then send what is due for every vault.
 pub fn spawn(st: AppState) {
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(300));
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        let mut n: u64 = 0;
         loop {
             tick.tick().await;
             let st2 = st.clone();
-            let _ = tokio::task::spawn_blocking(move || round(&st2)).await;
+            // Plan every 5 minutes; send every minute, so a reminder comes on time.
+            let plan = n.is_multiple_of(5);
+            n += 1;
+            let _ = tokio::task::spawn_blocking(move || round(&st2, plan)).await;
         }
     });
 }
 
-fn round(st: &AppState) {
+fn round(st: &AppState, plan_too: bool) {
     if !st.tune().on("reminders") {
         return;
     }
-    for id in st.open_vault_ids() {
+    for id in st.open_vault_ids().into_iter().filter(|_| plan_too) {
         if let Some(Some(p)) = st.peek_vault(&id, plan_of) {
             let mut f = load(st, &id);
             f.plan = p;
@@ -172,18 +176,22 @@ fn round(st: &AppState) {
     }
 }
 
-fn send(st: &AppState, f: &mut File, d: &Due) {
-    let _ = std::process::Command::new("notify-send")
-        .args([
-            "--app-name=Pennywise",
-            "--icon=dialog-information",
-            "Pennywise",
-            &d.text,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+pub fn send(st: &AppState, f: &mut File, d: &Due) {
+    // A test server in a temp folder makes no pop-up on this desktop.
+    let test = st.cfg().data.starts_with(std::env::temp_dir());
+    let _ = (!test).then(|| {
+        std::process::Command::new("notify-send")
+            .args([
+                "--app-name=Pennywise",
+                "--icon=dialog-information",
+                "Pennywise",
+                &d.text,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+    });
     let mut gone = Vec::new();
     for (i, sub) in f.subs.iter().enumerate() {
         if push(st, sub, d) == Some(2) {

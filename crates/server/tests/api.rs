@@ -3453,11 +3453,16 @@ async fn a_phone_asks_for_reminders() {
         .flatten()
         .collect();
     assert_eq!(f.len(), 1);
-    let saved = std::fs::read_to_string(f[0].path()).unwrap();
-    assert!(
-        saved.contains("push.example") && saved.contains("work on this device"),
-        "{saved}"
-    );
+    // The test goes out at once (in the background): then it is marked sent.
+    let mut saved = String::new();
+    for _ in 0..200 {
+        saved = std::fs::read_to_string(f[0].path()).unwrap();
+        if saved.contains("\"test:") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(saved.contains("\"test:"), "{saved}");
     let r = t
         .call(
             "POST",
