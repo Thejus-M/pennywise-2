@@ -43,7 +43,7 @@
 			{#if d.ask}<Button small kind="tonal" label="Yes, {d.name} came" onclick={() => say('received')}><Icon name="check" size={15} /> Yes</Button>{/if}
 			<Menu {items} label="More for {d.name}" />
 		{:else}
-		{#if named}<span class="ic"><Icon name="truck" size={20} /></span>{:else}<Icon name={d.state === 'received' ? 'check' : 'truck'} size={18} />{/if}
+		{#if named}<span class="ic" class:calm={!d.ask}><Icon name="truck" size={20} /></span>{:else}<Icon name={d.state === 'received' ? 'check' : 'truck'} size={18} />{/if}
 		{#if named}
 			<button type="button" class="what" onclick={() => onopen?.()}><small>{d.ask ? 'Received it?' : `Arrives by ${M.formatDate(d.dueOn)}`}</small><b>{d.name}</b><span>{d.amount != null ? `₹${M.formatGrouped(d.amount)} · ` : ''}bought {M.formatDate(d.boughtOn)}</span></button>
 		{:else}<span class="say">{text}</span>{/if}
@@ -71,6 +71,8 @@
 	.dl.named { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px 12px; padding: 8px; background: none; }
 	.ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: color-mix(in srgb, var(--pending) 14%, transparent); color: var(--pending); }
 	.named .what { padding: 0; }
+	.ic.calm { background: var(--raised); color: var(--dim-1); }
+	.dl:not(.ask) .what small { color: var(--dim-2); }
 	.what small { color: var(--pending); font-size: 12.5px; font-weight: 600; line-height: 17px; }
 	.named .dots { grid-column: 3; grid-row: 1; }
 	.named .acts { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
