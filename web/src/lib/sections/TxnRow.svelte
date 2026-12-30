@@ -233,10 +233,11 @@
 	.spl { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim-1); font-size: 11px; font-weight: 600; }
 	.spl.open { color: var(--pending); }
 	.spl { gap: 0; max-width: none; overflow: visible; }
-	.spl .face { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1px var(--dim-2, var(--dim-1)); font-style: normal; font-size: 8.5px; font-weight: 700; letter-spacing: -0.02em; color: var(--dim-1); }
-	.spl .face + .face, .spl .more { margin-left: 3px; }
-	.spl .face.paid { background: var(--pending); box-shadow: none; color: var(--surface); }
-	.spl .more { font-style: normal; padding-left: 7px; font-size: 11px; }
+	.spl { display: inline-flex; align-items: center; flex: none; }
+	.spl .face { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: 20px; height: 20px; aspect-ratio: 1; border-radius: 50%; background: color-mix(in srgb, var(--fg) 14%, var(--bg)); box-shadow: 0 0 0 2px var(--bg); font-style: normal; font-size: 8px; line-height: 1; font-weight: 700; letter-spacing: 0; color: var(--dim-1); overflow: hidden; }
+	.spl .face + .face { margin-left: -5px; }
+	.spl .face.paid { background: color-mix(in srgb, var(--pending) 30%, var(--bg)); color: var(--pending); }
+	.spl .more { font-style: normal; margin-left: 4px; font-size: 11px; color: var(--dim-1); }
 	.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 	/* Under the status line when a link brings it to the top (phone). */
 	.row { scroll-margin-top: calc(72px + env(safe-area-inset-top)); }
