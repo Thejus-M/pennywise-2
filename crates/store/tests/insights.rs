@@ -1597,3 +1597,61 @@ fn a_deleted_category_moves_its_payments_and_undo_brings_all_back() {
     );
     v.healthy();
 }
+
+/// The user's case: a plan added on its latest due day, paid every month for long before,
+/// with a month missing. The calendar goes back to the oldest payment, past the gap.
+#[test]
+fn a_late_plan_finds_every_earlier_month_past_a_gap() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let mut lines = vec![];
+    let mut bal = 90_000_00;
+    for (n, day) in [
+        "2026-06-03",
+        "2026-07-04",
+        "2026-09-03",
+        "2026-10-02",
+        "2026-11-03",
+        "2026-12-03",
+    ]
+    .iter()
+    .enumerate()
+    {
+        bal -= 1_000_00;
+        lines.push(line(
+            day,
+            -1_000_00,
+            &format!("ACH D- FUND SIP {n}"),
+            bal,
+            n as i64,
+        ));
+    }
+    v.import(&conn, &read(lines, bal, "2026-12-20")).unwrap();
+    let account: String =
+        v.v.main
+            .query_row("SELECT account_id FROM d_txn LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+    v.run(
+        "recurring.add",
+        json!({ "name": "Mid Cap Fund", "kind": "sip", "account_id": account, "amount_minor": -1_000_00, "cadence": "monthly", "start_on": "2026-12-03" }),
+    )
+    .unwrap();
+    let d = |s: &str| pennywise_core::calendar::Date::parse(s).unwrap();
+    let all = pennywise_store::recurring::series(&v.v.main, d("2026-12-28")).unwrap();
+    let s = all.iter().find(|s| s.name == "Mid Cap Fund").unwrap();
+    let days: Vec<&str> = s.hits.iter().map(|h| h.booked_on.as_str()).collect();
+    assert_eq!(
+        days,
+        [
+            "2026-12-03",
+            "2026-11-03",
+            "2026-10-02",
+            "2026-09-03",
+            "2026-07-04",
+            "2026-06-03"
+        ]
+    );
+}
