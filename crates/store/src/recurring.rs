@@ -857,7 +857,8 @@ fn one_per_due_day(
                 continue;
             };
             // The due day nearest to the payment.
-            let k0 = (start.days_until(d) / c.days().max(1)).max(0);
+            // Before the start too: the plan may be added long after its first payment.
+            let k0 = start.days_until(d) / c.days().max(1);
             let best = (k0.saturating_sub(1)..=k0 + 1)
                 .filter_map(|k| core::nth(start, c, k).map(|due| (k, due)))
                 // Never a due day still ahead: a payment is not made for a day that has not come.

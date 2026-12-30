@@ -1449,12 +1449,18 @@ fn two_plans_with_one_payee_and_amount_take_one_payment_each_per_month() {
         } else {
             ["2026-12-09", "2026-11-09"]
         };
-        assert_eq!(days, want, "{}", s.name);
+        assert_eq!(days, want, "{} from {}", s.name, s.start_on);
     }
 }
 
 #[test]
 fn many_payments_of_one_payee_give_each_plan_one_a_month() {
+    for starts in [["2026-10-03", "2026-10-09"], ["2026-12-03", "2026-12-09"]] {
+        one_a_month(starts);
+    }
+}
+
+fn one_a_month(starts: [&str; 2]) {
     let mut v = vault();
     let (_, r) = v
         .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
@@ -1485,7 +1491,7 @@ fn many_payments_of_one_payee_give_each_plan_one_a_month() {
                 |r| r.get(0),
             )
             .unwrap();
-    for (name, day) in [("First Fund", "2026-10-03"), ("Second Fund", "2026-10-09")] {
+    for (name, day) in [("First Fund", starts[0]), ("Second Fund", starts[1])] {
         v.run(
             "recurring.add",
             json!({ "name": name, "kind": "subscription", "payee_id": payee, "amount_minor": -1_000_00, "cadence": "monthly", "start_on": day }),
@@ -1501,6 +1507,6 @@ fn many_payments_of_one_payee_give_each_plan_one_a_month() {
         } else {
             &["2026-12-08", "2026-11-08", "2026-10-08"]
         };
-        assert_eq!(days, want, "{}", s.name);
+        assert_eq!(days, want, "{} from {}", s.name, s.start_on);
     }
 }
