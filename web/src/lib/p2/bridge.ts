@@ -640,7 +640,7 @@ function about(v: { name: string; way?: string }): string {
 }
 /** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server).
  *  With `pageOf`, the photo is one more page of that bill. `came`: what "Photo info" says about its way here. */
-export async function uploadBill(file: File, txnId?: string, pageOf?: string, password: (wrong: boolean) => Promise<string | null> = async () => null, came: { name?: string; way?: string } = {}): Promise<{ file: string; scanning: boolean; here: boolean; /** It is the bill of another payment. */ other?: boolean }> {
+export async function uploadBill(file: File, txnId?: string, pageOf?: string, password: (wrong: boolean) => Promise<string | null> = async () => null, came: { name?: string; way?: string; /** What this device read on it: names and amounts, for the reader. */ items?: { description: string; amount: number }[] } = {}): Promise<{ file: string; scanning: boolean; here: boolean; /** It is the bill of another payment. */ other?: boolean }> {
 	if (isPdf(file)) {
 		// Each page is a photo of the same bill. Sent again after a break, the server knows the pages it has.
 		const [first, ...rest] = await pdfPages(file, password);
@@ -654,7 +654,9 @@ export async function uploadBill(file: File, txnId?: string, pageOf?: string, pa
 		const { taken, weak } = madeAt(file);
 		const q = new URLSearchParams({ ...(txnId ? { txn: txnId } : {}), ...(pageOf ? { page_of: pageOf } : {}), ...(taken ? { taken } : {}), ...(weak ? { weak: '1' } : {}) }).toString();
 		// For "Photo info". In a header: an address with a name in it could end in a log.
-		const r = await p2(`/bills${q ? '?' + q : ''}`, { raw, headers: { 'x-pw-photo': about({ name: file.name, ...came }) } });
+		const { items, ...rest } = came;
+		const seen = items?.length ? encodeURIComponent(JSON.stringify(items.slice(0, 80).map((i) => ({ d: String(i.description).slice(0, 80), a: Number(i.amount) || 0 })))) : '';
+		const r = await p2(`/bills${q ? '?' + q : ''}`, { raw, headers: { 'x-pw-photo': about({ name: file.name, ...rest }), ...(seen && seen.length <= 16_000 ? { 'x-pw-items': seen } : {}) } });
 		invalidate();
 		emit('snapshot', {});
 		return { file: r.id, scanning: !r.here, here: !!r.here, other: !!r.other };

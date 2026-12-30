@@ -150,3 +150,34 @@ export function fits(p: Paper): { ok: boolean; sum: number; left: number } {
 	const left = says == null ? 0 : p.sub == null && says >= sum && says <= sum * 1.3 ? 0 : r2(says - sum);
 	return { ok: p.items.length > 0 && Math.abs(left) < 0.06, sum, left };
 }
+
+export type SumCheck = {
+	/** Lines whose count times rate is not their amount. */
+	bad: { line: number; description: string; want: number; got: number }[];
+	items: number;
+	/** The bill's own sum of the items minus ours, when it prints one. */
+	subOff: number | null;
+	total: number;
+	/** Tax on top of the items. */
+	tax: number;
+	/** The tax is in the prices: it is only shown. */
+	taxIn: boolean;
+	/** What is still not explained: charges, a discount, a missing item, or rounding when under ₹1. */
+	other: number;
+	ok: boolean;
+};
+/** The arithmetic of a bill: each line, the items against the bill's own sum, and tax against the total. */
+export function sumCheck(lines: { line: number; description: string; amount: number; qty?: number | null; rate?: number | null }[], total: number, sub: number | null, tax: number): SumCheck {
+	const bad = lines
+		.filter((l) => l.qty != null && l.rate != null && l.qty > 0 && Math.abs(r2(l.qty * l.rate) - l.amount) >= 0.06)
+		.map((l) => ({ line: l.line, description: l.description, want: r2(l.qty! * l.rate!), got: l.amount }));
+	const items = r2(lines.reduce((a, l) => a + (Number(l.amount) || 0), 0));
+	const subOff = sub == null ? null : r2(sub - items);
+	const extra = r2(total - items);
+	const t = r2(tax || 0);
+	// No room for the tax above the items: it is in the prices.
+	const taxIn = t > 0 && extra < t - 1;
+	const other = r2(extra - (taxIn ? 0 : t));
+	const ok = !bad.length && (subOff == null || Math.abs(subOff) < 0.06) && Math.abs(other) < 1;
+	return { bad, items, subOff, total: r2(total), tax: taxIn ? 0 : t, taxIn, other, ok };
+}

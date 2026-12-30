@@ -110,6 +110,7 @@ fn fake_reader(dir: &std::path::Path) -> String {
     std::fs::write(
         &path,
         r#"read -r req
+case "$req" in *'"seen":[{'*) printf '%s' "$req" | grep -o '"seen":\[[^]]*\]' > "$(dirname "$0")/seen";; esac
 # The categories from the names alone: no photo comes with it.
 case "$req" in *'"t":"classify"'*)
   case "$req" in *'"image_b64"'*) echo '{"t":"error","msg":"a photo came"}'; exit 1;; esac
@@ -354,8 +355,20 @@ impl T {
         bytes: Vec<u8>,
         came: &str,
     ) -> (StatusCode, Value) {
+        self.upload_items(who, path, bytes, came, "").await
+    }
+    /// `items`: what the device read on the photo (the x-pw-items header).
+    async fn upload_items(
+        &self,
+        who: &Who,
+        path: &str,
+        bytes: Vec<u8>,
+        came: &str,
+        items: &str,
+    ) -> (StatusCode, Value) {
         let req = Request::builder()
             .header("x-pw-photo", came)
+            .header("x-pw-items", items)
             .method("POST")
             .uri(path)
             .header(header::ORIGIN, ORIGIN)
@@ -3370,4 +3383,30 @@ async fn a_photo_is_shown_upright_and_the_same_photo_is_never_read_twice() {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     let (_, r) = t.upload(&boss, "/api/v1/bills", jpeg).await;
     assert_eq!((&r["id"], &r["here"]), (&json!(id), &json!(true)));
+}
+
+/// The items that the phone read on a waiting photo go to the reader with it: one item keeps one name.
+#[tokio::test]
+async fn the_phone_items_go_to_the_reader() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    jpeg.extend(b"a photo with items".repeat(30));
+    let items = "%5B%7B%22d%22%3A%22Paneer%20Tikka%22%2C%22a%22%3A240%7D%5D";
+    let (st, r) = t
+        .upload_items(&boss, "/api/v1/bills", jpeg, "", items)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let f = t.dir.path().join("seen");
+    for _ in 0..100 {
+        if f.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let seen = std::fs::read_to_string(&f).unwrap_or_default();
+    assert!(
+        seen.contains("Paneer Tikka") && seen.contains("240"),
+        "{seen}"
+    );
 }

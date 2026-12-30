@@ -207,6 +207,9 @@ def main() -> int:
         if req.get("taken"):
             # The date of a file (not of a picture's name) can be the day of a download: a weak word.
             meta.setdefault("modified" if req.get("weak") else "taken", str(req["taken"]))
+        # The items the phone read before (names as the user split them): one item keeps one name.
+        if isinstance(req.get("seen"), list):
+            meta["seen"] = [s for s in req["seen"] if isinstance(s, dict)][:80]
         try:
             parse, seconds = read_photo(path, METHOD, on_chunk=chunk, meta=meta, kind=req.get("kind"))
         except Exception as e:  # noqa: BLE001 - one bill must never crash the server's job

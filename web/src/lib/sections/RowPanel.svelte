@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ShareSheet from '#lib/split/ShareSheet.svelte';
+	import { shareModel } from '#lib/split/share.ts';
 	// One open payment: beside the list on a PC, under its row on a phone. There is no edit mode: the name,
 	// the note and the category change where they stand, save at once and have Undo.
 	import { isPdf } from '#lib/pdf.ts';
@@ -248,6 +250,9 @@
 	let pairing = $state(false);
 	const seen = $derived(t.dupeOf ? store.transactions.find((x: any) => x.id === t.dupeOf) : null);
 	const twin = $derived(seen ?? (pairing ? near : null));
+	// A bill with no split can be shared too: as text or as a picture.
+	let sharingBill = $state(false);
+	const billShare = $derived(sharingBill ? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), { paid: Math.abs(Number(t.amount)) || 0, myShare: Math.abs(Number(t.amount)) || 0, people: [] }, receipt) : null);
 </script>
 
 {#snippet billLine(r: any)}
@@ -298,6 +303,7 @@
 		<Button small icon="camera" disabled={store.offline} onclick={() => fileEl?.click()}>{receipt ? 'Another photo' : 'Add a photo'}</Button>
 		<input bind:this={fileEl} type="file" accept="image/*,application/pdf" hidden onchange={onFile} />
 		{#if !split}<Button small icon="users" href="/split/{t.id}">Split</Button>{/if}
+		{#if !split && receipt}<Button small icon="up" onclick={() => (sharingBill = true)}>Share</Button>{/if}
 	{/if}
 {/snippet}
 {#snippet doing()}
@@ -413,6 +419,8 @@
 		<ul class="bills">{#each trips as x (x.id)}<li><button type="button" onclick={() => { tripping = false; void store.addToTrip(x.id, t.id); }}><Icon name="plane" size={18} /><span class="mi"><b>{x.name}</b>{#if inDays(x)}<span class="dim small">This payment is in its days</span>{/if}</span></button></li>{/each}</ul>
 	</Sheet>
 {/if}
+
+{#if billShare}<ShareSheet m={billShare} person="" onclose={() => (sharingBill = false)} />{/if}
 
 <style>
 	.panel { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding: 8px var(--row-px) 12px 60px; container-type: inline-size; animation: open 180ms var(--ease); }

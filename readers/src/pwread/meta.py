@@ -142,6 +142,30 @@ def prompt_context(meta: dict | None) -> str:
     """The paragraph handed to the model, or '' when there is nothing to say."""
     if not meta:
         return ""
+    return _photo_facts(meta) + seen_context(meta.get("seen"))
+
+
+def seen_context(seen) -> str:
+    """The items the user's phone read on this photo before, with the names the user split them by."""
+    rows = []
+    for s in seen or []:
+        name = str(s.get("d") or "").replace("\n", " ").strip()[:80]
+        try:
+            amount = float(s.get("a"))
+        except (TypeError, ValueError):
+            continue
+        if name:
+            rows.append(f"- {name}: {amount:.2f}")
+    if not rows:
+        return ""
+    return ("ITEMS THE PHONE READ BEFORE (a quick reading on the user's phone; the user split the bill by these names):\n"
+            + "\n".join(rows[:80]) + "\n"
+            "Read every item from the photo yourself: the photo decides the amounts and which items there are. "
+            "When an item on the photo is one of these, write its description exactly as written in this list, "
+            "so that the user's split stays on it. Never add an item that is not on the photo.\n\n")
+
+
+def _photo_facts(meta: dict) -> str:
     facts = []
     if meta.get("taken"):
         facts.append(f"photo taken: {meta['taken']}")
