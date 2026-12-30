@@ -6,7 +6,7 @@ import { money } from './format.ts';
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
 import { moreChips, moreFilter, removeMore } from '#lib/more-filters.ts';
-import { type Fetching, BridgeEvents, invalidate, uploadBill, billPhoto, smallPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
+import { type Fetching, BridgeEvents, invalidate, uploadBill, billPhoto, smallPhoto, turnBillPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { answered, answerText, type Answer, type Delivery, type Target } from './receipts/delivery.ts';
 import { kindOf, mainBill, needsLink, type KindId } from './receipts/kinds.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
@@ -17,6 +17,7 @@ import { csvFileName, download, toCsv } from '#lib/csv.ts';
 import * as device from '#lib/device.ts';
 import { isPdf } from '#lib/pdf.ts';
 import { looks } from '#lib/read/looks.svelte.ts';
+import { splits } from '#lib/read/splits.svelte.ts';
 import { limitTotal } from '#lib/bills/pools.ts';
 import { filterByPicks, togglePick, type Pick } from '#lib/categories.ts';
 
@@ -309,7 +310,7 @@ class Store {
 	/** Payments whose category the local model picked, or wants to change. */
 	aiWaiting: Any[] = $derived(this.transactions.filter((t: Any) => t.ai));
 	/** The model's run, while it works. */
-	aiRun: { running: boolean; done: number; total: number } | null = $state(null);
+	aiRun: { running: boolean; done: number; total: number; /** What it writes now, and which model writes. */ says?: string; model?: string } | null = $state(null);
 	/** Payments asked about by hand, until the answer is here. */
 	aiAsking: Record<string, boolean> = $state({});
 	toLink: number = $derived((this.snap?.receipts ?? []).filter(needsLink).length);
@@ -356,6 +357,7 @@ class Store {
 
 	init() {
 		void looks.check();
+		void splits.read();
 		this.stopped = false; // the login page stops the store before the first login
 		// Data saved on this device first (device.ts), then the server.
 		Promise.all([device.getSaved(SNAP_KEY), device.getSaved('savedAt'), this.restoreSmall()]).then(([cached, at]) => {
@@ -558,6 +560,7 @@ class Store {
 		this.stopped = true;
 		this.source?.close();
 		looks.clear();
+		splits.clear();
 		this.snap = null;
 		this.etag = null;
 		this.banks = [];
@@ -1080,7 +1083,7 @@ class Store {
 		}
 	}
 	private aiProgress(run: Any) {
-		this.aiRun = run.running ? { running: true, done: run.done, total: run.total } : null;
+		this.aiRun = run.running ? { running: true, done: run.done, total: run.total, says: run.says ?? '', model: run.model ?? '' } : null;
 		const back = Object.keys(this.aiAsking).filter((i) => run.answers?.[i] || !run.running);
 		if (!back.length) return;
 		const got = back.map((i) => run.answers?.[i]);
@@ -1411,9 +1414,11 @@ class Store {
 		this.write(['receipt-confirm', id], this.patchReceipt(id, { state: 'linked', transactionId: txnId, suggestedTxn: null, needsReview: false }));
 	}
 	/** Category and people per bill item (bill.assign). picks: one per line, 1-based. */
-	assignReceipt(id: string, picks: { line: number; category: string; subcategory: string; people: string[]; me: boolean; mode?: string; values?: Record<string, number> }[], whole: Any = null) {
+	assignReceipt(id: string, picks: { line: number; category: string; subcategory: string; people: string[]; me: boolean; mode?: string; values?: Record<string, number> }[], whole: Any = null, extras?: 'equal' | 'percent') {
+		// Not said: what the bill has.
+		const how = extras ?? this.receipts.find((r: Any) => r.id === id)?.assignExtras ?? 'percent';
 		const assign = Object.fromEntries(picks.map((p) => [p.line, { category: p.category, subcategory: p.subcategory, people: p.people, me: p.me, ...(p.mode ? { mode: p.mode, values: p.values } : {}) }]));
-		return this.write(['receipt-assign', id, JSON.stringify(picks), ...(whole ? [JSON.stringify(whole)] : [])], this.patchReceipt(id, { assign, assignWhole: whole, assignFresh: true }));
+		return this.write(['receipt-assign', id, JSON.stringify(picks), JSON.stringify(whole ?? null), how], this.patchReceipt(id, { assign, assignWhole: whole, assignExtras: how, assignFresh: true }));
 	}
 	/** The payment's category, trip and note, set on the bill (all of it, each time). */
 	planReceipt(id: string, plan: { category: string; subcategory: string; tripId: string | null; note: string }) {
@@ -1485,11 +1490,19 @@ class Store {
 	}
 	/** Where a receipt's photo is shown from. */
 	photoUrl(id: string): string {
-		return billPhoto(id);
+		return billPhoto(id, this.snap?.photoTurns?.[id]);
+	}
+	/** The user turned a photo by `by` degrees from how it shows now: every device shows it so from now on. */
+	async turnPhoto(id: string, by: number) {
+		try {
+			await turnBillPhoto(id, ((this.snap?.photoTurns?.[id] ?? 0) + by) % 360);
+		} catch (e) {
+			this.toast((e as Error).message, 'debit');
+		}
 	}
 	/** For lists and small tiles: the photo itself can have many MB. */
 	smallPhotoUrl(id: string): string {
-		return smallPhoto(id);
+		return smallPhoto(id, this.snap?.photoTurns?.[id]);
 	}
 	/** Where one item's photo is shown from (`line` counts from 1, as the items do). */
 	/** The film's poster, cut out of a ticket's photo: the picture number that no item has. */
@@ -1637,6 +1650,7 @@ class Store {
 						await device.dropOut(x.id);
 						if (up.here) looks.drop(x.id);
 						else looks.move(x.id, up.file);
+						await splits.move(x.id, up.file);
 						return up;
 					});
 					if (!d) continue;
@@ -1669,6 +1683,7 @@ class Store {
 	async dropWaiting(id: string) {
 		await device.alone(() => device.dropOut(id));
 		looks.drop(id);
+		await splits.drop(id);
 		await this.readOutbox();
 	}
 	/** The server's id of the bill; '' when the photo waits on this device; null when it failed. */
@@ -1683,7 +1698,8 @@ class Store {
 			if (quiet) return d.file ?? null;
 			// Pennywise 2 links the bill to `linkTo` as it saves it: nothing to remember here.
 			this.toast(
-				d.here ? (linkTo ? 'This photo was here already. It is linked to this payment now.' : 'This photo is here already. Nothing was added.')
+				d.other ? 'This photo is the bill of another payment already. It was not added or read again.'
+				: d.here ? (linkTo ? 'This photo was here already. It is linked to this payment now.' : 'This photo is here already. Nothing was added.')
 				: d.scanning
 					? linkTo ? 'Photo saved and linked to this payment. Reading it now.' : 'Photo saved. Reading it now.'
 					: 'Photo saved. The receipt reader is not set up, so it is not read yet.',

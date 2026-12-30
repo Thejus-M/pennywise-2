@@ -36,7 +36,8 @@
 {:else if store.aiRun && !store.anyFetching}
 	<div class="line ai" role="status" aria-live="polite" transition:rise={{ y: 10, scale: 0.96, duration: 260 }}>
 		<span class="pulse"></span>
-		AI is looking at your payments{store.aiRun.total ? ` · ${store.aiRun.done} of ${store.aiRun.total}` : '…'}
+		<span class="aiw">AI is looking at your payments{store.aiRun.total ? ` · ${store.aiRun.done} of ${store.aiRun.total}` : '…'}
+			{#if store.aiRun.says}<small>{store.aiRun.says.replace(/\s+/g, ' ').slice(-46)}</small>{/if}</span>
 	</div>
 {/if}
 
@@ -74,6 +75,7 @@
 		}
 	}
 	/* The user has to read and use this one: it stands in the page and wraps. */
+	.aiw small { display: block; max-width: min(320px, 70vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; font-size: 11px; color: var(--dim-3, var(--dim-2)); }
 	.line.room {
 		position: static;
 		transform: none;

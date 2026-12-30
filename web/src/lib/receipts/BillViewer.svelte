@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { photoInfoUrl } from '#lib/p2/bridge.ts';
 	import { openTransaction } from '#lib/open.ts';
 	import Segment from '#lib/ui/Segment.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -51,7 +52,9 @@
 	/** Other photos of the same payment: a UPI screen or a dashboard beside the bill. */
 	const others = $derived<any[]>(receipt?.transactionId ? (store.receiptsByTxn[receipt.transactionId] ?? []).filter((r: any) => r.id !== receipt.id) : []);
 	const waiting = $derived(receipt?.state === 'unmatched' && !receipt?.scanning);
-	const canSplit = $derived(!!kind.split && items.length > 0 && (txn ? txn.amount < 0 : waiting));
+	/** The screen of a UPI app has no items: its whole amount is split, on the page of the payment. */
+	const wholeOnly = $derived(kind.id === 'upi' && !items.length && Number(receipt?.total ?? txn?.amount) !== 0);
+	const canSplit = $derived(!!kind.split && (items.length > 0 || wholeOnly) && (txn ? txn.amount < 0 : waiting));
 	const title = $derived((receipt && kindTitle(receipt)) || (txn ? M.transactionDisplayName(txn, store.merchantNames) : '') || (receipt?.readState === 'failed' ? 'Unread bill' : 'Bill'));
 	const rs = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.abs(Number(n))));
 	// Side by side already on a tablet or a phone held sideways, where the rest of the app is still the phone one.
@@ -189,7 +192,7 @@
 		showInfo = !showInfo;
 		const id = photo;
 		if (showInfo && !info) {
-			const got = await fetch(store.photoUrl(id) + '/info', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+			const got = await fetch(photoInfoUrl(id), { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 			if (photo === id) info = got ?? false;
 		}
 	}
@@ -235,6 +238,7 @@
 	const loose = $derived(photos.length > 1 ? (photo !== receipt?.id ? photo : photos.length === 2 ? photos[1] : '') : '');
 	function toggleSplit() {
 		sure(() => {
+			if (wholeOnly) return leave(txn ? `/split/${txn.id}` : `/split/photo/${receipt.id}`);
 			splitting = !splitting;
 			arrange = false;
 			showBill();
@@ -259,7 +263,7 @@
 			? []
 			: [
 					...(items.length && kind.category ? [{ icon: 'tag' as const, label: 'Find the categories again', run: () => void store.findCategories(receipt.id) }] : []),
-					...(hasPhoto ? [{ icon: 'image' as const, label: 'Read the photo again', ask: 'Your edits will be replaced. Read again?', run: () => void store.rereadReceipt(receipt.id) }] : [])
+					...(hasPhoto ? [{ icon: 'image' as const, label: 'Read the photo again', ask: 'Hold: your edits are replaced', run: () => void store.rereadReceipt(receipt.id) }] : [])
 				]
 	);
 	const finding = $derived(!!receipt && store.finding.includes(receipt.id));
@@ -283,7 +287,7 @@
 						: []),
 					...(loose ? [{ icon: 'unlink' as const, label: photo === loose ? 'Separate this photo' : 'Separate the second photo', run: () => { shot = 0; void store.separatePage(loose); } }] : []),
 					...(kind.joins && !receipt.scanning && receipt.state !== 'ignored' && (!delivery || delivery.state === 'not_online') ? [{ icon: 'truck' as const, label: 'Wait for delivery', run: () => void store.setDelivery(txn ? { txnId: txn.id } : { billId: receipt.id }, 'wait') }] : []),
-					{ icon: 'trash' as const, label: 'Remove', ask: 'Tap again to remove it', danger: true, run: remove }
+					{ icon: 'trash' as const, label: 'Remove', ask: 'Hold to remove it', danger: true, run: remove }
 				]
 	);
 	function remove() {
@@ -519,7 +523,7 @@
 			<div class="panes fold-{hasPhoto ? folded : 'photo'}" class:nophoto={!hasPhoto} class:both={!wide && hasPhoto && tab === 'both'} style="--pw: {paneW}px; --ph: {share * 100}%">
 				{#if hasPhoto && (wide ? folded !== 'photo' : tab !== 'bill')}
 					<section class="photo-pane" aria-label="Photo">
-						<PhotoPane src={store.photoUrl(photo)} count={photos.length} at={photos.indexOf(photo)} onat={showPhoto} alt="Photo of the bill from {title}">
+						<PhotoPane src={store.photoUrl(photo)} count={photos.length} at={photos.indexOf(photo)} onat={showPhoto} onturn={(by) => store.turnPhoto(photo, by)} alt="Photo of the bill from {title}">
 							{#snippet extra()}
 								{#if wide}
 									<IconBtn icon="info" label="Photo info" on={showInfo} onclick={toggleInfo} />

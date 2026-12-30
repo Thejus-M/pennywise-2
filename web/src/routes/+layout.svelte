@@ -20,6 +20,7 @@
 	import Rail from '#lib/shell/Rail.svelte';
 	import Activity from '#lib/shell/Activity.svelte';
 	import * as uiTime from '#lib/ui-time.ts';
+	import HeldSplits from '#lib/receipts/HeldSplits.svelte';
 	import BillDock from '#lib/shell/BillDock.svelte';
 	import FetchDock from '#lib/shell/FetchDock.svelte';
 	import LoginDialog from '#lib/shell/LoginDialog.svelte';
@@ -255,7 +256,8 @@
 	</div>
 	{#if !store.wide}<TabBar />{/if}
 	<FetchDock />
-	<BillDock />
+	<HeldSplits />
+		<BillDock />
 	<LoginDialog />
 	{#if store.viewerId}<BillViewer />{/if}
 	<CommandPalette />

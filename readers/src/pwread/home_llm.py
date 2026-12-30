@@ -6,7 +6,7 @@ busy with another job, the request too long, a photo for a model that cannot see
 - Set up with a folder (PW_LLM_DIR, or ~/.config/home-llm) that holds `url` and `key`.
 - Only a private address of the home network is accepted, no proxy is used and no redirect is followed:
   bank text must not leave the house.
-- The server has one slot. A call between two calls of another job would throw away what the server
+- The server has one slot or more. A call between two calls of another job would throw away what the server
   keeps of that job, so the slot must be idle for QUIET seconds first. A busy server is waited for
   (WAIT), because it is faster than this computer; after one wait for nothing, not again for a while.
 """
@@ -34,7 +34,9 @@ READS_PHOTOS = "qwen3.5"  # Gemma E4B had 9 of 12 totals right, both Qwen3.5 all
 TIMEOUT = 600         # seconds without one word
 CHARS_A_TOKEN = 3
 
-_last_task = None     # the slot's job number after our last call: nobody came in between
+_ours: set = set()    # the slots' job numbers after our last calls: nobody came in between
+AT = 0                # the slot to look at first, so that two readers that start together take two slots
+ON_TASK = None        # is told each such number, for the next reader (run.py)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -77,8 +79,25 @@ def sees(props: dict) -> bool:
     return bool((props.get("modalities") or {}).get("vision")) and name.startswith(READS_PHOTOS)
 
 
-def _slot(setup) -> dict:
-    return _get(setup, "/slots")[0]
+def _slot(setup, n: int | None = None) -> dict:
+    """Slot `n`; else the one to use now: a free one first."""
+    slots = _get(setup, "/slots")
+    if n is not None:
+        return next(s for s in slots if s.get("id", 0) == n)
+    slots = slots[AT % len(slots):] + slots[:AT % len(slots)]
+    return next((s for s in slots if not s.get("is_processing")), slots[0])
+
+
+def places() -> tuple[int, int]:
+    """How many photos can be read at the same time (its slots, or 1 for this computer), and how many slots work now."""
+    setup = _setup()
+    try:
+        if not (ON and setup and sees(_get(setup, "/props"))):
+            return 1, 0
+        slots = _get(setup, "/slots")
+        return max(1, len(slots)), sum(bool(s.get("is_processing")) for s in slots)
+    except _GONE:
+        return 1, 0
 
 
 def _free(setup) -> dict | None:
@@ -87,12 +106,12 @@ def _free(setup) -> dict | None:
     if slot.get("is_processing"):
         return None
     task = slot.get("id_task")
-    if _last_task is not None and task == _last_task:
+    if task is not None and task in _ours:
         return slot
     end = time.monotonic() + QUIET
     while time.monotonic() < end:
         time.sleep(LOOK_EVERY)
-        slot = _slot(setup)
+        slot = _slot(setup, slot.get("id", 0))
         if slot.get("is_processing") or slot.get("id_task") != task:
             return None
     return slot
@@ -126,13 +145,14 @@ def up() -> bool:
 
 
 def answer(prompt: str, images: list[str] | None = None, num_predict: int = 2000, think: bool = False,
-           on_text=None, on_start=None, on_wait=None) -> dict | None:
+           on_text=None, on_start=None, on_wait=None, on_look=None) -> dict | None:
     """{"text", "model", "stats", "capped"} (stats named as Ollama names them), or None. `images`: base64 JPEG.
     `think` is off: the 9B model was as good without it as the local one with it (6 of 8 on made-up
     payments, 2026-12-25), and it writes only about 6 words a second.
     `on_wait()`: another job uses it, and we wait. `on_start(model)`: the server took the question.
+    `on_look(done, of)`: how many tokens of the question, with its photo, it has looked at.
     `on_text(kind, piece)`: each piece as it comes, kind "thinking" or "answer"."""
-    global _last_task, why
+    global why
     why = "away"
     setup = _setup()
     if not setup or not ON:
@@ -154,7 +174,7 @@ def answer(prompt: str, images: list[str] | None = None, num_predict: int = 2000
         content = prompt if not images else [{"type": "text", "text": prompt}] + [
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b}} for b in images]
         body = {"messages": [{"role": "user", "content": content}], "temperature": 0, "max_tokens": num_predict,
-                "stream": True, "response_format": {"type": "json_object"},
+                "stream": True, "return_progress": True, "id_slot": slot.get("id", 0), "response_format": {"type": "json_object"},
                 "chat_template_kwargs": {"enable_thinking": bool(think)}}
         req = urllib.request.Request(setup[0] + "/v1/chat/completions", data=json.dumps(body).encode(), headers={
             "Authorization": "Bearer " + setup[1], "Content-Type": "application/json"})
@@ -169,6 +189,9 @@ def answer(prompt: str, images: list[str] | None = None, num_predict: int = 2000
                 if m.get("error"):
                     return None
                 times = m.get("timings") or times
+                p = m.get("prompt_progress")
+                if on_look and isinstance(p, dict) and p.get("total"):
+                    on_look(int(p.get("processed") or 0), int(p["total"]))
                 for c in m.get("choices") or []:
                     reason = c.get("finish_reason") or reason
                     d = c.get("delta") or {}
@@ -187,8 +210,11 @@ def answer(prompt: str, images: list[str] | None = None, num_predict: int = 2000
     except _GONE:
         return None
     try:
-        _last_task = _slot(setup).get("id_task")
-    except _GONE:
-        _last_task = None
+        task = _slot(setup, slot.get("id", 0)).get("id_task")
+        _ours.add(task)
+        if ON_TASK and task is not None:
+            ON_TASK(task)
+    except (*_GONE, StopIteration):
+        pass
     why = ""
     return {"text": "".join(text), "model": model + " (home server)", "stats": stats, "capped": reason == "length"}

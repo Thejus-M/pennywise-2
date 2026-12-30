@@ -357,7 +357,7 @@ impl Registry {
     }
 
     /// Lock the vaults nobody used for `idle`, except the ones `busy` with a
-    /// bank fetch (which has its own time limit).
+    /// bank fetch or with photos to read (each has its own time limit).
     pub(crate) fn sweep(&self, idle: Duration, busy: impl Fn(&str) -> bool) -> usize {
         let stale: Vec<Arc<Entry>> = {
             let mut map = self.lock_map();

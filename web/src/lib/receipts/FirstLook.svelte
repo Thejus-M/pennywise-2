@@ -3,13 +3,16 @@
 	// the total and the payment that fits. The user can link that payment; nothing else is saved from here.
 	import { store, M } from '#lib/store.svelte.ts';
 	import type { Look } from '#lib/read/looks.svelte.ts';
+	import { splits } from '#lib/read/splits.svelte.ts';
 	import { NO_READER } from '#lib/read/here.ts';
 	import { lookWords } from './first-look.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 
-	let { look, linked = '', shop = true, onlink }: {
+	let { look, id = '', linked = '', shop = true, onlink }: {
 		look: Look | undefined;
+		/** The photo: its items can be shared out now. */
+		id?: string;
 		/** The payment that the user picked. */
 		linked?: string;
 		/** Say the shop too (left out where it is the title already). */
@@ -18,6 +21,7 @@
 		onlink?: (txn: string) => void;
 	} = $props();
 	const w = $derived(lookWords(look));
+	const held = $derived(splits.at[id]);
 	const t = $derived.by(() => {
 		const id = linked || look?.first?.payment;
 		return id ? store.transactions.find((x: any) => x.id === id) : null; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -29,6 +33,9 @@
 		{#if look.state === 'done'}{#if shop && look.first?.shop}<b>{look.first.shop}</b>{/if}<span>{w.facts}{w.facts ? ' · ' : ''}<i>first look, not checked</i></span>
 		{:else}<span>{w.text}</span>{/if}
 	</p>
+{/if}
+{#if id && (held || look?.paper?.items.length)}
+	<div><Button kind="tonal" href="/split/photo/{id}"><Icon name="users" size={16} /> {held ? `Your split · ${held.draft.people.length + 1} people` : `Split ${look!.paper!.items.length} ${look!.paper!.items.length === 1 ? 'item' : 'items'}`}</Button></div>
 {/if}
 {#if t && onlink}
 	<div class="pay">

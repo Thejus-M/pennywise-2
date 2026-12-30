@@ -81,9 +81,10 @@ it('saves the people picked now as a group, and asks before it deletes one', () 
 	i.value = 'Office'; i.dispatchEvent(new Event('input', { bubbles: true })); flushSync();
 	(host.querySelector('.naming button') as HTMLElement).click(); flushSync();
 	expect(save).toHaveBeenCalledWith('Office', ['Friend 1', 'Friend 2']);
+	// A tap only says so; the second click of a screen reader, or a hold, does it.
 	tap('Edit'); tap('Flat');
 	expect(drop).not.toHaveBeenCalled();
-	tap('Delete Flat?');
+	tap('Hold to delete Flat');
 	expect(drop).toHaveBeenCalledWith('Flat');
 	p.close();
 });

@@ -169,7 +169,7 @@
 					<span class="status {t.status}">{t.status === 'now' ? 'On now' : t.status === 'planned' ? 'Planned' : 'Done'}</span>
 					<Menu items={[
 						{ icon: 'pencil', label: 'Edit trip and budget', run: () => (editing = true) },
-						{ icon: 'trash', label: 'Delete trip', ask: 'Delete it? Press again', danger: true, run: del }
+						{ icon: 'trash', label: 'Delete trip', ask: 'Hold to delete it', danger: true, run: del }
 					]} />
 				{/snippet}
 			</PageHeader>

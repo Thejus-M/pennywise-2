@@ -46,6 +46,7 @@ it('a name in other letters on a waiting bill is the same person in the list', (
 	expect(checked).toEqual([['Asha', true]]);
 });
 import * as S from '../split/state.ts';
+import { join, start } from '../split/test_help.ts';
 
 import ItemSplit from '../receipts/ItemSplit.svelte';
 const chips = () => [...document.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '');
@@ -65,7 +66,7 @@ it('the full name of a person on the bill and Enter keeps them on their items (a
 });
 it('ItemSplit: a new name that is typed before Done is on the item', () => {
 	snap({ people: [] }); const l = [{ line: 1, description: 'Tea', amount: 100 }] as any;
-	c = mount(ItemSplit, { target: document.body, props: { draft: S.load(null, l), rowKey: 1, amount: 100, title: 'Tea' } }); flushSync();
+	c = mount(ItemSplit, { target: document.body, props: { draft: start(null, l), rowKey: 1, amount: 100, title: 'Tea' } }); flushSync();
 	btn('+ Add').click(); flushSync(); type('Meera');
 	btn('Done').click(); flushSync();
 	expect(chips().some((x) => x.includes('Meera'))).toBe(true);

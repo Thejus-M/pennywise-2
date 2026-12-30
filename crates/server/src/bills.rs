@@ -13,7 +13,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use pennywise_store::{bill, bill_page, delivery, photo_fact};
+use pennywise_store::{bill, bill_page, delivery, photo_fact, photo_turn};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::process::Stdio;
@@ -55,6 +55,8 @@ pub struct Live {
     /// Tokens of the question with its photo (about), and of the answer so far.
     tokens_in: u64,
     tokens: u64,
+    /// Tokens of the question that the model has looked at, of all of them.
+    looked: (u64, u64),
 }
 
 impl Live {
@@ -70,17 +72,16 @@ impl Live {
             // It waits for the server at home: another job uses that.
             Some("home") => "home",
             Some("prompt") => "prompt",
+            Some("look") => {
+                self.looked = (
+                    m["done"].as_u64().unwrap_or(0),
+                    m["of"].as_u64().unwrap_or(0),
+                );
+                return;
+            }
             Some("think") => {
                 self.tokens += 1;
-                self.thought
-                    .push_str(m["said"].as_str().unwrap_or_default());
-                if self.thought.len() > 2 * THOUGHT_MAX {
-                    let mut at = self.thought.len() - THOUGHT_MAX;
-                    while !self.thought.is_char_boundary(at) {
-                        at += 1;
-                    }
-                    self.thought.drain(..at);
-                }
+                self.says(m["said"].as_str().unwrap_or_default());
                 "think"
             }
             _ => return,
@@ -102,17 +103,31 @@ impl Live {
                 .collect();
             self.tokens_in = m["tokens_in"].as_u64().unwrap_or(0);
             self.tokens = 0;
+            self.looked = (0, 0);
             self.thought.clear();
             if self.job == "retry" {
                 self.text.clear();
             }
         }
     }
+    /// The model's words beside the bill's own text: the newest ones are kept.
+    fn says(&mut self, t: &str) {
+        self.thought.push_str(t);
+        if self.thought.len() > 2 * THOUGHT_MAX {
+            let mut at = self.thought.len() - THOUGHT_MAX;
+            while !self.thought.is_char_boundary(at) {
+                at += 1;
+            }
+            self.thought.drain(..at);
+        }
+    }
     fn chunk(&mut self, t: &str) {
         self.at("write");
         self.tokens += 1;
-        // The categories come after the bill: they are not a part of its text.
-        if self.job != "classify" && self.text.len() + t.len() <= LIVE_TEXT_MAX {
+        // The categories come after the bill, and the place of a display before it: not a part of its text.
+        if matches!(self.job.as_str(), "classify" | "display" | "kind" | "same") {
+            self.says(t);
+        } else if self.text.len() + t.len() <= LIVE_TEXT_MAX {
             self.text.push_str(t);
         }
     }
@@ -126,6 +141,63 @@ pub(crate) fn one_waits(st: &AppState) -> bool {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .values()
         .any(|l| l.stage == "waiting")
+}
+
+/// Photos of this vault wait for the reader or are with it: the vault stays open for them, also when
+/// the app is closed on every device.
+pub(crate) fn pending(st: &AppState, vault_id: &str) -> bool {
+    st.inner
+        .bill_live
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+        .any(|l| l.vault == vault_id && l.stage != "failed")
+}
+
+/// So many photos can be read at the same time now (a reader says it when it is ready): all places but
+/// the `busy` ones that no photo of ours uses, because another program works there.
+fn places(st: &AppState, all: usize, busy: usize) {
+    let mut now = st
+        .inner
+        .places
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ours = now.saturating_sub(st.inner.readers.available_permits());
+    let n = all.saturating_sub(busy.saturating_sub(ours)).clamp(1, 4);
+    if n > *now {
+        st.inner.readers.add_permits(n - *now);
+        st.inner.prepared.add_permits(n - *now);
+        *now = n;
+    }
+    // Fewer: only a turn that is free goes away now, the others at the next look.
+    while *now > n {
+        let (Ok(a), Ok(b)) = (
+            st.inner.readers.try_acquire(),
+            st.inner.prepared.try_acquire(),
+        ) else {
+            break;
+        };
+        a.forget();
+        b.forget();
+        *now -= 1;
+    }
+}
+
+/// Work on pictures that nobody waits for: it goes on when no photo waits or is read.
+async fn after_the_photos(st: &AppState) {
+    loop {
+        let any = st
+            .inner
+            .bill_live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|l| l.stage != "failed");
+        if !any {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
 }
 
 const LIVE_TEXT_MAX: usize = 256 * 1024;
@@ -206,6 +278,7 @@ pub async fn live(
         "stage": l.stage, "text": l.text, "place": place, "of": mine.len(), "behind": behind,
         "step": l.step, "seconds": l.since.elapsed().as_secs(), "job": l.job, "model": l.model, "home": l.home, "why": l.why,
         "tokens_in": l.tokens_in, "tokens": l.tokens, "thought": l.thought,
+        "looked": l.looked.0, "look_of": l.looked.1,
     })))
 }
 
@@ -277,24 +350,27 @@ pub async fn upload(
         .map_err(|_| ApiError::invalid("the photo is larger than 12 MB"))?;
     let mime =
         sniff(&bytes).ok_or_else(|| ApiError::invalid("a bill is a JPEG, PNG or WebP photo"))?;
-    let (id, new) = db
+    let ((id, new), other) = db
         .with(move |v| {
+            let mut other = false;
+            let got: ApiResult<(String, bool)> = (|| {
             let blob = bill::put_photo(&v.blobs, &bytes, mime)?;
             photo_fact::keep(&v.blobs, &blob, &photo_fact::read(&bytes), came)?;
-            // The very same photo again: the bill that is here already is meant, unless it is the
-            // bill of another payment. An import (`read=0`) brings its own reading: always a bill of its own.
+            // The very same photo again: the bill that is here already is meant. An import (`read=0`) brings its own reading: always a bill of its own.
             if q.page_of.is_none()
                 && q.read != Some(0)
                 && let Some((id, txn)) = pennywise_store::bill_copy::of_photo(&v.main, &blob)?
             {
                 match (&q.txn, &txn) {
-                    (None, _) => return Ok((id, false)),
-                    (Some(a), Some(b)) if a == b => return Ok((id, false)),
                     (Some(a), None) => {
                         UserDb::server_cmd(v, "bill.link", &json!({ "id": id, "txn_id": a }))?;
                         return Ok((id, false));
                     }
-                    _ => {}
+                    // Also when it is the bill of another payment: the same photo is never read again.
+                    _ => {
+                        other = q.txn.is_some() && q.txn != txn;
+                        return Ok((id, false));
+                    }
                 }
             }
             // The rest of a PDF sent again after a break: a page that this bill has stays one page.
@@ -319,6 +395,8 @@ pub async fn upload(
                 }
             }
             Ok((id, true))
+            })();
+            Ok((got?, other))
         })
         .await?;
     db.changed().await;
@@ -330,7 +408,7 @@ pub async fn upload(
     if new && q.read != Some(0) {
         spawn_read(st, db, id.clone());
     }
-    Ok(Json(json!({ "id": id, "here": !new })))
+    Ok(Json(json!({ "id": id, "here": !new, "other": other })))
 }
 
 /// `POST /api/v1/bills/{id}/read`: read a bill again (after a failure, or a
@@ -448,10 +526,75 @@ pub async fn categories(
 
 /// `GET /api/v1/bills/{id}/photo`.
 pub async fn photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Response> {
-    let (mime, bytes) = db
-        .read(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
+    let ((mime, bytes), turn) = db
+        .read(move |v| {
+            let p = bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found)?;
+            Ok((p, turn_of(v, &id)?))
+        })
         .await?;
-    Ok(picture(&mime, bytes))
+    upright(&mime, bytes, turn).await
+}
+
+fn turn_of(v: &pennywise_store::vault::Vault, id: &str) -> ApiResult<u16> {
+    Ok(match photo_turn::blob(&v.main, id)? {
+        Some(b) => photo_turn::of(&v.blobs, &b)?.unwrap_or(0),
+        None => 0,
+    })
+}
+
+/// The picture as it is shown: turned upright when it lies on its side or on its head.
+async fn upright(mime: &str, bytes: Vec<u8>, turn: u16) -> ApiResult<Response> {
+    if turn == 0 {
+        return Ok(picture(mime, bytes));
+    }
+    let _two = BIG.acquire().await;
+    let (bytes, turned) = tokio::task::spawn_blocking(move || {
+        let t = opened(&bytes).and_then(|i| {
+            let i = match turn {
+                90 => i.rotate90(),
+                180 => i.rotate180(),
+                _ => i.rotate270(),
+            };
+            jpeg(i, 92)
+        });
+        (bytes, t)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?;
+    Ok(match turned {
+        Some(j) => picture("image/jpeg", j),
+        None => picture(mime, bytes),
+    })
+}
+
+#[derive(Deserialize)]
+pub struct Turn {
+    /// Clockwise degrees from the photo as it was sent: 0, 90, 180 or 270.
+    #[serde(default)]
+    turn: Option<i64>,
+}
+
+/// `POST /api/v1/bills/{id}/turn`: the user turned the photo; it stays that way up on every device.
+pub async fn turn(
+    db: UserDb,
+    Path(id): Path<String>,
+    Json(t): Json<Turn>,
+) -> ApiResult<Json<Value>> {
+    let said = t.turn;
+    db.with(move |v| {
+        // Another user's bill is not found, whatever the body says.
+        let blob = photo_turn::blob(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
+        let turn = t
+            .turn
+            .ok_or_else(|| ApiError::invalid("say how far to turn it"))?;
+        match photo_turn::keep(&v.blobs, &blob, turn, true)? {
+            true => Ok(()),
+            false => Err(ApiError::invalid("a photo turns by 90 degrees")),
+        }
+    })
+    .await?;
+    db.changed().await;
+    Ok(Json(json!({ "turn": said })))
 }
 
 /// `GET /api/v1/bills/{id}/photo/small`: the photo for a list. It is made one time and kept in the vault.
@@ -460,28 +603,30 @@ pub async fn small_photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Respon
     // A page asks for dozens of these at once: two at a time, so that its lists always find a reader.
     static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let turn = READS.acquire().await;
-    let (blob, jpeg) = db
-        .read(move |v| bill::small_photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found))
+    let ((blob, jpeg), way) = db
+        .read(move |v| {
+            let p = bill::small_photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found)?;
+            Ok((p, turn_of(v, &id2)?))
+        })
         .await?;
     if let Some(j) = jpeg.as_ref().filter(|j| !j.is_empty()) {
-        return Ok(picture("image/jpeg", j.clone()));
+        return upright("image/jpeg", j.clone(), way).await;
     }
     let (mime, bytes) = db
         .read(move |v| bill::photo(&v.main, &v.blobs, &id)?.ok_or_else(ApiError::not_found))
         .await?;
     drop(turn);
     if jpeg.is_some() {
-        return Ok(picture(&mime, bytes));
+        return upright(&mime, bytes, way).await;
     }
-    // A big photo takes tens of MB while it is open: two at a time.
-    static TWO: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    let _turn = TWO.acquire().await;
+    let two = BIG.acquire().await;
     let (bytes, small) = tokio::task::spawn_blocking(move || {
         let s = smaller(&bytes);
         (bytes, s)
     })
     .await
     .map_err(|_| ApiError::internal())?;
+    drop(two);
     let keep = small.clone().unwrap_or_default();
     // The answer does not wait for a save that is running.
     tokio::spawn(async move {
@@ -489,21 +634,43 @@ pub async fn small_photo(db: UserDb, Path(id): Path<String>) -> ApiResult<Respon
             .aside(move |v| Ok(bill::put_small(&v.blobs, &blob, &keep)?))
             .await;
     });
-    Ok(match small {
-        Some(j) => picture("image/jpeg", j),
-        None => picture(&mime, bytes),
-    })
+    match small {
+        Some(j) => upright("image/jpeg", j, way).await,
+        None => upright(&mime, bytes, way).await,
+    }
 }
+
+/// A big photo takes tens of MB while it is open: two at a time.
+static BIG: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// The widest and the highest a small copy may be: a tile of a phone with a sharp screen.
 const SMALL: (u32, u32) = (480, 960);
 
 /// A smaller JPEG of a photo, the right way up. None: it does not open, or it is small already.
 fn smaller(photo: &[u8]) -> Option<Vec<u8>> {
-    use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
     if photo.len() < 60_000 {
         return None;
     }
+    let i = opened(photo)?;
+    let i = if i.width() > SMALL.0 || i.height() > SMALL.1 {
+        i.thumbnail(SMALL.0, SMALL.1)
+    } else {
+        i
+    };
+    jpeg(i, 80).filter(|out| out.len() < photo.len())
+}
+
+fn jpeg(i: image::DynamicImage, quality: u8) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+        .encode_image(&i.into_rgb8())
+        .ok()?;
+    Some(out)
+}
+
+/// The picture of a photo, the way its Exif says. None: it does not open.
+fn opened(photo: &[u8]) -> Option<image::DynamicImage> {
+    use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
     let mut r = ImageReader::new(std::io::Cursor::new(photo))
         .with_guessed_format()
         .ok()?;
@@ -517,16 +684,7 @@ fn smaller(photo: &[u8]) -> Option<Vec<u8>> {
     let turn = d.orientation().ok()?;
     let mut i = DynamicImage::from_decoder(d).ok()?;
     i.apply_orientation(turn);
-    let i = if i.width() > SMALL.0 || i.height() > SMALL.1 {
-        i.thumbnail(SMALL.0, SMALL.1)
-    } else {
-        i
-    };
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80)
-        .encode_image(&i.into_rgb8())
-        .ok()?;
-    (out.len() < photo.len()).then_some(out)
+    Some(i)
 }
 
 /// The photo of a bill never changes, so the browser may keep it for a day.
@@ -668,6 +826,51 @@ fn looked(st: &AppState) -> std::sync::MutexGuard<'_, Vec<String>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Older photos: which way up is each one? Without a model, and only when no photo waits.
+async fn turn_old(st: &AppState, db: &UserDb) {
+    if st.cfg().reader.is_empty() {
+        return;
+    }
+    let ids = db
+        .with(|v| Ok(photo_turn::unknown(&v.main, &v.blobs, 2000)?))
+        .await
+        .unwrap_or_default();
+    for id in ids {
+        after_the_photos(st).await;
+        let (of, blob_of) = (id.clone(), id.clone());
+        // Locked meanwhile: the next visit goes on from here.
+        let Ok(Some((_, bytes))) = db
+            .with(move |v| Ok(bill::photo(&v.main, &v.blobs, &of)?))
+            .await
+        else {
+            return;
+        };
+        let req = format!(
+            "{}\n",
+            json!({ "t": "turn", "image_b64": data_encoding::BASE64.encode(&bytes) })
+        );
+        drop(bytes);
+        let turn = match run_reader(st, db, &id, req, "turn").await {
+            Ok(m) => m["turn"].as_i64().unwrap_or(0),
+            Err(_) => 0,
+        };
+        let _ = keep_turn(db, blob_of, turn).await;
+        if turn != 0 {
+            db.changed().await;
+        }
+    }
+}
+
+async fn keep_turn(db: &UserDb, id: String, turn: i64) -> ApiResult<()> {
+    db.with(move |v| {
+        if let Some(b) = photo_turn::blob(&v.main, &id)? {
+            photo_turn::keep(&v.blobs, &b, turn, false)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
 /// Look for copies, then cut the pictures of the older bills, one at a time and never beside the
 /// reader. Once for each vault while the server runs; a bill that was looked at
 /// is not looked at again.
@@ -690,6 +893,7 @@ fn crop_old(st: &AppState, db: &UserDb) {
         if let Ok(_turn) = st.inner.readers.acquire().await {
             same_photos(&st, &db, None).await;
         }
+        turn_old(&st, &db).await;
         dashboards_again(&st, &db).await;
         if st.cfg().cropper.is_empty()
             || !crate::tune::mine(&db).await.is_ok_and(|s| s.on("item_cut"))
@@ -866,10 +1070,11 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
                 bill::unread(&v.main)?,
                 bill_page::suggest(&v.main)?,
                 delivery::list(&v.main, today)?,
+                photo_turn::list(&v.main, &v.blobs)?,
             ))
         })
         .await?;
-    let (bills, unread, same_order, deliveries) = &*lists;
+    let (bills, unread, same_order, deliveries, turns) = &*lists;
     // A read the server never finished (it stopped, or the vault locked)
     // starts again.
     let stuck: Vec<String> = {
@@ -894,7 +1099,7 @@ pub async fn list(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
     crop_old(&st, &db);
     let same_order = with_adds(&st, &db, same_order.clone()).await?;
     Ok(Json(
-        json!({ "bills": bills, "same_order": same_order, "deliveries": deliveries }),
+        json!({ "bills": bills, "same_order": same_order, "deliveries": deliveries, "turns": turns }),
     ))
 }
 
@@ -931,6 +1136,7 @@ fn queue(st: &AppState, db: &UserDb, id: &str) -> bool {
             why: "",
             tokens_in: 0,
             tokens: 0,
+            looked: (0, 0),
         },
     );
     true
@@ -950,6 +1156,9 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
                 .remove(&id);
             db.changed().await;
             return;
+        }
+        if let Some(t) = outcome.as_ref().ok().and_then(|b| b["turn"].as_i64()) {
+            let _ = keep_turn(&db, id.clone(), t).await;
         }
         let (name, args) = match outcome {
             Ok(bill) => ("bill.read", bill_args(&id, bill)),
@@ -1004,6 +1213,9 @@ fn spawn_read(st: AppState, db: UserDb, id: String) {
         let shop = (kind == "bill" || kind == "movie") && !poster;
         let cut = shop && set.on("item_cut") && read && !st.cfg().cropper.is_empty();
         // No items (another kind of photo) is not a fault.
+        if cut {
+            after_the_photos(&st).await;
+        }
         if cut && let Ok(_turn) = st.inner.readers.acquire().await {
             let _ = crop(&st, &db, id).await;
         }
@@ -1056,21 +1268,18 @@ fn bill_args(id: &str, b: Value) -> Value {
 }
 
 async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String> {
-    let _turn = st
+    let _prepared = st
         .inner
-        .readers
+        .prepared
         .acquire()
         .await
         .map_err(|_| "the server is stopping".to_string())?;
-    live_set(st, id, |l| {
-        (l.stage, l.since) = ("reading", std::time::Instant::now())
-    });
     // The same picture is here already, in another file: nothing to read.
     if first_read(db, id).await && same_photos(st, db, Some(id)).await {
         return Err(HERE_ALREADY.into());
     }
     let id2 = id.to_string();
-    let (photo, cats, kind, taken, weak) = db
+    let (photo, cats, kind, taken, weak, turn) = db
         .with(move |v| {
             let p = bill::photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found)?;
             let kind = pennywise_store::bill_kind::chosen(&v.main, &id2)?;
@@ -1082,7 +1291,18 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(pennywise_store::Error::from)?;
-            Ok((p, bill::reader_categories(&v.main)?, kind, taken, weak))
+            let turn = match photo_turn::blob(&v.main, &id2)? {
+                Some(b) => photo_turn::chosen(&v.blobs, &b)?,
+                None => None,
+            };
+            Ok((
+                p,
+                bill::reader_categories(&v.main)?,
+                kind,
+                taken,
+                weak,
+                turn,
+            ))
         })
         .await
         .map_err(|_| "the bill is no longer there".to_string())?;
@@ -1092,13 +1312,14 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         _ => "bill.jpg",
     };
     let mut req = json!({
-        "t": "read", "name": ext, "categories": cats, "kind": kind, "taken": taken, "weak": weak,
+        "t": "read", "name": ext, "categories": cats, "kind": kind, "taken": taken, "weak": weak, "turn": turn, "hold": true,
         "image_b64": data_encoding::BASE64.encode(&photo.1),
     })
     .to_string();
     req.push('\n');
     drop(photo);
-    let mut read = run_reader(st, db, id, req, "bill").await?;
+    let mut turn = None;
+    let mut read = run_reader_held(st, db, id, req, "bill", Some(&mut turn)).await?;
     // One more photo of a bill: which of its lines are on the bill already.
     let (id2, details) = (id.to_string(), read.clone());
     let ask = db
@@ -1111,9 +1332,13 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         })
         .await;
     if let Ok(Some((main, ask))) = ask {
+        if turn.is_none() {
+            turn = st.inner.readers.acquire().await.ok();
+        }
         let names = same_names(st, db, id, &ask).await.unwrap_or_default();
         read["same_lines"] = json!({ "main": main, "names": names });
     }
+    drop(turn);
     Ok(read)
 }
 
@@ -1249,11 +1474,13 @@ async fn first_read(db: &UserDb, id: &str) -> bool {
 
 /// Is a photo here already, in another file (sent again, or brought from the old Pennywise)? The copy
 /// goes away by itself. `only`: this bill; else every bill whose photo was never looked at. True when
-/// `only` was the copy. The caller holds the reader's turn.
+/// `only` was the copy. One at a time: two photos of one picture must not both go.
 async fn same_photos(st: &AppState, db: &UserDb, only: Option<&str>) -> bool {
     if db.demo || st.cfg().reader.is_empty() {
         return false;
     }
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
     let one = only.map(str::to_string);
     let list = db
         .with(move |v| {
@@ -1468,6 +1695,24 @@ pub(crate) async fn run_reader(
     req: String,
     want: &str,
 ) -> Result<Value, String> {
+    run_reader_held(st, db, id, req, want, None).await
+}
+
+/// The newest jobs of the server at home that were ours: the next reader does not wait to see if they
+/// were another program's.
+static OURS: std::sync::Mutex<std::collections::VecDeque<i64>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+/// As `run_reader`. `turn`: a request with `hold` prepares its photo first and asks for the model's turn
+/// only then, so that one photo is prepared while another one is read. The turn stays with the caller.
+async fn run_reader_held<'a>(
+    st: &'a AppState,
+    db: &UserDb,
+    id: &str,
+    req: String,
+    want: &str,
+    turn: Option<&mut Option<tokio::sync::SemaphorePermit<'a>>>,
+) -> Result<Value, String> {
     let argv = &st.cfg().reader;
     let Some((prog, args)) = argv.split_first() else {
         return Err("bill reading is not set up on this server".into());
@@ -1502,8 +1747,14 @@ pub(crate) async fn run_reader(
     let mut stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     let mut stderr = child.stderr.take().expect("piped");
+    let (go, went) = tokio::sync::oneshot::channel::<String>();
+    // With no turn to give, the channel closes at once.
+    let mut go = turn.is_some().then_some(go);
     tokio::spawn(async move {
         let _ = stdin.write_all(req.as_bytes()).await;
+        if let Ok(line) = went.await {
+            let _ = stdin.write_all(line.as_bytes()).await;
+        }
         let _ = stdin.shutdown().await;
     });
     tokio::spawn(async move {
@@ -1511,8 +1762,15 @@ pub(crate) async fn run_reader(
         while matches!(stderr.read(&mut sink).await, Ok(n) if n > 0) {}
     });
     let lines = async {
+        let mut turn = turn;
         let mut r = BufReader::new(stdout).lines();
-        while let Ok(Some(l)) = r.next_line().await {
+        let mut end = tokio::time::Instant::now() + set.read_limit();
+        loop {
+            let l = match tokio::time::timeout_at(end, r.next_line()).await {
+                Err(_) => return Err("reading the bill took too long".to_string()),
+                Ok(Ok(Some(l))) => l,
+                Ok(_) => break,
+            };
             if l.len() > 1_000_000 {
                 return Err("the bill reader sent too much".to_string());
             }
@@ -1521,6 +1779,42 @@ pub(crate) async fn run_reader(
             };
             match m.get("t").and_then(Value::as_str) {
                 Some(t) if t == want => return Ok(m),
+                Some("ready") => {
+                    let n = |k: &str| m[k].as_u64().unwrap_or(0) as usize;
+                    places(st, n("places"), n("busy"));
+                    let mine = st.inner.readers.acquire().await;
+                    if let (Some(t), Ok(p)) = (turn.as_mut(), mine) {
+                        **t = Some(p);
+                    }
+                    live_set(st, id, |l| {
+                        (l.stage, l.since) = ("reading", std::time::Instant::now())
+                    });
+                    // The wait for the turn is not the reader's time.
+                    end = tokio::time::Instant::now() + set.read_limit();
+                    static AT: std::sync::atomic::AtomicUsize =
+                        std::sync::atomic::AtomicUsize::new(0);
+                    let at = AT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let ours: Vec<i64> = OURS
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .iter()
+                        .copied()
+                        .collect();
+                    if let Some(go) = go.take() {
+                        let _ = go.send(format!("{}\n", json!({ "ours": ours, "at": at })));
+                    }
+                }
+                Some("task") => {
+                    if let Some(n) = m["id"].as_i64() {
+                        let mut q = OURS
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        q.push_back(n);
+                        if q.len() > 16 {
+                            q.pop_front();
+                        }
+                    }
+                }
                 Some("chunk") => {
                     if let Some(t) = m.get("text").and_then(Value::as_str) {
                         live_set(st, id, |l| l.chunk(t));
@@ -1547,10 +1841,10 @@ pub(crate) async fn run_reader(
         }
         Err("the bill reader stopped without an answer".to_string())
     };
-    let out = tokio::time::timeout(set.read_limit(), lines).await;
+    let out = lines.await;
     let _ = child.start_kill();
     let _ = child.wait().await;
-    out.unwrap_or_else(|_| Err("reading the bill took too long".into()))
+    out
 }
 
 #[cfg(test)]

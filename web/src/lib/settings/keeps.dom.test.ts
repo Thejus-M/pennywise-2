@@ -28,12 +28,9 @@ function rules(list: any[]) {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const text = () => document.body.textContent ?? '';
 const btn = (t: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === t) as HTMLButtonElement;
-/** A tap on the rule, then on Change. */
+/** A tap on the rule opens the editor. */
 const change = (n: string) => {
-	const row = [...document.querySelectorAll<HTMLElement>('button.main')].find((b) => b.textContent?.includes(n))!;
-	if (row.getAttribute('aria-expanded') !== 'true') row.click();
-	flushSync();
-	document.querySelector<HTMLElement>(`[aria-label="Change ${n}"]`)!.click();
+	(document.querySelector(`button.open[aria-label="Change ${n}"]`) as HTMLElement).click();
 	flushSync();
 };
 const nameField = () => document.querySelector('input[maxlength="80"]') as HTMLInputElement;
@@ -64,7 +61,8 @@ test('a change of only "Works on" is a change: Cancel asks', async () => {
 	expect(seg).toBeTruthy();
 	seg.click(); flushSync();
 	btn('Cancel').click(); flushSync();
-	expect(text()).toContain('Leave without saving?');
+	expect(text()).toContain('Your changes are lost.');
+	expect(document.querySelector('#rule-form')).toBeTruthy();
 });
 
 test('staying after the question of the browser: the next link still warns', async () => {

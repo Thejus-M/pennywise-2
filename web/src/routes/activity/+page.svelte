@@ -157,6 +157,22 @@
 		return out.map((g) => ({ day: g.day, lines: keepKeys(txn ? g.items.flatMap((e) => linesOf([e])) : linesOf(g.items), keys) }));
 	});
 
+	/** A wide screen has the list and, beside it, the change that is picked (the newest one at first). */
+	let wide = $state(false);
+	onMount(() => {
+		const q = window.matchMedia?.('(min-width: 1200px)');
+		if (!q) return;
+		const set = () => (wide = q.matches);
+		set();
+		q.addEventListener('change', set);
+		return () => q.removeEventListener('change', set);
+	});
+	let picked = $state('');
+	const all = $derived(groups.flatMap((g) => g.lines.map((line) => ({ line, day: g.day }))));
+	const beside = $derived(wide ? (all.find((x) => x.line.key === picked) ?? all[0]) : undefined);
+	const history = (id: string) => set({ txn: id, find: '', show: '' });
+	const undoId = (id: string) => { const e = entries.find((x) => x.cmd_id === id); if (e) void undo(e); };
+
 	async function undo(e: Entry) {
 		if (working) return;
 		working = e.cmd_id;
@@ -192,7 +208,7 @@
 	}
 </script>
 
-<main class="pw-page read">
+<main class="pw-page">
 	<PageHeader title="Activity" />
 
 	{#if about}
@@ -201,6 +217,7 @@
 			<Button small kind="tonal" icon="close" label="Show every payment again" onclick={() => set({ txn: '' })}>All payments</Button>
 		</div>
 	{:else}
+		<div class="head">
 		<label class="find">
 			<Icon name="search" size={17} />
 			<span class="sr-only">Find a payment</span>
@@ -208,6 +225,7 @@
 		</label>
 		<div class="tools">
 			<Segment label="Whose changes" value={show} onpick={(v) => set({ show: v === 'all' ? '' : v })} options={[{ id: 'all', label: 'All' }, { id: 'mine', label: 'My changes' }, { id: 'auto', label: 'Automatic' }]} />
+		</div>
 		</div>
 	{/if}
 
@@ -232,13 +250,15 @@
 		{/if}
 	{:else}
 		{#if failed === 'first'}<p class="late" role="alert">The list may be old: the server did not answer. <Button small onclick={() => load()}>Try again</Button></p>{/if}
+		<div class="cols" class:wide>
+		<div class="list">
 		<div class="log" class:old={(loading || waiting) && slow} aria-busy={loading || waiting}>
 			{#each groups as g (g.day)}
 				<section>
 					<h2>{dayLong(g.day)}</h2>
 					<ul>
 						{#each g.lines as l (l.key)}
-							<EntryRow line={l} today={g.day} fresh={l.e.seq > seen} {working} single={!!txn} load={whole} onhistory={(id) => set({ txn: id, find: '', show: '' })} onundo={(id) => { const e = entries.find((x) => x.cmd_id === id); if (e) void undo(e); }} />
+							<EntryRow line={l} today={g.day} fresh={l.e.seq > seen} {working} single={!!txn} load={whole} onhistory={history} onundo={undoId} onpick={wide ? () => (picked = l.key) : undefined} picked={beside?.line.key === l.key} />
 						{/each}
 					</ul>
 				</section>
@@ -251,11 +271,19 @@
 		{:else}
 			<p class="end">This is the start of your history{#if entries.length}, {day(isoDay(entries[entries.length - 1].at))}{/if}.</p>
 		{/if}
+		</div>
+		{#if beside}
+			<aside aria-label="The change">
+				<p class="when">{dayLong(beside.day)}</p>
+				{#key beside.line.key + beside.line.e.cmd_id}<EntryRow line={beside.line} today={beside.day} {working} single={!!txn} load={whole} onhistory={history} onundo={undoId} detail />{/key}
+			</aside>
+		{/if}
+		</div>
 	{/if}
 </main>
 
 <style>
-	.find { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; border-radius: var(--r-lg); background: var(--surface); color: var(--dim-2); }
+	.find { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px; border-radius: var(--r-lg); background: var(--surface); color: var(--dim-2); }
 	.find:focus-within { outline: 2px solid var(--focus); }
 	.find input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--fg); font: 500 16px var(--sans); }
 	.find input::placeholder { color: var(--dim-2); }
@@ -264,10 +292,16 @@
 	.about b { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.about span { color: var(--dim-2); font-size: 13px; }
 	.tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-	.log { display: grid; gap: 8px; transition: opacity var(--t-mid) var(--ease-out); }
+	.head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+	.head .find { flex: 1 1 280px; }
+	.list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+	.cols.wide { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(380px, 1fr); gap: 24px; align-items: start; }
+	aside { position: sticky; top: 20px; max-height: calc(100dvh - 40px); overflow-y: auto; padding: 20px; border-radius: var(--r-xl); background: var(--surface); }
+	.when { margin: 0 0 10px; padding: 0 4px; font-size: 14px; font-weight: 600; color: var(--dim-2); }
+	.log { display: grid; gap: 20px; transition: opacity var(--t-mid) var(--ease-out); }
 	.log.old { opacity: 0.5; }
-	h2 { position: sticky; top: 0; z-index: var(--z-sticky); margin: 0; padding: 8px 12px; background: var(--bg); font-size: 13px; font-weight: 600; color: var(--dim-2); }
-	ul { list-style: none; margin: 0; padding: 4px; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-xl); background: var(--surface); }
+	h2 { position: sticky; top: 0; z-index: var(--z-sticky); margin: 0; padding: 8px 12px 10px; background: var(--bg); font-size: 14px; font-weight: 600; color: var(--dim-2); }
+	ul { list-style: none; margin: 0; padding: 6px; display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-xl); background: var(--surface); }
 	.late { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; color: var(--dim-1); font-size: 14px; }
 	.end { min-height: 20px; margin: 0; color: var(--dim-2); font-size: 13px; text-align: center; }
 </style>

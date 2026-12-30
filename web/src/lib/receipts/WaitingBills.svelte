@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { splits } from '#lib/read/splits.svelte.ts';
+	import Ask from '#lib/ui/Ask.svelte';
 	// Bills that wait for the server, on this device. Each one is read here for a first look: the shop, the
 	// day, the total and the payment that has this amount. The server reads it again; nothing is saved
 	// from here but the payment that the user picks.
@@ -14,14 +16,14 @@
 	let sure = $state('');
 
 	// The password was changed on another device: these open with the one from before.
-	let was = $state(''), wrong = $state(''), opening = $state(false), giveUp = $state(false);
+	let was = $state(''), wrong = $state(''), opening = $state(false);
 	async function openOld() {
 		if (!was || opening) return;
 		[opening, wrong] = [true, ''];
 		const ok = await device.openOld(was).catch(() => false);
 		[opening, was] = [false, ''];
 		if (!ok) return void (wrong = 'That password does not open them.');
-		await store.readOutbox();
+		await Promise.all([store.readOutbox(), splits.read()]);
 		void store.sendOutbox();
 	}
 	const bad = $derived(store.outbox.filter((x) => x.error).length);
@@ -58,7 +60,7 @@
 			{#if wrong}<p class="bad" role="alert">{wrong}</p>{/if}
 			<div class="acts">
 				<Button kind="main" type="submit" busy={opening} disabled={!was}>Open</Button>
-				<Button kind={giveUp ? 'danger' : 'quiet'} onclick={async () => { if (!giveUp) return void (giveUp = true); await device.dropOld(); await store.readOutbox(); }}>{giveUp ? 'Yes, delete them' : 'Delete them'}</Button>
+				<Ask text="These photos are lost." onyes={async () => { await device.dropOld(); await store.readOutbox(); }}><Button kind="danger">Delete them</Button></Ask>
 			</div>
 		</form>
 	{/if}
@@ -81,7 +83,7 @@
 					</span>
 					<button class="quiet" class:sure={sure === x.id} onclick={() => { if (sure !== x.id) return void (sure = x.id); sure = ''; void store.dropWaiting(x.id); }}>{sure === x.id ? 'Yes, delete it' : 'Remove'}</button>
 				</div>
-				<FirstLook look={l} shop={false} linked={picked[x.id] ?? ''} onlink={(to) => void link(x.id, to)} />
+				<FirstLook id={x.id} look={l} shop={false} linked={picked[x.id] ?? ''} onlink={(to) => void link(x.id, to)} />
 			</li>
 		{/each}
 	</ul>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { lineShares, parseCashewSplit } from './maths';
 import * as S from './state';
+import { join, start } from './test_help.ts';
 
 const LINES: S.Line[] = [
 	{ line: 1, description: 'Mandi', amount: 60 },
@@ -9,7 +10,7 @@ const LINES: S.Line[] = [
 
 describe('splitter state', () => {
 	it('loads a new split: every line is everyone; no receipt gives one whole-bill line', () => {
-		const d = S.load(null, LINES);
+		const d = start(null, LINES);
 		expect(d.items.map((t) => t.people)).toEqual([['You'], ['You']]);
 		expect(S.billLines(null, -110)).toEqual([{ line: 1, description: 'Whole bill', amount: 110 }]);
 	});
@@ -20,16 +21,16 @@ describe('splitter state', () => {
 		expect(d.overrides).toEqual({ A: 50 });
 	});
 	it('a new person joins the lines everyone shared, not the others; removing clears them everywhere', () => {
-		let d = S.addPerson(S.load(null, LINES), 'A');
+		let d = join(start(null, LINES), 'A');
 		d = S.toggle(d, 2, 'You');
-		d = S.addPerson(d, 'B');
+		d = join(d, 'B');
 		expect(d.items.map((t) => t.people)).toEqual([['You', 'A', 'B'], ['A']]);
 		d = S.setOverride(d, 'B', 10);
 		d = S.removePerson(d, 'B');
 		expect([d.people, d.items[0].people, d.overrides]).toEqual([['A'], ['You', 'A'], {}]);
 	});
 	it('a mode starts from an even split of the line', () => {
-		let d = S.addPerson(S.addPerson(S.load(null, LINES), 'A'), 'B');
+		let d = join(join(start(null, LINES), 'A'), 'B');
 		expect(S.setMode(d, 1, 60, 'percent').items[0].values).toEqual({ You: 33.33, A: 33.33, B: 33.34 });
 		expect(S.setMode(d, 1, 60, 'amount').items[0].values).toEqual({ You: 20, A: 20, B: 20 });
 		d = S.setMode(d, 1, 60, 'shares');
@@ -37,7 +38,7 @@ describe('splitter state', () => {
 		expect(S.work(d, LINES, 100).shares.A).toBeCloseTo(30 + 40 / 3, 1);
 	});
 	it('save: amounts per person and the detail; nobody else = unsplit; not adding up = null', () => {
-		let d = S.addPerson(S.load(null, LINES), 'A');
+		let d = join(start(null, LINES), 'A');
 		expect(S.savePayload(d, LINES, 110)).toEqual({ people: [{ person: 'A', amount: 55 }], detail: d });
 		expect(S.savePayload(S.setAll(d, 'mine'), LINES, 110)).toEqual({ unsplit: true });
 		d = S.setOverride(d, 'A', 500);
@@ -61,8 +62,8 @@ describe('clubs', () => {
 		{ line: 3, description: 'Chicken', amount: 215 }
 	];
 	it('club, save, load, unclub', () => {
-		let d = S.load(null, L);
-		d = S.addPerson(d, 'A');
+		let d = start(null, L);
+		d = join(d, 'A');
 		d = S.club(d, L, [1, 2]);
 		expect(S.rows(d, L).map((r) => r.description)).toEqual(['Half Mandi + Quarter Mandi', 'Chicken']);
 		expect(d.items.map((t) => t.line)).toEqual(['c1', 3]);
@@ -118,7 +119,7 @@ describe('who had what on a saved split', () => {
 			{ line: 3, description: 'Pepsi', amount: 40 }
 		];
 		const paid = 650; // 585 of items + 65 of tax and charges
-		let d = S.addPerson(S.addPerson(S.load(null, lines), 'A'), 'B');
+		let d = join(join(start(null, lines), 'A'), 'B');
 		d = S.toggle(d, 1, 'A');
 		d = S.toggle(d, 1, 'B');
 		d = S.toggle(d, 2, 'B');
@@ -136,7 +137,7 @@ describe('who had what on a saved split', () => {
 	});
 	it('an item split by percent, shares or amount gives parts that add up to the item', () => {
 		const lines: S.Line[] = [{ line: 1, description: 'Mandi', amount: 300 }];
-		const d = S.addPerson(S.load(null, lines), 'A'); // joins the line everyone shared
+		const d = join(start(null, lines), 'A'); // joins the line everyone shared
 		for (const [mode, vals] of [
 			['percent', { You: 60, A: 40 }],
 			['shares', { You: 2, A: 1 }],
@@ -153,7 +154,7 @@ describe('who had what on a saved split', () => {
 	it('the whole payment split at once: percent, amount, shares, equally', () => {
 		const lines: S.Line[] = [{ line: 1, description: 'A', amount: 600 }, { line: 2, description: 'B', amount: 400 }];
 		const paid = 402; // the same cases as in crates/store/tests/bill.rs
-		const items = S.toggle(S.addPerson(S.addPerson(S.load(null, lines), 'Asha'), 'Ravi'), 1, 'Ravi');
+		const items = S.toggle(join(join(start(null, lines), 'Asha'), 'Ravi'), 1, 'Ravi');
 		const by = (mode: S.WholeMode, values: Record<string, number>) => {
 			const d = S.setWhole(items, { mode, values });
 			const st = S.splitState(d, lines, paid);
@@ -191,7 +192,7 @@ describe('who had what on a saved split', () => {
 	it('a split without me: the others pay everything, my part is 0, the sum is the payment', () => {
 		const lines: S.Line[] = [{ line: 1, description: 'A', amount: 600 }, { line: 2, description: 'B', amount: 400 }];
 		const paid = 1100;
-		let d = S.addPerson(S.addPerson(S.load(null, lines), 'Ravi'), 'Asha');
+		let d = join(join(start(null, lines), 'Ravi'), 'Asha');
 		expect(S.includesMe(d)).toBe(true);
 		d = S.setIncludeMe(d, false);
 		expect(S.includesMe(d)).toBe(false);
@@ -200,7 +201,7 @@ describe('who had what on a saved split', () => {
 		expect((r.shares.Ravi ?? 0) + (r.shares.Asha ?? 0)).toBeCloseTo(1100, 2);
 		expect(S.includesMe(S.setIncludeMe(d, true))).toBe(true);
 		// nobody else: nothing changes
-		const solo = S.load(null, lines);
+		const solo = start(null, lines);
 		expect(S.setIncludeMe(solo, false)).toBe(solo);
 	});
 	it('apportion adds up to the total to the paisa and skips zero weights', () => {
@@ -212,7 +213,7 @@ describe('who had what on a saved split', () => {
 	it('extras by percentage: each person pays the tax in the same share as their items; equal is the default', () => {
 		const lines: S.Line[] = [{ line: 1, description: 'A', amount: 600 }, { line: 2, description: 'B', amount: 400 }];
 		const paid = 1100; // 100 extras
-		let d = S.addPerson(S.addPerson(S.load(null, lines), 'Ravi'), 'Asha');
+		let d = join(join(start(null, lines), 'Ravi'), 'Asha');
 		expect(S.work(d, lines, paid).extrasMode).toBe('equal');
 		// You: nothing of A, all of B? Make it uneven: A to Ravi only, B shared by You and Asha
 		d = { ...d, items: [{ ...d.items[0], people: ['Ravi'] }, { ...d.items[1], people: ['You', 'Asha'] }] };
@@ -231,7 +232,7 @@ describe('who had what on a saved split', () => {
 	it('You out of the split: mine is exactly 0 (no -0.01), the others add to the payment', () => {
 		const lines: S.Line[] = [{ line: 1, description: 'A', amount: 250 }, { line: 2, description: 'B', amount: 290 }, { line: 3, description: 'C', amount: 150 }];
 		const paid = 725; // 35 of tax and round off
-		let d = S.addPerson(S.addPerson(S.addPerson(S.load(null, lines), 'KK'), 'SM'), 'AR');
+		let d = join(join(join(start(null, lines), 'KK'), 'SM'), 'AR');
 		d = S.setIncludeMe(d, false);
 		const r = S.work(d, lines, paid);
 		expect(r.youOut).toBe(true);
@@ -246,7 +247,7 @@ describe('who had what on a saved split', () => {
 
 describe('does it add up', () => {
 	const L = [{ line: 1, description: 'Dal', amount: 168 }, { line: 2, description: 'Rice', amount: 100 }];
-	const base = () => S.addPerson(S.addPerson(S.load(null, L), 'Asha'), 'Karan');
+	const base = () => join(join(start(null, L), 'Asha'), 'Karan');
 	const put = (mode: S.Mode, v: Record<string, number>) => Object.entries(v).reduce((d, [n, x]) => S.setValue(d, 1, n, x), S.setMode(base(), 1, 168, mode));
 	const say = (d: S.Draft) => { const s = S.splitState(d, L, 268); return [s.ok, s.problem?.text, s.problem?.line ?? s.problem?.person]; };
 	it('names the line and what is wrong with it', () => {
@@ -280,5 +281,39 @@ describe('does it add up', () => {
 			const now = open(item);
 			expect([now.ok, now.res.shares.Asha]).toEqual([true, asha]);
 		}
+	});
+});
+
+describe('an item first, then its people', () => {
+	const L = [{ line: 1, description: 'Dosa', amount: 100 }, { line: 2, description: 'Tea', amount: 40 }, { line: 3, description: 'Vada', amount: 60 }];
+	it('nobody is on an item before the user says so, not even You', () => {
+		let d = S.load(null, L);
+		expect(d.items.map((t) => t.people)).toEqual([[], [], []]);
+		d = S.pick(d, 1, 'Asha');
+		expect([d.people, d.items.map((t) => t.people)]).toEqual([['Asha'], [['Asha'], [], []]]);
+		// It waits for the others, and what nobody has is not shown as mine.
+		const st = S.splitState(d, L, 200);
+		expect([st.ok, st.problem?.open, st.problem?.text, S.minePart(d, L, st.res)]).toEqual([false, true, '2 items: who had them?', 0]);
+		expect(S.savePayload(d, L, 200)).toBeNull();
+		d = S.pick(S.pick(d, 2, 'You'), 2, 'Asha');
+		expect(d.items[1].people).toEqual(['You', 'Asha']);
+		d = S.restMine(d);
+		expect(S.savePayload(d, L, 200)).toMatchObject({ people: [{ person: 'Asha', amount: 120 }] });
+	});
+	it('somebody who joins for one item is on no other one, and leaves with their last item', () => {
+		let d = S.pick(S.pick(S.load(null, L), 1, 'You'), 2, 'Asha');
+		expect(d.items.map((t) => t.people)).toEqual([['You'], ['Asha'], []]);
+		d = S.pick(d, 2, 'Asha');
+		expect(d.people).toEqual([]);
+	});
+	it('a saved line of nobody is mine, as it was paid', () => {
+		const d = S.load({ paid: 200, people: [{ person: 'Asha', share: 100 }], detail: { people: ['Asha'], items: [{ line: 1, people: ['Asha'] }, { line: 2, people: [] }, { line: 3, people: ['You'] }] } }, L);
+		expect(S.splitState(d, L, 200).ok).toBe(true);
+	});
+	it('tax on top is shared equally or by percentage; tax in the prices changes nothing', () => {
+		const d = S.restMine(S.pick(S.load(null, L), 1, 'Asha'));
+		expect(S.work(d, L, 220).shares.Asha).toBe(110);
+		expect(S.work(S.setExtras(S.pick(d, 2, 'Asha'), 'percent'), L, 220).shares.Asha).toBeCloseTo(132, 2);
+		expect(S.work(d, L, 200).extras).toBe(0);
 	});
 });

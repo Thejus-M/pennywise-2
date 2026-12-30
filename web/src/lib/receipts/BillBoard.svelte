@@ -96,6 +96,7 @@
 	$effect(() => {
 		void savedKey;
 		draft = fromSaved();
+		begun = false;
 		extra = [];
 		whole = savedWhole();
 	});
@@ -144,7 +145,7 @@
 	// Saved amounts, from the server: the payment's split.
 	function savedTotal(who: string): number | null {
 		// Split at once, or changed and not saved: what it works out to now.
-		if (byDraft && sd && now) return who === 'You' ? now.mine : (now.shares[who] ?? 0);
+		if (byDraft && sd && now) return who === 'You' ? S.minePart(sd, lines, now) : (now.shares[who] ?? 0);
 		if (!byDraft && whole && names.length) return S.wholeParts(whole, names, bill).amounts[who] ?? null;
 		if (dirty || splitDirty) return null;
 		if (who === 'You') return split ? split.myShare : txn ? Math.abs(txn.amount) : null;
@@ -165,16 +166,6 @@
 		delete p.mode;
 		delete p.values;
 	}
-	function tapItem(line: number) {
-		if (!editable || !eye || !active) return;
-		const p = draft[line];
-		if (!p) return;
-		whole = null; // by item again
-		evenAgain(p);
-		if (active === 'You') p.me = !p.me;
-		else p.people = p.people.includes(active) ? p.people.filter((n) => n !== active) : [...p.people, active];
-		buzz('tap');
-	}
 	function pickCat(line: number, cat: string, sub: string) {
 		const p = draft[line];
 		if (p) {
@@ -182,6 +173,19 @@
 			p.subcategory = sub;
 		}
 		picking = null;
+		buzz('tap');
+	}
+	/** The split starts: nobody is on an item before the user says so, not even "You". */
+	let begun = $state(false);
+	function begin() {
+		if (begun || names.length) return;
+		begun = true;
+		for (const it of items) if (Number(it.amount) > 0 && draft[it.line]) Object.assign(draft[it.line], { me: false, people: [] });
+	}
+	/** The items that nobody has yet are mine. */
+	function restMine() {
+		if (sd) sd = S.restMine(sd);
+		else for (const it of items) if (draft[it.line] && !draft[it.line].people.length) draft[it.line].me = true;
 		buzz('tap');
 	}
 	/** A name from the list: on the bill, or off it again. */
@@ -192,8 +196,8 @@
 			sd = S.addPerson(ensure(), n);
 			return buzz('tap');
 		}
+		begin();
 		extra = [...extra, n];
-		active = n;
 		buzz('tap');
 	}
 
@@ -208,6 +212,7 @@
 		}
 		const had = items.filter((it) => draft[it.line]?.people.includes(who)).map((it) => it.line);
 		const was = receipt.id;
+		const back = { draft: $state.snapshot(draft) as typeof draft, extra: [...extra], begun };
 		for (const it of items) {
 			const p = draft[it.line];
 			if (!p?.people.includes(who)) continue;
@@ -216,19 +221,24 @@
 		}
 		extra = extra.filter((n) => n !== who);
 		active = null;
+		// Nobody shares the bill any more: all of it is mine again.
+		if (!names.length) {
+			begun = false;
+			for (const it of items) if (draft[it.line] && !draft[it.line].people.length) draft[it.line].me = true;
+		}
 		// Off every item in one tap: it can be taken back.
 		if (had.length)
 			store.toast(`${who} is off ${had.length === 1 ? '1 item' : `${had.length} items`}.`, '', undefined, 'bill-person', () => {
 				if (receipt.id !== was) return;
-				for (const line of had) if (draft[line] && !draft[line].people.includes(who)) draft[line].people = [...draft[line].people, who];
-				if (!names.includes(who)) extra = [...extra, who];
+				// All of it as it was: parts in % or ₹, and who had the rest.
+				[draft, extra, begun] = [back.draft, back.extra, back.begun];
 			});
 	}
 	// A line with a price that nobody is on.
 	const orphan = $derived(items.find((it) => Number(it.amount) > 0 && !draft[it.line]?.me && !(draft[it.line]?.people ?? []).length) ?? null);
 	async function save() {
 		if (orphan) {
-			store.toast(`Nobody is on ${orphan.description || 'an item'}. Tap a name, then the item.`, 'debit');
+			store.toast(`Nobody is on ${orphan.description || 'an item'}. Tap it, then who had it.`, 'debit');
 			return;
 		}
 		saving = true;
@@ -259,30 +269,6 @@
 	// Nobody on the bill yet: one clear button starts the split.
 	function startSplit() {
 		adding = true;
-		buzz('tap');
-	}
-
-	// Put the chosen person on every item with a price, or take them off all.
-	const onAll = $derived(!!active && items.filter((it) => Number(it.amount) > 0).every((it) => on(it.line, active!)));
-	function allItems() {
-		if (!active) return;
-		const put = !onAll;
-		if (byDraft) {
-			let d = S.setWhole(ensure(), null);
-			for (const t of d.items) if (t.people.includes(active) !== put) d = S.toggle(d, t.line, active);
-			sd = d;
-			return buzz('tap');
-		}
-		whole = null;
-		for (const it of items) {
-			if (!(Number(it.amount) > 0)) continue;
-			const p = draft[it.line];
-			if (!p) continue;
-			if (on(it.line, active) !== put) evenAgain(p);
-			if (active === 'You') p.me = put;
-			else if (put && !p.people.includes(active)) p.people = [...p.people, active];
-			else if (!put) p.people = p.people.filter((n) => n !== active);
-		}
 		buzz('tap');
 	}
 
@@ -382,25 +368,25 @@
 			buzz('tap');
 			return;
 		}
-		if (editable && eye && active && !split) return tapItem(line);
 		if (!splitOn && !canPart(line)) return;
 		if (splitOn) ensure();
 		openKey = openKey === line ? null : line;
 		buzz('tap');
 	}
 	// ---- one item of a bill that waits for its payment: by percent, amount or shares
-	const canPart = (line: number) => waiting && editable && eye && !active && Number(items.find((i) => i.line === line)?.amount) > 0;
+	const canPart = (line: number) => waiting && editable && eye && Number(items.find((i) => i.line === line)?.amount) > 0;
 	/** The picks as the splitter's draft, for the panel of one item. */
 	const pickDraft = $derived<S.Draft>({
 		people: names,
 		overrides: {},
-		items: items.map((it) => ({ line: it.line, people: whoOn(it.line), mode: draft[it.line]?.mode ?? 'even', values: { ...draft[it.line]?.values } }))
+		items: items.map((it) => ({ line: it.line, people: begun || names.length ? whoOn(it.line) : [], mode: draft[it.line]?.mode ?? 'even', values: { ...draft[it.line]?.values } }))
 	});
 	function takePart(line: number, d: S.Draft) {
 		const t = d.items.find((x) => x.line === line);
 		const p = draft[line];
 		if (!t || !p) return;
 		whole = null;
+		begin();
 		for (const n of d.people) if (!names.includes(n)) extra = [...extra, n];
 		p.me = t.people.includes('You');
 		p.people = t.people.filter((n) => n !== 'You');
@@ -445,6 +431,7 @@
 		selecting = [];
 		active = null;
 		adding = false;
+		begun = false;
 		draft = fromSaved();
 		extra = [];
 		whole = savedWhole();
@@ -484,6 +471,7 @@
 	// Who has an item and how much of it: the saved split, else the bill's picks (even).
 	function shares(line: number | string, amount: number): { name: string; amount: number }[] {
 		if (atOnce) return []; // no item is one person's
+		if (dd ? !whoFor(line).length : begun && !whoOn(line as number).length) return []; // nobody yet
 		if (dd) {
 			const ls = lineShares(dd, line as number, amount) as { name: string; amount: number }[];
 			if (ls.length) return ls;
@@ -508,7 +496,9 @@
 		if (!bds || atOnce) return [];
 		const amt = Math.abs(Number(l.amount) || 0);
 		if (!amt) return [];
-		const byItems = s.taxIncluded || !sharers.length || (dd?.extras?.mode === 'percent');
+		// A tax that is in the prices is only shown: nobody pays it once more.
+		if (s.taxIncluded || !sharers.length) return [];
+		const byItems = (dd?.extras?.mode === 'percent');
 		const weights = Object.fromEntries(
 			order2.map((n) => [n, byItems ? bds[n].lines.reduce((a: number, x: any) => a + x.amount, 0) : sharers.includes(n) ? 1 : 0])
 		);
@@ -538,14 +528,13 @@
 	{@const has = lit(it.line)}
 	{@const price = Number(it.rate) || Number(it.amount) / q}
 	{@const priced = Number(it.amount) > 0}
-	{@const pickable = (editable && eye && !!active) || ((splitOn || canPart(it.line)) && priced)}
+	{@const pickable = ((splitOn || canPart(it.line)) && priced)}
 	{@const catName = p?.category || txn?.category || receipt.category?.category || ''}
 	{@const catSub = p?.category ? p?.subcategory : (txn?.category ? txn?.subcategory : receipt.category?.subcategory) || ''}
 	{@const parts = priced ? shares(it.line, Number(it.amount)) : []}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div class="item row5" class:tappable={pickable} class:has class:off={!!active && !has} class:selected={selecting.includes(it.line)}
 		role={pickable ? 'button' : undefined} tabindex={pickable ? 0 : undefined}
-		aria-pressed={editable && eye && active ? has : undefined}
 		aria-expanded={(splitOn || canPart(it.line)) && !selecting.length ? openKey === it.line : undefined}
 		onpointerdown={(e) => rowDown(e, it.line)} onpointerup={rowUp} onpointerleave={rowUp} onpointercancel={rowUp}
 		onclick={(e) => rowClick(it.line, e)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rowClick(it.line); } }}>
@@ -566,7 +555,7 @@
 		<span class="c q num">{Number.isInteger(q) ? q : Math.round(q * 1000) / 1000}</span>
 		<span class="c num">{rs(price)}</span>
 		<span class="a">{it.amount < 0 ? '-' : ''}{rs(it.amount)}</span>
-		{#if priced && showSplit}<span class="under">{@render splitRow(parts)}</span>{/if}
+		{#if priced && showSplit}<span class="under">{#if editable && anyone && !atOnce && !parts.length}<span class="ask">Who had it?</span>{:else}{@render splitRow(parts)}{/if}</span>{/if}
 	</div>
 	{#if picking === it.line && editable}
 		<div class="picker" transition:slide={{ duration: 180 }}>
@@ -626,14 +615,11 @@
 			{#if editable}
 				<p class="hint">
 					{#if active}
-						{#if !byDraft}Tap the items {active === 'You' ? 'you' : active} had.{/if}
-						<button class="link" onclick={allItems}>{onAll ? 'None' : 'All items'}</button>
+						The items of {active === 'You' ? 'you' : active} are bright.
 						{#if active !== 'You'}<button class="link" onclick={() => active && dropPerson(active)}>Take {active} off the bill</button>{/if}
 						<button class="link" onclick={() => (active = null)}>Done</button>
-					{:else if atOnce || byDraft}
-						Tap an item to split only that item.
 					{:else}
-						Tap a name, then tap the items they had. Tap an item first to split it by pieces, % or ₹. Tax and charges are shared the same way.
+						Tap an item, then the people who had it.
 					{/if}
 				</p>
 			{/if}
@@ -712,7 +698,8 @@
 				{@const rp = showSplit ? rowParts(l) : []}
 				<div class="item extra" class:off={!!active && rp.length > 0 && !rp.some((w) => w.name === active)}><span class="d">{l.label}</span><span class="a">{l.note === 'free' ? 'free' : (Number(l.amount) < 0 ? '-' : '') + rs(Number(l.amount))}</span>
 					{#if rp.length}
-						<span class="under">{@render splitRow(rp)}<span class="how dim3">{s.taxIncluded || !sharers.length ? 'in the prices, split by items' : 'shared equally'}</span></span>
+						<span class="under">{@render splitRow(rp)}<span class="how dim3">{dd?.extras?.mode === 'percent' ? 'by what each had' : 'shared equally'}</span></span>
+					{:else if s.taxIncluded && /gst|tax|vat|cess/i.test(l.label)}<span class="under"><span class="how dim3">in the prices already</span></span>
 					{/if}
 				</div>
 			{/each}
@@ -755,6 +742,7 @@
 	{:else if splitDirty}
 		<div class="savebar" transition:slide={{ duration: 160 }}>
 			<span class="dim2" class:warn={check && !check.ok}>{check && !check.ok ? check.problem?.text : 'Split not saved yet'}</span>
+			{#if check?.problem?.open}<Button onclick={restMine}>Rest is mine</Button>{/if}
 			<Button label="Undo changes" title="Undo" onclick={() => { sd = null; openKey = null; }}><Icon name="undo" size={16} /><span class="lbl">Undo</span></Button>
 			<Button kind="main" disabled={splitSaving || !check?.ok} onclick={saveSplit}>{#if splitSaving}Saving…{:else}<Icon name="check" size={16} /><span class="lbl">Save split</span>{/if}</Button>
 		</div>
@@ -763,7 +751,8 @@
 	{#if dirty && editable && !splitDirty}
 		<div class="savebar" transition:slide={{ duration: 160 }}>
 			<span class="dim2">{wholeBad || partBad || (orphan ? `Nobody is on ${orphan.description || 'an item'} yet` : 'Not saved yet')}</span>
-			<Button onclick={() => { draft = fromSaved(); extra = []; active = null; openKey = null; whole = savedWhole(); }}>Undo</Button>
+			{#if orphan && names.length}<Button onclick={restMine}>Rest is mine</Button>{/if}
+			<Button onclick={() => { begun = false; draft = fromSaved(); extra = []; active = null; openKey = null; whole = savedWhole(); }}>Undo</Button>
 			<Button kind="main" disabled={saving || !!orphan || !!wholeBad || !!partBad} onclick={save}>{saving ? 'Saving…' : 'Save'}</Button>
 		</div>
 	{/if}
@@ -772,6 +761,7 @@
 {#if adding}<PeopleSheet title="Who shares this bill?" on={names} ontoggle={pickPerson} color={(n) => splitColor(n, order)} onclose={() => (adding = false)} />{/if}
 
 <style>
+	.ask { color: var(--accent-text); font-size: 12px; font-weight: 600; }
 	.board {
 		display: grid;
 		gap: 8px;

@@ -5,7 +5,7 @@
 	import IconBtn from '#lib/ui/IconBtn.svelte';
 	import { untrack, type Snippet } from 'svelte';
 
-	let { src, alt = 'Photo of the bill', count = 1, at: photo = 0, onat, extra }: { src: string; alt?: string; /** Photos of this bill, the one shown, and a way to another. */ count?: number; at?: number; onat?: (i: number) => void; extra?: Snippet } = $props();
+	let { src, alt = 'Photo of the bill', count = 1, at: photo = 0, onat, onturn, extra }: { src: string; alt?: string; /** Photos of this bill, the one shown, and a way to another. */ count?: number; at?: number; onat?: (i: number) => void; /** The user turned the photo by so many degrees more: it stays so. */ onturn?: (by: number) => void; extra?: Snippet } = $props();
 
 	const MAX = 24;
 	let box = $state<HTMLDivElement>();
@@ -19,6 +19,7 @@
 	let y = $state(0);
 	let failed = $state(false);
 	let smooth = $state(false);
+	let later: ReturnType<typeof setTimeout> | undefined;
 
 	const flat = $derived(turn % 2 === 0);
 	const pw = $derived(flat ? nw : nh);
@@ -53,6 +54,9 @@
 		turn = (turn + 1) % 4;
 		z = 1;
 		x = y = 0;
+		// Three taps are one turn: it is saved after the last one.
+		clearTimeout(later);
+		later = setTimeout(() => { if (turn) onturn?.(turn * 90); }, 900);
 	}
 	const at = (e: { clientX: number; clientY: number }) => {
 		const r = box!.getBoundingClientRect();
@@ -139,6 +143,7 @@
 	$effect(() => {
 		void src;
 		untrack(() => {
+			clearTimeout(later);
 			smooth = false;
 			failed = false;
 			nw = nh = turn = x = y = 0;

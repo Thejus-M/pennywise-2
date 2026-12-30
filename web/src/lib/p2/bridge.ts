@@ -640,7 +640,7 @@ function about(v: { name: string; way?: string }): string {
 }
 /** Pennywise 1's receipt photo upload → a Pennywise 2 bill (read on the server).
  *  With `pageOf`, the photo is one more page of that bill. `came`: what "Photo info" says about its way here. */
-export async function uploadBill(file: File, txnId?: string, pageOf?: string, password: (wrong: boolean) => Promise<string | null> = async () => null, came: { name?: string; way?: string } = {}): Promise<{ file: string; scanning: boolean; here: boolean }> {
+export async function uploadBill(file: File, txnId?: string, pageOf?: string, password: (wrong: boolean) => Promise<string | null> = async () => null, came: { name?: string; way?: string } = {}): Promise<{ file: string; scanning: boolean; here: boolean; /** It is the bill of another payment. */ other?: boolean }> {
 	if (isPdf(file)) {
 		// Each page is a photo of the same bill. Sent again after a break, the server knows the pages it has.
 		const [first, ...rest] = await pdfPages(file, password);
@@ -657,12 +657,22 @@ export async function uploadBill(file: File, txnId?: string, pageOf?: string, pa
 		const r = await p2(`/bills${q ? '?' + q : ''}`, { raw, headers: { 'x-pw-photo': about({ name: file.name, ...came }) } });
 		invalidate();
 		emit('snapshot', {});
-		return { file: r.id, scanning: !r.here, here: !!r.here };
+		return { file: r.id, scanning: !r.here, here: !!r.here, other: !!r.other };
 	} catch (e) {
 		// fetch() itself failed: the server is not running or not reachable.
 		if (e instanceof TypeError) throw new BridgeError(0, `Could not reach pennywise at ${location.host}. Check the address and that the server runs, then try again.`);
 		throw asBridge(e);
 	}
+}
+
+export async function turnBillPhoto(id: string, turn: number): Promise<void> {
+	try {
+		await p2(`/bills/${encodeURIComponent(id)}/turn`, { body: { turn } });
+	} catch (e) {
+		throw asBridge(e);
+	}
+	invalidate();
+	emit('snapshot', {});
 }
 
 /** Hide the second copy of payments saved twice in two wordings. */
@@ -728,9 +738,13 @@ export async function cropBill(id: string): Promise<{ found: number; lines: numb
 }
 
 /** Where a bill's photo is (Pennywise 1 used /api/receipts/{id}/image). */
-export let billPhoto = (id: string) => `/api/v1/bills/${encodeURIComponent(id)}/photo`;
+const photoPath = (id: string) => `/api/v1/bills/${encodeURIComponent(id)}/photo`;
+/** The server turns a photo upright. A new turn is a new address, or the browser shows the old picture. */
+const turned = (turn?: number) => (turn ? `?v=${turn}` : '');
+export const photoInfoUrl = (id: string) => photoPath(id) + '/info';
+export let billPhoto = (id: string, turn?: number) => photoPath(id) + turned(turn);
 /** A small copy of it, for lists. */
-export let smallPhoto = (id: string) => billPhoto(id) + '/small';
+export let smallPhoto = (id: string, turn?: number) => photoPath(id) + '/small' + turned(turn);
 export function setBillPhoto(f: (id: string) => string) {
 	billPhoto = smallPhoto = f;
 }

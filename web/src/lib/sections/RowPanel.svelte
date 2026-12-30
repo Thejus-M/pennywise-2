@@ -34,7 +34,9 @@
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import FuelBack from '#lib/vehicles/FuelBack.svelte';
 	import VehicleTag from '#lib/vehicles/VehicleTag.svelte';
-	import { isPetrol } from '#lib/vehicles/vehicles.ts';
+	import UpiCard from '#lib/receipts/kinds/UpiCard.svelte';
+	import FuelCard from '#lib/vehicles/FuelCard.svelte';
+	import { fuelPhotos, isPetrol } from '#lib/vehicles/vehicles.ts';
 	import WhyNoRule from '#lib/rules/WhyNoRule.svelte';
 	import RecurringForm from '#lib/recurring/RecurringForm.svelte';
 	import SplitLines from './SplitLines.svelte';
@@ -118,7 +120,10 @@
 		if (!more && store.infoId === own.id) store.infoId = null;
 	}
 	/** The other photos of this payment: a UPI screen, a petrol dashboard. */
-	const others = $derived<any[]>((store.receiptsByTxn[t.id] ?? []).filter((r: any) => r.id !== receipt?.id));
+	/** A petrol payment: one card tells its slip, its dashboard and its vehicle. */
+	const fuel = $derived(out && !isLeg ? fuelPhotos(t, store.receiptsByTxn[t.id] ?? []) : null);
+	const inCard = $derived((r: any) => !!r && (r.id === fuel?.slip?.id || r.id === fuel?.dash?.id));
+	const others = $derived<any[]>((store.receiptsByTxn[t.id] ?? []).filter((r: any) => r.id !== receipt?.id && !inCard(r)));
 	const items = $derived((receipt?.items ?? []).length);
 	const split = $derived<any>(t.split ?? null);
 	// The avatar fan: everyone on the split or picked on the bill, "You" first.
@@ -246,7 +251,8 @@
 </script>
 
 {#snippet billLine(r: any)}
-	<button type="button" class="other" onclick={() => store.openViewer(r.id)}><Icon name={kindOf(r).icon} size={16} /><span><b>{kindOf(r).label}</b>{#if kindLine(r)}{' '}<span class="dim">{kindLine(r)}</span>{:else if r.items?.length}{' '}<span class="dim">{r.items.length} items</span>{/if}</span><Icon name="right" size={14} /></button>
+	{#if r.kind === 'upi' && !r.scanning && r.readState !== 'failed'}<UpiCard receipt={r} txn={t} />{:else}
+	<button type="button" class="other" onclick={() => store.openViewer(r.id)}><Icon name={kindOf(r).icon} size={16} /><span><b>{kindOf(r).label}</b>{#if kindLine(r)}{' '}<span class="dim">{kindLine(r)}</span>{:else if r.items?.length}{' '}<span class="dim">{r.items.length} items</span>{/if}</span><Icon name="right" size={14} /></button>{/if}
 {/snippet}
 {#snippet nameField()}
 	<InlineEdit bind:this={nameEd} value={name} label="Name" size={side ? 'text' : 'control'} wide max={80} {names} allowEmpty editable={hasPayee && !store.offline} check={taken}
@@ -369,11 +375,12 @@
 	{#if noteShown || noting || more}
 		<div class="note" class:empty={!noteShown}><TxnMark kind="note" size={18} /><div>{@render noteField()}</div></div>
 	{/if}
-	{#if out && !isLeg && !reviewing}<FuelBack {t} /><VehicleTag {t} bind:picking={onVehicle} />{/if}
+	{#if out && !isLeg && !reviewing}{#if fuel}<FuelCard {t} photos={fuel} bind:picking={onVehicle} />{:else}<FuelBack {t} /><VehicleTag {t} bind:picking={onVehicle} />{/if}{/if}
 	{#if folds && more}<div class="edit" transition:slide={{ duration: reduced() ? 0 : 240, easing: quintOut }}>{@render facts()}{@render doing()}</div>{/if}
 	{#if !folds}{@render facts()}{@render state()}{/if}
 
-	{#if receipt && side}
+	{#if inCard(receipt)}<!-- the petrol card tells it -->
+	{:else if receipt && side}
 		<section>
 			<div class="top"><h3>{kindOf(receipt).label}{#if items}{' · '}{items} {items === 1 ? 'item' : 'items'}{/if}</h3>
 				<span class="acts"><Button small kind="quiet" onclick={() => store.openViewer(receipt.id)}>Open</Button><Menu items={billMenu} label="More about the bill" /></span></div>
@@ -389,15 +396,16 @@
 		<section class="paperside" aria-label={kindOf(receipt).label}>
 			{#if receipt.scanning}<ReadStatus id={receipt.id} />
 			{:else if receipt.readState === 'failed'}<p class="dim">The app could not read this photo. Open it to read it again.</p>
+			{:else if receipt.kind === 'upi'}<UpiCard {receipt} txn={t} />
 			{:else}<KindBody {receipt} txn={t} compact />{/if}
-			<Button small kind="quiet" icon="image" onclick={() => store.openViewer(receipt.id)}>Open the {kindOf(receipt).id === 'bill' ? 'bill' : 'photo'}</Button>
+			{#if receipt.kind !== 'upi' || receipt.scanning || receipt.readState === 'failed'}<Button small kind="quiet" icon="image" onclick={() => store.openViewer(receipt.id)}>Open the {kindOf(receipt).id === 'bill' ? 'bill' : 'photo'}</Button>{/if}
 		</section>
 	{:else if receipt}{@render billLine(receipt)}{/if}
 	{#each others as o (o.id)}{@render billLine(o)}{/each}
 
 	{#if folds}
 		{@render state()}
-		{#if !more && !receipt}<div class="do">{@render quick()}</div>{/if}
+		{#if !more && (!receipt || receipt.kind === 'upi')}<div class="do">{@render quick()}</div>{/if}
 	{:else}{@render doing()}{/if}
 </div>
 {#if tripping}

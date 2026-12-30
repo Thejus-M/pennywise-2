@@ -341,16 +341,40 @@ let pouring: unknown;
 
 // ---- touch helpers: hold to confirm, collapse -------------------------------
 
-/** Hold to confirm: press and hold a button; a ring fills (CSS var --hold,
- *  0 to 1) and `onConfirm` runs at the end. Let go early and it drains back.
- *  Keyboard: hold Enter or Space. Under reduced motion the hold is shorter. */
-export function holdConfirm(node: HTMLElement, params: { onConfirm: () => void; duration?: number }) {
+/** The key that confirmed is still down: until it comes up it does nothing else, wherever the focus goes. */
+function untilUp(key: string) {
+	const stop = (e: Event) => {
+		if (e instanceof KeyboardEvent && e.key !== key) return;
+		e.preventDefault();
+		e.stopImmediatePropagation();
+		if (e.type === 'keyup') setTimeout(off);
+	};
+	const names = ['keydown', 'keypress', 'keyup', 'click'];
+	const off = () => {
+		for (const n of names) window.removeEventListener(n, stop, true);
+		window.removeEventListener('blur', off);
+		window.removeEventListener('pointerdown', off, true);
+	};
+	for (const n of names) window.addEventListener(n, stop, true);
+	window.addEventListener('blur', off);
+	window.addEventListener('pointerdown', off, true);
+}
+
+/** Hold to confirm: press and hold a button; a bar grows from its middle to its edges (CSS var --hold,
+ *  0 to 1) and `onConfirm` runs at the end. Let go early: it goes back, and `onShort` can say what the button does.
+ *  Keyboard: hold Enter or Space. A screen reader sends a click with no press: the first one tells, the second
+ *  one does it. Under reduced motion the hold is shorter. */
+export function holdConfirm(node: HTMLElement, params: { onConfirm: () => void; onShort?: () => void; duration?: number }) {
 	let p = params;
 	let frame = 0;
 	let start = 0;
 	let from = 0;
 	let holding = false;
+	let pressed = false; // a press came before this click
+	let told = false;
+	let byKey = '';
 	const total = () => (reduced() ? 400 : (p.duration ?? 700));
+	const off = () => (node as HTMLButtonElement).disabled || node.getAttribute('aria-disabled') === 'true';
 	function set(v: number) {
 		node.style.setProperty('--hold', String(v));
 	}
@@ -358,17 +382,18 @@ export function holdConfirm(node: HTMLElement, params: { onConfirm: () => void; 
 		const v = Math.min(1, from + (now - start) / total());
 		set(v);
 		if (v >= 1) {
-			holding = false;
+			holding = told = false;
 			node.classList.remove('holding');
 			buzz('success');
 			set(0);
+			if (byKey) untilUp(byKey);
 			p.onConfirm();
 			return;
 		}
 		frame = requestAnimationFrame(tick);
 	}
 	function begin() {
-		if (holding) return;
+		if (holding || off()) return;
 		holding = true;
 		from = Number(node.style.getPropertyValue('--hold')) || 0;
 		start = performance.now();
@@ -377,11 +402,12 @@ export function holdConfirm(node: HTMLElement, params: { onConfirm: () => void; 
 		cancelAnimationFrame(frame);
 		frame = requestAnimationFrame(tick);
 	}
-	function end() {
+	function end(short = false) {
 		if (!holding) return;
 		holding = false;
 		node.classList.remove('holding');
 		cancelAnimationFrame(frame);
+		if (short) p.onShort?.();
 		// Drain back.
 		const v0 = Number(node.style.getPropertyValue('--hold')) || 0;
 		const t0 = performance.now();
@@ -392,36 +418,57 @@ export function holdConfirm(node: HTMLElement, params: { onConfirm: () => void; 
 		};
 		frame = requestAnimationFrame(drain);
 	}
+	const down = (e: PointerEvent) => {
+		if (e.button) return;
+		pressed = true;
+		byKey = '';
+		begin();
+	};
+	const up = () => end(true);
+	const away = () => end();
 	const kd = (e: KeyboardEvent) => {
-		if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
-			e.preventDefault();
-			begin();
-		}
+		if (e.key !== 'Enter' && e.key !== ' ') return;
+		e.preventDefault();
+		byKey = e.key;
+		if (!e.repeat) begin();
 	};
 	const ku = (e: KeyboardEvent) => {
-		if (e.key === 'Enter' || e.key === ' ') end();
+		if (e.key !== 'Enter' && e.key !== ' ') return;
+		e.preventDefault(); // Space clicks when it comes up
+		end(true);
 	};
+	const click = (e: MouseEvent) => {
+		e.preventDefault();
+		e.stopImmediatePropagation();
+		if (pressed) return void (pressed = false);
+		if (off()) return;
+		if (told) {
+			told = false;
+			return p.onConfirm();
+		}
+		told = true;
+		p.onShort?.();
+	};
+	const menu = (e: Event) => e.preventDefault();
+	const on: [string, EventListener, boolean?][] = [
+		['pointerdown', down as EventListener], ['pointerup', up], ['pointerleave', away], ['pointercancel', away],
+		['keydown', kd as EventListener], ['keyup', ku as EventListener], ['blur', away], ['contextmenu', menu], ['click', click as EventListener, true]
+	];
 	node.classList.add('holdable');
 	node.setAttribute('aria-description', 'Press and hold to confirm');
-	node.style.touchAction = 'none';
-	node.addEventListener('pointerdown', begin);
-	for (const e of ['pointerup', 'pointerleave', 'pointercancel']) node.addEventListener(e, end);
-	node.addEventListener('keydown', kd);
-	node.addEventListener('keyup', ku);
-	node.addEventListener('blur', end);
-	node.addEventListener('contextmenu', (e) => e.preventDefault());
+	node.style.touchAction = 'pan-y';
+	for (const [n, f, c] of on) node.addEventListener(n, f, c);
 	return {
 		update(n: typeof params) {
 			p = n;
 		},
 		destroy() {
 			cancelAnimationFrame(frame);
-			node.removeEventListener('pointerdown', begin);
-			for (const e of ['pointerup', 'pointerleave', 'pointercancel']) node.removeEventListener(e, end);
-			node.removeEventListener('keydown', kd);
-			node.removeEventListener('keyup', ku);
-			node.removeEventListener('blur', end);
+			for (const [n, f, c] of on) node.removeEventListener(n, f, c);
 			node.classList.remove('holdable', 'holding');
+			node.removeAttribute('aria-description');
+			node.style.removeProperty('--hold');
+			node.style.touchAction = '';
 		}
 	};
 }

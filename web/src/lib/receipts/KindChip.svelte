@@ -5,7 +5,7 @@
 	import { store } from '#lib/store.svelte.ts';
 	import Icon from '#lib/ui/Icon.svelte';
 	import { float } from '#lib/float.ts';
-	import { popIn } from '#lib/motion.ts';
+	import { holdConfirm, popIn } from '#lib/motion.ts';
 	import { KINDS, kindOf, type KindId } from './kinds.ts';
 
 	let { receipt, busy = false }: { receipt: any; busy?: boolean } = $props();
@@ -30,11 +30,15 @@
 	});
 	function pick(id: KindId) {
 		if (id === k.id && !unsure) return close();
-		if (id !== k.id && armed !== id) return void (armed = id);
 		close();
 		// The kind it was read as is right: nothing to read again.
 		if (id === k.id) void store.keepBillKind(receipt.id, id);
 		else void store.setBillKind(receipt.id, id);
+	}
+	/** Another kind is a new reading: it has to be held. */
+	function hold(node: HTMLElement, id: KindId) {
+		const h = id !== k.id ? holdConfirm(node, { onConfirm: () => pick(id), onShort: () => (armed = id) }) : null;
+		return { destroy: () => h?.destroy() };
 	}
 	function keys(e: KeyboardEvent) {
 		if (!open) return;
@@ -64,8 +68,8 @@
 	{#if open}
 		<div class="menu" role="menu" aria-label="What is this photo?" bind:this={menu} use:float={{ side: 'left' }} in:popIn={{ duration: 160, scale: 0.96 }}>
 			{#each KINDS as x (x.id)}
-				<button type="button" role="menuitemradio" aria-checked={x.id === k.id} class:armed={armed === x.id} onclick={() => pick(x.id)}>
-					<Icon name={x.icon} size={17} /><span>{armed === x.id ? 'Read again as this?' : x.id === k.id && unsure ? `Yes, a ${k.label.toLowerCase()}` : (x.pick ?? x.label)}</span>{#if x.id === k.id && !unsure}<Icon name="check" size={15} />{/if}
+				<button type="button" role="menuitemradio" aria-checked={x.id === k.id} class:armed={armed === x.id} use:hold={x.id} onclick={() => pick(x.id)}>
+					<Icon name={x.icon} size={17} /><span>{armed === x.id ? 'Hold to read it again as this' : x.id === k.id && unsure ? `Yes, a ${k.label.toLowerCase()}` : (x.pick ?? x.label)}</span>{#if x.id === k.id && !unsure}<Icon name="check" size={15} />{/if}
 				</button>
 			{/each}
 		</div>

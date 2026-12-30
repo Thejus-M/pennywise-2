@@ -108,6 +108,52 @@ pub fn itemize<C: Clone + PartialEq>(
     })
 }
 
+/// Like [`itemize`], but what the payment has beyond the printed prices (tax, fees; a discount is
+/// less than nothing) is the same part for everyone who has an item. Where a discount would leave
+/// somebody with less than nothing, it spreads by the prices.
+pub fn itemize_equal<C: Clone + PartialEq>(
+    paid_minor: i64,
+    items: &[Item<C>],
+    people: usize,
+) -> Result<Itemized<C>, ItemizeError> {
+    let by_price = itemize(paid_minor, items, people)?;
+    let sum: i64 = items.iter().map(|i| i.price_minor.max(0)).sum();
+    let mut out = itemize(sum, items, people)?;
+    let mine: i64 = out.mine.iter().map(|(_, v)| *v).sum();
+    let mut part = out.owed.clone();
+    if let Some(p) = part.first_mut() {
+        *p = mine;
+    }
+    let on: Vec<u64> = part.iter().map(|v| u64::from(*v > 0)).collect();
+    let rest = paid_minor - sum;
+    let Some(each) = largest_remainder(rest.abs(), &on) else {
+        return Ok(by_price);
+    };
+    for (p, e) in part.iter_mut().zip(each) {
+        *p += e * rest.signum();
+    }
+    if part.iter().any(|v| *v < 0) {
+        return Ok(by_price);
+    }
+    let w: Vec<u64> = out
+        .mine
+        .iter()
+        .map(|(_, v)| u64::try_from(*v).unwrap_or(0))
+        .collect();
+    if let Some(all) = largest_remainder(part.first().copied().unwrap_or(0), &w) {
+        for ((_, v), n) in out.mine.iter_mut().zip(all) {
+            *v = n;
+        }
+    }
+    out.mine.retain(|(_, v)| *v != 0);
+    out.owed = part;
+    if let Some(p) = out.owed.first_mut() {
+        *p = 0;
+    }
+    out.cost_minor = by_price.cost_minor;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +256,29 @@ mod tests {
             itemize::<&str>(100, &[item(1, None, &[1, 1])], 2),
             Err(ItemizeError::Twice(1))
         );
+    }
+
+    #[test]
+    fn tax_in_equal_parts_or_by_price() {
+        let item = |price, who: &[usize]| Item::<u8> {
+            price_minor: price,
+            category: None,
+            parties: who.to_vec(),
+            weights: vec![],
+        };
+        let items = [item(10_000, &[0]), item(30_000, &[1])];
+        assert_eq!(itemize(48_000, &items, 2).unwrap().owed, [0, 36_000]);
+        let eq = itemize_equal(48_000, &items, 2).unwrap();
+        assert_eq!((eq.owed, eq.mine), (vec![0, 34_000], vec![(None, 14_000)]));
+        // Tax inside the prices: both say the same. Who has no item pays no tax.
+        assert_eq!(itemize_equal(40_000, &items, 2).unwrap().owed, [0, 30_000]);
+        let all = itemize_equal(45_000, &[item(40_000, &[1])], 3).unwrap();
+        assert_eq!((all.owed, all.mine), (vec![0, 45_000, 0], vec![]));
+        // A discount bigger than one part goes by the prices. Every paisa is somebody's.
+        let d = itemize_equal(10_000, &[item(1_000, &[0]), item(30_000, &[1])], 2).unwrap();
+        assert_eq!(d.owed[1] + d.mine[0].1, 10_000);
+        assert!(d.mine[0].1 > 0);
+        let odd = itemize_equal(10_001, &[item(9_000, &[0, 1, 2])], 3).unwrap();
+        assert_eq!(odd.owed.iter().sum::<i64>() + odd.mine[0].1, 10_001);
     }
 }

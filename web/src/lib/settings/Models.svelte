@@ -11,6 +11,14 @@
 </script>
 
 <ModelsNow />
+<!-- What it writes now: the user sees the work, not only the result. -->
+{#if store.aiRun?.says}
+	<section class="card now" aria-label="What the AI writes now">
+		<h3>Finding categories{store.aiRun.total ? ` · ${store.aiRun.done} of ${store.aiRun.total}` : ''}</h3>
+		<small>{store.aiRun.model}</small>
+		<pre>{store.aiRun.says}</pre>
+	</section>
+{/if}
 <TuneRows page="ai" />
 {#if own.length && store.snap?.ai?.ready}
 	<section class="card">
@@ -19,6 +27,12 @@
 		</SettingRow>
 	</section>
 {/if}
-<div class="card links"><LinkRow id="times" href="/settings/times" icon="clock" name="How long the AI takes" help="The time of each answer, and the usual time of each job" /></div>
+<div class="card links"><LinkRow id="times" href="/settings/times" icon="clock" name="How long the AI takes" help="Each answer with its text, tokens, time and waiting, and the usual time of each job" /></div>
 
-<style>.links { padding: 4px; }</style>
+<style>
+	.links { padding: 4px; }
+	.now h3 { margin: 0; }
+	.now small { color: var(--muted); font-size: var(--t-sm); }
+	/* The newest line is at the bottom, and stays in view. */
+	.now pre { display: flex; flex-direction: column-reverse; margin: 8px 0 0; max-height: 200px; overflow: auto; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim-1); }
+</style>

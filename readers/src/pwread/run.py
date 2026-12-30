@@ -77,6 +77,20 @@ def use_printed(parse) -> None:
         parse.warnings = [w for w in parse.warnings if not w.startswith("no date")]
 
 
+def take_turn() -> None:
+    """The photo is ready for the model: the server says when it is free, and which jobs there were ours."""
+    from . import home_llm
+
+    places, busy = home_llm.places()
+    out(t="ready", places=places, busy=busy)
+    try:
+        go = json.loads(sys.stdin.readline() or "{}")
+        home_llm._ours.update(int(x) for x in go.get("ours") or [])
+        home_llm.AT = int(go.get("at") or 0)
+    except (ValueError, TypeError, AttributeError):
+        pass
+
+
 def set_categories(cats: list) -> None:
     from . import llm
 
@@ -99,7 +113,7 @@ def find_categories(req: dict) -> int:
     parse = Parse(merchant=req.get("merchant"), platform=req.get("platform"), items=items)
     out(t="progress", msg="Finding the categories")
     try:
-        classify(parse, llm.DEFAULT_VISION_MODEL, clock=bill_clock(req.get("time")))
+        classify(parse, llm.DEFAULT_VISION_MODEL, on_chunk=chunk, clock=bill_clock(req.get("time")))
     except Exception as e:  # noqa: BLE001 - one bill must never crash the server's job
         out(t="error", msg=f"the categories could not be found ({type(e).__name__})")
         return 1
@@ -112,8 +126,9 @@ def find_categories(req: dict) -> int:
 
 
 def main() -> int:
-    from . import llm
+    from . import home_llm, llm
 
+    home_llm.ON_TASK = lambda n: out(t="task", id=n)
     llm.ON_TIMING = lambda t: out(t="timing", **t)
     llm.ON_STATE = lambda s: out(t="state", **s)
     line = sys.stdin.readline()
@@ -123,13 +138,16 @@ def main() -> int:
             from . import tune
 
             tune.use(req.get("set"))
+            if req.get("hold"):
+                llm.TURN = take_turn
             if req.get("t") == "models":
                 out(t="models", **tune.models())
                 return 0
         if isinstance(req, dict) and req.get("t") == "guess":
-            from .guess import run as guess
+            from . import guess
 
-            return guess(req)
+            guess.ON_TEXT = chunk
+            return guess.run(req)
         if isinstance(req, dict) and req.get("t") == "classify":
             return find_categories(req)
         if isinstance(req, dict) and req.get("t") == "same":
@@ -140,6 +158,14 @@ def main() -> int:
             from .look import run as look
 
             out(t="look", **look(req))
+            return 0
+        if isinstance(req, dict) and req.get("t") == "turn":
+            from .turn import run as turn
+
+            try:
+                out(t="turn", turn=turn(req))
+            except Exception:  # noqa: BLE001 - a broken picture stays as it is
+                out(t="turn", turn=0)
             return 0
         if isinstance(req, dict) and req.get("t") == "twin":
             from .twin import run as twin
@@ -168,9 +194,12 @@ def main() -> int:
         path = Path(folder) / f"bill{suffix}"
         path.write_bytes(data)
         out(t="progress", msg="Reading the bill")
+        from . import normalize
         from .meta import photo_metadata
         from .parse import read_photo
 
+        if req.get("turn") in (0, 90, 180, 270):
+            normalize.FORCED = req["turn"]
         # The temporary copy's file date is "now": only the camera's own date
         # counts. Without one, the date printed on the bill is used.
         meta = {k: v for k, v in photo_metadata(path).items() if k != "modified"}
@@ -186,10 +215,10 @@ def main() -> int:
         if isinstance(parse, dict):
             if parse.get("kind") in ("upi", "salary") and parse.get("date"):
                 parse["printed_on"] = parse["date"]
-            out(t="bill", seconds=round(seconds, 1), **parse)
+            out(t="bill", turn=normalize.LAST, seconds=round(seconds, 1), **parse)
             return 0
         use_printed(parse)
-        out(t="bill", seconds=round(seconds, 1), printed_on=printed_on(parse), **bill_json(parse))
+        out(t="bill", turn=normalize.LAST, seconds=round(seconds, 1), printed_on=printed_on(parse), **bill_json(parse))
         return 0
     finally:
         shutil.rmtree(folder, ignore_errors=True)

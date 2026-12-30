@@ -71,8 +71,12 @@ pub(crate) struct Inner {
     /// Sessions whose browser was left, by token: they are locked from this time on.
     away: Mutex<HashMap<String, std::time::Instant>>,
     pub jobs: crate::jobs::Jobs,
-    /// One bill read at a time (a local vision model).
+    /// The model's turns: one, or as many as the server at home can read at the same time (`bills::places`).
     pub readers: Semaphore,
+    /// Photos that are prepared or read now: one more than the turns, so that the next one is ready at once.
+    pub prepared: Semaphore,
+    /// How many turns there are now.
+    pub places: Mutex<usize>,
     /// Bills being read: what the model wrote so far (memory only).
     pub bill_live: crate::bills::LiveMap,
     /// Vaults whose older bills were looked at since the start (`bills::crop_old`).
@@ -99,6 +103,8 @@ impl AppState {
                 away: Mutex::new(HashMap::new()),
                 jobs: Default::default(),
                 readers: Semaphore::new(1),
+                prepared: Semaphore::new(2),
+                places: Mutex::new(1),
                 bill_live: Default::default(),
                 looked: Default::default(),
                 guess_live: Default::default(),
@@ -225,9 +231,9 @@ impl AppState {
 
     /// Lock vaults idle for at least `idle` (the sweeper uses the configured time).
     pub fn sweep_idle_after(&self, idle: Duration) -> usize {
-        self.inner
-            .registry
-            .sweep(idle, |vault| crate::jobs::running(self, vault))
+        self.inner.registry.sweep(idle, |vault| {
+            crate::jobs::running(self, vault) || crate::bills::pending(self, vault)
+        })
     }
 
     /// Lock every open vault (shutdown, tests that simulate a restart).

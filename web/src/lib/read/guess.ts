@@ -1,6 +1,8 @@
 // What the printed text of a bill says: the total, the day and the shop. The arithmetic of the full
 // reader is not here, so this is a first look only: the user sees it as "not checked yet".
 
+import { isHead } from './items.ts';
+
 export type Paid = { id: string; date: string; amount: number; name: string }; // amount in rupees, money out is negative
 export type Guess = { total: number | null; date: string | null; shop: string | null; payment: string | null };
 
@@ -69,12 +71,12 @@ export function dateOf(lines: string[], last: string): string | null {
 	return (all.find((d) => d.named) ?? all[0])?.on ?? null;
 }
 
-const NO_SHOP = /gst|invoice|bill\s*(no|to)|date|phone|ph:|mob|fssai|tel\b|www\.|@|^to\s*:|counter|cashier|order|summary|details|deliver|arriv|receipt|welcome|thank|\d{4,}|^(tax|cash|memo|retail|bill)\b/i;
+const NO_SHOP = /gst|invoice|bill\s*(no|to)|date|phone|ph:|mob|fssai|\btel\b|www\.|@|^to\s*:|counter|cashier|order|summary|details|deliver|arriv|receipt|welcome|thank|\d{4,}|^(tax|cash|memo|retail|bill)\b/i;
 export function shopOf(lines: string[]): string | null {
 	for (const raw of lines.slice(0, 12)) {
 		const t = raw.trim();
 		const abc = t.match(/\p{L}/gu)?.length ?? 0;
-		if (abc >= 4 && abc >= t.length * 0.6 && t.length <= 48 && !NO_SHOP.test(t)) return t;
+		if (abc >= 4 && abc >= t.length * 0.6 && t.length <= 48 && !NO_SHOP.test(t) && !isHead(t)) return t;
 	}
 	return null;
 }

@@ -87,3 +87,16 @@ test('a number plate says its state and its RTO', async () => {
 	const { placeOf } = await import('./vehicles.ts');
 	expect(['KL 07 AB 1234', 'dl-3c-ab-1234', '22 BH 1234 AA', 'XX 01 A 1', 'hello', null].map(placeOf)).toEqual(['Kerala, RTO 07', 'Delhi, RTO 03', 'Bharat series, all of India', '', '', '']);
 });
+
+test('a petrol payment takes its slip and its dashboard into one card; what is not clear stays outside', async () => {
+	const { fuelPhotos } = await import('./vehicles.ts');
+	const t = { amount: -404.76, category: 'Transport', subcategory: 'Petrol' };
+	const slip = { id: 's', kind: 'bill', fuel: {}, items: [{ description: 'Petrol' }], total: 400.75 };
+	const dash = { id: 'd', kind: 'petrol', trip: { trip_tenths: 1323 } };
+	expect(fuelPhotos(t, [dash, slip])).toEqual({ slip, dash });
+	expect(fuelPhotos(t, [{ ...slip, scanning: true }, dash])).toEqual({ slip: null, dash });
+	expect(fuelPhotos(t, [{ ...slip, items: [{}, {}] }])).toBeNull();
+	expect(fuelPhotos(t, [{ id: 'n', kind: 'petrol', trip: {} }])).toBeNull();
+	expect(fuelPhotos({ ...t, fuelBack: 4 }, [])).toEqual({ slip: null, dash: null });
+	expect(fuelPhotos({ amount: -90, category: 'Food Out' }, [])).toBeNull();
+});

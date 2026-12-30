@@ -21,7 +21,7 @@
 			{#each g.facts as f (f.label)}
 				{#each f.says as s, k (k)}
 					<div class="fact" class:next={k > 0}>
-						<span class="ic">{#if k === 0}<Icon name={f.icon} size={15} />{/if}</span>
+						<span class="ic">{#if k === 0}<Icon name={f.icon} size={16} />{/if}</span>
 						<span class="lab">{#if k === 0}{f.label}{:else}<span class="sr-only">{f.label}</span>{/if}</span>
 						<span class="val">
 							{#if s.was}<span class="was"><span class="sr-only">It was </span>{#if isCategory(s)}{@render cat(s.was)}{:else}{s.was}{/if}</span>{/if}
@@ -37,9 +37,9 @@
 {/if}
 
 <style>
-	.facts { display: grid; grid-template-columns: 18px 74px minmax(0, 1fr) auto; column-gap: 10px; padding: 2px 12px; border-radius: var(--r-md); background: var(--chip); }
+	.facts { display: grid; grid-template-columns: 18px 84px minmax(0, 1fr) auto; column-gap: 10px; padding: 4px 14px; border-radius: var(--r-md); background: var(--chip); }
 	@media (max-width: 359px) { .facts { grid-template-columns: 16px 58px minmax(0, 1fr) auto; column-gap: 8px; padding: 2px 10px; } }
-	.fact { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; padding: 8px 0; font-size: 13.5px; line-height: 20px; }
+	.fact { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; padding: 10px 0; font-size: 14.5px; line-height: 21px; }
 	.fact:not(:first-child):not(.next) { border-top: 1px solid var(--sep); }
 	.next { padding-top: 0; }
 	.item + .fact { border-top: 0; padding-top: 2px; }

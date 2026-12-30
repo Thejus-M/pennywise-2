@@ -18,6 +18,7 @@
 	import BillGrid from '#lib/receipts/BillGrid.svelte';
 	import ReceiptRow from '#lib/receipts/ReceiptRow.svelte';
 	import ReceiptPeek from '#lib/receipts/ReceiptPeek.svelte';
+	import HeldSplits from '#lib/receipts/HeldSplits.svelte';
 	import WaitingBills from '#lib/receipts/WaitingBills.svelte';
 	import ReceiptFilters from '#lib/receipts/ReceiptFilters.svelte';
 	import SameOrder from '#lib/receipts/SameOrder.svelte';
@@ -151,6 +152,7 @@
 	{/if}
 
 	{#if store.outbox.length || store.oldOut}<WaitingBills />{/if}
+	<HeldSplits list />
 	{#if store.snap && !store.receipts.length && !store.failed.includes('bills')}
 		<section class="first">
 			<Icon name="receipt" size={40} />

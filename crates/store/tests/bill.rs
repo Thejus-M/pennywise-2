@@ -5734,3 +5734,104 @@ fn the_info_of_an_older_photo_is_read_when_it_opens() {
             .is_none()
     );
 }
+
+/// Tax on top of the items, in equal parts or by the prices; also for picks that wait for the payment.
+#[test]
+fn tax_on_top_goes_as_the_user_chose() {
+    for (how, waits, asha) in [
+        ("equal", false, 25_100),
+        ("percent", false, 0),
+        ("equal", true, 25_100),
+    ] {
+        let mut v = bill_vault();
+        let t = v.txn_id(KIRANA);
+        let id = add_bill(&mut v, (!waits).then_some(t.as_str()));
+        // 300 of items, 402 paid.
+        v.run("bill.edit", json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 402.0,
+            "details": { "manual": true, "items": [{ "description": "Dal", "qty": 1, "amount": 100.0 }, { "description": "Soap", "qty": 1, "amount": 200.0 }] } })).unwrap();
+        v.run("bill.assign", json!({ "id": id, "extras": how, "items": [{ "line": 0, "category_id": null, "people": [], "me": true }, { "line": 1, "category_id": null, "people": ["Asha"], "me": false }] })).unwrap();
+        if waits {
+            v.run("bill.link", json!({ "id": id, "txn_id": t }))
+                .unwrap();
+        }
+        let owed: i64 = v.v.main.query_row("SELECT s.amount_minor FROM split_share s JOIN split x ON x.id = s.split_id WHERE x.deleted_at IS NULL AND s.deleted_at IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(owed, if asha == 0 { 26_800 } else { asha }, "{how} {waits}");
+    }
+}
+
+/// The screen of a UPI app has no items: the whole payment is split, also before the bank sends it.
+#[test]
+fn a_upi_screen_is_split_as_a_whole_and_the_split_waits_for_its_payment() {
+    let mut v = bill_vault();
+    let t = v.txn_id(KIRANA);
+    // Another total than the payment: it waits, and the user links it by hand.
+    let id = add_bill(&mut v, None);
+    v.run("bill.edit", json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 999.0, "details": { "manual": true, "kind": "upi", "items": [] } })).unwrap();
+    let whole = json!({ "mode": "percent", "people": ["Asha"], "values": { "Asha": 25.0 } });
+    let ask = |w: &Value| json!({ "id": id, "items": [], "whole": w });
+    v.run("bill.assign", ask(&whole)).unwrap();
+    // Taken back, and made again.
+    v.run("bill.assign", json!({ "id": id, "items": [] }))
+        .unwrap();
+    let kept = |v: &V| -> Option<String> {
+        v.v.main
+            .query_row(
+                "SELECT json_extract(details, '$.assign_whole.mode') FROM bill WHERE id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(kept(&v), None);
+    v.run("bill.assign", ask(&whole)).unwrap();
+    assert_eq!(kept(&v).as_deref(), Some("percent"));
+    v.run("bill.link", json!({ "id": id, "txn_id": t }))
+        .unwrap();
+    let owed: i64 = v.v.main.query_row("SELECT s.amount_minor FROM split_share s JOIN split x ON x.id = s.split_id WHERE x.deleted_at IS NULL AND s.deleted_at IS NULL", [], |r| r.get(0)).unwrap();
+    assert_eq!(owed, 10_050);
+}
+
+/// The category set on a UPI screen stays on my part when the screen is split too.
+#[test]
+fn a_split_upi_screen_keeps_its_category_for_my_part() {
+    let mut v = bill_vault();
+    let t = v.txn_id(KIRANA);
+    let id = add_bill(&mut v, None);
+    v.run("bill.edit", json!({ "id": id, "merchant": "Demo Kirana", "date": "2026-12-09", "total": 999.0, "details": { "manual": true, "kind": "upi", "items": [] } })).unwrap();
+    let g = cat_id(&v, "shopping");
+    v.run("bill.plan", json!({ "id": id, "category_id": g }))
+        .unwrap();
+    v.run("bill.assign", json!({ "id": id, "items": [], "whole": { "mode": "equal", "people": ["Asha"], "values": {} } })).unwrap();
+    v.run("bill.link", json!({ "id": id, "txn_id": t }))
+        .unwrap();
+    let l = lines(&v, &t);
+    assert!(
+        l.iter()
+            .any(|(_, c, f)| f.is_none() && c.as_deref() == Some(g.as_str())),
+        "{l:?}"
+    );
+}
+
+/// Two photos of one UPI payment, each split: the one that is kept keeps its own split.
+#[test]
+fn the_kept_upi_screen_keeps_its_own_split() {
+    let mut v = bill_vault();
+    let mut ids = vec![];
+    for (who, n) in [("Asha", 0), ("Ravi", 1)] {
+        let id = add_bill(&mut v, None);
+        v.run("bill.edit", json!({ "id": id, "merchant": format!("Demo {n}"), "date": "2026-12-09", "total": 999.0, "details": { "manual": true, "kind": "upi", "items": [] } })).unwrap();
+        v.run("bill.assign", json!({ "id": id, "items": [], "whole": { "mode": "equal", "people": [who], "values": {} } })).unwrap();
+        ids.push(id);
+    }
+    v.run("bill.keep_one", json!({ "id": ids[0], "drop": ids[1] }))
+        .unwrap();
+    let k: Option<String> =
+        v.v.main
+            .query_row(
+                "SELECT json_extract(details, '$.assign_whole.people') FROM bill WHERE id = ?1",
+                [&ids[0]],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(k.as_deref(), Some(r#"["Asha"]"#));
+}

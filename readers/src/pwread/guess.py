@@ -231,6 +231,14 @@ def parse_results(text: str, rows: list[dict], categories: list[dict]) -> list[d
     return res
 
 
+ON_TEXT = None  # is told each piece of the answer as the model writes it
+
+
+def tell(piece: str) -> None:
+    if ON_TEXT is not None:
+        ON_TEXT(piece)
+
+
 _answered_by = MODEL
 NO_MODEL = "No model is free: not the server at home, and not Ollama on this computer."
 
@@ -238,12 +246,18 @@ NO_MODEL = "No model is free: not the server at home, and not Ollama on this com
 def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
     global _answered_by
     started = time.monotonic()
-    home = home_llm.answer(prompt, num_predict=num_predict)
+    wait = [0.0]
+
+    def begins(m: str) -> None:
+        wait[0] = time.monotonic() - started
+        llm.tell_state("prompt", model=m, home=True)
+
+    home = home_llm.answer(prompt, num_predict=num_predict, on_start=begins, on_text=lambda _k, piece: tell(piece))
     if home is not None:
         text = home["text"].strip()
         results = extract_json(text).get("results")
         ok = isinstance(results, list) and bool(results) and not home["capped"]
-        llm.tell_timing("guess", home["model"], time.monotonic() - started, home["stats"], ok=ok)
+        llm.tell_timing("guess", home["model"], time.monotonic() - started - wait[0], home["stats"], ok=ok, wait=wait[0], said=text)
         if ok:  # else the local model answers: the same question gives the same bad answer
             _answered_by = home["model"]
             return text
@@ -259,6 +273,8 @@ def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
     req = urllib.request.Request(f"{llm.OLLAMA_URL}/api/generate", data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"})
     answer, reason, stats = [], "", {}
+    wait[0] = time.monotonic() - started
+    llm.tell_state("prompt", model=MODEL, home=False, why=home_llm.why)
     started = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
@@ -269,6 +285,7 @@ def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
                 chunk = json.loads(raw.decode("utf-8"))
                 if chunk.get("response"):
                     answer.append(chunk["response"])
+                    tell(chunk["response"])
                 if chunk.get("done"):
                     reason = chunk.get("done_reason") or ""
                     stats = chunk
@@ -278,7 +295,7 @@ def generate(prompt: str, num_predict: int = NUM_PREDICT) -> str:
         llm.tell_timing("guess", MODEL, time.monotonic() - started, stats, ok=False)
         raise GuessError(type(e).__name__)
     text = "".join(answer)
-    llm.tell_timing("guess", MODEL, time.monotonic() - started, stats, ok=bool(text.strip()))
+    llm.tell_timing("guess", MODEL, time.monotonic() - started, stats, ok=bool(text.strip()), wait=wait[0], why=home_llm.why, said=text)
     if not text.strip() and reason == "length":
         raise Capped("thinking used the whole budget")
     return text

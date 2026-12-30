@@ -111,6 +111,11 @@ def _legibility(image: np.ndarray) -> float:
     return float(len(re.findall(r"[A-Za-z]{3,}", text)))
 
 
+FORCED: int | None = None  # the user turned this photo: that is the way up
+LAST = 0                   # how the photo of this process was turned (run.py)
+CLEAR = 10                 # words that a turned page must show before it is turned without a sure OSD
+
+
 def choose_rotation(image: np.ndarray) -> tuple[int, float, str]:
     """Which way is up. Returns (degrees, confidence, how it was decided).
 
@@ -118,16 +123,20 @@ def choose_rotation(image: np.ndarray) -> tuple[int, float, str]:
     it is not - which is exactly the case on a sideways thermal receipt - all
     four rotations are read and the most legible one wins. Guessing here is
     expensive: rotating an upright page destroys it, and leaving a sideways
-    one alone loses the bill completely.
+    one alone loses the bill completely. Nothing clear: it stays as the camera
+    says. A photo with few words (the display of a vehicle) was turned on its
+    head by an OSD of 0.3 and by "5 words against 2".
     """
+    if FORCED is not None:
+        return FORCED, 0.0, "the user"
     rotation, confidence = detect_rotation(image)
     if confidence >= OSD_MIN_CONFIDENCE:
         return rotation, confidence, "osd"
     scores = {deg: _legibility(_rotate(image, deg)) for deg in (0, 90, 180, 270)}
     best = max(scores, key=lambda d: scores[d])
     runner_up = max((s for d, s in scores.items() if d != best), default=0.0)
-    if scores[best] < 5 or scores[best] < runner_up * 1.3:
-        return rotation, confidence, "osd (unsure, no clear alternative)"
+    if scores[best] < CLEAR or scores[best] < runner_up * 1.3:
+        return 0, confidence, "nothing clear: as the camera says"
     return best, confidence, f"legibility {scores[best]:.0f} vs {runner_up:.0f}"
 
 
@@ -225,7 +234,9 @@ def prepare(path: str | Path) -> Page:
     """Photo in, upright renderings out."""
     path = Path(path)
     image = _load_upright(path)
+    global LAST
     rotation, confidence, how = choose_rotation(image)
+    LAST = rotation
     image = _rotate(image, rotation)
     image = _fit(image)
     gray = deskew(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))
