@@ -81,7 +81,9 @@ pub fn forget_no(conn: &Connection, ids: &[String]) -> crate::Result<()> {
     let ids = serde_json::to_string(ids)?;
     let tx = crate::db::write_tx(conn)?;
     tx.execute(
-        "UPDATE category_guess SET rejected = '[]' WHERE txn_id IN (SELECT value FROM json_each(?1))",
+        "UPDATE category_guess SET rejected = '[]', \
+         reason = CASE WHEN category_id IS NULL THEN '' ELSE reason END \
+         WHERE txn_id IN (SELECT value FROM json_each(?1))",
         [&ids],
     )?;
     tx.commit()?;

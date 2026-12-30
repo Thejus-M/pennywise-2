@@ -262,6 +262,10 @@ def parse_results(text: str, rows: list[dict], categories: list[dict]) -> list[d
         it = by_i.get(n) or {}
         cat, sub = validate(row, it.get("category"), it.get("subcategory"), categories)
         new = suggestion(it, categories, int(row.get("amount_minor") or 0) < 0)
+        if not cat and not new and isinstance(it.get("category"), str) and it["category"].strip():
+            # A name that is not in the list ("Savings"): the model means a new one.
+            new = suggestion({"new": {"category": it.get("category"), "subcategory": it.get("subcategory"),
+                                      "icon": it.get("icon")}}, categories, int(row.get("amount_minor") or 0) < 0)
         res.append({"id": row.get("id"), "category": cat, "subcategory": sub, "reason": reason(it.get("why")),
                     **({"suggest": new} if new else {})})
     return res
