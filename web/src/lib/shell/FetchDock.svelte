@@ -195,6 +195,17 @@
 	.full.one ul { justify-items: center; }
 	.full.one li { width: min(100%, calc((100dvh - 230px) * 1.518)); min-width: min(100%, 440px); }
 	.full.one button.live:not(:disabled) { cursor: zoom-out; }
+	/* A phone held upright: one bank's page is the main thing, turned to fill the screen like a video;
+	   its name, steps and buttons stand below it as the caption. */
+	@media (max-width: 700px) and (orientation: portrait) {
+		.full.one ul { padding: 8px; }
+		.full.one li { width: 100%; min-width: 0; display: flex; flex-direction: column; }
+		.full.one .live { order: -1; margin: 0 0 10px; height: calc(100dvh - 250px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); container-type: size; position: relative; }
+		.full.one .live img { position: absolute; top: 50%; left: 50%; width: 100cqh; height: 100cqw; max-height: none; object-fit: contain; transform: translate(-50%, -50%) rotate(90deg); }
+		.full.one .live.none { aspect-ratio: auto; }
+		.full.one li > .logo { display: none; }
+		.full.one .mid, .full.one .act { padding-inline: 6px; }
+	}
 	.foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px 12px; border-top: 1px solid var(--sep); }
 	.bar { flex: none; height: 3px; background: var(--chip-hover); }
 	.bar i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform 500ms var(--ease-out); }

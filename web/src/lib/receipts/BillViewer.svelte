@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ShareSheet from '#lib/split/ShareSheet.svelte';
+	import { shareModel } from '#lib/split/share.ts';
 	import { photoInfoUrl } from '#lib/p2/bridge.ts';
 	import { openTransaction } from '#lib/open.ts';
 	import Segment from '#lib/ui/Segment.svelte';
@@ -287,6 +289,7 @@
 						: []),
 					...(loose ? [{ icon: 'unlink' as const, label: photo === loose ? 'Separate this photo' : 'Separate the second photo', run: () => { shot = 0; void store.separatePage(loose); } }] : []),
 					...(kind.joins && !receipt.scanning && receipt.state !== 'ignored' && (!delivery || delivery.state === 'not_online') ? [{ icon: 'truck' as const, label: 'Wait for delivery', run: () => void store.setDelivery(txn ? { txnId: txn.id } : { billId: receipt.id }, 'wait') }] : []),
+					...(!receipt.scanning ? [{ icon: 'up' as const, label: 'Share', run: () => (sharing = true) }] : []),
 					{ icon: 'trash' as const, label: 'Remove', ask: 'Hold to remove it', danger: true, run: remove }
 				]
 	);
@@ -472,6 +475,9 @@
 		el.addEventListener('pointermove', move);
 		el.addEventListener('pointerup', up);
 	}
+	// Share the bill: with its split when there is one, else the bill alone.
+	let sharing = $state(false);
+	const shareM = $derived(sharing && receipt ? shareModel(receipt.merchant || 'Bill', M.formatFullDate(receipt.date ?? txn?.date ?? ''), txn?.split ?? { paid: Number(receipt.total) || Math.abs(Number(txn?.amount)) || 0, myShare: 0, people: [] }, receipt) : null);
 </script>
 
 <svelte:window onkeydown={keys} />
@@ -670,6 +676,8 @@
 {#snippet facts()}
 	<div class="facts" transition:collapse={{ duration: 180 }}><PhotoFacts {info} /></div>
 {/snippet}
+
+{#if shareM}<ShareSheet m={shareM} person="" onclose={() => (sharing = false)} />{/if}
 
 <style>
 	.ask { position: sticky; top: 8px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--raised); box-shadow: var(--elev); font-weight: 600; font-size: 14px; }

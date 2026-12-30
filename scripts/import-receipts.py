@@ -149,6 +149,100 @@ def bring_groups(conn, api, done: dict, apply: bool) -> int:
     return len(add)
 
 
+def bring_trips(conn, api, done: dict, apply: bool) -> tuple[int, int, list]:
+    """The trips of the widget, with the payments that the user put on or took off each one.
+    Each trip comes once: one deleted or changed in Pennywise 2 stays so. A trip of the same name here is that trip."""
+    try:
+        old = conn.execute("SELECT id, name, start_date, end_date, place, budget_paise, note FROM trips ORDER BY start_date").fetchall()
+        members = conn.execute("SELECT m.trip_id, m.transaction_id, m.mode, upper(a.bank) FROM trip_members m "
+                               "JOIN transactions t ON t.id = m.transaction_id JOIN accounts a ON a.id = t.account_id").fetchall()
+    except sqlite3.OperationalError:  # an older widget has no trips
+        return 0, 0, []
+    brought = done.setdefault("trips", {})  # old trip id -> Pennywise 2 trip
+    fresh = [t for t in old if str(t["id"]) not in brought]
+    if not fresh:
+        return 0, 0, []
+    here = {t["name"].strip().lower(): t["id"] for t in api.call("GET", "/api/v1/views/trips").get("trips") or []}
+    # The widget's payments as Pennywise 2 payments, bank by bank (the same match as the payment import).
+    want = {str(t["id"]) for t in fresh}
+    by_bank: dict = {}
+    for m in members:
+        if str(m[0]) in want:
+            by_bank.setdefault(m[3], set()).add(m[1])
+    new_of: dict = {}
+    missing = []
+    for bank, ids in by_bank.items():
+        try:
+            rows, _ = common.widget_rows(bank)
+            found, lost, _ = common.match_all(api, bank, [r for r in rows if r["id"] in ids])
+        except Exception as e:  # noqa: BLE001 - one bank must not stop the trips
+            missing.append(f"{bank}: {e}")
+            continue
+        new_of.update({k: v["id"] for k, v in found.items()})
+        missing.extend(f"{bank} payment not found" for _ in lost)
+    made = joined = 0
+    for t in fresh:
+        tid = here.get(t["name"].strip().lower())
+        if tid is None:
+            made += 1
+            if apply:
+                tid = api.cmd("trip.add", {"name": t["name"], "start_on": t["start_date"], "end_on": t["end_date"],
+                                           "place": t["place"] or None, "budget_minor": t["budget_paise"],
+                                           "note": t["note"] or None}, APP)["id"]
+        for m in members:
+            if m[0] != t["id"] or m[1] not in new_of:
+                continue
+            joined += 1
+            if apply and tid:
+                api.cmd("trip.member", {"trip_id": tid, "txn_id": new_of[m[1]], "mode": m[2]}, APP)
+        if apply and tid:
+            brought[str(t["id"])] = tid
+    return made, joined, missing
+
+
+CADENCE = {(1, "week"): "weekly", (1, "month"): "monthly", (3, "month"): "quarterly", (1, "year"): "yearly", (12, "month"): "yearly"}
+
+
+def bring_recurring(api, done: dict, apply: bool) -> tuple[int, list]:
+    """The recurring payments that the widget shows (Cashew's, read only), the active ones. Each comes once,
+    and one with the same name here is that one. A rhythm Pennywise 2 has no word for is listed, not brought."""
+    sys.path.insert(0, common.WIDGET)
+    try:
+        from txdb import cashew_recurring, cashew_twins  # noqa: E402 (the widget's own code, read only)
+        base = cashew_twins.find_browser_copy()
+        if base is None:
+            return 0, []
+        cdb = sqlite3.connect(f"{base.as_uri()}?mode=ro", uri=True)
+        try:
+            items = [s for s in cashew_recurring.series(cdb) if s["active"]]
+        finally:
+            cdb.close()
+    except Exception as e:  # noqa: BLE001 - without Cashew there is nothing to bring
+        return 0, [f"recurring: {type(e).__name__}"]
+    brought = done.setdefault("recurring", [])
+    here = {(r.get("name") or "").strip().lower() for r in (api.call("GET", f"/api/v1/views/recurring?today={time.strftime('%Y-%m-%d')}").get("series") or [])}
+    cats = common.categories(api)
+    n, skipped = 0, []
+    for s in items:
+        key = f"{s['title']}|{s['account']}|{s['kind']}".lower()
+        if key in brought or s["title"].strip().lower() in here:
+            continue
+        cadence = CADENCE.get((s["every"], s["unit"]))
+        amount = round(float(s["amount"]) * 100)
+        if not cadence or not amount:
+            skipped.append(f"{s['title']} (every {s['every']} {s['unit']})")
+            continue
+        cat = cats.get((s["category"].lower(), s["subcategory"].lower())) or cats.get((s["category"].lower(), ""))
+        n += 1
+        if apply:
+            api.cmd("recurring.add", {"name": s["title"], "kind": "subscription" if s["kind"] == "subscription" else "bill",
+                                      "category_id": cat, "amount_minor": amount, "cadence": cadence,
+                                      "start_on": s["next"] or s["lastPaid"] or time.strftime("%Y-%m-%d"),
+                                      "note": "From the widget"}, APP)
+            brought.append(key)
+    return n, skipped
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true", help="write (without it: dry run)")
@@ -180,6 +274,20 @@ def main() -> int:
     except SystemExit as e:
         groups = 0
         print(f"  ! groups: {e}")
+    trips = (0, 0, [])
+    try:
+        trips = bring_trips(conn, api, done, a.apply)
+        if a.apply:
+            save()
+    except SystemExit as e:
+        print(f"  ! trips: {e}")
+    recurring = (0, [])
+    try:
+        recurring = bring_recurring(api, done, a.apply)
+        if a.apply:
+            save()
+    except SystemExit as e:
+        print(f"  ! recurring: {e}")
 
     def bills() -> list[dict]:
         return api.call("GET", "/api/v1/views/bills")["bills"]
@@ -278,6 +386,8 @@ def main() -> int:
     if a.apply:
         print("Written.")
         print(f"  groups of people       {groups}")
+        print(f"  trips                  {trips[0]} new, {trips[1]} payments put on them")
+        print(f"  recurring payments     {recurring[0]}")
         print(f"  brought now            {n['new']}")
         print(f"  already here           {n['already here']}")
         print(f"  linked to a payment    {n['linked']}")
@@ -287,6 +397,8 @@ def main() -> int:
     else:
         print("DRY RUN: nothing written. Add --apply to write.")
         print(f"  groups of people       {groups}")
+        print(f"  trips to bring         {trips[0]}, payments on them {trips[1]}")
+        print(f"  recurring to bring     {recurring[0]}")
         print(f"  to bring               {n['new']}")
         print(f"  already here           {n['already here']}")
         print(f"  bills with a split     {sum(sp.values())}")
@@ -294,6 +406,10 @@ def main() -> int:
         print(f"  brought too, please check ({len(check)}):" if a.apply else f"  to bring too, please check ({len(check)}):")
         for s in check:
             print(f"    {s}")
+    for e in trips[2]:
+        print(f"  ! trip: {e}")
+    for e in recurring[1]:
+        print(f"  ! recurring not brought: {e}")
     for e in errors:
         print(f"  ! {e}")
     return 1 if errors else 0

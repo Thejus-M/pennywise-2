@@ -42,8 +42,8 @@
 		if (!ps.length) return '';
 		return ps.length > 3 ? ps.slice(0, 3).join(', ') + ` +${ps.length - 3}` : ps.join(', ');
 	});
-	// In the row: small round initials, at most four; a ring while that person still owes.
-	const splitFaces = $derived((t.split?.people ?? []).map((p: any) => ({ ini: personInitials(String(p.person || '')), owes: !p.settled })));
+	// In the row: small round initials, at most four; a ring when that person has paid back.
+	const splitFaces = $derived((t.split?.people ?? []).map((p: any) => ({ ini: personInitials(String(p.person || '')), paid: !!p.settled })));
 	const splitTitle = $derived((t.split?.people ?? []).map((p: any) => `${p.person}: ₹${M.formatGrouped(p.share)}${p.settled ? ' (paid back)' : ''}`).join('\n'));
 	const splitOpen = $derived((t.split?.people ?? []).some((p: any) => !p.settled));
 
@@ -201,7 +201,7 @@
 					{#if mark}<span class="mark">{mark}</span>{/if}
 					{#if t.tripId != null && !onTrip}{@const trip = store.trips.find((x: any) => x.id === t.tripId)}{#if trip}<a class="trip" href="/trips/{trip.id}" title="Trip {trip.name}" onclick={(e) => e.stopPropagation()}><Icon name="plane" size={11} /> {trip.name}</a>{/if}{/if}
 					{#if splitNames}<span class="spl" class:open={splitOpen} title={splitTitle}>
-							<span class="sr">Split with {splitNames}</span>{#each splitFaces.slice(0, 4) as f, i (i)}<i class="face" class:owes={f.owes} aria-hidden="true">{f.ini}</i>{/each}{#if splitFaces.length > 4}<i class="more" aria-hidden="true">+{splitFaces.length - 4}</i>{/if}</span>{/if}
+							<span class="sr">Split with {splitNames}</span>{#each splitFaces.slice(0, 4) as f, i (i)}<i class="face" class:paid={f.paid} aria-hidden="true">{f.ini}</i>{/each}{#if splitFaces.length > 4}<i class="more" aria-hidden="true">+{splitFaces.length - 4}</i>{/if}</span>{/if}
 					{#if t.recurring}<span class="rec" title="Recurring · {t.recurring.title} · paid">↻ paid</span>{/if}
 					{#if t.accountClosed}<span class="tag">closed card</span>{/if}
 					{#if t.dupeOf}<span class="tag dup" title="Looks like a copy of another row. Open it to check.">dup?</span>{/if}
@@ -235,7 +235,7 @@
 	.spl { gap: 0; max-width: none; overflow: visible; }
 	.spl .face { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: var(--raised); box-shadow: 0 0 0 1.5px var(--surface); font-style: normal; font-size: 8.5px; font-weight: 700; letter-spacing: -0.02em; color: var(--dim-1); }
 	.spl .face + .face, .spl .more { margin-left: -4px; }
-	.spl .face.owes { box-shadow: 0 0 0 1.5px var(--surface), inset 0 0 0 1.5px color-mix(in srgb, var(--pending) 70%, transparent); color: var(--fg); }
+	.spl .face.paid { box-shadow: 0 0 0 1.5px var(--surface), inset 0 0 0 1.5px color-mix(in srgb, var(--pending) 70%, transparent); color: var(--fg); }
 	.spl .more { font-style: normal; padding-left: 7px; font-size: 11px; }
 	.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 	/* Under the status line when a link brings it to the top (phone). */

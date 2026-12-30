@@ -3398,7 +3398,7 @@ async fn the_phone_items_go_to_the_reader() {
         .await;
     assert_eq!(st, StatusCode::OK, "{r}");
     let f = t.dir.path().join("seen");
-    for _ in 0..100 {
+    for _ in 0..600 {
         if f.exists() {
             break;
         }

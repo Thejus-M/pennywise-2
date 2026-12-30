@@ -53,7 +53,7 @@
 	<a style="--i: 5" class:stagger-in={intro} class="kpi link lift-on-hover" href="/bills">
 		<span class="label">Credit used</span>
 		<span class="v" class:debit={used >= 50} class:pending={used >= 30 && used < 50}>{pct(used)}</span>
-		<span class="meter"><span class="grow-x" style="width: {Math.min(100, used)}%; background: {creditTone(used)}"></span></span>
+		<span class="meter"><span class="grow-x" style="width: {Math.min(100, used)}%; background: {creditTone(used)}"></span><i class="tick" title="30%: keep it under this for the credit score"></i></span>
 	</a>
 	<a style="--i: 6" class:stagger-in={intro} class="kpi link lift-on-hover" href="/accounts">
 		<span class="label">Cash in banks</span>
@@ -131,6 +131,7 @@
 	.sub.down {
 		color: var(--credit);
 	}
+	.meter .tick { position: absolute; left: 30%; top: 0; bottom: 0; width: 2px; border-radius: 1px; background: var(--fg); opacity: 0.55; }
 	.meter {
 		display: block;
 		height: 4px;
@@ -138,6 +139,7 @@
 		border-radius: 2px;
 		background: var(--track);
 		overflow: hidden;
+		position: relative;
 	}
 	.meter span {
 		display: block;
