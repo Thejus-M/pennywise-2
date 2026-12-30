@@ -287,7 +287,7 @@
 		{#if !side && hasPayee}<dt>Name</dt><dd>{@render nameField()}</dd>{/if}
 		{#if !isLeg && !reviewing}<dt>Category</dt>
 			<dd class="cat"><CategoryChoice bind:this={catEd} {t} />
-				{#if store.aiAsking[t.id]}<span class="dim small" role="status">The AI looks at it…</span>{/if}
+				{#if store.aiAsking[t.id]}<span class="asking" role="status"><Icon name="sparkle" size={13} />The AI looks at it…</span>{/if}
 			</dd>
 			{#if t.categoryParts}<dt>From the bill</dt>
 				<dd><ul class="cats">{#each t.categoryParts as p (p.category + p.subcategory)}<li><CatAvatar category={p.category} sub={p.subcategory} amount={-1} size={24} badge={false} /><span>{p.category || 'No category'}{#if p.subcategory}{' › '}{p.subcategory}{/if}</span><span class="num">₹{M.formatGrouped(p.amount)}</span></li>{/each}</ul></dd>{/if}{/if}
@@ -296,7 +296,7 @@
 	{#if store.offline}<p class="dim small">Changes need the server.</p>{/if}
 
 	{#if t.ai && !isLeg && !reviewing}{#if !folds}<AiLine {t} />{/if}
-	{:else if t.aiReason && !isLeg}<p class="dim small">AI: {t.aiReason}</p>{/if}
+	{:else if t.aiReason && !isLeg}<p class="aiwhy"><Icon name="sparkle" size={13} /><span><b>Why the AI chose it:</b> {t.aiReason}</span></p>{/if}
 {/snippet}
 {#snippet state()}
 	{#if delivery && delivery.state !== 'not_online'}<DeliveryLine d={delivery} />{/if}
@@ -371,7 +371,7 @@
 	{/if}
 
 	{#if reviewing}
-		{#if t.ai}<AiLine {t} />{:else if t.aiReason}<p class="dim small">AI: {t.aiReason}</p>{/if}
+		{#if t.ai}<AiLine {t} />{:else if t.aiReason}<p class="aiwhy"><Icon name="sparkle" size={13} /><span><b>Why the AI chose it:</b> {t.aiReason}</span></p>{/if}
 		<div class="pick"><CategoryPicker amount={t.amount} current={t.category} sub={t.subcategory} txn={t} focus={store.wide ? 'first' : false} scope bind:onlyThis onpick={pick} /></div>
 	{/if}
 
@@ -490,4 +490,11 @@
 	.dropzone { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; border-radius: var(--r-md); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent-text); font-weight: 700; pointer-events: none; }
 	@container (min-width: 560px) { .facts { grid-template-columns: auto minmax(0, 1fr) auto; } .side .rev { grid-column: 3; grid-row: 1; } .facts dd:not(.rev) { grid-column: 2; } .facts dt { grid-column: 1; } }
 	@media (max-width: 639px) { .panel:not(.side) { padding-left: var(--row-px); } }
+	.asking { display: inline-flex; align-items: center; gap: 6px; width: fit-content; padding: 4px 10px; border-radius: 999px; background: var(--accent-container); color: var(--accent-text); font-size: 12px; font-weight: 600; }
+	.asking :global(svg) { animation: pulse 1.4s ease-in-out infinite; }
+	@keyframes pulse { 50% { opacity: 0.35; } }
+	@media (prefers-reduced-motion: reduce) { .asking :global(svg) { animation: none; } }
+	.aiwhy { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 12px; border-radius: var(--r-md); background: var(--chip); color: var(--dim-1); font-size: 13px; line-height: 1.45; }
+	.aiwhy :global(svg) { flex: none; margin-top: 2px; color: var(--accent-text); }
+	.aiwhy b { color: var(--fg); font-weight: 600; }
 </style>

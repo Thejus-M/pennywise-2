@@ -13,3 +13,13 @@ def test_a_new_subcategory_and_a_new_top_category_are_kept():
     assert r[0]["category"] == "Investments" and r[0]["suggest"] == {"category": "Investments", "subcategory": "Mutual funds", "parent": True, "icon": "piggy-bank"}
     assert r[1]["suggest"] == {"category": "Pets", "subcategory": "", "parent": False, "icon": "paw"}
     assert "suggest" not in r[2]
+
+
+def test_a_category_name_not_in_the_list_becomes_a_new_one():
+    from pwread import guess
+    rows = [{"id": "t1", "amount_minor": -1100000, "text": "x"}]
+    cats = [{"name": "Education", "type": "expense", "subcategories": ["Courses"]}]
+    out = guess.parse_results('{"results":[{"i":1,"category":"Savings","subcategory":"","why":"money to my own new account"}]}', rows, cats)
+    assert out[0]["category"] == ""
+    assert out[0]["suggest"]["category"] == "Savings"
+    assert out[0]["reason"] == "money to my own new account"

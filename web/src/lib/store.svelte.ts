@@ -1071,7 +1071,7 @@ class Store {
 	async newAiCategory(t: Any) {
 		const n = t.ai?.suggest;
 		if (!n) return;
-		const icon = hasIcon(n.icon) ? n.icon : '';
+		const icon = hasIcon(n.icon) ? n.icon : guessIcon(n.parent ? n.subcategory : n.category);
 		const done = await this.write(['ai-new-category', t.id, n.category, n.parent ? n.subcategory : '', icon, Number(t.amount) > 0 ? 'income' : 'expense']);
 		if (!done) return;
 		await this.refresh(true);
