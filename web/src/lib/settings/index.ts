@@ -17,7 +17,7 @@ export const SECTIONS: Section[] = [
 	{ id: 'internet', name: 'Internet', icon: 'globe', group: 'Bills and AI', help: 'Modules that send something out' },
 	{ id: 'people', name: 'People', icon: 'users', group: 'Server', help: 'Invite, turn off a login', only: 'admin' },
 	{ id: 'server', name: 'This server', icon: 'store', group: 'Server', help: 'Values for everybody', only: 'admin' },
-	{ id: 'pages', name: 'More pages', icon: 'layers', group: 'More', help: 'Items, People, Vehicles, Recurring, Activity' },
+	{ id: 'pages', name: 'More pages', icon: 'layers', group: 'More', help: 'Items, People, Vehicles, Categories, Recurring, Activity' },
 	{ id: 'about', name: 'Privacy and about', icon: 'info', group: 'More', help: 'Limits, version' },
 	{ id: 'developer', name: 'Developer', icon: 'hash', group: 'More', help: 'For the owner', only: 'developer' },
 	{ id: 'records', name: 'Fetch records', icon: 'clock', group: 'Money', help: '', quiet: true, under: 'banks' },
@@ -35,6 +35,7 @@ export const PAGES: { href: string; name: string; icon: IconName; help: string; 
 	{ href: '/items', name: 'Items', icon: 'tag', help: 'Prices of what you buy, shop by shop', words: 'goods products price compare cheaper grocery' },
 	{ href: '/people', name: 'People', icon: 'users', help: 'Who owes you, and every split', words: 'friends owe owed split settle contacts names' },
 	{ href: '/vehicles', name: 'Vehicles', icon: 'car', help: 'Petrol and costs of each vehicle', words: 'petrol fuel bike car scooter km mileage' },
+	{ href: '/categories', name: 'Categories', icon: 'tag', help: 'Add, rename and delete categories', words: 'category subcategory delete remove rename edit labels groups' },
 	{ href: '/recurring', name: 'Recurring payments', icon: 'repeat', help: 'Rent, SIPs and subscriptions', words: 'subscription repeat monthly every month emi rent sip mutual fund mf netflix standing' },
 	{ href: '/activity', name: 'Activity', icon: 'undo', help: 'Every change, with Undo', words: 'history undo changes log mistake' }
 ];
@@ -136,10 +137,12 @@ export function findSettings(q: string, sections: Section[] = SECTIONS): Setting
 	return SETTINGS.filter((s) => open.has(s.section) && (!s.touch || touch))
 		.map((s) => {
 			const section = SECTIONS.find((x) => x.id === s.section)!.name;
+			// The very name first ("Categories" is the page, before "AI categories"), then words in the name.
+			if (norm(s.name) === asked.join(' ')) return { s, at: -0.5 };
 			if (asked.every((w) => has(s.name, w))) return { s, at: 0 };
 			return { s, at: asked.every((w) => has(`${s.name} ${s.words} ${section}`, w)) ? 1 : -1 };
 		})
-		.filter((x) => x.at >= 0)
+		.filter((x) => x.at >= -0.5)
 		.sort((a, b) => a.at - b.at)
 		.map((x) => x.s);
 }

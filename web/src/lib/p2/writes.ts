@@ -445,6 +445,21 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 				throw e;
 			}
 		}
+		case 'category-remove': {
+			// [category, subcategory or '', where its payments go: category, subcategory] by exact names.
+			const exact = (c: string, sub: string) => (c ? (lookups(ctx.views).catByName.get(`${c}\u0000${sub}`) ?? null) : null);
+			const [cat, sub, toCat, toSub] = pos;
+			const id = exact(cat, sub || '');
+			if (!id) throw new P2Error(400, 'invalid', 'That category is not there any more.');
+			const to = toCat ? exact(toCat, toSub || '') : null;
+			if (toCat && !to) throw new P2Error(400, 'invalid', `No category called ${toCat}.`);
+			return (await commandDone('category.remove', { id, ...(to ? { move_to: to } : {}) })).cmd;
+		}
+		case 'category-rename': {
+			const id = lookups(ctx.views).catByName.get(`${pos[0]}\u0000${pos[1] || ''}`);
+			if (!id) throw new P2Error(400, 'invalid', 'That category is not there any more.');
+			return (await commandDone('category.update', { id, name: pos[2] })).cmd;
+		}
 		case 'ai-seen':
 			await command('setting.set', { key: 'ui.ai_seen', value: pos[0] ?? '' });
 			return;

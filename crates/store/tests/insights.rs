@@ -1510,3 +1510,90 @@ fn one_a_month(starts: [&str; 2]) {
         assert_eq!(days, want, "{} from {}", s.name, s.start_on);
     }
 }
+
+#[test]
+fn a_deleted_category_moves_its_payments_and_undo_brings_all_back() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![line("2026-12-02", -500_00, "PET SHOP", 9_500_00, 0)],
+            9_500_00,
+            "2026-12-05",
+        ),
+    )
+    .unwrap();
+    let txn: String =
+        v.v.main
+            .query_row("SELECT id FROM txn WHERE text = 'PET SHOP'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let (_, r) = v
+        .run(
+            "category.create",
+            json!({ "name": "Pets", "direction": "expense" }),
+        )
+        .unwrap();
+    let pets = r["id"].as_str().unwrap().to_string();
+    let (_, r) = v
+        .run(
+            "category.create",
+            json!({ "name": "Food", "parent_id": pets }),
+        )
+        .unwrap();
+    let pet_food = r["id"].as_str().unwrap().to_string();
+    v.run(
+        "txn.categorise",
+        json!({ "id": txn, "category_id": pet_food }),
+    )
+    .unwrap();
+    let food: String =
+        v.v.main
+            .query_row("SELECT id FROM category WHERE key = 'food_out'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let listed = |v: &V, id: &str| {
+        pennywise_store::views::categories(&v.v.main)
+            .unwrap()
+            .iter()
+            .any(|c| c.id == id)
+    };
+
+    let (cmd, r) = v
+        .run("category.remove", json!({ "id": pets, "move_to": food }))
+        .unwrap();
+    assert_eq!(r["moved"], 1, "{r}");
+    assert_eq!(cat_of(&v.v, &txn).0.as_deref(), Some(food.as_str()));
+    assert!(
+        !listed(&v, &pets) && !listed(&v, &pet_food),
+        "both levels go"
+    );
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(cat_of(&v.v, &txn).0.as_deref(), Some(pet_food.as_str()));
+    assert!(listed(&v, &pets) && listed(&v, &pet_food));
+
+    // With nowhere to go, the payment has no category.
+    v.run("category.remove", json!({ "id": pets })).unwrap();
+    assert_eq!(cat_of(&v.v, &txn).0, None);
+    // Not into itself, and not the kinds the app files by itself.
+    let own: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM category WHERE key = 'transfer.own'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert!(v.run("category.remove", json!({ "id": own })).is_err());
+    assert!(
+        v.run("category.remove", json!({ "id": food, "move_to": food }))
+            .is_err()
+    );
+    v.healthy();
+}

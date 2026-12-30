@@ -216,6 +216,18 @@ pub fn seed(db: &mut Db) -> R<()> {
                     |r| r.get(0),
                 )
                 .optional()?;
+            // The user deleted this built-in (or its parent): a new seed does not bring it back.
+            let parent_gone = c.parent.as_ref().is_some_and(|p| !ids.contains_key(p));
+            if have.is_none() {
+                let deleted: bool = tx.query_row(
+                    "SELECT count(*) > 0 FROM category WHERE key = ?1 AND deleted_at IS NOT NULL",
+                    [&c.key],
+                    |r| r.get(0),
+                )?;
+                if deleted || parent_gone {
+                    continue;
+                }
+            }
             let id = match have {
                 Some(id) => {
                     // A later version: its new name (if the user kept the old one),

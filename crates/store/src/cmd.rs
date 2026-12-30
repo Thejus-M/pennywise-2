@@ -107,6 +107,8 @@ pub enum Command {
     CategoryUpdate(category::Update),
     #[serde(rename = "category.archive")]
     CategoryArchive(category::Archive),
+    #[serde(rename = "category.remove")]
+    CategoryRemove(category::Remove),
     #[serde(rename = "card.statement_set")]
     CardStatementSet(card::StatementSet),
     #[serde(rename = "card.statement_remove")]
@@ -311,6 +313,7 @@ pub const CLIENT_COMMANDS: &[&str] = &[
     "category.create",
     "category.update",
     "category.archive",
+    "category.remove",
     "card.statement_set",
     "card.statement_remove",
     "card.mark_paid",
@@ -486,6 +489,7 @@ pub fn run(db: &mut Db, meta: &CmdMeta, cmd: Command) -> Result<Outcome, CmdErro
         Command::CategoryCreate(a) => command::execute(db, meta, |tx| category::create(tx, &a)),
         Command::CategoryUpdate(a) => command::execute(db, meta, |tx| category::update(tx, &a)),
         Command::CategoryArchive(a) => command::execute(db, meta, |tx| category::archive(tx, &a)),
+        Command::CategoryRemove(a) => command::execute(db, meta, |tx| category::remove(tx, &a)),
         Command::CardStatementSet(a) => {
             command::execute(db, meta, |tx| card::statement_set(tx, &a))
         }

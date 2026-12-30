@@ -231,6 +231,7 @@ fn words(name: &str) -> Option<&'static str> {
         "payee.merge" => "Joined two names",
         "category.create" => "Added a category",
         "category.archive" => "Archived a category",
+        "category.remove" => "Deleted a category",
         "category.update" => "Edited a category",
         "rule.add" => "Added a rule",
         "rule.update" => "Edited a rule",

@@ -1077,6 +1077,21 @@ class Store {
 		this.toast(`Added ${parent ? `${parent} › ${name.trim()}` : name.trim()}.`, 'credit', undefined, 'category-new', this.back(...(done.cmds ?? [])));
 		return this.categories.some((c: Any) => (parent ? c.name === parent && (c.subcategories ?? []).includes(name.trim()) : c.name === name.trim()));
 	}
+	/** Delete a category (with its subcategories); its payments go to `to`, or have none. Undo brings it all back. */
+	async removeCategory(cat: string, sub: string, to: { category: string; subcategory: string } | null) {
+		const done = await this.write(['category-remove', cat, sub, to?.category ?? '', to?.subcategory ?? '']);
+		if (!done) return false;
+		await this.refresh(true);
+		this.toast(`Deleted ${sub ? `${cat} › ${sub}` : cat}.`, '', undefined, 'category-remove', this.back(done.cmd));
+		return true;
+	}
+	async renameCategory(cat: string, sub: string, name: string) {
+		const done = await this.write(['category-rename', cat, sub, name.trim()]);
+		if (!done) return false;
+		await this.refresh(true);
+		this.toast(`Renamed to ${name.trim()}.`, 'credit', undefined, 'category-rename', this.back(done.cmd));
+		return true;
+	}
 	/** Yes to the model's new category: make it (with its subcategory and icons), and file this payment under it. Undo takes it all back. */
 	async newAiCategory(t: Any) {
 		const n = t.ai?.suggest;

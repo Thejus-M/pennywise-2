@@ -802,7 +802,9 @@ fn money_in_marked_as_a_transfer_waits_for_its_other_side() {
     let id = v.txn_id("BY TRANSFER NEFT");
     let flow = |v: &V| -> Option<String> {
         v.v.main
-            .query_row("SELECT flow FROM d_txn WHERE txn_id = ?1", [&id], |r| r.get(0))
+            .query_row("SELECT flow FROM d_txn WHERE txn_id = ?1", [&id], |r| {
+                r.get(0)
+            })
             .unwrap()
     };
     let (cmd, _) = v
