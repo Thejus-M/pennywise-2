@@ -833,6 +833,25 @@ pub struct BillAssign {
     /// the picks then only say the categories and who had what.
     #[serde(default)]
     pub whole: Option<Whole>,
+    /// How tax and charges on top of the items are shared. Not said: by percent.
+    #[serde(default)]
+    pub extras: Extras,
+}
+
+/// Tax and charges: the same part for everyone who has an item, or by the prices.
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Extras {
+    Equal,
+    #[default]
+    Percent,
+}
+
+impl Extras {
+    /// What the bill keeps (`assign_extras`).
+    pub(crate) fn of(details: &Value) -> Self {
+        serde_json::from_value(details["assign_extras"].clone()).unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
@@ -976,17 +995,23 @@ pub fn assign(tx: &Transaction, a: &BillAssign) -> R<Value> {
     if matches!(details["kind"].as_str(), Some("salary" | "petrol")) {
         return Err(rejected("this photo has no items to share"));
     }
+    let no_items = details["items"].as_array().is_none_or(Vec::is_empty);
     let Some(txn_id) = txn_id.filter(|_| link_state == "linked") else {
+        // The screen of a UPI app has no items: only a split of the whole, or none any more.
+        if no_items && items.is_empty() && whole.is_none() {
+            keep_picks(tx, &a.id, details, &items, None, a.extras, false)?;
+            return Ok(json!({ "id": a.id }));
+        }
         // No payment yet (the bank has not sent it): check the picks and keep
         // them on the bill; linking the payment later applies them.
-        picked(tx, &details, &items)?;
+        picked(tx, &details, &items, whole.is_some())?;
         if let Some(w) = &whole {
             w.parts(total.unwrap_or(100_000_000_000))?;
         }
-        keep_picks(tx, &a.id, details, &items, whole.as_ref(), true)?;
+        keep_picks(tx, &a.id, details, &items, whole.as_ref(), a.extras, true)?;
         return Ok(json!({ "id": a.id, "pending": true }));
     };
-    apply(tx, &a.id, txn_id, details, &items, whole.as_ref())
+    apply(tx, &a.id, txn_id, details, &items, whole.as_ref(), a.extras)
 }
 
 /// Save the picks on the bill; `pending` until a payment takes them.
@@ -996,6 +1021,7 @@ fn keep_picks(
     details: Value,
     picks: &[ItemPick],
     whole: Option<&Whole>,
+    extras: Extras,
     pending: bool,
 ) -> R<()> {
     let mut details = if details.is_object() {
@@ -1008,6 +1034,11 @@ fn keep_picks(
         details["assign_whole"] = serde_json::to_value(w).unwrap_or(Value::Null);
     } else if let Some(m) = details.as_object_mut() {
         m.remove("assign_whole");
+    }
+    if extras == Extras::Equal {
+        details["assign_extras"] = json!(extras);
+    } else if let Some(m) = details.as_object_mut() {
+        m.remove("assign_extras");
     }
     if pending {
         details["assign_pending"] = json!(true);
@@ -1052,15 +1083,16 @@ fn whole_detail(bill_id: &str, w: &Whole, picks: &[ItemPick], lines: usize, owed
 }
 
 /// The picks as itemize wants them: everyone on the bill (index 0 is me) and
-/// one item per bill line. Checks need no payment.
+/// one item per bill line. Checks need no payment. A split of the whole needs no items.
 fn picked(
     tx: &Transaction,
     details: &Value,
     picks_in: &[ItemPick],
+    whole: bool,
 ) -> R<(Vec<String>, Vec<pennywise_core::itemize::Item<String>>)> {
     use pennywise_core::itemize::Item;
     let lines = details["items"].as_array().cloned().unwrap_or_default();
-    if lines.is_empty() {
+    if lines.is_empty() && !whole {
         return Err(rejected("this bill has no items"));
     }
     if picks_in.len() > lines.len() {
@@ -1156,8 +1188,9 @@ pub(crate) fn apply(
     details: Value,
     picks_in: &[ItemPick],
     whole: Option<&Whole>,
+    extras: Extras,
 ) -> R<Value> {
-    use pennywise_core::itemize::{ItemizeError, itemize};
+    use pennywise_core::itemize::{ItemizeError, itemize, itemize_equal};
     crate::lock::check(tx, &txn_id)?;
     // Picks that waited can have a name that was joined or changed since.
     let picks_in = &crate::person::main_picks(tx, picks_in)?[..];
@@ -1172,8 +1205,13 @@ pub(crate) fn apply(
     if amount >= 0 {
         return Err(rejected("only money you paid can be split by item"));
     }
-    let (mut names, items) = picked(tx, &details, picks_in)?;
-    let mut out = match itemize(-amount, &items, names.len()) {
+    let (mut names, items) = picked(tx, &details, picks_in, whole.is_some())?;
+    let share = if extras == Extras::Equal {
+        itemize_equal
+    } else {
+        itemize
+    };
+    let mut out = match share(-amount, &items, names.len()) {
         Ok(o) => o,
         // The whole payment is split: no price of an item is needed.
         Err(ItemizeError::NoItems) if whole.is_some() => pennywise_core::itemize::Itemized {
@@ -1317,7 +1355,15 @@ pub(crate) fn apply(
         }
     }
     // The picks stay on the bill, so the screen shows them as set.
-    keep_picks(tx, bill_id, details, picks_in, whole.as_ref(), false)?;
+    keep_picks(
+        tx,
+        bill_id,
+        details,
+        picks_in,
+        whole.as_ref(),
+        extras,
+        false,
+    )?;
     Ok(json!({
         "txn_id": txn_id,
         "mine": mine.iter().map(|(c, v)| json!({ "category_id": c, "amount_minor": v })).collect::<Vec<_>>(),

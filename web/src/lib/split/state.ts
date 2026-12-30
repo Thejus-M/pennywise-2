@@ -237,7 +237,7 @@ export function toggle(d: Draft, line: number | string, name: string): Draft {
 /** A person picked for one line: in the split too, and out of it again with their last line. */
 export function pick(d: Draft, line: number | string, name: string): Draft {
 	const had = d.items.find((t) => t.line === line)?.people.includes(name);
-	const next = toggle(name === 'You' || d.people.includes(name) ? d : addPerson(d, name), line, name);
+	const next = toggle(name === 'You' || d.people.includes(name) ? d : { ...d, people: [...d.people, name] }, line, name);
 	const gone = had && name !== 'You' && next.overrides[name] === undefined && !next.items.some((t) => t.people.includes(name));
 	return gone ? removePerson(next, name) : next;
 }
@@ -247,8 +247,17 @@ export const openRows = (d: Draft, lines: Line[]): Row[] =>
 	d.whole || !d.people.length ? [] : rows(d, lines).filter((r) => !d.items.find((t) => t.line === r.line)?.people.length);
 /** All of them are mine. */
 export const restMine = (d: Draft): Draft => ({ ...d, items: d.items.map((t) => (t.people.length ? t : { ...t, people: ['You'], mode: 'even', values: {} })) });
-/** What a line that nobody has yet costs is not mine: my part so far. */
-export const minePart = (d: Draft, lines: Line[], res: any): number => r2(Math.max(0, (res?.mine ?? 0) - (d.whole || lines.length < 2 ? [] : rows(d, lines).filter((r) => !d.items.find((t) => t.line === r.line)?.people.length)).reduce((a, r) => a + r.amount, 0)));
+/** My part so far: a line that nobody has yet, and its tax, is not mine. */
+export function minePart(d: Draft, lines: Line[], res: any): number {
+	const mine = res?.mine ?? 0;
+	const has = (r: Row) => d.items.find((t) => t.line === r.line)?.people ?? [];
+	const all = d.whole || lines.length < 2 ? [] : rows(d, lines);
+	const open = all.filter((r) => !has(r).length).reduce((a, r) => a + r.amount, 0);
+	if (!open || d.overrides?.You !== undefined) return mine;
+	if (!all.some((r) => has(r).includes('You'))) return 0;
+	const sum = all.reduce((a, r) => a + Math.max(0, r.amount), 0);
+	return r2(Math.max(0, mine - open - (d.extras?.mode === 'percent' && sum ? ((res?.extras ?? 0) * open) / sum : 0)));
+}
 
 /** Every line: everyone (even), or all mine. */
 export function setAll(d: Draft, who: 'everyone' | 'mine'): Draft {
@@ -391,7 +400,7 @@ export function personPct(total: number, paid: number): number {
 }
 
 /** Is "You" on at least one line? A split without me has no line with You. */
-export const includesMe = (d: Draft): boolean => (d.whole ? d.whole.values.You !== 0 : d.items.some((t) => t.people.length === 0 || t.people.includes('You'))) || d.overrides?.You !== undefined;
+export const includesMe = (d: Draft): boolean => (d.whole ? d.whole.values.You !== 0 : d.items.some((t) => t.people.includes('You')) || d.items.every((t) => !t.people.length)) || d.overrides?.You !== undefined;
 
 /** Include me or not, on every line. Off: You leave every line; a line only You had goes to all the others
  *  (a line nobody ticked would be mine). Needs at least one other person; else nothing changes. */
@@ -404,7 +413,7 @@ export function setIncludeMe(d: Draft, on: boolean): Draft {
 		return {
 			...d,
 			items: d.items.map((t) => {
-				if (t.people.includes('You')) return t;
+				if (t.people.includes('You') || !t.people.length) return t; // nobody yet stays nobody
 				const values = { ...t.values };
 				if (t.mode === 'shares') values.You = 1;
 				else if (t.mode !== 'even') values.You = 0;
@@ -417,6 +426,7 @@ export function setIncludeMe(d: Draft, on: boolean): Draft {
 		...d,
 		overrides: Object.fromEntries(Object.entries(d.overrides).filter(([n]) => n !== 'You')),
 		items: d.items.map((t) => {
+			if (!t.people.length) return t;
 			const rest = t.people.filter((n) => n !== 'You');
 			if (rest.length === 0) return { ...t, people: [...d.people], mode: 'even' as Mode, values: {} };
 			const values = { ...t.values };

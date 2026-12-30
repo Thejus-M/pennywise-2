@@ -52,7 +52,9 @@
 	/** Other photos of the same payment: a UPI screen or a dashboard beside the bill. */
 	const others = $derived<any[]>(receipt?.transactionId ? (store.receiptsByTxn[receipt.transactionId] ?? []).filter((r: any) => r.id !== receipt.id) : []);
 	const waiting = $derived(receipt?.state === 'unmatched' && !receipt?.scanning);
-	const canSplit = $derived(!!kind.split && items.length > 0 && (txn ? txn.amount < 0 : waiting));
+	/** The screen of a UPI app has no items: its whole amount is split, on the page of the payment. */
+	const wholeOnly = $derived(kind.id === 'upi' && !items.length && Number(receipt?.total ?? txn?.amount) !== 0);
+	const canSplit = $derived(!!kind.split && (items.length > 0 || wholeOnly) && (txn ? txn.amount < 0 : waiting));
 	const title = $derived((receipt && kindTitle(receipt)) || (txn ? M.transactionDisplayName(txn, store.merchantNames) : '') || (receipt?.readState === 'failed' ? 'Unread bill' : 'Bill'));
 	const rs = (n: number | null | undefined) => (n == null ? '–' : '₹' + M.formatGrouped(Math.abs(Number(n))));
 	// Side by side already on a tablet or a phone held sideways, where the rest of the app is still the phone one.
@@ -236,6 +238,7 @@
 	const loose = $derived(photos.length > 1 ? (photo !== receipt?.id ? photo : photos.length === 2 ? photos[1] : '') : '');
 	function toggleSplit() {
 		sure(() => {
+			if (wholeOnly) return leave(txn ? `/split/${txn.id}` : `/split/photo/${receipt.id}`);
 			splitting = !splitting;
 			arrange = false;
 			showBill();

@@ -154,14 +154,16 @@ pub(crate) fn pending(st: &AppState, vault_id: &str) -> bool {
         .any(|l| l.vault == vault_id && l.stage != "failed")
 }
 
-/// So many photos can be read at the same time now (a reader says it when it is ready).
-fn places(st: &AppState, n: usize) {
-    let n = n.clamp(1, 4);
+/// So many photos can be read at the same time now (a reader says it when it is ready): all places but
+/// the `busy` ones that no photo of ours uses, because another program works there.
+fn places(st: &AppState, all: usize, busy: usize) {
     let mut now = st
         .inner
         .places
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ours = now.saturating_sub(st.inner.readers.available_permits());
+    let n = all.saturating_sub(busy.saturating_sub(ours)).clamp(1, 4);
     if n > *now {
         st.inner.readers.add_permits(n - *now);
         st.inner.prepared.add_permits(n - *now);
@@ -568,7 +570,8 @@ async fn upright(mime: &str, bytes: Vec<u8>, turn: u16) -> ApiResult<Response> {
 #[derive(Deserialize)]
 pub struct Turn {
     /// Clockwise degrees from the photo as it was sent: 0, 90, 180 or 270.
-    turn: i64,
+    #[serde(default)]
+    turn: Option<i64>,
 }
 
 /// `POST /api/v1/bills/{id}/turn`: the user turned the photo; it stays that way up on every device.
@@ -579,8 +582,12 @@ pub async fn turn(
 ) -> ApiResult<Json<Value>> {
     let said = t.turn;
     db.with(move |v| {
+        // Another user's bill is not found, whatever the body says.
         let blob = photo_turn::blob(&v.main, &id)?.ok_or_else(ApiError::not_found)?;
-        match photo_turn::keep(&v.blobs, &blob, t.turn, true)? {
+        let turn = t
+            .turn
+            .ok_or_else(|| ApiError::invalid("say how far to turn it"))?;
+        match photo_turn::keep(&v.blobs, &blob, turn, true)? {
             true => Ok(()),
             false => Err(ApiError::invalid("a photo turns by 90 degrees")),
         }
@@ -1773,7 +1780,8 @@ async fn run_reader_held<'a>(
             match m.get("t").and_then(Value::as_str) {
                 Some(t) if t == want => return Ok(m),
                 Some("ready") => {
-                    places(st, m["places"].as_u64().unwrap_or(1) as usize);
+                    let n = |k: &str| m[k].as_u64().unwrap_or(0) as usize;
+                    places(st, n("places"), n("busy"));
                     let mine = st.inner.readers.acquire().await;
                     if let (Some(t), Ok(p)) = (turn.as_mut(), mine) {
                         **t = Some(p);

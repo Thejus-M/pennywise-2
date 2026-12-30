@@ -80,6 +80,8 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(include_str!("../migrations/main/0032_model_time.sql"))
             .unwrap();
+        c.execute_batch(include_str!("../migrations/main/0043_model_work.sql"))
+            .unwrap();
         c.execute_batch("CREATE TABLE bill (id TEXT, merchant TEXT, deleted_at TEXT)")
             .unwrap();
         for s in [10.0, 1000.0, 20.0, 30.0] {

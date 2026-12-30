@@ -33,3 +33,16 @@ test('a click with no press (a screen reader): the second one does it; an off bu
 	b.click(); expect(done).toBe(1);
 	b.disabled = true; fire('pointerdown'); vi.advanceTimersByTime(900); expect(done).toBe(1);
 });
+test('a held Enter does it once: the key does nothing else until it comes up, wherever the focus goes', () => {
+	const next = document.createElement('button'), seen: string[] = [];
+	document.body.append(next);
+	for (const n of ['keydown', 'keyup', 'click']) next.addEventListener(n, () => seen.push(n));
+	const key = (t: Element, n: string, o = {}) => t.dispatchEvent(new KeyboardEvent(n, { key: 'Enter', bubbles: true, cancelable: true, ...o }));
+	key(b, 'keydown'); vi.advanceTimersByTime(900);
+	expect(done).toBe(1);
+	key(next, 'keydown', { repeat: true }); next.click(); key(next, 'keyup'); vi.advanceTimersByTime(10);
+	expect(seen).toEqual([]);
+	key(next, 'keydown'); next.click();
+	expect(seen).toEqual(['keydown', 'click']);
+	next.remove();
+});

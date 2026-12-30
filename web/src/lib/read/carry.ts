@@ -41,11 +41,17 @@ export function carry(h: Held, lines: Line[], total: number): { draft: Draft; su
 	return { draft: { ...h.draft, items, overrides: {} }, sure: same && !left.size && near(total, h.total), odd };
 }
 
-/** The picks as the bill keeps them (`bill.assign`). A line that nobody has is the payer's. */
-export function picksOf(d: Draft) {
-	return d.items.map((t) => ({
-		line: Number(t.line), category: '', subcategory: '',
-		people: t.people.filter((n) => n !== 'You'), me: !t.people.length || t.people.includes('You'),
-		...(t.mode !== 'even' ? { mode: t.mode, values: { ...t.values } } : {})
-	}));
+/** The picks as the bill keeps them (`bill.assign`), each with the category that its item has on the bill.
+ *  A line that nobody has is the payer's. */
+export function picksOf(d: Draft, bill?: { items?: any[]; assign?: Record<number, any> } | null) { // eslint-disable-line @typescript-eslint/no-explicit-any
+	return d.items.map((t) => {
+		const it = bill?.assign?.[Number(t.line)] ?? bill?.items?.find((x) => x.line === t.line);
+		return {
+			line: Number(t.line), category: String(it?.category ?? ''), subcategory: String(it?.subcategory ?? ''),
+			people: t.people.filter((n) => n !== 'You'), me: !t.people.length || t.people.includes('You'),
+			...(t.mode !== 'even' ? { mode: t.mode, values: { ...t.values } } : {})
+		};
+	});
 }
+/** How tax on top is shared: `equal` when nothing is said. */
+export const extrasOf = (d: Draft): 'equal' | 'percent' => d.extras?.mode ?? 'equal';

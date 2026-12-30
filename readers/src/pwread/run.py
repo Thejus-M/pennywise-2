@@ -81,7 +81,8 @@ def take_turn() -> None:
     """The photo is ready for the model: the server says when it is free, and which jobs there were ours."""
     from . import home_llm
 
-    out(t="ready", places=home_llm.places())
+    places, busy = home_llm.places()
+    out(t="ready", places=places, busy=busy)
     try:
         go = json.loads(sys.stdin.readline() or "{}")
         home_llm._ours.update(int(x) for x in go.get("ours") or [])

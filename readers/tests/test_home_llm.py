@@ -194,7 +194,7 @@ def test_a_free_slot_is_taken_and_our_own_last_job_needs_no_wait(server, monkeyp
     real = server._json
     monkeypatch.setattr(server, "_json", lambda self, o: real(self, slots if isinstance(o, list) else o))
     server.vision = True
-    assert home_llm.places() == 2
+    assert home_llm.places() == (2, 1)
     monkeypatch.setattr(home_llm, "QUIET", 60.0)     # the test would hang here if it looked at the wrong slot
     monkeypatch.setattr(home_llm, "_ours", {9})
     told = []

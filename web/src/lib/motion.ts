@@ -341,6 +341,25 @@ let pouring: unknown;
 
 // ---- touch helpers: hold to confirm, collapse -------------------------------
 
+/** The key that confirmed is still down: until it comes up it does nothing else, wherever the focus goes. */
+function untilUp(key: string) {
+	const stop = (e: Event) => {
+		if (e instanceof KeyboardEvent && e.key !== key) return;
+		e.preventDefault();
+		e.stopImmediatePropagation();
+		if (e.type === 'keyup') setTimeout(off);
+	};
+	const names = ['keydown', 'keypress', 'keyup', 'click'];
+	const off = () => {
+		for (const n of names) window.removeEventListener(n, stop, true);
+		window.removeEventListener('blur', off);
+		window.removeEventListener('pointerdown', off, true);
+	};
+	for (const n of names) window.addEventListener(n, stop, true);
+	window.addEventListener('blur', off);
+	window.addEventListener('pointerdown', off, true);
+}
+
 /** Hold to confirm: press and hold a button; a bar grows from its middle to its edges (CSS var --hold,
  *  0 to 1) and `onConfirm` runs at the end. Let go early: it goes back, and `onShort` can say what the button does.
  *  Keyboard: hold Enter or Space. A screen reader sends a click with no press: the first one tells, the second
@@ -353,6 +372,7 @@ export function holdConfirm(node: HTMLElement, params: { onConfirm: () => void; 
 	let holding = false;
 	let pressed = false; // a press came before this click
 	let told = false;
+	let byKey = '';
 	const total = () => (reduced() ? 400 : (p.duration ?? 700));
 	const off = () => (node as HTMLButtonElement).disabled || node.getAttribute('aria-disabled') === 'true';
 	function set(v: number) {
@@ -366,6 +386,7 @@ export function holdConfirm(node: HTMLElement, params: { onConfirm: () => void; 
 			node.classList.remove('holding');
 			buzz('success');
 			set(0);
+			if (byKey) untilUp(byKey);
 			p.onConfirm();
 			return;
 		}
@@ -400,6 +421,7 @@ export function holdConfirm(node: HTMLElement, params: { onConfirm: () => void; 
 	const down = (e: PointerEvent) => {
 		if (e.button) return;
 		pressed = true;
+		byKey = '';
 		begin();
 	};
 	const up = () => end(true);
@@ -407,6 +429,7 @@ export function holdConfirm(node: HTMLElement, params: { onConfirm: () => void; 
 	const kd = (e: KeyboardEvent) => {
 		if (e.key !== 'Enter' && e.key !== ' ') return;
 		e.preventDefault();
+		byKey = e.key;
 		if (!e.repeat) begin();
 	};
 	const ku = (e: KeyboardEvent) => {

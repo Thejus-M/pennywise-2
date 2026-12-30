@@ -88,13 +88,16 @@ def _slot(setup, n: int | None = None) -> dict:
     return next((s for s in slots if not s.get("is_processing")), slots[0])
 
 
-def places() -> int:
-    """How many photos can be read at the same time: its slots, or 1 for this computer."""
+def places() -> tuple[int, int]:
+    """How many photos can be read at the same time (its slots, or 1 for this computer), and how many slots work now."""
     setup = _setup()
     try:
-        return max(1, len(_get(setup, "/slots"))) if ON and setup and sees(_get(setup, "/props")) else 1
+        if not (ON and setup and sees(_get(setup, "/props"))):
+            return 1, 0
+        slots = _get(setup, "/slots")
+        return max(1, len(slots)), sum(bool(s.get("is_processing")) for s in slots)
     except _GONE:
-        return 1
+        return 1, 0
 
 
 def _free(setup) -> dict | None:

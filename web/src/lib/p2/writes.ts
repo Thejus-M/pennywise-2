@@ -175,7 +175,7 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 				return { line: Number(p.line) - 1, category_id: cid, people: (p.people ?? []).map(String), me: p.me !== false, ...(p.mode && p.mode !== 'even' ? { mode: p.mode, values: p.values ?? {} } : {}) };
 			});
 			const whole = JSON.parse(pos[2] ?? 'null');
-			return commandWithId('bill.assign', { id: pos[0], items, ...(whole ? { whole } : {}) });
+			return commandWithId('bill.assign', { id: pos[0], items, ...(whole ? { whole } : {}), ...(pos[3] === 'equal' ? { extras: 'equal' } : {}) });
 		}
 		case 'receipt-plan': {
 			// The payment's category, trip and note, set on the bill (before the

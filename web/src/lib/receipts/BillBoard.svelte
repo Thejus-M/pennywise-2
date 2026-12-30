@@ -220,6 +220,11 @@
 		}
 		extra = extra.filter((n) => n !== who);
 		active = null;
+		// Nobody shares the bill any more: all of it is mine again.
+		if (!names.length) {
+			begun = false;
+			for (const it of items) if (draft[it.line] && !draft[it.line].people.length) draft[it.line].me = true;
+		}
 		// Off every item in one tap: it can be taken back.
 		if (had.length)
 			store.toast(`${who} is off ${had.length === 1 ? '1 item' : `${had.length} items`}.`, '', undefined, 'bill-person', () => {

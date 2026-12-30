@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { splits } from '#lib/read/splits.svelte.ts';
 	import Ask from '#lib/ui/Ask.svelte';
 	// Bills that wait for the server, on this device. Each one is read here for a first look: the shop, the
 	// day, the total and the payment that has this amount. The server reads it again; nothing is saved
@@ -22,7 +23,7 @@
 		const ok = await device.openOld(was).catch(() => false);
 		[opening, was] = [false, ''];
 		if (!ok) return void (wrong = 'That password does not open them.');
-		await store.readOutbox();
+		await Promise.all([store.readOutbox(), splits.read()]);
 		void store.sendOutbox();
 	}
 	const bad = $derived(store.outbox.filter((x) => x.error).length);

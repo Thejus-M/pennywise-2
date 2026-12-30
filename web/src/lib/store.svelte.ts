@@ -1414,9 +1414,11 @@ class Store {
 		this.write(['receipt-confirm', id], this.patchReceipt(id, { state: 'linked', transactionId: txnId, suggestedTxn: null, needsReview: false }));
 	}
 	/** Category and people per bill item (bill.assign). picks: one per line, 1-based. */
-	assignReceipt(id: string, picks: { line: number; category: string; subcategory: string; people: string[]; me: boolean; mode?: string; values?: Record<string, number> }[], whole: Any = null) {
+	assignReceipt(id: string, picks: { line: number; category: string; subcategory: string; people: string[]; me: boolean; mode?: string; values?: Record<string, number> }[], whole: Any = null, extras?: 'equal' | 'percent') {
+		// Not said: what the bill has.
+		const how = extras ?? this.receipts.find((r: Any) => r.id === id)?.assignExtras ?? 'percent';
 		const assign = Object.fromEntries(picks.map((p) => [p.line, { category: p.category, subcategory: p.subcategory, people: p.people, me: p.me, ...(p.mode ? { mode: p.mode, values: p.values } : {}) }]));
-		return this.write(['receipt-assign', id, JSON.stringify(picks), ...(whole ? [JSON.stringify(whole)] : [])], this.patchReceipt(id, { assign, assignWhole: whole, assignFresh: true }));
+		return this.write(['receipt-assign', id, JSON.stringify(picks), JSON.stringify(whole ?? null), how], this.patchReceipt(id, { assign, assignWhole: whole, assignExtras: how, assignFresh: true }));
 	}
 	/** The payment's category, trip and note, set on the bill (all of it, each time). */
 	planReceipt(id: string, plan: { category: string; subcategory: string; tripId: string | null; note: string }) {

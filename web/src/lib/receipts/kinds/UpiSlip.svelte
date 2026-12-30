@@ -55,6 +55,7 @@
 		<Fact label="UPI transaction ID" value={u.ref} text={spaced(u.ref)} mono {editable} onsave={saveRef} />
 		<Fact label="App" value={u.app} {editable} onsave={field('app', 'App')} />
 	</dl>
+	{#if !txn && receipt.assignWhole?.people?.length}<p class="state"><Icon name="users" size={15} /> <a href="/split/photo/{receipt.id}">Split with {receipt.assignWhole.people.join(', ')}</a>. It counts when the payment comes.</p>{/if}
 	{#if badRef}<p class="state bad" role="alert"><Icon name="warning" size={15} /> A UPI transaction ID has 12 digits</p>
 	{:else if same}<p class="state good"><Icon name="checkcircle" size={15} /> The bank has the same ID</p>{/if}
 </article>

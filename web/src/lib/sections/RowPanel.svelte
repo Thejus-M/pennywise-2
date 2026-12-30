@@ -34,6 +34,7 @@
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import FuelBack from '#lib/vehicles/FuelBack.svelte';
 	import VehicleTag from '#lib/vehicles/VehicleTag.svelte';
+	import UpiCard from '#lib/receipts/kinds/UpiCard.svelte';
 	import FuelCard from '#lib/vehicles/FuelCard.svelte';
 	import { fuelPhotos, isPetrol } from '#lib/vehicles/vehicles.ts';
 	import WhyNoRule from '#lib/rules/WhyNoRule.svelte';
@@ -250,7 +251,8 @@
 </script>
 
 {#snippet billLine(r: any)}
-	<button type="button" class="other" onclick={() => store.openViewer(r.id)}><Icon name={kindOf(r).icon} size={16} /><span><b>{kindOf(r).label}</b>{#if kindLine(r)}{' '}<span class="dim">{kindLine(r)}</span>{:else if r.items?.length}{' '}<span class="dim">{r.items.length} items</span>{/if}</span><Icon name="right" size={14} /></button>
+	{#if r.kind === 'upi' && !r.scanning && r.readState !== 'failed'}<UpiCard receipt={r} txn={t} />{:else}
+	<button type="button" class="other" onclick={() => store.openViewer(r.id)}><Icon name={kindOf(r).icon} size={16} /><span><b>{kindOf(r).label}</b>{#if kindLine(r)}{' '}<span class="dim">{kindLine(r)}</span>{:else if r.items?.length}{' '}<span class="dim">{r.items.length} items</span>{/if}</span><Icon name="right" size={14} /></button>{/if}
 {/snippet}
 {#snippet nameField()}
 	<InlineEdit bind:this={nameEd} value={name} label="Name" size={side ? 'text' : 'control'} wide max={80} {names} allowEmpty editable={hasPayee && !store.offline} check={taken}
@@ -394,15 +396,16 @@
 		<section class="paperside" aria-label={kindOf(receipt).label}>
 			{#if receipt.scanning}<ReadStatus id={receipt.id} />
 			{:else if receipt.readState === 'failed'}<p class="dim">The app could not read this photo. Open it to read it again.</p>
+			{:else if receipt.kind === 'upi'}<UpiCard {receipt} txn={t} />
 			{:else}<KindBody {receipt} txn={t} compact />{/if}
-			<Button small kind="quiet" icon="image" onclick={() => store.openViewer(receipt.id)}>Open the {kindOf(receipt).id === 'bill' ? 'bill' : 'photo'}</Button>
+			{#if receipt.kind !== 'upi' || receipt.scanning || receipt.readState === 'failed'}<Button small kind="quiet" icon="image" onclick={() => store.openViewer(receipt.id)}>Open the {kindOf(receipt).id === 'bill' ? 'bill' : 'photo'}</Button>{/if}
 		</section>
 	{:else if receipt}{@render billLine(receipt)}{/if}
 	{#each others as o (o.id)}{@render billLine(o)}{/each}
 
 	{#if folds}
 		{@render state()}
-		{#if !more && !receipt}<div class="do">{@render quick()}</div>{/if}
+		{#if !more && (!receipt || receipt.kind === 'upi')}<div class="do">{@render quick()}</div>{/if}
 	{:else}{@render doing()}{/if}
 </div>
 {#if tripping}

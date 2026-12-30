@@ -89,7 +89,7 @@ const keys = async (user: string, start: string): Promise<string[]> =>
 	((await tx<IDBValidKey[]>(['meta'], 'readonly', (t) => t.objectStore('meta').getAllKeys(mine(user, start)))) ?? []).map((k) => String(k).slice(user.length + 1));
 /** Everything goes but the photos that wait: those get the mark of an older key, but for `moved`. How many have it. */
 async function dropRest(user: string, moved: Set<string>): Promise<number> {
-	const waits = (await keys(user, OUT)).filter((id) => !moved.has(id));
+	const waits = [...(await keys(user, OUT)), ...(await keys(user, SPLIT))].filter((id) => !moved.has(id));
 	const old = await keys(user, OLD);
 	await tx(['boxes', 'meta'], 'readwrite', (t) => {
 		for (const s of ['boxes', 'meta']) {
@@ -167,7 +167,7 @@ export async function enter(name: string, password: string): Promise<void> {
 		// Still open here: they move to the new key at once.
 		const was = me?.name === name ? me.key : old?.key;
 		const waits: [string, ArrayBuffer][] = [];
-		if (was) for (const id of await keys(name, OUT)) {
+		if (was) for (const id of [...(await keys(name, OUT)), ...(await keys(name, SPLIT))]) {
 			const b = await read(id, { name, key: was });
 			if (b) waits.push([id, b]);
 		}
@@ -414,8 +414,14 @@ export async function dropOut(id: string, who = me): Promise<void> {
 /** One at a time over all tabs of this device: sending, linking and removing a waiting photo. */
 export const alone = <T>(run: () => Promise<T>): Promise<T> => (globalThis.navigator?.locks ? (navigator.locks.request('pw-out', run) as Promise<T>) : (line = line.then(run, run)) as Promise<T>);
 let line: Promise<unknown> = Promise.resolve();
-/** Photos that wait under an older password. */
-export const oldIds = async (who = me): Promise<string[]> => (who ? await keys(who.name, OLD).catch(() => []) : []);
+/** Photos and splits that wait under an older password. */
+const olds = async (who = me): Promise<string[]> => (who ? await keys(who.name, OLD).catch(() => []) : []);
+/** The bills among them: a split goes with its photo, and counts only when it has none here. */
+export async function oldIds(who = me): Promise<string[]> {
+	const all = await olds(who);
+	const photos = all.filter((id) => id.startsWith(OLD + OUT));
+	return photos.length ? photos : all;
+}
 /** Open them with the password from before. False: it is not that one. */
 export async function openOld(password: string): Promise<boolean> {
 	const at = me;
@@ -426,7 +432,7 @@ export async function openOld(password: string): Promise<boolean> {
 		const raw = await unwrapKey(w, password, at.name);
 		if (!raw) continue;
 		const key = await usable(raw);
-		for (const id of await oldIds(at)) {
+		for (const id of await olds(at)) {
 			const name = id.slice(OLD.length);
 			const box = await tx<Box | undefined>(['boxes'], 'readonly', (t) => t.objectStore('boxes').get(`${at.name}|${id}`));
 			const b = box && (await crypto.subtle.decrypt({ name: 'AES-GCM', iv: box.iv, additionalData: bytes(`${at.name}|${name}`) }, key, box.data).catch(() => null));
@@ -438,14 +444,14 @@ export async function openOld(password: string): Promise<boolean> {
 			some = true;
 		}
 	}
-	if (some && !(await oldIds(at)).length) await dropOld();
+	if (some && !(await olds(at)).length) await dropOld();
 	return some;
 }
 /** Give them up. */
 export async function dropOld(): Promise<void> {
 	const at = me;
 	if (!at) return;
-	for (const id of await oldIds(at)) await drop(id, at);
+	for (const id of await olds(at)) await drop(id, at);
 	const u = await getUser(at.name);
 	if (u?.old) {
 		delete u.old;

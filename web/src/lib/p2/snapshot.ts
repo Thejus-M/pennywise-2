@@ -558,6 +558,8 @@ export function buildSnapshot(v: Views): Any {
 			assignPending: d.assign_pending === true,
 			// The whole bill split at once: { mode, people, values }.
 			assignWhole: d.assign_whole ?? null,
+			// How tax on top of the items is shared.
+			assignExtras: d.assign_extras === 'equal' ? 'equal' : 'percent',
 			// bill.plan: the payment's category, trip and note, set on the bill.
 			plan: d.plan
 				? { ...catNames(L, d.plan.category_id), tripId: d.plan.trip_id ?? null, note: d.plan.note ?? '' }

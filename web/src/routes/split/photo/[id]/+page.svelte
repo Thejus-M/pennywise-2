@@ -10,7 +10,9 @@
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import Ask from '#lib/ui/Ask.svelte';
 	import ItemPeople from '#lib/split/ItemPeople.svelte';
+	import SplitHow from '#lib/split/SplitHow.svelte';
 	import ExtrasHow from '#lib/split/ExtrasHow.svelte';
 	import PeoplePicker from '#lib/people/PeoplePicker.svelte';
 	import ShareSheet from '#lib/split/ShareSheet.svelte';
@@ -22,7 +24,7 @@
 	import { fits } from '#lib/read/items.ts';
 	import { looks } from '#lib/read/looks.svelte.ts';
 	import { splits } from '#lib/read/splits.svelte.ts';
-	import { carry, picksOf, type Held } from '#lib/read/carry.ts';
+	import { carry, extrasOf, picksOf, type Held } from '#lib/read/carry.ts';
 	import { store, M } from '#lib/store.svelte.ts';
 
 	const asked = $derived(page.params.id ?? '');
@@ -31,7 +33,7 @@
 	/** The server's full reading, when it is there. */
 	const bill = $derived.by(() => {
 		const b = store.receipts.find((x: any) => x.id === id); // eslint-disable-line @typescript-eslint/no-explicit-any
-		return b && !b.scanning && b.items?.length ? b : null;
+		return b && !b.scanning && (b.items?.length || (b.kind === 'upi' && Number(b.total) > 0)) ? b : null;
 	});
 
 	const EMPTY: Held = { shop: '', date: '', total: 0, lines: [], draft: { people: [], items: [], overrides: {}, extras: { mode: 'equal', pct: {} } } };
@@ -39,6 +41,7 @@
 	let from = $state(''); // what the page shows: '' nothing, 'here' this device's reading, 'bill' the full one
 	let odd = $state<number[]>([]);
 	let base = $state('');
+	let had = false; // the split of this device is in what the page shows
 	const same = () => JSON.stringify($state.snapshot(h));
 	const dirty = $derived(!!from && !!base && same() !== base);
 	leaveGuard(() => dirty, 'This split is not saved. Go again to leave without it.', 'split');
@@ -50,14 +53,21 @@
 		untrack(() => {
 			if (from && dirty) return; // never over what is being typed
 			if (b) {
-				if (from === 'bill') return;
+				if (from === 'bill' && (had || !kept)) return;
 				const lines = S.billLines(b, b.total);
 				const total = Number(b.total) || lines.reduce((a, x) => a + x.amount, 0);
 				const c = kept ? carry(kept, lines, total) : null;
 				h = { shop: b.merchant ?? '', date: b.date ?? '', total, lines, draft: c?.draft ?? { ...structuredClone(EMPTY).draft, items: lines.map(tick) } };
 				odd = c && !c.sure ? c.odd : [];
+				// One amount with no items (a UPI screen): it is split as a whole.
+				if (!b.items?.length) {
+					const w = b.assignWhole;
+					h.lines = lines.map((x) => ({ ...x, description: 'Whole payment' }));
+					h.draft = { ...h.draft, people: [...(w?.people ?? [])], whole: { mode: w?.mode ?? 'equal', values: { ...w?.values } } };
+				}
 				from = 'bill';
-			} else if (!from && (kept || l?.paper?.items.length)) {
+				had = !!kept;
+			} else if ((!from || (kept && !had)) && (kept || l?.paper?.items.length)) {
 				if (kept) h = structuredClone($state.snapshot(kept));
 				else {
 					const p = l!.paper!;
@@ -67,6 +77,7 @@
 					h.draft.items = lines.map(tick);
 				}
 				from = 'here';
+				had = !!kept;
 			} else return;
 			base = same();
 		});
@@ -107,6 +118,8 @@
 	// ---- who had it
 	let sheet = $state<'' | 'people' | 'share'>('');
 	let picker = $state<PeoplePicker>();
+	/** No items: only how much each one pays. */
+	const solo = $derived(from === 'bill' && !bill?.items?.length);
 	const person = (n: string) => (h.draft = h.draft.people.includes(n) ? S.removePerson(h.draft, n) : S.addPerson(h.draft, n));
 	/** The item whose people are being picked. */
 	let line = $state<number | null>(null);
@@ -114,9 +127,11 @@
 	const open = $derived(S.openRows(h.draft, h.lines));
 	const nextOpen = $derived(open.find((x) => x.line !== line));
 	// ---- save
+	/** The bill or its payment has a split: this one takes its place. */
+	const already = $derived(from === 'bill' && (Object.keys(bill?.assign ?? {}).length > 0 || !!store.transactions.find((t: any) => t.id === bill?.transactionId)?.split)); // eslint-disable-line @typescript-eslint/no-explicit-any
 	let busy = $state(false);
 	const why = $derived(
-		!h.draft.people.length ? 'Tap an item, then who had it.'
+		!h.draft.people.length ? (solo ? (bill?.assignWhole ? '' : 'Add the people first.') : 'Tap an item, then who had it.')
 		: !(h.total > 0) ? 'Type the total of the bill.'
 		: st?.problem ? st.problem.text
 		: ''
@@ -127,7 +142,9 @@
 		const now = same();
 		let ok: boolean;
 		if (from === 'bill' && !store.offline) {
-			ok = !!(await store.assignReceipt(id, picksOf(h.draft)));
+			ok = !!(await (solo
+				? store.assignReceipt(id, [], h.draft.people.length ? { ...h.draft.whole, people: h.draft.people } : null)
+				: store.assignReceipt(id, picksOf(h.draft, bill), null, extrasOf(h.draft))));
 			if (ok) await splits.drop(id);
 			if (ok) store.toast(bill?.transactionId ? 'Split saved.' : 'Split saved. It counts when the payment of this bill comes.', 'credit');
 		} else {
@@ -164,6 +181,9 @@
 			<button class="person add" onclick={() => (sheet = 'people')} aria-label="Add or remove people"><span class="av lg plus"><Icon name="plus" size={18} /></span><span class="pn">People</span></button>
 		</div>
 
+		{#if solo}
+			{#if h.draft.people.length}<SplitHow whole={h.draft.whole ?? null} people={h.draft.people} paid={h.total} items={false} {color} onpick={(w) => (h.draft = S.setWhole(h.draft, w ?? { mode: 'equal', values: {} }))} />{/if}
+		{:else}
 		<section aria-label="Items">
 			<div class="bar">
 				<h2>Who had what?</h2>
@@ -194,6 +214,8 @@
 			{#if from === 'here'}<div class="more"><Button small kind="quiet" onclick={add}><Icon name="plus" size={16} /> Add an item</Button></div>{/if}
 		</section>
 
+		{/if}
+
 		<div class="extras"><ExtrasHow extras={rest} tax={look?.paper?.tax ?? billTax} mode={h.draft.extras?.mode ?? 'equal'} people={res?.sharing?.length ?? 0} onpick={(m) => (h.draft = S.setExtras(h.draft, m))} /></div>
 
 		<dl class="sums">
@@ -208,8 +230,9 @@
 {#if from}
 	<div class="dock">
 		{#if why}<span class="hint">{why}</span>{:else}<span class="fig"><small>Your part</small><b class="num">{r(totalOf('You'))}</b></span>{/if}
-		{#if open.length || !h.draft.people.length}<Button kind="main" onclick={() => (line = open[0]?.line as number ?? h.lines[0]?.line ?? null)}>Pick who had it</Button>
-		{:else}<Button kind="main" {busy} disabled={!!why || (!dirty && !!splits.at[id] && from === 'here')} onclick={save}>Save split</Button>{/if}
+		{#if solo && !h.draft.people.length && !bill?.assignWhole}<Button kind="main" onclick={() => (sheet = 'people')}>Add people</Button>
+		{:else if !solo && (open.length || !h.draft.people.length)}<Button kind="main" onclick={() => (line = open[0]?.line as number ?? h.lines[0]?.line ?? null)}>Pick who had it</Button>
+		{:else}<Ask when={already} text="The split that this payment has now is replaced." onyes={save}><Button kind="main" {busy} disabled={!!why || (!dirty && !!splits.at[id] && from === 'here')} onclick={save}>{solo && !h.draft.people.length ? 'Remove the split' : 'Save split'}</Button></Ask>{/if}
 	</div>
 {/if}
 {#if row}

@@ -1207,7 +1207,7 @@ pub fn keep_one(tx: &Transaction, a: &KeepOne) -> R<Value> {
     let count = |v: &Value| v["items"].as_array().map_or(0, Vec::len);
     let mut moved = Vec::new();
     if d["assign"].as_array().is_none_or(Vec::is_empty) && count(&d) == count(&old) {
-        moved.extend(["assign", "assign_whole", "assign_pending"]);
+        moved.extend(["assign", "assign_whole", "assign_extras", "assign_pending"]);
     }
     if !d["plan"].is_object() {
         moved.push("plan");
@@ -1251,9 +1251,10 @@ pub fn keep_one(tx: &Transaction, a: &KeepOne) -> R<Value> {
 // ------------------------------------------------- set before the payment
 
 /// What the user set on a bill, and what the photo file said, that a new read keeps.
-const KEPT: [&str; 10] = [
+const KEPT: [&str; 11] = [
     "assign",
     "assign_whole",
+    "assign_extras",
     "assign_pending",
     "plan",
     "import_key",
@@ -1526,6 +1527,7 @@ pub(crate) fn after_link(tx: &Transaction, bill_id: &str) -> R<()> {
             d.clone(),
             &picks,
             whole.as_ref(),
+            crate::split::Extras::of(&d),
         ) {
             Ok(_) => tx.execute_batch("RELEASE bill_plan")?,
             Err(CmdError::Rejected(_)) => {
