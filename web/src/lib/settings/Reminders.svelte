@@ -26,14 +26,16 @@
 	async function set(want: boolean) {
 		busy = true;
 		fault = '';
+		// Ask first, while the tap still counts: some browsers (Samsung Internet) refuse a later ask.
+		const asked = want && Notification.permission !== 'granted' ? Notification.requestPermission() : Promise.resolve(Notification.permission);
 		try {
 			step = 'Starting the app helper…';
 			const reg = (await navigator.serviceWorker.getRegistration()) ?? (await limit(navigator.serviceWorker.ready, 10, 'The app helper is not running. Reload the page and try again.'));
 			let sub = await reg.pushManager.getSubscription();
 			if (want) {
 				step = 'Asking the browser for permission…';
-				const perm = await limit(Notification.requestPermission(), 60, 'The browser did not ask for permission. Allow notifications in its site settings.');
-				if (perm !== 'granted') throw new Error('Notifications are blocked for this site. Allow them in the browser site settings, then try again.');
+				const perm = await limit(asked, 60, 'The browser did not ask for permission. Allow notifications in its site settings.');
+				if (perm !== 'granted') throw new Error('Notifications are blocked for this site. In Samsung Internet: Settings, Sites and downloads, Notifications: allow this site. Also allow notifications for the browser in the phone settings.');
 				step = 'Getting the server key…';
 				const { key: k } = await p2<{ key: string }>('/push/key', { timeout: 30000 });
 				step = 'Joining the browser push service…';
