@@ -762,7 +762,7 @@ pub fn series(conn: &Connection, today: Date) -> crate::Result<Vec<SeriesView>> 
             });
         }
     }
-    one_per_due_day(&mut out, &all_picks);
+    one_per_due_day(&mut out, &all_picks, today);
     for s in &mut out {
         let c = Cadence::parse(&s.cadence).unwrap_or(Cadence::Monthly);
         s.monthly_minor = c.monthly(s.amount_minor);
@@ -840,7 +840,11 @@ pub fn series(conn: &Connection, today: Date) -> crate::Result<Vec<SeriesView>> 
 /// One payment for each due day of a series, and one series for each payment. Several plans of one
 /// amount with one payee (SIPs through one clearing house) would else each count every one of them:
 /// each due day takes the payment nearest to it (then the nearest amount), the user's own yes first.
-fn one_per_due_day(out: &mut [SeriesView], picks: &std::collections::HashMap<String, Picks>) {
+fn one_per_due_day(
+    out: &mut [SeriesView],
+    picks: &std::collections::HashMap<String, Picks>,
+    today: Date,
+) {
     // (score, series, due day, payment): lower is better.
     let mut all: Vec<((i64, i64), usize, i64, Hit)> = vec![];
     for (i, s) in out.iter().enumerate() {
@@ -855,10 +859,18 @@ fn one_per_due_day(out: &mut [SeriesView], picks: &std::collections::HashMap<Str
             // The due day nearest to the payment.
             let k0 = (start.days_until(d) / c.days().max(1)).max(0);
             let best = (k0.saturating_sub(1)..=k0 + 1)
-                .filter_map(|k| core::nth(start, c, k).map(|due| (k, due.days_until(d).abs())))
+                .filter_map(|k| core::nth(start, c, k).map(|due| (k, due)))
+                // Never a due day still ahead: a payment is not made for a day that has not come.
+                .filter(|(_, due)| today.days_until(*due) <= c.slack())
+                // Early by the slack at most; late by twice that.
+                .filter(|(_, due)| {
+                    let by = due.days_until(d);
+                    -c.slack() <= by && by <= 2 * c.slack()
+                })
+                .map(|(k, due)| (k, due.days_until(d).abs()))
                 .min_by_key(|x| x.1);
             let Some((k, gap)) = best else { continue };
-            if gap > c.days() / 2 + c.slack() {
+            if gap > 2 * c.slack() {
                 continue;
             }
             let off = (h.amount_minor - s.amount_minor).abs();
