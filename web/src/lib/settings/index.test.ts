@@ -20,7 +20,7 @@ test('every setting has a section, and one name', () => {
 	expect(existsSync('src/routes/settings/[section]/+page.svelte')).toBe(true);
 });
 test('the pages outside the side bar are found by name and by use', () => {
-	expect(PAGES.map((p) => settingHref(findSettings(p.name)[0]))).toEqual(['/items', '/people', '/vehicles', '/activity']);
+	expect(PAGES.map((p) => settingHref(findSettings(p.name)[0]))).toEqual(['/items', '/people', '/vehicles', '/recurring', '/activity']);
 	expect(first('mileage')).toBe('Vehicles');
 	expect(PAGES.every((p) => existsSync(`src/routes${p.href}/+page.svelte`))).toBe(true);
 });
