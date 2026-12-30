@@ -6,7 +6,7 @@ import { money } from './format.ts';
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
 import { moreChips, moreFilter, removeMore } from '#lib/more-filters.ts';
-import { type Fetching, BridgeEvents, invalidate, uploadBill, billPhoto, smallPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
+import { type Fetching, BridgeEvents, invalidate, uploadBill, billPhoto, smallPhoto, turnBillPhoto, billLive, findBillCategories, rereadBill, cropBill, mergeCopies, findTransfers } from '#lib/p2/bridge.ts';
 import { answered, answerText, type Answer, type Delivery, type Target } from './receipts/delivery.ts';
 import { kindOf, mainBill, needsLink, type KindId } from './receipts/kinds.ts';
 import { billPatch, patchedReceipt, type BillOp } from './receipts/bill-patch.ts';
@@ -310,7 +310,7 @@ class Store {
 	/** Payments whose category the local model picked, or wants to change. */
 	aiWaiting: Any[] = $derived(this.transactions.filter((t: Any) => t.ai));
 	/** The model's run, while it works. */
-	aiRun: { running: boolean; done: number; total: number } | null = $state(null);
+	aiRun: { running: boolean; done: number; total: number; /** What it writes now, and which model writes. */ says?: string; model?: string } | null = $state(null);
 	/** Payments asked about by hand, until the answer is here. */
 	aiAsking: Record<string, boolean> = $state({});
 	toLink: number = $derived((this.snap?.receipts ?? []).filter(needsLink).length);
@@ -1083,7 +1083,7 @@ class Store {
 		}
 	}
 	private aiProgress(run: Any) {
-		this.aiRun = run.running ? { running: true, done: run.done, total: run.total } : null;
+		this.aiRun = run.running ? { running: true, done: run.done, total: run.total, says: run.says ?? '', model: run.model ?? '' } : null;
 		const back = Object.keys(this.aiAsking).filter((i) => run.answers?.[i] || !run.running);
 		if (!back.length) return;
 		const got = back.map((i) => run.answers?.[i]);
@@ -1488,11 +1488,19 @@ class Store {
 	}
 	/** Where a receipt's photo is shown from. */
 	photoUrl(id: string): string {
-		return billPhoto(id);
+		return billPhoto(id, this.snap?.photoTurns?.[id]);
+	}
+	/** The user turned a photo by `by` degrees from how it shows now: every device shows it so from now on. */
+	async turnPhoto(id: string, by: number) {
+		try {
+			await turnBillPhoto(id, ((this.snap?.photoTurns?.[id] ?? 0) + by) % 360);
+		} catch (e) {
+			this.toast((e as Error).message, 'debit');
+		}
 	}
 	/** For lists and small tiles: the photo itself can have many MB. */
 	smallPhotoUrl(id: string): string {
-		return smallPhoto(id);
+		return smallPhoto(id, this.snap?.photoTurns?.[id]);
 	}
 	/** Where one item's photo is shown from (`line` counts from 1, as the items do). */
 	/** The film's poster, cut out of a ticket's photo: the picture number that no item has. */
@@ -1688,7 +1696,8 @@ class Store {
 			if (quiet) return d.file ?? null;
 			// Pennywise 2 links the bill to `linkTo` as it saves it: nothing to remember here.
 			this.toast(
-				d.here ? (linkTo ? 'This photo was here already. It is linked to this payment now.' : 'This photo is here already. Nothing was added.')
+				d.other ? 'This photo is the bill of another payment already. It was not added or read again.'
+				: d.here ? (linkTo ? 'This photo was here already. It is linked to this payment now.' : 'This photo is here already. Nothing was added.')
 				: d.scanning
 					? linkTo ? 'Photo saved and linked to this payment. Reading it now.' : 'Photo saved. Reading it now.'
 					: 'Photo saved. The receipt reader is not set up, so it is not read yet.',

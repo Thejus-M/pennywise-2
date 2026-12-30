@@ -9,6 +9,8 @@ export type Paper = {
 	sub: number | null;
 	/** What was paid: with tax and charges. */
 	total: number | null;
+	/** The tax that the bill prints: on top of the items, or in the prices already. */
+	tax?: number;
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -96,7 +98,18 @@ export function itemsOf(lines: string[]): Paper {
 	const counted = led.length > 1 && led.every((o, i) => i === 0 || o.lead! === led[i - 1].lead! + 1) && !led.some((o) => o.times);
 	const items = out.map(({ lead: n, times, ...o }) => (n && o.qty == null && (times || !counted) && n < 100 ? { ...o, qty: n, rate: r2(o.amount / n) } : o));
 	const subs = all.slice(end).filter((l) => SUB.test(l)).map((l) => [...l.matchAll(new RegExp(NUM, 'gi'))].map((m) => figure(m[0])).filter((v) => v > 0).at(-1)).filter((v): v is number => !!v);
-	return signs(items, subs, totals(all));
+	return { ...signs(items, subs, totals(all)), tax: taxOf(all.slice(end)) };
+}
+
+const TAX = /\b(?:c\s?gst|s\s?gst|i\s?gst|ut\s?gst|gst|vat|cess)\b/i;
+/** CGST 2.5% 12.50 and SGST 2.5% 12.50: 25. A line that only names a number or a rate counts for nothing. */
+function taxOf(lines: string[]): number {
+	const rows = lines
+		.filter((l) => TAX.test(l) && !/gst\s*(?:in\b|no\b|reg|number|#)|total|incl/i.test(l))
+		.map((l) => ({ part: !/\b(?:gst|vat|cess)\b/i.test(l), v: [...l.replace(/\d+(?:\.\d+)?\s*%/g, ' ').matchAll(/\d[\d,]*\.\d{1,2}\b/g)].map((m) => figure(m[0])).at(-1) ?? 0 }));
+	const sum = (part: boolean) => r2(rows.filter((x) => x.part === part).reduce((a, x) => a + x.v, 0));
+	// "GST 25.00" beside its CGST and SGST is the same tax twice.
+	return sum(true) || sum(false);
 }
 
 const add = (l: { amount: number }[]) => r2(l.reduce((a, o) => a + o.amount, 0));

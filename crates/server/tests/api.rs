@@ -213,6 +213,20 @@ fn serve(dir: tempfile::TempDir, auth_per_minute: u32) -> T {
 }
 
 impl T {
+    async fn bytes(&self, who: &Who, path: &str) -> Vec<u8> {
+        let c = who.cookie.as_deref().unwrap_or("");
+        let q = Request::builder()
+            .uri(path)
+            .header(header::COOKIE, format!("{COOKIE}={c}"));
+        let r = self
+            .app
+            .clone()
+            .oneshot(q.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        r.into_body().collect().await.unwrap().to_bytes().to_vec()
+    }
+
     async fn call(&self, method: &str, path: &str, who: &Who, body: Option<Value>) -> Res {
         self.call_with(method, path, who, body, true).await
     }
@@ -3306,4 +3320,45 @@ async fn two_places_read_two_photos_together() {
         2,
         "{said:?}"
     );
+}
+
+/// A photo stands upright by itself: the reader says how far it is turned. The user's own turn stays.
+/// The same photo again, for another payment too, is the bill that is here: it is not read again.
+#[tokio::test]
+async fn a_photo_is_shown_upright_and_the_same_photo_is_never_read_twice() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+        .encode_image(&image::RgbImage::from_fn(60, 20, |x, _| {
+            image::Rgb(if x < 30 { [255, 0, 0] } else { [0, 0, 255] })
+        }))
+        .unwrap();
+    let (st, r) = t.upload(&boss, "/api/v1/bills", jpeg.clone()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let id = r["id"].as_str().unwrap().to_string();
+    let size = |bytes: Vec<u8>| {
+        let i = image::load_from_memory(&bytes).unwrap();
+        (i.width(), i.height())
+    };
+    for (turn, shape) in [(90, (20, 60)), (180, (60, 20)), (0, (60, 20))] {
+        let path = format!("/api/v1/bills/{id}/turn");
+        let r = t
+            .call("POST", &path, &boss, Some(json!({ "turn": turn })))
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        for end in ["photo", "photo/small"] {
+            let b = t.bytes(&boss, &format!("/api/v1/bills/{id}/{end}")).await;
+            assert_eq!(size(b), shape, "{turn} {end}");
+        }
+        let list = t.call("GET", "/api/v1/views/bills", &boss, None).await.body;
+        assert_eq!(list["turns"][&id].as_i64().unwrap_or(0), turn);
+    }
+    let path = format!("/api/v1/bills/{id}/turn");
+    let r = t
+        .call("POST", &path, &boss, Some(json!({ "turn": 45 })))
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let (_, r) = t.upload(&boss, "/api/v1/bills", jpeg).await;
+    assert_eq!((&r["id"], &r["here"]), (&json!(id), &json!(true)));
 }

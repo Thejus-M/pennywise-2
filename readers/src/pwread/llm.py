@@ -410,14 +410,17 @@ def _seconds(ns) -> float | None:
     return round(ns / 1e9, 2) if isinstance(ns, (int, float)) else None
 
 
-def tell_timing(job: str, model: str, seconds: float, stats: dict, ok: bool = True) -> None:
-    """One model call for the user's list of times: numbers only, no text of the bill."""
+def tell_timing(job: str, model: str, seconds: float, stats: dict, ok: bool = True, wait: float | None = None,
+                why: str = "", said: str = "") -> None:
+    """One model call for the user's own list, kept in the vault: its times, how long it waited for the
+    server at home, why that server did not answer, and what the model said."""
     if ON_TIMING is None:
         return
     ON_TIMING({"job": job, "model": model, "seconds": round(seconds, 2), "ok": ok,
                "load_s": _seconds(stats.get("load_duration")), "prompt_s": _seconds(stats.get("prompt_eval_duration")),
                "answer_s": _seconds(stats.get("eval_duration")), "prompt_tokens": stats.get("prompt_eval_count"),
-               "answer_tokens": stats.get("eval_count")})
+               "answer_tokens": stats.get("eval_count"), "wait_s": round(wait, 2) if wait and wait >= 1 else None,
+               "why": why or None, "said": said[:20_000] or None})
 
 
 def tell_state(step: str, **more) -> None:
@@ -727,19 +730,26 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
 
     take_turn()
     started = time.monotonic()
-    home = home_llm.answer(prompt, payload.get("images"), num_predict, on_text=heard, on_look=lambda done, of: tell_state("look", done=done, of=of), on_wait=lambda: tell_state("home"),
-                           on_start=lambda m: tell_state("prompt", model=m, home=True, **asked))
+    waited_s = [0.0]
+
+    def begins(m: str) -> None:
+        waited_s[0] = time.monotonic() - started
+        tell_state("prompt", model=m, home=True, **asked)
+
+    home = home_llm.answer(prompt, payload.get("images"), num_predict, on_text=heard, on_look=lambda done, of: tell_state("look", done=done, of=of), on_wait=lambda: tell_state("home"), on_start=begins)
     if home is not None:
         out = _wrap(home["text"])
-        tell_timing(kind, home["model"], time.monotonic() - started, home["stats"], bool(out))
+        tell_timing(kind, home["model"], time.monotonic() - started - waited_s[0], home["stats"], bool(out), waited_s[0], said=home["text"])
         if out:
             out.stats = dict(home["stats"], num_ctx=None, attempts=1)
             record_timing(home["model"], kind, time.monotonic() - started, home["stats"],
                           image_sizes[0] if image_sizes else None)
             return out
+        home_llm.why = "unusable"
         log(f"{home['model']} gave no usable answer; asking {model}", on_chunk)
     if not LOCAL:
         return {}
+    waited_s[0] = time.monotonic() - started
     attempts = 1 + max(retries, 0)
     resized = False
     waited = False
@@ -754,7 +764,8 @@ def generate_json(model: str, prompt: str, images: list[bytes] | None = None,
 
             reply = _call(payload, timeout, on_chunk and first)
         out = _wrap(reply.text)
-        tell_timing("retry" if attempt > 1 else kind, model, time.monotonic() - started, reply.stats or {}, bool(out))
+        tell_timing("retry" if attempt > 1 else kind, model, time.monotonic() - started, reply.stats or {}, bool(out),
+                    waited_s[0] if attempt == 1 else None, home_llm.why, reply.text or "")
         if out:
             _LAST_CTX[model] = payload["options"]["num_ctx"]
             out.stats = dict(reply.stats, num_ctx=payload["options"]["num_ctx"], attempts=attempt)

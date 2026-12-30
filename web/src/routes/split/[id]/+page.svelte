@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ItemPeople from '#lib/split/ItemPeople.svelte';
+	import ExtrasHow from '#lib/split/ExtrasHow.svelte';
 	import SplitHow from '#lib/split/SplitHow.svelte';
 	import PeoplePicker from '#lib/people/PeoplePicker.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -102,7 +104,7 @@
 	const color = (n: string) => splitColor(n, order);
 	const ini = (n: string) => (n === 'You' ? 'You' : personInitials(n));
 	const saved = $derived<Record<string, any>>(Object.fromEntries((t?.split?.people ?? []).map((p: any) => [p.person, p])));
-	const totalOf = (n: string) => (n === 'You' ? (res?.mine ?? 0) : (res?.shares?.[n] ?? 0));
+	const totalOf = (n: string) => (n === 'You' ? S.minePart(draft, lines, res) : (res?.shares?.[n] ?? 0));
 	/** One person's rupees on one line (before tax and charges). */
 	function lineShare(tk: S.Tick, l: S.Row, n: string) {
 		if (n === 'You' && tk.mode === 'amount' && !tk.people.includes('You')) return Math.max(0, l.amount - tk.people.reduce((a, p) => a + (Number(tk.values[p]) || 0), 0));
@@ -124,8 +126,7 @@
 	const byItem = $derived(!solo && !draft.whole && draft.people.length > 0);
 	const asTable = $derived(store.wide && table && byItem && !clubbing);
 	const setTable = (on: boolean) => keep('pw.splitTable', (table = on) ? '1' : null);
-	/** A line that nobody has stays with me. */
-	const cell = (tk: S.Tick, l: S.Row, n: string) => (n === 'You' && !tk.people.length ? l.amount : lineShare(tk, l, n));
+	const cell = (tk: S.Tick, l: S.Row, n: string) => lineShare(tk, l, n);
 	/** What the lines do not explain: tax and charges, and a total typed by hand. */
 	const restOf = (n: string) => totalOf(n) - rws.reduce((a, l, i) => a + (draft.items[i] ? cell(draft.items[i], l, n) : 0), 0);
 
@@ -243,7 +244,6 @@
 			};
 		});
 	}
-	const MODES: [S.Mode, string][] = [['even', 'Even'], ['percent', '%'], ['amount', '₹'], ['shares', 'Shares']];
 	const curLine = $derived(rws[lineIx]);
 	// Share what is on the screen, and only when it adds up.
 	const sm = $derived(
@@ -262,7 +262,10 @@
 		...(Object.keys(draft.overrides).length ? [{ icon: 'undo' as const, label: 'Clear typed totals', run: () => all(S.resetOverrides(draft), 'The totals follow the lines again.') }] : []),
 		...(t?.split && !paidBack.length ? [{ icon: 'trash' as const, label: 'Remove split', ask: 'Remove it? Press again', danger: true, run: remove }] : [])
 	]);
-	const curTick = $derived(draft.items[lineIx]);
+	const open_ = $derived(S.openRows(draft, lines));
+	const nextOpen = $derived(open_.find((x) => x.line !== curLine?.line));
+	/** The tax that the bill prints. */
+	const tax = $derived(billExtras({ taxes: receipt?.taxes }).reduce((a, x) => a + x.amount, 0));
 </script>
 
 {#snippet avatars(list: string[], max: number)}
@@ -274,7 +277,7 @@
 
 {#snippet reason()}
 	{#if why}
-		<div class="why" class:bad={why === st?.problem?.text} role="status"><span>{why}</span>{#if st?.problem && why === st.problem.text && (st.problem.line !== undefined || st.problem.person)}<Button small onclick={fix}>Fix</Button>{/if}</div>
+		<div class="why" class:bad={why === st?.problem?.text} role="status"><span>{why}</span>{#if st?.problem && why === st.problem.text && (st.problem.line !== undefined || st.problem.person)}{#if st.problem.open}<Button small onclick={() => all(S.restMine(draft), 'The rest is yours.')}>Rest is mine</Button>{/if}<Button small kind="tonal" onclick={fix}>{st.problem.open ? 'Pick' : 'Fix'}</Button>{/if}</div>
 	{/if}
 {/snippet}
 
@@ -367,13 +370,13 @@
 						{#if tk && !(onlyFocus && focusP && !draft.whole && !tk.people.includes(focusP))}
 							{@const mine = focusP ? lineShare(tk, l, focusP) : 0}
 							<li class:off={focusP && !draft.whole && !tk.people.includes(focusP)} class:bad={st?.lines[l.line]}>
-								<button class="line" class:picked={clubbing && clubPick.includes(l.line as number)} aria-pressed={clubbing && !l.members ? clubPick.includes(l.line as number) : undefined} disabled={solo} onclick={() => (clubbing ? pickLine(l) : openLine(i))}>
+								<button class="line" class:picked={clubbing && clubPick.includes(l.line as number)} aria-pressed={clubbing && !l.members ? clubPick.includes(l.line as number) : undefined} disabled={solo} onclick={() => (clubbing ? pickLine(l) : openLine(i))} aria-label={clubbing ? undefined : `${l.description}, ${r(l.amount)}: ${tk.people.length ? tk.people.join(', ') : 'who had it?'}`}>
 									<span class="ln">{#if clubbing && !l.members}<span class="tk" class:on={clubPick.includes(l.line as number)} aria-hidden="true">{#if clubPick.includes(l.line as number)}<Icon name="check" size={12} />{/if}</span>{/if}{#if l.members}<span class="club">club</span> {/if}{l.description}{#if S.qtyText(l)}<span class="q">&nbsp;{S.qtyText(l).trim()}</span>{/if}</span>
 									<span class="la">{#if focusP && mine > 0 && !draft.whole && !solo}<b>{r(mine)}</b><span class="of">&nbsp;of&nbsp;</span>{/if}{r(l.amount)}</span>
 									<span class="lw">
 										{#if draft.whole || solo}<!-- the split is above -->
-										{:else if tk.people.length === 0 || (tk.people.length === 1 && tk.people[0] === 'You')}<span class="yours">Yours</span>
-										{:else}{@render avatars(tk.people, 5)}{#if tk.people.length > 1}<span class="mode">{tk.mode === 'even' ? 'even' : tk.mode === 'percent' ? 'by %' : tk.mode === 'amount' ? 'by ₹' : 'by shares'}</span>{/if}{/if}
+										{:else if !tk.people.length}<span class="yours ask">Who had it?</span>
+										{:else}{@render avatars(tk.people, 5)}{#if tk.people.length === 1}<span class="mode">{tk.people[0] === 'You' ? 'only you' : `only ${tk.people[0].split(' ')[0]}`}</span>{/if}{#if tk.people.length > 1}<span class="mode">{tk.mode === 'even' ? 'even' : tk.mode === 'percent' ? 'by %' : tk.mode === 'amount' ? 'by ₹' : 'by shares'}</span>{/if}{/if}
 									</span>
 									{#if st?.lines[l.line]}<span class="lbad">{st.lines[l.line]}</span>{/if}
 									{#if tk.people.length > 1 && !draft.whole && !solo}
@@ -383,9 +386,10 @@
 							</li>
 						{/if}
 					{/each}
-					{#if res && Math.abs(res.extras) >= 0.01}
+					{#if res && Math.abs(res.extras) >= 0.01 && (draft.whole || solo || !draft.people.length)}
 						<li class="quiet"><span>Tax and charges <span class="hint" class:gone={draft.whole}>· {res.sharing.length < 2 ? '' : res.extrasMode === 'percent' ? 'by what each had' : `equal, ${res.sharing.length} people`}</span></span><span class="la">{r(res.extras)}</span></li>
 					{/if}
+					{#if draft.people.length && !draft.whole && !solo}<li class="xh"><ExtrasHow extras={res?.extras ?? 0} {tax} mode={draft.extras?.mode ?? 'equal'} people={res?.sharing.length ?? 0} onpick={(m) => (draft = S.setExtras(draft, m))} /></li>{/if}
 					<li class="quiet total"><span>Paid</span><span>{r(paid)}</span></li>
 				</ul>
 				{#if focusP}
@@ -438,42 +442,9 @@
 		{/if}
 
 		<!-- pop-ups -->
-		{#if sheet === 'line' && curLine && curTick}
-			<Sheet title={curLine.description} sub="{r(curLine.amount)}{curLine.qty && curLine.qty !== 1 ? ' · ' + curLine.qty + ' × ' + r(curLine.rate ?? 0) : ''}" onclose={close}>
-				<div class="how"><Segment full label="How it is shared" value={curTick.mode} onpick={(m) => (draft = S.setMode(draft, curLine.line, curLine.amount, m))} options={MODES.map(([id, label]) => ({ id, label }))} /></div>
-				<ul class="pick">
-					{#each order as p (p)}
-						{@const on = curTick.people.includes(p)}
-						<li>
-							<label class="prow" class:on>
-								<input type="checkbox" checked={on} onchange={() => (draft = S.toggle(draft, curLine.line, p))} />
-								<span class="av" style="--c:{on ? color(p) : 'var(--track)'}">{ini(p)}</span>
-								<span class="pname">{p === 'You' ? 'You' : p}</span>
-								{#if on && curTick.mode !== 'even' && (curTick.people.length > 1 || curTick.mode === 'amount')}
-									<span class="vin"><input type="number" inputmode="decimal" min="0" step="any" value={curTick.values[p] ?? 0} onclick={(e) => e.preventDefault()} oninput={(e) => (draft = S.setValue(draft, curLine.line, p, Number(e.currentTarget.value)))} aria-label={p} /><span>{curTick.mode === 'percent' ? '%' : curTick.mode === 'shares' ? '×' : '₹'}</span></span>
-								{/if}
-								<span class="pv">{on && curTick.mode !== 'amount' ? r(lineShare(curTick, curLine, p)) : ''}</span>
-							</label>
-						</li>
-					{/each}
-				</ul>
-				{#snippet foot()}
-					{@const gap = st?.left[curLine.line] ?? 0}
-					<div class="rest" class:bad={st?.lines[curLine.line]} role="status">
-						{#if st?.lines[curLine.line]}
-							<span>{st.lines[curLine.line]}</span>
-							{#if gap > 0}<span class="give">Give it to {#each curTick.people as p (p)}<Button small onclick={() => (draft = S.setValue(draft, curLine.line, p, Math.round(((curTick.values[p] ?? 0) + gap) * 100) / 100))}>{p === 'You' ? 'You' : p.split(' ')[0]}</Button>{/each}</span>{/if}
-						{:else if !curTick.people.length}Nobody has this. It stays with you.
-						{:else}Adds up to {r(curLine.amount)}{/if}
-					</div>
-					<Button onclick={() => setLine(lineIx, order)}>Everyone</Button>
-					<Button onclick={() => setLine(lineIx, ['You'])}>Only me</Button>
-					<span class="grow"></span>
-					{#if curLine?.members}<Button onclick={() => { draft = S.unclub(draft, lines, curLine.line as string); close(); }}>Split them again</Button>{/if}
-					{#if lineIx < rws.length - 1}<Button onclick={() => (lineIx += 1)}>Next</Button>{/if}
-					<Button kind="main" onclick={close}>Done</Button>
-				{/snippet}
-			</Sheet>
+		{#if sheet === 'line' && curLine}
+			<ItemPeople bind:draft row={curLine} bad={st?.lines[curLine.line] ?? ''} gap={st?.left[curLine.line] ?? 0} {color} next={nextOpen} onnext={() => (lineIx = rws.findIndex((x) => x.line === nextOpen?.line))}
+				onunclub={curLine.members ? () => { draft = S.unclub(draft, lines, curLine.line as string); close(); } : undefined} onclose={close} />
 		{/if}
 
 		{#if sheet === 'people'}
@@ -657,9 +628,6 @@
 	.why span { overflow-wrap: anywhere; }
 	.summary .why { margin: 10px 6px 0; }
 	.lbad { grid-column: 1 / -1; color: var(--debit); font-size: 12px; font-weight: 600; }
-	.rest { flex: 1 0 100%; display: grid; gap: 6px; color: var(--credit); font-size: 13px; font-weight: 600; }
-	.rest.bad { color: var(--debit); }
-	.give { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--dim-1); font-weight: 400; }
 	.acts { display: flex; gap: 8px; margin-top: 12px; }
 	.grow { flex: 1; }
 
@@ -668,19 +636,6 @@
 	.dock-fig .hint { font-size: 11px; letter-spacing: 0; }
 
 	/* pop-up contents */
-	.how { margin-bottom: 8px; }
-	.pick { list-style: none; margin: 0; padding: 0; }
-	.prow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
-	@media (hover: hover) { .prow:hover { background: var(--fill-hover); } }
-	.prow input[type='checkbox'] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
-	.prow:not(.on) .pname { color: var(--dim-1); }
-	.pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.pv { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--dim-1); min-width: 64px; text-align: right; }
-	.vin { display: inline-flex; align-items: center; gap: 4px; height: 40px; padding: 0 10px; border-radius: var(--r-md); background: var(--surface); color: var(--dim-3); font-size: 13px; }
-	.vin input::-webkit-inner-spin-button { appearance: none; }
-	.vin input { appearance: textfield; width: 72px; border: 0; background: none; color: var(--fg); font-family: var(--mono); font-size: 16px; font-weight: 700; text-align: right; }
-	.vin input:focus { outline: none; }
-	.vin:focus-within { box-shadow: 0 0 0 2px var(--focus); }
 	.field-l { display: grid; gap: 6px; color: var(--dim-1); font-size: 12px; margin-top: 4px; }
 	.tot { display: flex; flex-wrap: wrap; gap: 8px; }
 	.tot input { flex-basis: 140px; }
@@ -703,7 +658,6 @@
 	button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 	@media (max-width: 899px) { .srow { min-height: 48px; } .line { padding: 12px 8px; } }
 	/* A narrow phone: the full name on its own line, the box under it. */
-	@media (max-width: 479px) { .prow:has(.vin) { flex-wrap: wrap; padding-block: 6px; } .prow:has(.vin) .pname { flex-basis: calc(100% - 80px); } .vin { margin-left: 66px; } .vin input { width: 64px; } .prow:has(.vin) .pv { margin-left: auto; } }
 	@media (hover: none) { .line:hover, .srow:hover, .person:hover { background: none; } .line:active, .srow:active, .person:active { background: var(--fill-pressed); } }
 	@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 	.onlybar { display: flex; justify-content: flex-end; padding: 0 0 6px; }
@@ -715,4 +669,6 @@
 	.fpart .quiet { color: var(--dim-1); font-size: 12px; }
 	.fpart .big { font-weight: 700; font-size: 14px; margin-top: 4px; }
 	.acts :global(.b) { flex: 1; }
+	.xh { display: grid; gap: 6px; padding: 8px 0; }
+	.ask { color: var(--accent-text); font-weight: 600; }
 </style>

@@ -35,7 +35,7 @@
 	const mode = $derived<S.Mode>(tick?.mode ?? 'even');
 	const rs = (n: number) => '₹' + M.formatGrouped(Number(n) || 0);
 	const pieces = $derived(!isClub && qty > 1 && Number.isInteger(qty));
-	const MODES = $derived<[S.Mode, string, 'equals' | 'percent' | 'layers' | 'rupee'][]>([['even', 'Even', 'equals'], ['percent', 'Percent', 'percent'], ['shares', pieces ? 'Pieces' : 'Shares', 'layers'], ['amount', 'Amount', 'rupee']]);
+	const MODES = $derived<[S.Mode, string, 'equals' | 'percent' | 'layers' | 'rupee'][]>([['even', 'Equal', 'equals'], ['percent', 'Percent', 'percent'], ['shares', pieces ? 'Pieces' : 'Shares', 'layers'], ['amount', 'Amount', 'rupee']]);
 	const unit = $derived(mode === 'percent' ? '%' : mode === 'shares' ? '×' : '₹');
 	const parts = $derived(Object.fromEntries(lineShares(draft, rowKey as number, amount).map((p: any) => [p.name, p.amount])));
 	const total = $derived(tick ? tick.people.reduce((a, n) => a + (Number(tick.values[n]) || 0), 0) : 0);
@@ -45,7 +45,7 @@
 	let adding = $state(false);
 
 	function flip(n: string) {
-		draft = S.toggle(draft, rowKey, n);
+		draft = S.pick(draft, rowKey, n);
 		buzz('tap');
 	}
 	function setMode(m: S.Mode) {
@@ -55,10 +55,7 @@
 	/** A name from the list: on this item, or off it again. */
 	function pick(n: string) {
 		if (!n) return;
-		if (!draft.people.includes(n)) draft = S.addPerson(draft, n);
-		else if (tick?.people.includes(n)) return flip(n);
-		if (!tick?.people.includes(n)) draft = S.toggle(draft, rowKey, n);
-		buzz('tap');
+		flip(n);
 	}
 
 </script>
@@ -74,7 +71,7 @@
 		<button class="chip add" onclick={() => (adding = true)}>+ Add</button>
 	</div>
 
-	<div><Segment label="How to split" value={mode} onpick={setMode} options={MODES.map(([id, label, icon]) => ({ id, label, icon }))} /></div>
+	{#if (tick?.people.length ?? 0) > 1}<div><Segment label="How to split" value={mode} onpick={setMode} options={MODES.map(([id, label, icon]) => ({ id, label, icon }))} /></div>{/if}
 
 	{#if tick && tick.people.length}
 		<ul class="vals">
@@ -100,7 +97,7 @@
 			{#if !ok}<b>{gap > 0 ? 'short' : 'over'} by {mode === 'percent' ? Math.abs(gap) + '%' : rs(Math.abs(gap))}</b>{:else}<span aria-hidden="true"> ✓</span>{/if}
 		</p>
 	{:else}
-		<p class="live off">Nobody has this yet: it stays with you.</p>
+		<p class="live off">Who had it? Tap the names.</p>
 	{/if}
 	{#if isClub && onunclub}<button class="link" onclick={onunclub}>Split these items one by one again</button>{/if}
 </div>

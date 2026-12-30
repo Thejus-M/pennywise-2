@@ -1,7 +1,7 @@
 // The times of the local model, in words.
 import { dayWords, time } from '#lib/format.ts';
 
-export type Row = { at: string; job: string; model: string; seconds: number; load_s: number | null; prompt_s: number | null; answer_s: number | null; prompt_tokens: number | null; answer_tokens: number | null; ok: boolean; bill_id: string | null; merchant: string | null };
+export type Row = { at: string; job: string; model: string; seconds: number; load_s: number | null; prompt_s: number | null; answer_s: number | null; prompt_tokens: number | null; answer_tokens: number | null; ok: boolean; bill_id: string | null; merchant: string | null; /** Seconds of waiting for the home server. */ wait_s?: number | null; /** Why this computer answered. */ why?: string | null; /** The answer itself. */ said?: string | null };
 export type Job = { job: string; model: string; n: number; usual_s: number; longest_s: number; all_s: number; failed: number };
 export type Times = { rows: Row[]; jobs: Job[]; total: number };
 
@@ -14,6 +14,16 @@ const NAMES: Record<string, string> = {
 	same: 'Same bill or not',
 	guess: 'Categories of payments'
 };
+/** Why it was not the home server, in words. */
+export const WHY: Record<string, string> = { away: 'It did not answer', busy: 'It was busy with another job', blind: 'Its model sees no photos', long: 'Too long for it', failed: 'It stopped in the middle', unusable: 'Its answer was no use' };
+/** JSON over several lines is easier to read; a cut one stays as it is. */
+export function tidy(s: string): string {
+	try {
+		return JSON.stringify(JSON.parse(s), null, 1);
+	} catch {
+		return s;
+	}
+}
 export const jobName = (job: string): string => NAMES[job] ?? job;
 
 /** 4.2 s, 38 s, 6 min 25 s, 1 h 4 min. */

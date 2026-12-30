@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { photoInfoUrl } from '#lib/p2/bridge.ts';
 	import { openTransaction } from '#lib/open.ts';
 	import Segment from '#lib/ui/Segment.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -189,7 +190,7 @@
 		showInfo = !showInfo;
 		const id = photo;
 		if (showInfo && !info) {
-			const got = await fetch(store.photoUrl(id) + '/info', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+			const got = await fetch(photoInfoUrl(id), { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 			if (photo === id) info = got ?? false;
 		}
 	}
@@ -519,7 +520,7 @@
 			<div class="panes fold-{hasPhoto ? folded : 'photo'}" class:nophoto={!hasPhoto} class:both={!wide && hasPhoto && tab === 'both'} style="--pw: {paneW}px; --ph: {share * 100}%">
 				{#if hasPhoto && (wide ? folded !== 'photo' : tab !== 'bill')}
 					<section class="photo-pane" aria-label="Photo">
-						<PhotoPane src={store.photoUrl(photo)} count={photos.length} at={photos.indexOf(photo)} onat={showPhoto} alt="Photo of the bill from {title}">
+						<PhotoPane src={store.photoUrl(photo)} count={photos.length} at={photos.indexOf(photo)} onat={showPhoto} onturn={(by) => store.turnPhoto(photo, by)} alt="Photo of the bill from {title}">
 							{#snippet extra()}
 								{#if wide}
 									<IconBtn icon="info" label="Photo info" on={showInfo} onclick={toggleInfo} />

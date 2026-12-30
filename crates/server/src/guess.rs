@@ -42,6 +42,9 @@ pub struct Run {
     /// What came of the payments asked about by hand: "waiting", "same" (the
     /// AI agrees with the category) or "none".
     answers: serde_json::Map<String, Value>,
+    /// What the model writes now, and which model it is: for whoever watches.
+    says: String,
+    model: String,
 }
 
 /// The pause after a run that failed: 5 minutes, then 10, 20, 40 and an hour.
@@ -123,7 +126,7 @@ pub async fn view(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Valu
         "no_clue": no_clue,
         "open": open,
         "run": { "running": run.running, "done": run.done, "total": run.total, "kept": run.kept,
-                 "error": run.error, "answers": run.answers },
+                 "error": run.error, "answers": run.answers, "says": run.says, "model": run.model },
         "ready": !st.cfg().reader.is_empty() && !db.demo,
     })))
 }
@@ -480,6 +483,28 @@ async fn run(st: &AppState, db: &UserDb) -> Result<(), String> {
                         }
                     });
                     db.changed().await;
+                }
+                Some("state") => {
+                    let model = m["model"].as_str().unwrap_or("").to_string();
+                    if !model.is_empty() {
+                        set(st, db.vault_id(), |r| {
+                            r.says.clear();
+                            r.model = model;
+                        });
+                    }
+                }
+                Some("chunk") => {
+                    let said = m["text"].as_str().unwrap_or("").to_string();
+                    set(st, db.vault_id(), |r| {
+                        r.says.push_str(&said);
+                        if r.says.len() > 8000 {
+                            let mut at = r.says.len() - 4000;
+                            while !r.says.is_char_boundary(at) {
+                                at += 1;
+                            }
+                            r.says.drain(..at);
+                        }
+                    });
                 }
                 Some("timing") => {
                     let _ = db

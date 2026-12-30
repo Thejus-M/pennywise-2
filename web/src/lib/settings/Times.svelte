@@ -5,7 +5,7 @@
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import { p2 } from '#lib/p2/client.ts';
 	import { grouped } from '#lib/format.ts';
-	import { byDay, jobName, took, type Times } from './ai.ts';
+	import { byDay, jobName, tidy, took, WHY, type Times } from './ai.ts';
 
 	let data = $state<Times | null>(null);
 	let failed = $state(false);
@@ -61,7 +61,10 @@
 								{#if r.load_s != null && r.load_s >= 0.5}<div><dt>Loading the model</dt><dd>{took(r.load_s)}</dd></div>{/if}
 								{#if r.prompt_s != null}<div><dt>Reading the question</dt><dd>{took(r.prompt_s)}{r.prompt_tokens ? `, ${grouped(r.prompt_tokens, 0)} tokens` : ''}</dd></div>{/if}
 								{#if r.answer_s != null}<div><dt>Writing the answer</dt><dd>{took(r.answer_s)}{r.answer_tokens ? `, ${grouped(r.answer_tokens, 0)} tokens` : ''}</dd></div>{/if}
+								{#if r.wait_s}<div><dt>Waiting for the home server</dt><dd>{took(r.wait_s)}</dd></div>{/if}
 								<div><dt>Model</dt><dd>{r.model}</dd></div>
+								{#if r.why && WHY[r.why]}<div><dt>Why not the home server</dt><dd>{WHY[r.why]}</dd></div>{/if}
+								{#if r.said}<details><summary>What it answered</summary><pre>{tidy(r.said)}</pre></details>{/if}
 								{#if r.bill_id}<a href="/receipts?bill={r.bill_id}">Open the bill</a>{/if}
 							</dl>
 						{/if}
@@ -93,6 +96,8 @@
 	dl div { display: flex; justify-content: space-between; gap: 12px; }
 	dt { color: var(--muted); }
 	dd { margin: 0; text-align: right; }
+	summary { min-height: 32px; display: flex; align-items: center; cursor: pointer; color: var(--accent-text); }
+	pre { margin: 0; max-height: 320px; overflow: auto; padding: 10px 12px; border-radius: var(--r-md); background: var(--raised); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 	dl a { justify-self: start; min-height: 32px; display: inline-flex; align-items: center; }
 	@media (max-width: 379px) { td.n { white-space: normal; } .n { padding-left: 8px; } }
 </style>

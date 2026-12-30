@@ -8,7 +8,7 @@
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 
-	let { on, ontoggle, color = () => 'var(--track)' }: { /** The names picked now. */ on: string[]; ontoggle: (name: string) => void; color?: (name: string) => string } = $props();
+	let { on, ontoggle, color = () => 'var(--track)', first = [] }: { /** The names picked now. */ on: string[]; ontoggle: (name: string) => void; color?: (name: string) => string; /** Shown at the top with no search: who is in this split already ("You" too). */ first?: string[] } = $props();
 
 	const MORE = 12;
 	let query = $state('');
@@ -22,14 +22,16 @@
 	const inAs = (p: any): string => on.find((n) => called(p).some((x) => low(x) === low(n))) ?? '';
 	const byUse = (a: any, b: any) => (b.count || 0) - (a.count || 0) || String(b.lastDate).localeCompare(String(a.lastDate));
 	const fits = (p: any) => !q || called(p).some((n) => low(n).includes(q));
-	const before = $derived([...store.people].sort(byUse).filter(fits));
-	const paid = $derived(store.contacts.filter(fits));
+	const here = $derived<{ name: string; also?: string[] }[]>(first.map((n) => (n === 'You' ? { name: n } : { ...store.personOf(n), name: n })).filter(fits));
+	const isHere = (p: any) => here.some((h) => called(h).some((x) => called(p).some((y) => low(x) === low(y))));
+	const before = $derived([...store.people].sort(byUse).filter(fits).filter((p) => !isHere(p)));
+	const paid = $derived(store.contacts.filter(fits).filter((p: any) => !isHere(p)));
 	const paidShown = $derived(q || all ? paid.slice(0, 200) : paid.slice(0, MORE));
 	// Names added now that no list has yet.
-	const fresh = $derived(q ? [] : on.filter((n) => !store.personOf(n)));
+	const fresh = $derived(q ? [] : on.filter((n) => !store.personOf(n) && !isHere({ name: n })));
 	const clean = $derived(query.trim().replace(/\s+/g, ' '));
 	const isNew = $derived(!!q && !on.some((n) => low(n) === q) && !store.personOf(clean) && !!store.personName(clean));
-	const rows = $derived<{ name: string; add?: boolean; also?: string[] }[]>([...(isNew ? [{ name: clean, add: true }] : []), ...fresh.map((name) => ({ name })), ...before, ...paidShown]);
+	const rows = $derived<{ name: string; add?: boolean; also?: string[] }[]>([...(isNew ? [{ name: clean, add: true }] : []), ...here, ...fresh.map((name) => ({ name })), ...before, ...paidShown]);
 	const none = $derived(!store.people.length && !store.contacts.length);
 
 	function pick(r: { name: string; add?: boolean; also?: string[] }) {
@@ -50,7 +52,7 @@
 	const allIn = (g: any) => others(g).every((m) => personIn(m));
 	const groups = $derived(store.groups.filter((g: any) => others(g).length && (!q || low(g.name).includes(q))));
 	/** The people picked now are a group already. */
-	const known = $derived(store.groups.some((g: any) => allIn(g) && others(g).length === on.length));
+	const known = $derived(store.groups.some((g: any) => allIn(g) && others(g).length === on.filter((n) => n !== 'You').length));
 	let naming = $state(false);
 	let groupName = $state('');
 	let editing = $state(false);
@@ -64,7 +66,7 @@
 	}
 	function saveGroup() {
 		if (!groupName.trim()) return;
-		store.saveGroup(groupName, [...on]);
+		store.saveGroup(groupName, on.filter((n) => n !== 'You'));
 		groupName = '';
 		naming = false;
 	}
@@ -98,7 +100,7 @@
 {#snippet row(p: { name: string; also?: string[] }, i: number, hint: string)}
 	{@const name = p.name}
 	{@const yes = !!inAs(p)}
-	<li><label class="prow" class:on={yes} class:hi={!!q && at === i} id="{uid}-{i}"><input type="checkbox" checked={yes} onchange={() => pick(p)} /><span class="av" style="--c:{yes ? color(name) : 'var(--track)'}">{personInitials(name)}</span><span class="pname">{name}</span>{#if hint}<span class="hint">{hint}</span>{/if}</label></li>
+	<li><label class="prow" class:on={yes} class:hi={!!q && at === i} id="{uid}-{i}"><input type="checkbox" checked={yes} onchange={() => pick(p)} /><span class="av" style="--c:{yes ? color(name) : 'var(--track)'}">{name === 'You' ? 'You' : personInitials(name)}</span><span class="pname">{name}</span>{#if hint}<span class="hint">{hint}</span>{/if}</label></li>
 {/snippet}
 
 <div class="search">
@@ -120,27 +122,30 @@
 		{/each}
 	</div>
 {/if}
-{#if on.length > 1 && !known && !q}
+{#if on.filter((n) => n !== 'You').length > 1 && !known && !q}
 	{#if naming}
 		<!-- svelte-ignore a11y_autofocus -->
 		<div class="naming"><input autofocus placeholder="Name of the group" maxlength="40" enterkeyhint="done" bind:value={groupName} aria-label="Name of the group" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveGroup(); } else if (e.key === 'Escape') { e.stopPropagation(); naming = false; } }} /><Button kind="main" disabled={!groupName.trim()} onclick={saveGroup}>Save</Button></div>
 	{:else}
-		<button type="button" class="prow new" onclick={() => (naming = true)}><span class="av plus"><Icon name="users" size={14} /></span>Save these {on.length} as a group</button>
+		<button type="button" class="prow new" onclick={() => (naming = true)}><span class="av plus"><Icon name="users" size={14} /></span>Save these {on.filter((n) => n !== 'You').length} as a group</button>
 	{/if}
 {/if}
 {#if isNew}
 	<ul><li><button type="button" class="prow new" class:hi={at === 0} id="{uid}-0" onclick={() => pick(rows[0])}><span class="av plus"><Icon name="plus" size={14} /></span>Add “{clean}”</button></li></ul>
 {/if}
+{#if here.length}
+	<ul>{#each here as p, i (p.name)}{@render row(p, i + (isNew ? 1 : 0), '')}{/each}</ul>
+{/if}
 {#if fresh.length}
-	<ul>{#each fresh as n, i (n)}{@render row({ name: n }, i, 'new')}{/each}</ul>
+	<ul>{#each fresh as n, i (n)}{@render row({ name: n }, i + here.length, 'new')}{/each}</ul>
 {/if}
 {#if before.length}
 	<h3>Split before</h3>
-	<ul>{#each before as p, i (p.name)}{@render row(p, i + (isNew ? 1 : 0) + fresh.length, p.count ? `${p.count} ${p.count === 1 ? 'split' : 'splits'}` : '')}{/each}</ul>
+	<ul>{#each before as p, i (p.name)}{@render row(p, i + (isNew ? 1 : 0) + here.length + fresh.length, p.count ? `${p.count} ${p.count === 1 ? 'split' : 'splits'}` : '')}{/each}</ul>
 {/if}
 {#if paidShown.length}
 	<h3>From your payments</h3>
-	<ul>{#each paidShown as p, i (p.name)}{@render row(p, i + (isNew ? 1 : 0) + fresh.length + before.length, p.lastDate ? day(p.lastDate) : '')}{/each}</ul>
+	<ul>{#each paidShown as p, i (p.name)}{@render row(p, i + (isNew ? 1 : 0) + here.length + fresh.length + before.length, p.lastDate ? day(p.lastDate) : '')}{/each}</ul>
 	{#if paidShown.length < paid.length}<Button kind="quiet" onclick={() => (all = true)}>Show all {paid.length}</Button>{/if}
 {:else if none && !on.length && !store.failed.includes('people') && !q}
 	<p class="hint first">Type the name of the first person.</p>

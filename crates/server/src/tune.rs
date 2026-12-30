@@ -55,7 +55,7 @@ const SPECS: &[Spec] = &[
     Spec("home_url", HOME, "Address of the home server", "An address in your own network. Another address needs its key again.", Home("url", false)),
     Spec("home_key", HOME, "Key of the home server", "It is saved, but never shown again.", Home("key", true)),
     Spec("ai_photo_models", HOME, "Home models that may read photos", "The start of the model's name. Others see photos too, but read bills badly.", Text("qwen3.5")),
-    Spec("ai_wait", HOME, "Wait for a busy home server", "After this time, this computer does the work. From 10 minutes on, a photo also waits while the server has a model that sees no photos.", Number(3, 0, 90, "min")),
+    Spec("ai_wait", HOME, "Wait for a busy home server", "After this time, this computer does the work, and that takes longer than most waits. From 10 minutes on, a photo also waits while the server has a model that sees no photos.", Number(9, 0, 90, "min")),
     Spec("ai_quiet", HOME, "Home server must be idle for", "So that a job between two steps of another program does not disturb it.", Number(20, 0, 120, "s")),
     Spec("ai_local", HERE, "Use this computer when the home server is away", "Off: a photo stays unread until you press Read again.", Switch(true)),
     Spec("ai_model", HERE, "Model on this computer", "A model that Ollama has here, and that sees photos.", Text("gemma4:e2b")),

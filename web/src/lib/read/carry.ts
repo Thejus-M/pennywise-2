@@ -17,7 +17,7 @@ const near = (a: number, b: number) => Math.abs(a - b) < 0.06;
 /**
  * Who had each line of the full reading. `sure`: each item has one partner with the same amount and a name
  * that can be the same, none is left over, and the total is the same. Else the user looks at it once:
- * a line with no partner is shared by everyone.
+ * a line with no partner has nobody yet.
  */
 export function carry(h: Held, lines: Line[], total: number): { draft: Draft; sure: boolean; odd: number[] } {
 	const left = new Set(h.lines);
@@ -31,12 +31,11 @@ export function carry(h: Held, lines: Line[], total: number): { draft: Draft; su
 		pick.set(x.l.line, x.m);
 		left.delete(x.m);
 	}
-	const everyone = ['You', ...h.draft.people];
 	const odd = lines.filter((l) => !pick.has(l.line)).map((l) => l.line);
 	const items: Tick[] = lines.map((l) => {
 		const m = pick.get(l.line);
 		const t = m && h.draft.items.find((x) => x.line === m.line);
-		return t ? { ...t, line: l.line, people: [...t.people], values: { ...t.values } } : { line: l.line, people: everyone, mode: 'even', values: {} };
+		return t ? { ...t, line: l.line, people: [...t.people], values: { ...t.values } } : { line: l.line, people: [], mode: 'even', values: {} };
 	});
 	const same = lines.every((l) => pick.has(l.line) && near(pick.get(l.line)!.amount, l.amount));
 	return { draft: { ...h.draft, items, overrides: {} }, sure: same && !left.size && near(total, h.total), odd };

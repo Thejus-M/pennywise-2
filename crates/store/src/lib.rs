@@ -51,6 +51,7 @@ pub mod opening;
 pub mod payee;
 pub mod person;
 pub mod photo_fact;
+pub mod photo_turn;
 pub mod plan;
 pub mod recurring;
 pub mod refund;

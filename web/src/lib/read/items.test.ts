@@ -55,9 +55,16 @@ test('another total, a new item, a lost one or another amount: the user looks fi
 	expect(carry(held, all.slice(0, 2), 630).sure).toBe(false);
 	const more = carry(held, [...all, line(4, 'Water', 30)], 630);
 	expect([more.sure, more.odd]).toEqual([false, [4]]);
-	expect(more.draft.items[3].people).toEqual(['You', 'Asha', 'Ravi']);
+	expect(more.draft.items[3].people).toEqual([]);
 	const other = carry(held, [line(1, 'Chicken Biryani', 420), all[1], all[2]], 630);
 	expect([other.sure, other.draft.items[0].people]).toEqual([false, ['You', 'Asha']]);
 	// Two of one amount and no name in common: nothing is guessed.
 	expect(carry(held, [all[0], line(2, 'Xyz', 80), line(3, 'Qqq', 80)], 630).odd).toEqual([2, 3]);
+});
+
+test('the tax of a bill: its parts, once, and never the number of the shop', () => {
+	const bill = (...end: string[]) => itemsOf(['Item Qty Rate Amount', 'Dosa 2 50.00 100.00', 'Tea 1 40.00 40.00', ...end]);
+	expect(bill('Sub Total 140.00', 'CGST 2.5% 3.50', 'SGST 2.5% 3.50', 'Grand Total 147.00', 'GSTIN 29ABCDE1234F1Z5').tax).toBe(7);
+	expect(bill('Total 140.00', 'GST 5% 6.67').tax).toBe(6.67);
+	expect(bill('Total 140.00').tax).toBe(0);
 });

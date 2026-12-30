@@ -7,6 +7,7 @@ vi.mock('$app/navigation', () => ({ goto: nav.goto, beforeNavigate: (f: any) => 
 vi.mock('$app/state', () => ({ page: { url: new URL('http://x/split/a'), params: { id: 'a' }, status: 200, state: {} } }));
 import { store } from '#lib/store.svelte.ts';
 import * as S from './state.ts';
+import { join, start as begin } from './test_help.ts';
 import { shareModel, shareText } from './share.ts';
 import Split from '../../routes/split/[id]/+page.svelte';
 const btn = (t: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === t) as HTMLButtonElement;
@@ -34,13 +35,13 @@ test('a bill that arrives while the split is typed does not change who pays what
 });
 test('50% and 50% of an odd amount without me can be saved', () => {
 	const lines = S.billLines(null, 100.01);
-	let d = S.addPerson(S.addPerson(S.load(null, lines), 'Asha'), 'Ravi');
+	let d = join(join(begin(null, lines), 'Asha'), 'Ravi');
 	d = S.setWhole(d, { mode: 'percent', values: { Asha: 50, Ravi: 50 } });
 	expect(S.splitState(d, lines, 100.01).problem).toBeNull();
 });
 test('a discount, and me on a line with 0 rupees: it adds up and can be saved', () => {
 	const lines: any = [{ line: 1, description: 'Dinner', amount: 100 }];
-	let d = S.addPerson(S.load(null, lines), 'Asha');
+	let d = join(begin(null, lines), 'Asha');
 	d = S.setValue(S.setValue(S.setMode(d, 1, 100, 'amount'), 1, 'You', 0), 1, 'Asha', 100);
 	expect(S.splitState(d, lines, 90).problem).toBeNull();
 });
@@ -63,7 +64,7 @@ test('Undo of "every line" keeps what was changed after it', () => {
 test('three shares of a shared text add up to the line and to the bill', () => {
 	for (const paid of [100, 100.01, 99.99, 1234.57]) {
 		const r = { items: [{ line: 1, description: 'A', amount: r2(paid * 0.6) }, { line: 2, description: 'B', amount: r2(paid * 0.3) }], discount: 0, taxes: [{ cgst: 1.11, sgst: 1.11, rate: 5 }] };
-		let d = S.addPerson(S.addPerson(S.load(null, S.billLines(r, paid)), 'Asha K'), 'Ravi');
+		let d = join(join(begin(null, S.billLines(r, paid)), 'Asha K'), 'Ravi');
 		for (const ex of ['equal', 'percent'] as const) {
 			d = S.setExtras(d, ex);
 			const st = S.splitState(d, S.billLines(r, paid), paid);

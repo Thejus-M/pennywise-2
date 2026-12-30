@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Who had what on a bill that this device read, with no server: at the table, right after the photo.
-	// Tap the people once, then tap who had each item. The split stays on this device, and goes over to the
+	// Tap an item, then the people who had it. Nobody is picked by itself. The split stays on this device, and goes over to the
 	// bill when the server's full reading has the same items; else the user looks at it here once.
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
@@ -10,9 +10,11 @@
 	import InlineEdit from '#lib/ui/InlineEdit.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import ItemPeople from '#lib/split/ItemPeople.svelte';
+	import ExtrasHow from '#lib/split/ExtrasHow.svelte';
 	import PeoplePicker from '#lib/people/PeoplePicker.svelte';
 	import ShareSheet from '#lib/split/ShareSheet.svelte';
-	import { shareModel } from '#lib/split/share.ts';
+	import { billExtras, shareModel } from '#lib/split/share.ts';
 	import * as S from '#lib/split/state.ts';
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import { isoDay, money as r } from '#lib/format.ts';
@@ -32,7 +34,7 @@
 		return b && !b.scanning && b.items?.length ? b : null;
 	});
 
-	const EMPTY: Held = { shop: '', date: '', total: 0, lines: [], draft: { people: [], items: [], overrides: {}, extras: { mode: 'percent', pct: {} } } };
+	const EMPTY: Held = { shop: '', date: '', total: 0, lines: [], draft: { people: [], items: [], overrides: {}, extras: { mode: 'equal', pct: {} } } };
 	let h = $state<Held>(structuredClone(EMPTY));
 	let from = $state(''); // what the page shows: '' nothing, 'here' this device's reading, 'bill' the full one
 	let odd = $state<number[]>([]);
@@ -41,7 +43,7 @@
 	const dirty = $derived(!!from && !!base && same() !== base);
 	leaveGuard(() => dirty, 'This split is not saved. Go again to leave without it.', 'split');
 
-	const tick = (l: S.Line): S.Tick => ({ line: l.line, people: ['You', ...h.draft.people], mode: 'even', values: {} });
+	const tick = (l: S.Line): S.Tick => ({ line: l.line, people: [], mode: 'even', values: {} });
 	$effect(() => {
 		const kept = splits.at[id];
 		const [b, l] = [bill, look];
@@ -76,10 +78,11 @@
 	const color = (n: string) => splitColor(n, order);
 	const ini = (n: string) => (n === 'You' ? 'You' : personInitials(n));
 	const first = (n: string) => n.split(' ')[0];
-	const totalOf = (n: string): number => (n === 'You' ? (res?.mine ?? 0) : (res?.shares?.[n] ?? 0));
+	const totalOf = (n: string): number => (n === 'You' ? S.minePart(h.draft, h.lines, res) : (res?.shares?.[n] ?? 0));
 	const sum = $derived(Math.round(h.lines.reduce((a, l) => a + l.amount, 0) * 100) / 100);
 	const rest = $derived(Math.round((h.total - sum) * 100) / 100);
 	/** The bill prints a sum of its items, and what was found is not it. */
+	const billTax = $derived(billExtras({ taxes: bill?.taxes }).reduce((a, x) => a + x.amount, 0));
 	const missing = $derived.by(() => {
 		const p = look?.paper;
 		if (from !== 'here' || !p) return 0;
@@ -105,22 +108,15 @@
 	let sheet = $state<'' | 'people' | 'share'>('');
 	let picker = $state<PeoplePicker>();
 	const person = (n: string) => (h.draft = h.draft.people.includes(n) ? S.removePerson(h.draft, n) : S.addPerson(h.draft, n));
-	const toggle = (line: number, n: string) => (h.draft = S.toggle(h.draft, line, n));
-	const byPiece = (l: S.Line, t: S.Tick) => (h.draft = S.setMode(h.draft, l.line, l.amount, t.mode === 'shares' ? 'even' : 'shares'));
-	/** Pieces of one person: from none they are off the item. */
-	function pieces(l: S.Line, t: S.Tick, n: string, by: number) {
-		const now = t.people.includes(n) ? Number(t.values[n]) || 0 : 0;
-		const next = Math.max(0, now + by);
-		if (!next) return void (now && toggle(l.line, n));
-		if (!now) toggle(l.line, n);
-		h.draft = S.setValue(h.draft, l.line, n, next);
-	}
-	const given = (t: S.Tick) => t.people.reduce((a, n) => a + (Number(t.values[n]) || 0), 0);
-
+	/** The item whose people are being picked. */
+	let line = $state<number | null>(null);
+	const row = $derived(S.rows(h.draft, h.lines).find((x) => x.line === line));
+	const open = $derived(S.openRows(h.draft, h.lines));
+	const nextOpen = $derived(open.find((x) => x.line !== line));
 	// ---- save
 	let busy = $state(false);
 	const why = $derived(
-		!h.draft.people.length ? 'Add the people first.'
+		!h.draft.people.length ? 'Tap an item, then who had it.'
 		: !(h.total > 0) ? 'Type the total of the bill.'
 		: st?.problem ? st.problem.text
 		: ''
@@ -171,7 +167,8 @@
 		<section aria-label="Items">
 			<div class="bar">
 				<h2>Who had what?</h2>
-				{#if h.draft.people.length}<Button small kind="quiet" onclick={() => (h.draft = S.setAll(h.draft, 'everyone'))}>All shared</Button>
+				{#if h.draft.people.length}{#if open.length && open.length < h.lines.length}<Button small kind="quiet" onclick={() => (h.draft = S.restMine(h.draft))}>Rest is mine</Button>{/if}
+					<Button small kind="quiet" onclick={() => (h.draft = S.setAll(h.draft, 'everyone'))}>All shared</Button>
 					<Button small kind="quiet" onclick={() => (h.draft = { ...h.draft, items: h.draft.items.map((t) => ({ ...t, people: [], mode: 'even', values: {} })) })}>Clear</Button>{/if}
 			</div>
 			<ul class="items">
@@ -184,21 +181,12 @@
 								<span class="amt num"><InlineEdit kind="number" align="right" value={l.amount} text={r(l.amount)} label="Amount of {l.description}" editable={from === 'here'} onsave={(v) => { if (v != null) set(l.line, { amount: Number(v), rate: null }); }} /></span>
 								{#if from === 'here'}<button class="x" aria-label="Remove {l.description}" onclick={() => drop(l.line)}><Icon name="close" size={16} /></button>{/if}
 							</div>
-							{#if h.draft.people.length}
-								<div class="who">
-									{#each order as n (n)}
-										{@const on = t.people.includes(n)}
-										{#if t.mode === 'shares'}
-											<span class="step" class:on style="--c:{color(n)}"><button aria-label="{n}: one less" disabled={!on} onclick={() => pieces(l, t, n, -1)}>−</button><span><b class="num">{on ? (t.values[n] ?? 0) : 0}</b> {first(n)}</span><button aria-label="{n}: one more" onclick={() => pieces(l, t, n, 1)}>+</button></span>
-										{:else}
-											<button class="chip" class:on style="--c:{color(n)}" aria-pressed={on} onclick={() => toggle(l.line, n)}>{#if on}<Icon name="check" size={14} />{/if}{first(n)}</button>
-										{/if}
-									{/each}
-									{#if Number(l.qty) > 1}<button class="mode" onclick={() => byPiece(l, t)}>{t.mode === 'shares' ? 'Evenly' : `Count ${l.qty}`}</button>{/if}
-								</div>
-								{#if t.mode === 'shares' && given(t) !== Number(l.qty)}<p class="hint">{given(t)} of {l.qty} pieces given. Each pays by the pieces they had.</p>
-								{:else if !t.people.length}<p class="hint">Nobody picked: it is yours.</p>{/if}
-							{/if}
+							<button class="had" class:none={!t.people.length} onclick={() => (line = l.line)} aria-label="Who had {l.description}?">
+								{#if t.people.length}{#each t.people as n (n)}<span class="tag" style="--c:{color(n)}"><i>{ini(n)}</i>{first(n)}</span>{/each}
+									{#if t.people.length > 1}<small>{t.mode === 'even' ? `${r(l.amount / t.people.length)} each` : t.mode === 'percent' ? 'by %' : t.mode === 'amount' ? 'by ₹' : 'by pieces'}</small>{/if}
+								{:else}<Icon name="users" size={16} /> Who had it?{/if}
+							</button>
+							{#if st?.lines[l.line]}<p class="hint">{st.lines[l.line]}</p>{/if}
 						</li>
 					{/if}
 				{/each}
@@ -206,10 +194,12 @@
 			{#if from === 'here'}<div class="more"><Button small kind="quiet" onclick={add}><Icon name="plus" size={16} /> Add an item</Button></div>{/if}
 		</section>
 
+		<div class="extras"><ExtrasHow extras={rest} tax={look?.paper?.tax ?? billTax} mode={h.draft.extras?.mode ?? 'equal'} people={res?.sharing?.length ?? 0} onpick={(m) => (h.draft = S.setExtras(h.draft, m))} /></div>
+
 		<dl class="sums">
 			{#if missing > 0}<div class="warn"><dt>Not found on the photo</dt><dd class="num">{r(missing)}</dd></div>{/if}
 			{#if Math.abs(rest) >= 0.01}<div><dt>Items</dt><dd class="num">{r(sum)}</dd></div>
-				<div><dt>{rest > 0 ? 'Tax and charges' : 'Discount'} <small>by what each had</small></dt><dd class="num">{r(rest)}</dd></div>{/if}
+{/if}
 			<div class="total"><dt>Total paid</dt><dd class="num"><InlineEdit kind="number" align="right" value={h.total} text={r(h.total)} label="Total paid" editable={from === 'here'} onsave={(v) => { if (v != null) h.total = Number(v); }} /></dd></div>
 		</dl>
 	{/if}
@@ -218,9 +208,12 @@
 {#if from}
 	<div class="dock">
 		{#if why}<span class="hint">{why}</span>{:else}<span class="fig"><small>Your part</small><b class="num">{r(totalOf('You'))}</b></span>{/if}
-		{#if !h.draft.people.length}<Button kind="main" onclick={() => (sheet = 'people')}>Add people</Button>
+		{#if open.length || !h.draft.people.length}<Button kind="main" onclick={() => (line = open[0]?.line as number ?? h.lines[0]?.line ?? null)}>Pick who had it</Button>
 		{:else}<Button kind="main" {busy} disabled={!!why || (!dirty && !!splits.at[id] && from === 'here')} onclick={save}>Save split</Button>{/if}
 	</div>
+{/if}
+{#if row}
+	<ItemPeople bind:draft={h.draft} {row} bad={st?.lines[row.line] ?? ''} gap={st?.left[row.line] ?? 0} {color} next={nextOpen} onnext={() => (line = nextOpen?.line as number)} onclose={() => (line = null)} />
 {/if}
 {#if sheet === 'people'}
 	<Sheet title="Who ate with you?" sub="{order.length} in this split" onclose={() => (sheet = '')}>
@@ -249,18 +242,9 @@
 	li.odd { box-shadow: inset 3px 0 0 var(--accent); }
 	.top { display: flex; align-items: center; gap: 10px; }
 	.name { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-	.name small, .sums small { color: var(--dim-2); font-size: 13px; font-weight: 400; }
+	.name small { color: var(--dim-2); font-size: 13px; font-weight: 400; }
 	.amt { flex: none; font-size: 15px; font-weight: 700; }
 	.x { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin: -8px -12px -8px -8px; border: 0; background: none; color: var(--dim-3, var(--dim-2)); cursor: pointer; }
-	.who { display: flex; flex-wrap: wrap; gap: 8px; }
-	.chip, .step, .mode { min-height: 44px; border: 0; border-radius: var(--r-pill, 999px); font: inherit; font-size: 14px; }
-	.chip { display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; background: var(--chip); color: var(--dim-1); cursor: pointer; }
-	.chip.on { background: var(--c); color: #111; font-weight: 700; }
-	.step { display: inline-flex; align-items: center; background: var(--chip); color: var(--dim-1); }
-	.step.on { box-shadow: inset 0 0 0 2px var(--c); color: var(--fg); }
-	.step button { width: 44px; height: 44px; border: 0; background: none; color: inherit; font: inherit; font-size: 20px; cursor: pointer; }
-	.step button:disabled { opacity: .35; }
-	.mode { padding: 0 10px; background: none; color: var(--accent); cursor: pointer; }
 	.hint { margin: 0; color: var(--dim-2); font-size: 13px; }
 	.more { margin-top: 4px; }
 	.sums { display: grid; gap: 8px; margin: 14px 14px 0; font-size: 14px; }
@@ -273,4 +257,10 @@
 	.fig small { color: var(--dim-2); font-size: 12px; }
 	.grow { flex: 1; }
 	@media (min-width: 900px) { .dock { bottom: 20px; } }
+	.had { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 6px 0; text-align: left; color: var(--dim-1); }
+	.had.none { color: var(--accent-text); font-size: 14px; font-weight: 600; }
+	.had small { font-size: 12px; color: var(--dim-2); margin-left: auto; }
+	.tag { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 999px; background: color-mix(in srgb, var(--c) 20%, transparent); color: var(--fg); font-size: 13px; font-weight: 600; }
+	.tag i { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 4px; border-radius: 999px; background: var(--c); color: #fff; font-size: 10px; font-weight: 700; font-style: normal; }
+	.extras { display: grid; gap: 8px; margin-top: 12px; }
 </style>

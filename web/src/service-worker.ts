@@ -46,7 +46,7 @@ async function photo(event: FetchEvent, path: string): Promise<Response> {
 	const user = await device.current();
 	const hit = user ? await device.getPhoto(path, user) : null;
 	const saved = () => new Response(hit!.data, { headers: { 'content-type': hit!.type, 'cache-control': 'no-store' } });
-	// The photo of a bill never changes, and a poster that changed has another address (`?v=`).
+	// The photo of a bill never changes, and one that was turned or a poster that changed has another address (`?v=`).
 	if (hit && (path.includes('?v=') || !path.includes('/items/'))) return saved();
 	const net = fetch(event.request).then(async (res) => {
 		if (user && res.ok) {
@@ -60,8 +60,10 @@ async function photo(event: FetchEvent, path: string): Promise<Response> {
 	if (!hit)
 		return net.catch(async () => {
 			// No server, and only the other size of the photo is saved.
-			const other = !user ? null : path.endsWith('/small') ? path.slice(0, -'/small'.length) : /\/bills\/[^/]+\/photo$/.test(path) ? path + '/small' : null;
-			const full = user && other ? await device.getPhoto(other, user) : null;
+			const [bare, v] = path.split('?');
+			const size = bare.endsWith('/small') ? bare.slice(0, -'/small'.length) : /\/bills\/[^/]+\/photo$/.test(bare) ? bare + '/small' : null;
+			const other = user && size ? size + (v ? `?${v}` : '') : null;
+			const full = other ? await device.getPhoto(other, user!) : null;
 			return full ? new Response(full.data, { headers: { 'content-type': full.type, 'cache-control': 'no-store' } }) : Response.error();
 		});
 	// The saved picture of an item or a film shows at once; a newer one is saved meanwhile. "Log in" and

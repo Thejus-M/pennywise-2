@@ -718,6 +718,7 @@ export function buildSnapshot(v: Views): Any {
 		receiptCategories,
 		receipts,
 		sameOrder: v.bills.same_order ?? [],
+		photoTurns: v.bills.turns ?? {},
 		ai: { fresh: v.guesses?.fresh ?? 0, newest: v.guesses?.newest ?? '', ready: !!v.guesses?.ready },
 		deliveries: (v.bills.deliveries ?? []).map((d: Any) => ({
 			txnId: d.txn_id,

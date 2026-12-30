@@ -14,7 +14,8 @@ const NOT_HOME: Record<string, string> = {
 	busy: 'The home server is busy with another job, so this computer reads it.',
 	blind: 'The home server runs a model that cannot see photos now, so this computer reads it.',
 	long: 'This is too long for the home server, so this computer reads it.',
-	failed: 'The home server stopped in the middle, so this computer reads it.'
+	failed: 'The home server stopped in the middle, so this computer reads it.',
+	unusable: 'The answer of the home server was no use, so this computer reads it.'
 };
 
 function rate(facts: string[], n: number, s: number): string[] {

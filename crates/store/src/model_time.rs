@@ -19,12 +19,13 @@ pub fn add(conn: &Connection, m: &Value, bill_id: Option<&str>) -> crate::Result
         return Ok(());
     };
     conn.execute(
-        "INSERT INTO model_time (at, job, model, seconds, load_s, prompt_s, answer_s, prompt_tokens, answer_tokens, ok, bill_id) \
-         VALUES (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO model_time (at, job, model, seconds, load_s, prompt_s, answer_s, prompt_tokens, answer_tokens, ok, bill_id, wait_s, why, said) \
+         VALUES (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             job, model, seconds, num("load_s"), num("prompt_s"), num("answer_s"),
             m["prompt_tokens"].as_i64(), m["answer_tokens"].as_i64(),
-            m["ok"].as_bool() != Some(false), bill_id
+            m["ok"].as_bool() != Some(false), bill_id,
+            num("wait_s"), text("why", 20), text("said", 20_000)
         ],
     )?;
     Ok(())
@@ -35,7 +36,7 @@ pub fn view(conn: &Connection, limit: i64) -> crate::Result<Value> {
     let rows = conn
         .prepare(
             "SELECT t.at, t.job, t.model, t.seconds, t.load_s, t.prompt_s, t.answer_s, t.prompt_tokens, t.answer_tokens, t.ok, \
-             b.id, b.merchant FROM model_time t LEFT JOIN bill b ON b.id = t.bill_id AND b.deleted_at IS NULL \
+             b.id, b.merchant, t.wait_s, t.why, t.said FROM model_time t LEFT JOIN bill b ON b.id = t.bill_id AND b.deleted_at IS NULL \
              ORDER BY t.id DESC LIMIT ?1",
         )?
         .query_map([limit], |r| {
@@ -46,6 +47,7 @@ pub fn view(conn: &Connection, limit: i64) -> crate::Result<Value> {
                 "prompt_tokens": r.get::<_, Option<i64>>(7)?, "answer_tokens": r.get::<_, Option<i64>>(8)?,
                 "ok": r.get::<_, i64>(9)? == 1,
                 "bill_id": r.get::<_, Option<String>>(10)?, "merchant": r.get::<_, Option<String>>(11)?,
+                "wait_s": r.get::<_, Option<f64>>(12)?, "why": r.get::<_, Option<String>>(13)?, "said": r.get::<_, Option<String>>(14)?,
             }))
         })?
         .collect::<Result<Vec<_>, _>>()?;

@@ -157,7 +157,8 @@ export function whoHad(detail: any, line: number): string[] | null {
 	return t ? [...(t.people ?? [])] : null;
 }
 
-/** The draft for a payment: its saved split, with a tick row for every line (a new line: everyone). */
+/** The draft for a payment: its saved split, with a tick row for every line (a new line: everyone). Not split
+ *  yet: nobody is on an item before the user says so. One line for the whole bill is everybody's. */
 export function load(split: any, lines: Line[]): Draft {
 	const saved = split?.detail ?? null;
 	const people: string[] = saved?.people ?? (split?.people ?? []).map((p: any) => p.person);
@@ -173,8 +174,8 @@ export function load(split: any, lines: Line[]): Draft {
 		items: rows({ clubs }, lines).map((l) => {
 			const t = byLine[l.line];
 			return t
-				? { line: l.line, people: [...(t.people ?? [])], mode: (t.mode ?? 'even') as Mode, values: { ...(t.values ?? t.percents ?? {}) } }
-				: { line: l.line, people: [...all], mode: 'even' as Mode, values: {} };
+				? { line: l.line, people: t.people?.length ? [...t.people] : ['You'], mode: (t.mode ?? 'even') as Mode, values: { ...(t.values ?? t.percents ?? {}) } }
+				: { line: l.line, people: split || lines.length === 1 ? [...all] : [], mode: 'even' as Mode, values: {} };
 		})
 	};
 	if (saved?.whole) return setWhole(draft, { mode: saved.whole.mode, values: { ...saved.whole.values } });
@@ -194,16 +195,14 @@ export function load(split: any, lines: Line[]): Draft {
 	return draft;
 }
 
-/** Someone joins: they are ticked on every line everyone shared until now. */
+/** Someone joins the split. They are on no item yet: the user picks the item, then who had it. */
 export function addPerson(d: Draft, name: string): Draft {
 	name = name.trim();
 	if (!name || name === 'You' || d.people.includes(name)) return d;
-	const before = everyone(d);
-	const all = (t: Tick) => before.every((n) => t.people.includes(n));
 	return {
 		...d,
 		people: [...d.people, name],
-		items: d.items.map((t) => (all(t) && t.mode === 'even' ? { ...t, people: [...t.people, name] } : t))
+		items: d.items.length === 1 && d.items[0].mode === 'even' ? [{ ...d.items[0], people: [...d.items[0].people, name] }] : d.items
 	};
 }
 
@@ -234,6 +233,22 @@ export function toggle(d: Draft, line: number | string, name: string): Draft {
 		return { ...t, people, values };
 	});
 }
+
+/** A person picked for one line: in the split too, and out of it again with their last line. */
+export function pick(d: Draft, line: number | string, name: string): Draft {
+	const had = d.items.find((t) => t.line === line)?.people.includes(name);
+	const next = toggle(name === 'You' || d.people.includes(name) ? d : addPerson(d, name), line, name);
+	const gone = had && name !== 'You' && next.overrides[name] === undefined && !next.items.some((t) => t.people.includes(name));
+	return gone ? removePerson(next, name) : next;
+}
+
+/** The lines that nobody has yet. */
+export const openRows = (d: Draft, lines: Line[]): Row[] =>
+	d.whole || !d.people.length ? [] : rows(d, lines).filter((r) => !d.items.find((t) => t.line === r.line)?.people.length);
+/** All of them are mine. */
+export const restMine = (d: Draft): Draft => ({ ...d, items: d.items.map((t) => (t.people.length ? t : { ...t, people: ['You'], mode: 'even', values: {} })) });
+/** What a line that nobody has yet costs is not mine: my part so far. */
+export const minePart = (d: Draft, lines: Line[], res: any): number => r2(Math.max(0, (res?.mine ?? 0) - openRows(d, lines).reduce((a, r) => a + r.amount, 0)));
 
 /** Every line: everyone (even), or all mine. */
 export function setAll(d: Draft, who: 'everyone' | 'mine'): Draft {
@@ -306,7 +321,7 @@ export function work(d: Draft, lines: Line[], paid: number): any {
 	return splitShares(lines.map((l) => ({ line: l.line, amount: l.amount })), resolved(d, paid), Math.abs(paid));
 }
 
-export type Problem = { text: string; /** The line to open. */ line?: number | string; /** The person whose total to open. */ person?: string };
+export type Problem = { text: string; /** The line to open. */ line?: number | string; /** The person whose total to open. */ person?: string; /** Items that nobody has yet. */ open?: boolean };
 export type SplitState = { ok: boolean; res: any; problem: Problem | null; /** What is wrong with a line, by line. */ lines: Record<string, string>; /** What is left of a line to give, in its own unit (₹ or %). */ left: Record<string, number> };
 
 /** 33% for each of three: whole numbers that mean "the same for everyone". */
@@ -340,6 +355,8 @@ export function splitState(d: Draft, lines: Line[], paid: number): SplitState {
 		const w = wholeParts(d.whole, d.people, paid);
 		return { ok: !w.problem, res, problem: w.problem ? { text: w.problem } : null, lines: {}, left: {} };
 	}
+	const open = openRows(d, lines);
+	if (open.length) first ??= { text: open.length === 1 ? `${open[0].description}: who had it?` : `${open.length} items: who had them?`, line: open[0].line, open: true };
 	// Every other person has a typed total: the lines only explain it, and change no amount.
 	if (res.allFixed) first = null;
 	const typed = d.people.filter((n) => d.overrides[n] !== undefined);
