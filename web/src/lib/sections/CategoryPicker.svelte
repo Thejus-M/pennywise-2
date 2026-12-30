@@ -136,7 +136,7 @@
 		{#if best.length}
 			<span class="lbl">Likely</span>
 			<div class="best">
-				{#each best as b, i (choiceText(b))}
+				{#each best as b, i (`${choiceText(b)}:${i}`)}
 					<button type="button" class="choice" class:now={isNow(b)} aria-current={isNow(b) || undefined} title={b.why === 'ai' ? 'The AI suggests it' : b.why === 'payee' ? 'This payee had it last' : undefined} onclick={() => onpick(b.category, b.sub)}>
 						{@render mark(b, 16)}<span class="w">{b.sub || b.category}{#if b.sub}<small>{b.category}</small>{/if}</span>
 						{#if isNow(b)}<Icon name="check" size={14} />{:else if b.why === 'ai'}<Icon name="sparkle" size={13} />{:else if focus}<kbd>{i + 1}</kbd>{/if}
@@ -147,7 +147,7 @@
 		{/if}
 		{#snippet tiles(cs: any[])}
 			<div class="grid">
-				{#each cs as c, i (c.name)}
+				{#each cs as c, i (c.id ?? `${c.name}:${i}`)}
 					<button type="button" in:popIn={{ delay: staggerDelay(i, 14, 12), duration: 200, scale: 0.94 }} class="tile" class:current={c.name === current} aria-current={c.name === current || undefined} onclick={() => open(c)}>
 						<span class="ring ico" style="--c: {c.color || 'var(--accent)'}"><CatIcon glyph={icon(c)} size={20} />{#if c.name === current}<span class="tick"><Icon name="check" size={11} /></span>{/if}</span>
 						<span class="name" lang="en">{c.name}</span>
@@ -166,7 +166,7 @@
 			<button type="button" class="link" onclick={() => onpick(main.name, '')}>{main.name}, no part{#if current === main.name && !currentSub} <Icon name="check" size={14} />{/if}</button>
 		</div>
 		<div class="grid three" in:rise={{ x: 14, y: 0, duration: 220 }}>
-			{#each main.subcategories as s (s)}
+			{#each main.subcategories as s, j (`${s}:${j}`)}
 				{@const now = current === main.name && s === currentSub}
 				<button type="button" class="tile" class:current={now} aria-current={now || undefined} onclick={() => onpick(main.name, s)}>
 					<span class="ring ico" style="--c: {main.color || 'var(--accent)'}"><CatIcon glyph={subIcon(main, s)} size={20} />{#if now}<span class="tick"><Icon name="check" size={11} /></span>{/if}</span>

@@ -32,3 +32,14 @@ test('the search finds groups and parts together', () => {
 	expect(findCategories(' ', cats)).toEqual([]);
 	expect(findCategories('xyz', cats)).toEqual([]);
 });
+
+test('findCategories skips a category or subcategory with no name, and never throws', () => {
+	const cats = [{ name: 'Savings', subcategories: ['Deposit', null as unknown as string] }, { name: undefined as unknown as string }, null as unknown as { name: string }];
+	expect(findCategories('sav', cats)[0]).toEqual({ category: 'Savings', sub: '' });
+	expect(findCategories('dep', cats)).toEqual([{ category: 'Savings', sub: 'Deposit' }]);
+});
+
+test('findCategories gives one hit for a name that an income and a spend category share', () => {
+	const cats = [{ name: 'Others', subcategories: ['Misc'] }, { name: 'Others', subcategories: ['Misc'] }];
+	expect(findCategories('oth', cats)).toEqual([{ category: 'Others', sub: '' }, { category: 'Others', sub: 'Misc' }]);
+});

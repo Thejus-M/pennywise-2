@@ -9,6 +9,8 @@ export function faultText(e: unknown): string {
 let sent = 0;
 /** Tell the server's log about a fault of the page: a phone has no console. At most five a page load. */
 export function report(e: unknown) {
+	// The browser's own harmless warning: not a fault, and it would use up the five.
+	if (/ResizeObserver loop/.test(faultText(e))) return;
 	if (sent >= 5) return;
 	sent++;
 	void p2('/auth/trouble', { body: { step: 'page fault', name: faultText(e) } }).catch(() => undefined);

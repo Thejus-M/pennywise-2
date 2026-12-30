@@ -6,7 +6,7 @@
 	import { report } from '#lib/fault.ts';
 	const missing = $derived(page.status === 404);
 	$effect(() => {
-		if (!missing) report(page.error?.message ?? 'page error');
+		if (!missing) report(`error page: ${page.error?.message ?? 'no message'}`);
 	});
 </script>
 
@@ -15,5 +15,10 @@
 	<EmptyState error title={missing ? 'This page does not exist' : 'Something broke on this page'} text={missing ? 'The address is wrong, or what was here is gone.' : 'Your data is safe. Reload the page. If it breaks again, open another page.'}>
 		{#if !missing}<Button kind="main" onclick={() => location.reload()}>Reload</Button>{/if}
 		<Button href="/">Go to Home</Button>
+		{#if !missing && page.error?.message}<p class="why">{page.error.message}</p>{/if}
 	</EmptyState>
 </main>
+
+<style>
+	.why { flex-basis: 100%; margin: 8px 0 0; color: var(--dim-2); font-size: 12px; overflow-wrap: anywhere; }
+</style>
