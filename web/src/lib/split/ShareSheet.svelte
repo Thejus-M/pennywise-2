@@ -10,17 +10,22 @@
 	let { m, onclose, person = '', onsave }: { m: ShareModel; onclose: () => void; person?: string; /** The split on the page is not saved yet. */ onsave?: () => void } = $props();
 	let who = $state(untrack(() => (person === 'You' ? '' : person || (m.people.length > 8 ? (m.people.find((p) => !p.you)?.name ?? '') : ''))));
 	let as = $state<'image' | 'text'>('image');
+	/** A split bill can go out with who-owes-what, or as the bill alone. */
+	let what = $state<'split' | 'bill'>('split');
+	const hasSplit = $derived(!m.people.every((p) => p.you));
+	const mm = $derived<ShareModel>(hasSplit && what === 'bill' ? { ...m, byItem: false, extraLines: {}, lines: m.lines.map((l) => ({ ...l, shares: [] })), people: [{ name: 'You', total: m.paid, settled: false, you: true }], order: ['You'] } : m);
 	let url = $state('');
 	let blob: Blob | null = null;
 	let note = $state('');
 	let failed = $state(false);
-	const text = $derived(shareText(m, who || undefined));
+	const text = $derived(shareText(mm, who || undefined));
 	const file = $derived(`split-${m.merchant.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}${who ? '-' + who.split(' ')[0].toLowerCase() : ''}.png`);
 
 	$effect(() => {
 		const w = who;
+		const model = mm;
 		let gone = false;
-		shareImage(m, w || undefined).then((b) => {
+		shareImage(model, w || undefined).then((b) => {
 			if (gone) return;
 			blob = b;
 			if (url) URL.revokeObjectURL(url);
@@ -60,12 +65,13 @@
 		a.click();
 	}
 	/** Nobody shares the bill: no choice of whose part. */
-	const alone = $derived(m.people.every((p) => p.you));
+	const alone = $derived(mm.people.every((p) => p.you));
 	const ini = (n: string) => (n === 'You' ? 'Me' : personInitials(n));
 </script>
 
-<Sheet title={alone ? 'Share bill' : 'Share split'} sub={who ? `${who}'s part · ${money(personPart(m, who).total)}` : `${alone ? 'Bill' : 'Everyone'} · ${money(m.paid)}`} {onclose}>
+<Sheet title={alone ? 'Share bill' : 'Share split'} sub={who ? `${who}'s part · ${money(personPart(mm, who).total)}` : `${alone ? 'Bill' : 'Everyone'} · ${money(m.paid)}`} {onclose}>
 	{#if onsave}<div class="un"><span>This split is not saved yet.</span><Button small onclick={onsave}>Save first</Button></div>{/if}
+	{#if hasSplit}<div class="how"><Segment full label="What to share" value={what} onpick={(v) => { what = v; if (v === 'bill') who = ''; }} options={[{ id: 'split', label: 'With the split' }, { id: 'bill', label: 'Bill only' }]} /></div>{/if}
 	{#if !alone}<div class="who" role="group" aria-label="Whose part">
 		<button class="w" class:on={!who} onclick={() => (who = '')}><span class="av all">All</span><span>Everyone</span></button>
 		{#each m.people.filter((p) => !p.you) as p (p.name)}

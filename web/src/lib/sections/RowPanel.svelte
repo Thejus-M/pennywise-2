@@ -258,7 +258,7 @@
 	const twin = $derived(seen ?? (pairing ? near : null));
 	// A bill with no split can be shared too: as text or as a picture.
 	let sharingBill = $state(false);
-	const billShare = $derived(sharingBill ? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), { paid: Math.abs(Number(t.amount)) || 0, myShare: Math.abs(Number(t.amount)) || 0, people: [] }, receipt) : null);
+	const billShare = $derived(sharingBill ? shareModel(M.transactionDisplayName(t, store.merchantNames), M.formatFullDate(t.date), split ?? { paid: Math.abs(Number(t.amount)) || 0, myShare: Math.abs(Number(t.amount)) || 0, people: [] }, receipt) : null);
 </script>
 
 {#snippet billLine(r: any)}
@@ -309,7 +309,7 @@
 		<Button small icon="camera" disabled={store.offline} onclick={() => fileEl?.click()}>{receipt ? 'Another photo' : 'Add a photo'}</Button>
 		<input bind:this={fileEl} type="file" accept="image/*,application/pdf" hidden onchange={onFile} />
 		{#if !split}<Button small icon="users" href="/split/{t.id}">Split</Button>{/if}
-		{#if !split && receipt}<Button small icon="up" onclick={() => (sharingBill = true)}>Share</Button>{/if}
+		{#if receipt}<Button small icon="up" onclick={() => (sharingBill = true)}>Share</Button>{/if}
 	{/if}
 {/snippet}
 {#snippet doing()}
