@@ -55,6 +55,16 @@
 			step = '';
 		}
 	}
+	/** Shows one pop-up from this page, with no server and no push service: can this phone show them at all? */
+	async function here() {
+		try {
+			const reg = await navigator.serviceWorker.ready;
+			await reg.showNotification('Pennywise', { body: 'A pop-up from this device. If you see it, pop-ups work here.', tag: 'pw-here' });
+			store.toast('Shown. If you see no pop-up, the phone hides them for this app.', '');
+		} catch (e) {
+			fault = `This device cannot show a pop-up: ${(e as Error).message}`;
+		}
+	}
 	async function test() {
 		await p2('/push/test', { body: { endpoint: (await (await navigator.serviceWorker.ready).pushManager.getSubscription())?.endpoint ?? null } }).catch((e) => store.toast((e as Error).message, 'debit'));
 		store.toast('A test is on its way.', '');
@@ -68,7 +78,7 @@
 		<Switch checked={on} disabled={busy || store.offline} label="On this device" onchange={(v: boolean) => set(v)} />
 		{#if step}<p class="sub" role="status">{step}</p>{/if}
 		{#if fault}<p class="bad" role="alert">{fault}</p>{/if}
-		{#if on}<Button small kind="quiet" onclick={test}>Send a test</Button>{/if}
+		{#if on}<div class="tests"><Button small kind="quiet" onclick={test}>Send a test</Button><Button small kind="quiet" onclick={here}>Pop-up here</Button></div>{/if}
 	{:else}
 		<p class="sub">This browser cannot get reminders. On a phone, install the app first.</p>
 	{/if}
@@ -77,5 +87,6 @@
 <style>
 	.sub { color: var(--dim-1); font-size: 13px; margin: 4px 0 8px; }
 	.bad { color: var(--debit); font-size: 13px; margin: 6px 0; }
+	.tests { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 	h2 { margin: 0; font-size: 16px; }
 </style>
