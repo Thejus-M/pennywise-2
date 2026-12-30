@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { openTransaction } from '#lib/open.ts';
-	// Online orders that should be here by now: "Received it?" for each. Nothing
-	// shows while no order is due.
+	// Online orders on their way: the ones that should be here by now first, with "Received it?".
+	// Nothing shows while no order is on its way.
 	import { store } from '#lib/store.svelte.ts';
 	import { collapse } from '#lib/motion.ts';
 	import DeliveryLine from '#lib/receipts/DeliveryLine.svelte';
@@ -9,7 +9,7 @@
 
 	const MOST = 3;
 	let all = $state(false);
-	const due = $derived(store.deliveries.filter((d) => d.ask));
+	const due = $derived(store.deliveries.filter((d) => d.state === 'waiting').sort((a, b) => Number(!!b.ask) - Number(!!a.ask) || a.dueOn.localeCompare(b.dueOn)));
 	const shown = $derived(all ? due : due.slice(0, MOST));
 	function open(d: Delivery) {
 		if (d.billId && store.receipts.some((r: any) => r.id === d.billId)) store.openViewer(d.billId);
@@ -18,7 +18,7 @@
 </script>
 
 {#if due.length}
-	<section class="card arriving" aria-label="Received it?" transition:collapse>
+	<section class="card arriving" aria-label="Arriving" transition:collapse>
 		<ul>
 			{#each shown as d (d.txnId ?? d.billId)}<li out:collapse><DeliveryLine {d} named onopen={() => open(d)} /></li>{/each}
 		</ul>

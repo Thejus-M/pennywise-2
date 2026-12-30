@@ -37,6 +37,19 @@
 		return b && !b.scanning && (b.items?.length || (b.kind === 'upi' && Number(b.total) > 0)) ? b : null;
 	});
 
+	// The photo beside the items, to check them: the one on this device first, else the server's copy.
+	let pic = $state(''), showPic = $state(false);
+	$effect(() => {
+		const key = id, online = !store.offline && !!store.receipts.find((x: any) => x.id === key); // eslint-disable-line @typescript-eslint/no-explicit-any
+		let url = '', gone = false;
+		void looks.photo(key).then((f) => {
+			if (gone) return;
+			if (f && !/pdf/i.test(f.type)) pic = url = URL.createObjectURL(f);
+			else pic = online ? store.photoUrl(key) : '';
+		});
+		return () => { gone = true; if (url) URL.revokeObjectURL(url); };
+	});
+
 	const EMPTY: Held = { shop: '', date: '', total: 0, lines: [], draft: { people: [], items: [], overrides: {}, extras: { mode: 'equal', pct: {} } } };
 	let h = $state<Held>(structuredClone(EMPTY));
 	let from = $state(''); // what the page shows: '' nothing, 'here' this device's reading, 'bill' the full one
@@ -176,6 +189,9 @@
 		{#if look?.state === 'wait' || look?.state === 'read'}<EmptyState title="Reading the bill" text="The items show here in a few seconds." />
 		{:else}<EmptyState title="No items to split yet" text={look?.why || 'The items show here after the photo is read.'}><Button href="/receipts">Back to Receipts</Button></EmptyState>{/if}
 	{:else}
+		{#if pic}
+			<button class="pic" class:big={showPic} onclick={() => (showPic = !showPic)} aria-label={showPic ? 'Make the photo small' : 'Show the photo bigger'}><img src={pic} alt="The bill" /></button>
+		{/if}
 		{#if from === 'bill' && splits.at[id]}
 			<p class="note" role="status">The full reading is here{odd.length ? `, and ${odd.length} of its items ${odd.length === 1 ? 'is' : 'are'} new or different` : ' with another total'}. Look at the split once, then save it.</p>
 		{/if}
@@ -292,4 +308,8 @@
 	.tag { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 999px; background: color-mix(in srgb, var(--c) 20%, transparent); color: var(--fg); font-size: 13px; font-weight: 600; }
 	.tag i { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 4px; border-radius: 999px; background: var(--c); color: #fff; font-size: 10px; font-weight: 700; font-style: normal; }
 	.extras { display: grid; gap: 8px; margin-top: 12px; }
+	.pic { display: block; width: 100%; max-height: 9rem; overflow: hidden; border-radius: var(--r-lg); background: var(--raised); padding: 0; border: 0; cursor: zoom-in; margin-block-end: 0.75rem; }
+	.pic img { width: 100%; height: 100%; max-height: 9rem; object-fit: cover; object-position: top; display: block; }
+	.pic.big { max-height: none; cursor: zoom-out; }
+	.pic.big img { max-height: 80vh; object-fit: contain; }
 </style>

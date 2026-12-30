@@ -10,7 +10,11 @@
 
 	let { d, named = false, onopen }: { d: Delivery; named?: boolean; onopen?: () => void } = $props();
 	const to = $derived(targetOf(d));
-	const say = (a: Answer, due?: string) => void store.setDelivery(to, a, due);
+	const say = (a: Answer, due?: string) => {
+		void store.setDelivery(to, a, due);
+		// A tap by mistake: it can be taken back at once (later: the menu, "Wait for it again").
+		if (a === 'received') store.toast(`${d.name || 'The order'} is received.`, '', undefined, 'delivery', () => void store.setDelivery(to, 'wait'));
+	};
 	let dating = $state(false);
 	let day = $state('');
 	function changeDate() {
