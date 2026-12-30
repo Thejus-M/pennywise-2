@@ -683,6 +683,7 @@ export function buildSnapshot(v: Views): Any {
 			lastAmount: s.changed_minor ? Math.abs(rupees(s.amount_minor + s.changed_minor)) : null,
 			missedOn: s.missed_on ?? null,
 			hits: (s.hits ?? []).map((h: Any) => ({ id: h.txn_id, date: h.booked_on, amount: Math.abs(rupees(h.amount_minor)) })),
+			asks: (s.asks ?? []).map((a: Any) => ({ due: a.due_on, ids: a.txn_ids ?? [] })),
 			...catNames(L, s.category_id),
 			/** What recurring.update sends back whole. */
 			p2: { kind: s.kind, payee_id: s.payee_id, account_id: s.account_id, category_id: s.category_id, amount_minor: s.amount_minor, tolerance_pct: s.tolerance_pct, cadence: s.cadence, start_on: s.start_on, note: s.note },
