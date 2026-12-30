@@ -42,7 +42,9 @@
 	let loadedFor = '';
 	let baseJson = $state(''); // the split as it is saved
 	// The bill has not arrived yet: saving now would store the single "Whole bill" line over an itemised split.
-	const waitingBill = $derived(!!t && !live && Number(t.bills ?? t.billCount ?? 0) > 0);
+	// A UPI screen has no items and is never the main bill: it does not make the page wait.
+	const attached = $derived<any[]>(t ? (store.receiptsByTxn[t.id] ?? []) : []);
+	const waitingBill = $derived(!!t && !live && Number(t.bills ?? t.billCount ?? 0) > 0 && (!attached.length || attached.some((x: any) => x.scanning)));
 	$effect(() => {
 		const next = S.billLines(live, paid);
 		const key = (t?.id ?? '') + '|' + next.map((l) => l.line).join(',');
