@@ -223,3 +223,12 @@ def test_session_expiry_popup_gets_stay_logged_in_not_logout():
         pytest.skip(f"chromium is not usable here: {str(out['error'])[:80]}")
     assert out["stay"] == 1
     assert out["logout"] is None
+
+
+def test_two_cards_in_one_list_section_are_both_read(page):
+    page.set_content(fixture_html("hdfc", "card_list_one_section.html"))
+    assert navigate.list_creditcard_tiles(page) == [
+        {"name": "TEST CARD ONE", "last4": "9001"}, {"name": "TEST CARD TWO", "last4": "9002"}]
+    boxes = navigate._card_boxes(page)
+    assert boxes[1].locator(navigate.VIEW_SUMMARY_LINK).inner_text() == "View Summary"
+    assert "9002" in boxes[1].inner_text()

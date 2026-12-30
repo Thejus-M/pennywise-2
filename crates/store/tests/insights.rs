@@ -935,7 +935,7 @@ fn guesses_are_checked_and_go_when_taken() {
             )
             .unwrap()
     };
-    assert_eq!(src(&v.v), (Some(g.category_id.clone()), "guess".into()));
+    assert_eq!(src(&v.v), (g.category_id.clone(), "guess".into()));
     // Switched off, it is only a suggestion again.
     v.run("setting.set", json!({"key": "guess.auto", "value": false}))
         .unwrap();
@@ -1038,7 +1038,7 @@ fn a_payment_with_a_note_gets_a_waiting_guess() {
     let g = guess::of_txn(&v.v.main, &id).unwrap().unwrap();
     assert!(g.change);
     assert_eq!(
-        (g.category_id.as_str(), g.reason.as_str()),
+        (g.category_id.as_deref().unwrap_or(""), g.reason.as_str()),
         (other.as_str(), "It is a gift.")
     );
     // The note was read: not asked again until it changes.
@@ -1057,7 +1057,7 @@ fn a_payment_with_a_note_gets_a_waiting_guess() {
     guess::restore(&v.v.main, ids).unwrap();
     assert_eq!(
         guess::of_txn(&v.v.main, &id).unwrap().unwrap().category_id,
-        other
+        Some(other.clone())
     );
 
     // Yes: the user's own pick, reviewed, and one undo takes it all back.

@@ -1271,7 +1271,7 @@ fn the_users_own_pick_files_the_payees_other_upi_payments_while_the_picks_agree(
     let of = |t: &V, i: usize| {
         guess::of_txn(&t.v.main, &ids[i])
             .unwrap()
-            .map(|g| g.category_id)
+            .and_then(|g| g.category_id)
     };
     let (cmd, _) = t
         .run(
@@ -1284,7 +1284,10 @@ fn the_users_own_pick_files_the_payees_other_upi_payments_while_the_picks_agree(
         ["txn", "guess", "guess", "none", "none", "guess"]
     );
     let g = guess::of_txn(&t.v.main, &ids[1]).unwrap().unwrap();
-    assert_eq!((g.category_id.as_str(), g.change), (one.as_str(), false));
+    assert_eq!(
+        (g.category_id.as_deref().unwrap_or(""), g.change),
+        (one.as_str(), false)
+    );
     assert_eq!(
         g.reason,
         "You chose it for 1 other payment with this payee."
@@ -1395,7 +1398,7 @@ fn a_payment_with_no_answer_is_asked_again_only_with_new_facts() {
             .unwrap()
             .unwrap()
             .category_id,
-        one
+        Some(one.clone())
     );
     t.healthy();
 }
@@ -1509,4 +1512,28 @@ fn asking_again_after_a_no_shows_the_answer_again() {
     guess::save(&t.v.main, "m", &rows, &answer).unwrap();
     let l = guess::list(&t.v.main).unwrap();
     assert_eq!((l.len(), l[0].reason.as_str()), (1, "the remark says so"));
+}
+
+#[test]
+fn with_no_fitting_category_only_the_new_name_waits() {
+    use pennywise_store::guess;
+    let (t, _, _, ids) = hdfc_money_in(&["UPI"]);
+    let (_, name, _) = income(&t);
+    let rows = guess::asked(&t.v.main, &ids).unwrap();
+    guess::save(
+        &t.v.main,
+        "m",
+        &rows,
+        &[json!({ "id": ids[0], "category": name, "reason": "a word" })],
+    )
+    .unwrap();
+    let rows = guess::asked(&t.v.main, &ids).unwrap();
+    let only_new = json!({ "id": ids[0], "category": "", "reason": "money to my own new account",
+                           "suggest": { "category": "Savings", "subcategory": "", "parent": false, "icon": "piggy-bank" } });
+    guess::save(&t.v.main, "m", &rows, &[only_new]).unwrap();
+    let l = guess::list(&t.v.main).unwrap();
+    assert_eq!(l.len(), 1);
+    assert!(l[0].category_id.is_none(), "the wrong category is gone");
+    assert_eq!(l[0].suggest.as_ref().unwrap()["category"], "Savings");
+    assert_eq!(l[0].reason, "money to my own new account");
 }

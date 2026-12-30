@@ -197,6 +197,29 @@ def goto_creditcard_list(page: Page) -> None:
     page.wait_for_timeout(1500)
 
 
+def _card_boxes(page: Page):
+    """One locator per card, in page order: found by its card number, then the nearest box around
+    that number that has its own "View Summary". So two cards inside one list section are two cards
+    (seen live: only the first card was read when the section held both)."""
+    numbers = page.locator(CARD_NUMBER_SELECTOR)
+    boxes, seen = [], set()
+    for i in range(numbers.count()):
+        n = numbers.nth(i)
+        digits = "".join(ch for ch in (n.inner_text() or "") if ch.isdigit())
+        box = n.locator("xpath=ancestor::*[.//*[contains(concat(' ', normalize-space(@class), ' '), ' view-summary-link-section ')]][1]")
+        if box.count() == 0:
+            continue
+        key = digits[-4:] if len(digits) >= 4 else f"#{i}"
+        if key in seen:
+            continue
+        seen.add(key)
+        boxes.append(box.first)
+    if boxes:
+        return boxes
+    tiles = page.locator(CARD_TILE_CONTAINER)
+    return [tiles.nth(i) for i in range(tiles.count())]
+
+
 def list_creditcard_tiles(page: Page) -> list[dict]:
     """From the credit card list page, returns one entry per card tile —
     {"name": <heading text, or "">, "last4": <digits, or "">} — in
@@ -209,18 +232,15 @@ def list_creditcard_tiles(page: Page) -> list[dict]:
     # arrive with a second request), so wait until every tile shows at least
     # four digits, for up to 25 seconds, before reading.
     deadline = time.monotonic() + 25
+    numbers = page.locator(CARD_NUMBER_SELECTOR)
     while time.monotonic() < deadline:
-        count = tiles.count()
-        if count and all(
-                len("".join(ch for ch in (tiles.nth(i).locator(CARD_NUMBER_SELECTOR).first.inner_text()
-                                         if tiles.nth(i).locator(CARD_NUMBER_SELECTOR).count() else "")
-                            if ch.isdigit())) >= 4 for i in range(count)):
+        count = numbers.count()
+        if (count or tiles.count()) and count >= tiles.count() and all(
+                len("".join(ch for ch in numbers.nth(i).inner_text() if ch.isdigit())) >= 4 for i in range(count)):
             break
         page.wait_for_timeout(500)
     result = []
-    for i in range(tiles.count()):
-        tile = tiles.nth(i)
-
+    for tile in _card_boxes(page):
         name_el = tile.locator(CARD_NAME_HEADING)
         name = name_el.first.inner_text().strip() if name_el.count() > 0 else ""
 
@@ -253,7 +273,8 @@ def open_creditcard_tile(page: Page, index: int) -> None:
             "src/navigate.py.",
         )
 
-    tile = tiles.nth(index)
+    boxes = _card_boxes(page)
+    tile = boxes[index] if index < len(boxes) else tiles.nth(index)
     link = tile.locator(VIEW_SUMMARY_LINK)
     if link.count() == 0:
         _dump_and_raise(
