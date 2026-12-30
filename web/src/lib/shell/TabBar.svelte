@@ -88,8 +88,8 @@
 			<span class="pill">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d={t.icon} /></svg>
 				{#if t.href === '/transactions' && store.toReview > 0 && !store.cashewTracks}<span class="badge">{store.toReview > 99 ? '99+' : store.toReview}</span>{/if}
-				{#if t.href === '/bills' && store.recurringLate > 0}<span class="badge late" title="{store.recurringLate} recurring {store.recurringLate === 1 ? 'payment is' : 'payments are'} overdue">{store.recurringLate}</span>{/if}
-				{#if t.href === '/bills' && store.anyBillDue}<span class="dot" aria-label="A card bill is unpaid"></span>{/if}
+				{#if t.href === '/bills' && store.recurringLate > 0}<span class="badge late" title="{store.recurringLate} recurring {store.recurringLate === 1 ? 'payment is' : 'payments are'} overdue{store.anyBillDue ? ', and a card bill is unpaid' : ''}">{store.recurringLate}</span>{/if}
+				{#if t.href === '/bills' && store.anyBillDue && !(store.recurringLate > 0)}<span class="dot" aria-label="A card bill is unpaid"></span>{/if}
 			</span>
 			<span class="label">{t.label}</span>
 		</a>
