@@ -35,15 +35,23 @@ export function findCategories(q: string, cats: { name: string; subcategories?: 
 	const words = q.toLowerCase().split(/[\s›>·]+/).filter(Boolean);
 	if (!words.length) return [];
 	const hits: { c: Choice; rank: number }[] = [];
-	for (const g of cats)
-		for (const sub of ['', ...(g.subcategories ?? [])]) {
+	for (const g of cats) {
+		// A category with no name (half made, or an old one) is never a hit, and never a fault.
+		if (!g || typeof g.name !== 'string' || !g.name) continue;
+		for (const sub of ['', ...(g.subcategories ?? []).filter((x): x is string => typeof x === 'string')]) {
 			const [group, own] = [g.name.toLowerCase(), (sub || g.name).toLowerCase()];
 			if (!words.every((w) => own.includes(w) || group.includes(w))) continue;
 			// The group's name alone does not list all of its parts before better hits.
 			const starts = own.split(/\s+/).some((p) => p.startsWith(words[0]));
 			hits.push({ c: { category: g.name, sub }, rank: own.startsWith(words[0]) ? 0 : starts ? 1 : own.includes(words[0]) ? 2 : 3 });
 		}
-	return hits.sort((a, b) => a.rank - b.rank).map((h) => h.c);
+	}
+	// An income and a spend category can have one name: one hit for it (two would also break a keyed list).
+	const seen = new Set<string>();
+	return hits
+		.sort((a, b) => a.rank - b.rank)
+		.map((h) => h.c)
+		.filter((c) => !seen.has(choiceText(c)) && !!seen.add(choiceText(c)));
 }
 
 export const choiceText = (c: { category: string; sub?: string }) => (c.sub ? `${c.category} › ${c.sub}` : c.category);
