@@ -538,6 +538,7 @@ fn rows_of(conn: &Connection, which: &str, ids: Option<&str>) -> crate::Result<V
                 "history": history,
                 "facts": ask.facts,
                 "past": r.get::<_, bool>(19)?,
+                "upi": display::upi_id(&text),
                 "text": text,
                 "remark": (!remark.is_empty()).then_some(remark),
                 "rail": r.get::<_, String>(3)?,
@@ -751,19 +752,24 @@ fn save_in(
         }
         kept += usize::from(cid.is_some() && !same);
         let reason: String = s(r, "reason").chars().take(200).collect();
+        let suggest = r["suggest"]
+            .is_object()
+            .then(|| r["suggest"].to_string())
+            .filter(|j| j.len() <= 300);
         // No answer this time keeps an earlier one that is in use.
         conn.execute(
             &format!(
-                "INSERT INTO category_guess (txn_id, category_id, model, created_at, reason, over, note_seen, facts_seen) \
-                 VALUES (?1, ?2, ?3, {NOW}, ?4, ?5, ?6, ?7) \
+                "INSERT INTO category_guess (txn_id, category_id, model, created_at, reason, over, note_seen, facts_seen, suggest) \
+                 VALUES (?1, ?2, ?3, {NOW}, ?4, ?5, ?6, ?7, ?8) \
                  ON CONFLICT (txn_id) DO UPDATE SET \
                  category_id = coalesce(excluded.category_id, category_id), \
                  reason = CASE WHEN excluded.category_id IS NULL THEN coalesce(reason, '') ELSE excluded.reason END, \
                  created_at = CASE WHEN excluded.category_id IS NULL THEN created_at ELSE excluded.created_at END, \
                  model = CASE WHEN excluded.category_id IS NULL AND model = '{PAST}' THEN model ELSE excluded.model END, \
-                 over = excluded.over, note_seen = excluded.note_seen, facts_seen = excluded.facts_seen"
+                 over = excluded.over, note_seen = excluded.note_seen, facts_seen = excluded.facts_seen, \
+                 suggest = CASE WHEN excluded.category_id IS NULL THEN suggest ELSE excluded.suggest END"
             ),
-            params![id, cid, model, reason, over, s(row, "note_now"), row["facts"].as_str()],
+            params![id, cid, model, reason, over, s(row, "note_now"), row["facts"].as_str(), suggest],
         )?;
         touched.push(id);
     }
@@ -859,10 +865,12 @@ pub struct Guess {
     pub created_at: String,
     /// The payment has another category, which stays until the user agrees.
     pub change: bool,
+    /// A better category that is not there yet: `{category, subcategory, parent, icon}`.
+    pub suggest: Option<Value>,
 }
 
 const COLS: &str = "g.txn_id, d.booked_on, t.text, d.amount_minor, g.category_id, d.payee_id, g.model, \
-     coalesce(g.reason, ''), g.created_at, g.over IS NOT NULL";
+     coalesce(g.reason, ''), g.created_at, g.over IS NOT NULL, g.suggest";
 
 const LIVE: &str = "FROM category_guess g JOIN d_txn d ON d.txn_id = g.txn_id AND d.line_no = 0 \
      JOIN txn t ON t.id = g.txn_id JOIN category c ON c.id = g.category_id \
@@ -882,6 +890,9 @@ fn guess_of(r: &rusqlite::Row) -> rusqlite::Result<Guess> {
         reason: r.get(7)?,
         created_at: r.get(8)?,
         change: r.get(9)?,
+        suggest: r
+            .get::<_, Option<String>>(10)?
+            .and_then(|j| serde_json::from_str(&j).ok()),
     })
 }
 

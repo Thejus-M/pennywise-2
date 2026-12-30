@@ -3,6 +3,7 @@
 
 import { buzz, buzzResult } from './motion.ts';
 import { money } from './format.ts';
+import { hasIcon } from './p2/catIcons.ts';
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
 import { moreChips, moreFilter, removeMore } from '#lib/more-filters.ts';
@@ -1054,6 +1055,16 @@ class Store {
 		if (!done) return;
 		const cmd = done.cmd;
 		this.toast(n === 1 ? 'Category approved.' : `${n} categories approved.`, 'credit', undefined, 'ai', cmd ? () => void this.write(['undo', cmd]) : undefined);
+	}
+	/** Yes to the model's new category: make it (with its icon), and file this payment under it. */
+	async newAiCategory(t: Any) {
+		const n = t.ai?.suggest;
+		if (!n) return;
+		const icon = hasIcon(n.icon) ? n.icon : '';
+		const done = await this.write(['ai-new-category', t.id, n.category, n.parent ? n.subcategory : '', icon, Number(t.amount) > 0 ? 'income' : 'expense']);
+		if (!done) return;
+		await this.refresh(true);
+		this.toast(`Added ${n.parent ? `${n.category} › ${n.subcategory}` : n.category}.`, 'credit');
 	}
 	/** No: a category the model gave goes; one it wanted to change stays. */
 	async rejectAi(id: string) {
