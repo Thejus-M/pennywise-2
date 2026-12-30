@@ -8,6 +8,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { parseAmount } from '#lib/receipts/bill-lines.ts';
 	import { EVERY } from './words.ts';
+	import BankMark from '#lib/ui/BankMark.svelte';
 
 	let { series = null, found = null, txn = null, onclose }: { series?: any; found?: any; txn?: any; onclose: () => void } = $props();
 	// The form is about what it was opened with; a refresh behind it does not change what is typed.
@@ -22,9 +23,11 @@
 	let acct = $state<string>(from?.p2?.account_id ?? pay?.accountId ?? '');
 	let link = $state<string>(pay?.id ?? '');
 	const accounts = $derived([
-		...store.balances.map((a: any) => ({ id: a.accountId, label: `${a.name}${a.last4 ? ' ••' + a.last4 : ''}` })),
-		...store.cardList.map((c: any) => ({ id: c.accountId, label: `${c.bank ?? c.name ?? 'Card'} card${c.last4 ? ' ••' + c.last4 : ''}` }))
+		...store.balances.map((a: any) => ({ id: a.accountId, bank: a.bank, label: withLast4(String(a.name ?? a.bank ?? 'Account'), a.last4) })),
+		...store.cardList.map((c: any) => ({ id: c.accountId, bank: c.bank, label: withLast4(`${String(c.bank ?? 'Card').toUpperCase()} card`, c.last4) }))
 	].filter((a, i, all) => a.id && all.findIndex((b) => b.id === a.id) === i));
+	/** "SBI savings ••5505": the last four once, also when the name has them already. */
+	const withLast4 = (name: string, last4?: string) => (!last4 || name.includes(last4) ? name : `${name} ••${last4}`);
 	const like = $derived.by(() => {
 		const want = parseAmount(amount) ?? 0;
 		return store.transactions
@@ -64,7 +67,12 @@
 			<div class="seg">{#each EVERY as [id, word] (id)}<button type="button" aria-pressed={cadence === id} onclick={() => (cadence = id)}>{word}</button>{/each}</div>
 		</fieldset>
 		<div class="f">A day when it is due<DayInput label="A day when it is due" bind:value={start} /></div>
-		<label>Paid from<select bind:value={acct}><option value="">Any account</option>{#each accounts as a (a.id)}<option value={a.id}>{a.label}</option>{/each}</select></label>
+		<fieldset><legend>Paid from</legend>
+			<div class="accts">
+				<button type="button" class="acct" aria-pressed={!acct} onclick={() => (acct = '')}>Any account</button>
+				{#each accounts as a (a.id)}<button type="button" class="acct" aria-pressed={acct === a.id} onclick={() => (acct = a.id)}><BankMark bank={a.bank} size={13} />{a.label}</button>{/each}
+			</div>
+		</fieldset>
 		<label>Its payment<select value={link} onchange={(e) => pickLink((e.currentTarget as HTMLSelectElement).value)}>
 			<option value="">{series?.p2?.payee_id ? 'Keep the payee it follows' : 'Pick one payment of it'}</option>
 			{#each like as t (t.id)}<option value={t.id}>{M.formatDate(t.date)} · {M.transactionDisplayName(t, store.merchantNames)} · ₹{M.formatGrouped(Math.abs(t.amount))}</option>{/each}
@@ -87,6 +95,9 @@
 	.seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 	.seg button { min-height: 44px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; font-weight: 600; }
 	.seg button[aria-pressed='true'] { background: var(--accent-container); color: var(--accent-text); }
+	.accts { display: flex; flex-wrap: wrap; gap: 6px; }
+	.acct { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 999px; background: var(--chip); color: var(--fg); font: inherit; font-size: 14px; font-weight: 600; }
+	.acct[aria-pressed='true'] { background: var(--accent-container); color: var(--accent-text); }
 	.hint { margin: 0; color: var(--dim-2); font-size: 13px; }
 	.err { margin: 0; color: var(--debit); font-size: 13px; font-weight: 600; }
 </style>

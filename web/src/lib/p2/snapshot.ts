@@ -364,6 +364,8 @@ export function buildSnapshot(v: Views): Any {
 		if (g) t.ai = { ...catNames(L, g.category_id), reason: g.reason, change: g.change, suggest: g.suggest ?? null };
 		else if (v.guesses?.reasons?.[r.id]) t.aiReason = v.guesses.reasons[r.id];
 		else if (noClue.has(r.id)) t.noClue = true;
+		// Paying a credit card bill (either side of it), for the filter.
+		if (r.transfer?.kind === 'card_bill' && r.transfer.state !== 'rejected') t.cardBill = true;
 		const pair = pairOf.get(r.id);
 		if (pair) t.transferId = pair;
 		// Moved, but the other account is not in Pennywise.

@@ -75,6 +75,19 @@ pub fn asked(conn: &Connection, ids: &[String]) -> crate::Result<Vec<Value>> {
     Ok(rows.into_iter().map(|(v, _)| v).collect())
 }
 
+/// The user asks again about these payments on purpose: their earlier "No"s go, so the
+/// model's answer shows again even when it is the one said no to before.
+pub fn forget_no(conn: &Connection, ids: &[String]) -> crate::Result<()> {
+    let ids = serde_json::to_string(ids)?;
+    let tx = crate::db::write_tx(conn)?;
+    tx.execute(
+        "UPDATE category_guess SET rejected = '[]' WHERE txn_id IN (SELECT value FROM json_each(?1))",
+        [&ids],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// What decides whether a payment is asked about.
 struct Ask {
     over: Option<String>,

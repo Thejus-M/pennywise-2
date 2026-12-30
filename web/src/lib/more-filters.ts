@@ -12,6 +12,7 @@ export const FILTER_KINDS: { id: string; label: string; icon: IconName }[] = [
 	{ id: 'bill', label: 'Shop bill', icon: 'receipt' },
 	{ id: 'upi', label: 'UPI slip', icon: 'phone' },
 	{ id: 'salary', label: 'Salary slip', icon: 'briefcase' },
+	{ id: 'card', label: 'Card payment', icon: 'card' },
 	{ id: 'none', label: 'No photo', icon: 'ban' }
 ];
 const IDS = FILTER_KINDS.map((k) => k.id);
@@ -39,6 +40,7 @@ export function kindsOfTxn(t: any, receipts: any[] = []): string[] {
 	if (isPetrol(t, receipts)) out.add('petrol');
 	if (/\b(movies?|cinema)\b/i.test(words)) out.add('movie');
 	if (/\b(trains?|railways?)\b/i.test(words)) out.add('train');
+	if (t.cardBill || /\bcredit card (bill|payment)s?\b/i.test(words)) out.add('card');
 	if (!receipts.length) out.add('none');
 	return [...out];
 }

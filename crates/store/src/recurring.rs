@@ -251,6 +251,9 @@ fn matches(amount: i64, want: i64, tol: i64) -> bool {
 /// The recent payments of a series: by payee (or by the name in the bank
 /// text when it has no payee), the amount within the tolerance.
 fn hits_of(conn: &Connection, s: &SeriesView) -> crate::Result<Vec<Hit>> {
+    if s.payee_id.is_none() {
+        return hits_by_words(conn, s);
+    }
     let mut st = conn.prepare_cached(
         "SELECT d.txn_id, d.booked_on, sum(d.amount_minor) FROM d_txn d JOIN txn t ON t.id = d.txn_id \
          WHERE (?1 IS NOT NULL AND d.payee_id = ?1 OR ?1 IS NULL AND t.text LIKE '%' || ?2 || '%') \
@@ -270,6 +273,129 @@ fn hits_of(conn: &Connection, s: &SeriesView) -> crate::Result<Vec<Hit>> {
     Ok(rows
         .into_iter()
         .filter(|h| matches(h.amount_minor, s.amount_minor, s.tolerance_pct.max(40)))
+        .take(12)
+        .collect())
+}
+
+/// Words of a name that say who it is ("Canara", "Robeco" of "Canara Robeco Emerging Equities Fund
+/// Direct Growth"): the words every fund or plan has are left out.
+pub fn name_words(name: &str) -> Vec<String> {
+    // Bank text copied as the name ("UPI/DR/…/x"): only the whole of it says who it is.
+    if name.contains('/') || name.contains('@') {
+        return Vec::new();
+    }
+    const COMMON: &[&str] = &[
+        "fund",
+        "funds",
+        "direct",
+        "growth",
+        "plan",
+        "regular",
+        "option",
+        "india",
+        "cap",
+        "the",
+        "and",
+        "sip",
+        "mutual",
+        "equity",
+        "equities",
+        "opportunities",
+        "opportunity",
+        "flexi",
+        "mid",
+        "large",
+        "small",
+        "multi",
+        "midcap",
+        "smallcap",
+        "largecap",
+        "emerging",
+        "monthly",
+        "month",
+        "recharge",
+        "payment",
+        "bill",
+        "idcw",
+        "dividend",
+        "index",
+        "scheme",
+        "housing",
+        "rent",
+        "upi",
+        "neft",
+        "imps",
+        "rtgs",
+        "nach",
+        "ach",
+        "ybl",
+        "yesb",
+        "ibl",
+        "axl",
+        "paytm",
+        "okaxis",
+        "oksbi",
+        "okicici",
+        "okhdfcbank",
+        "transfer",
+        "debit",
+        "credit",
+        "ltd",
+        "limited",
+        "pvt",
+        "private",
+    ];
+    let mut out: Vec<String> = Vec::new();
+    for w in name.split(|c: char| !c.is_alphanumeric()) {
+        let l = w.to_lowercase();
+        if l.chars().count() >= 3
+            && !l.chars().all(|c| c.is_ascii_digit())
+            && !COMMON.contains(&l.as_str())
+            && !out.contains(&l)
+        {
+            out.push(l);
+        }
+    }
+    out
+}
+
+/// With no payee: a payment whose bank text or payee name has a word of the series' name, and
+/// whose amount is within the series' own tolerance (not the wide one: many plans cost the same).
+fn hits_by_words(conn: &Connection, s: &SeriesView) -> crate::Result<Vec<Hit>> {
+    let words = name_words(&s.name);
+    let mut st = conn.prepare_cached(
+        "SELECT d.txn_id, d.booked_on, sum(d.amount_minor), lower(t.text || ' ' || coalesce(p.name, '')) \
+         FROM d_txn d JOIN txn t ON t.id = d.txn_id LEFT JOIN payee p ON p.id = d.payee_id \
+         WHERE (?1 IS NULL OR d.account_id = ?1) AND d.booked_on >= date('now', '-800 days') \
+         GROUP BY d.txn_id HAVING sum(d.amount_minor) BETWEEN ?2 AND ?3 ORDER BY d.booked_on DESC LIMIT 400",
+    )?;
+    let tol = s.tolerance_pct.clamp(1, 40);
+    let span = s.amount_minor.abs() * s.tolerance_pct.max(40) / 100;
+    let (lo, hi) = (s.amount_minor - span, s.amount_minor + span);
+    let whole = s.name.to_lowercase();
+    let rows = st
+        .query_map(params![s.account_id, lo.min(hi), lo.max(hi)], |r| {
+            Ok((
+                Hit {
+                    txn_id: r.get(0)?,
+                    booked_on: r.get(1)?,
+                    amount_minor: r.get(2)?,
+                },
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows
+        .into_iter()
+        .filter(|(h, text)| {
+            if text.contains(&whole) {
+                matches(h.amount_minor, s.amount_minor, s.tolerance_pct.max(40))
+            } else {
+                matches(h.amount_minor, s.amount_minor, tol)
+                    && words.iter().any(|w| text.contains(w.as_str()))
+            }
+        })
+        .map(|(h, _)| h)
         .take(12)
         .collect())
 }
@@ -301,17 +427,36 @@ pub fn paid(conn: &Connection) -> crate::Result<std::collections::HashSet<String
         })?
         .collect::<std::result::Result<_, _>>()?;
     let mut st = conn.prepare(
-        "SELECT d.txn_id, sum(d.amount_minor) FROM d_txn d JOIN txn t ON t.id = d.txn_id \
-         WHERE (?1 IS NOT NULL AND d.payee_id = ?1 OR ?1 IS NULL AND t.text LIKE '%' || ?2 || '%') \
-         AND (?3 IS NULL OR d.account_id = ?3) AND (?4 IS NULL OR t.booked_on <= ?4) GROUP BY d.txn_id",
+        "SELECT d.txn_id, sum(d.amount_minor), lower(t.text || ' ' || coalesce(p.name, '')) \
+         FROM d_txn d JOIN txn t ON t.id = d.txn_id LEFT JOIN payee p ON p.id = d.payee_id \
+         WHERE (?1 IS NOT NULL AND d.payee_id = ?1 OR ?1 IS NULL) \
+         AND (?3 IS NULL OR d.account_id = ?3) AND (?4 IS NULL OR t.booked_on <= ?4) AND ?2 = ?2 GROUP BY d.txn_id HAVING ?1 IS NOT NULL OR sum(d.amount_minor) BETWEEN ?5 AND ?6",
     )?;
     for (name, payee, account, amount, tol, ended) in series {
-        let hits = st.query_map(params![payee, name, account, ended], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        })?;
+        let words = name_words(&name);
+        let span = amount.abs() * tol.max(40) / 100;
+        let hits = st.query_map(
+            params![payee, name, account, ended, amount - span, amount + span],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )?;
         for h in hits {
-            let (id, paid) = h?;
-            if matches(paid, amount, tol.max(40)) {
+            let (id, paid, text) = h?;
+            let ok = if payee.is_some() {
+                matches(paid, amount, tol.max(40))
+            } else if text.contains(&name.to_lowercase()) {
+                // The whole name is in the bank text: as sure as a payee.
+                matches(paid, amount, tol.max(40))
+            } else {
+                matches(paid, amount, tol.clamp(1, 40))
+                    && words.iter().any(|w| text.contains(w.as_str()))
+            };
+            if ok {
                 out.insert(id);
             }
         }

@@ -1488,3 +1488,25 @@ fn the_model_may_name_a_new_category_with_its_icon() {
     assert_eq!(of(&ids[0]).suggest.as_ref().unwrap()["icon"], "coins");
     assert!(of(&ids[1]).suggest.is_none());
 }
+
+#[test]
+fn asking_again_after_a_no_shows_the_answer_again() {
+    use pennywise_store::guess;
+    let (t, _, _, ids) = hdfc_money_in(&["UPI"]);
+    let (_, name, _) = income(&t);
+    let answer = vec![json!({ "id": ids[0], "category": name, "reason": "the remark says so" })];
+    let rows = guess::asked(&t.v.main, &ids).unwrap();
+    guess::save(&t.v.main, "m", &rows, &answer).unwrap();
+    guess::dismiss(&t.v.main, &ids).unwrap();
+    let rows = guess::asked(&t.v.main, &ids).unwrap();
+    guess::save(&t.v.main, "m", &rows, &answer).unwrap();
+    assert!(
+        guess::list(&t.v.main).unwrap().is_empty(),
+        "a No holds while not asked again"
+    );
+    guess::forget_no(&t.v.main, &ids).unwrap();
+    let rows = guess::asked(&t.v.main, &ids).unwrap();
+    guess::save(&t.v.main, "m", &rows, &answer).unwrap();
+    let l = guess::list(&t.v.main).unwrap();
+    assert_eq!((l.len(), l[0].reason.as_str()), (1, "the remark says so"));
+}

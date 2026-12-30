@@ -39,3 +39,8 @@ describe('the filter for what a payment is', () => {
 		expect(queryToFilter(new URLSearchParams('kinds=boat&note=maybe'), M.defaultFilter(), [])!.filter).toEqual(M.defaultFilter());
 	});
 });
+
+it('a credit card bill payment is its own kind', () => {
+	expect(kindsOfTxn({ cardBill: true, category: '' }, [])).toContain('card');
+	expect(kindsOfTxn({ category: 'Food' }, [])).not.toContain('card');
+});
