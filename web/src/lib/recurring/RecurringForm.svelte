@@ -18,6 +18,24 @@
 	let amount = $state(String(from ? from.amount : Math.abs(pay.amount)));
 	let cadence = $state<string>(from ? from.cadence : 'monthly');
 	let start = $state<string>(from ? from.p2.start_on : pay.date);
+	// Which account pays it, and a payment of it: the app then finds the others by that payee.
+	let acct = $state<string>(from?.p2?.account_id ?? pay?.accountId ?? '');
+	let link = $state<string>(pay?.id ?? '');
+	const accounts = $derived([
+		...store.balances.map((a: any) => ({ id: a.accountId, label: `${a.name}${a.last4 ? ' ••' + a.last4 : ''}` })),
+		...store.cardList.map((c: any) => ({ id: c.accountId, label: `${c.bank ?? c.name ?? 'Card'} card${c.last4 ? ' ••' + c.last4 : ''}` }))
+	].filter((a, i, all) => a.id && all.findIndex((b) => b.id === a.id) === i));
+	const like = $derived.by(() => {
+		const want = parseAmount(amount) ?? 0;
+		return store.transactions
+			.filter((t: any) => (t.amount < 0) === out && (!want || Math.abs(Math.abs(t.amount) - want) <= want * 0.4))
+			.slice(0, 40);
+	});
+	function pickLink(id: string) {
+		link = id;
+		const t = store.transactions.find((x: any) => x.id === id);
+		if (t?.accountId) acct = t.accountId;
+	}
 	let error = $state('');
 	let busy = $state(false);
 
@@ -30,8 +48,8 @@
 		error = '';
 		busy = true;
 		const old = from?.p2 ?? { account_id: null, category_id: pay?.p2?.categoryId ?? null, kind: out ? 'bill' : 'income' };
-		const f = { ...old, name: name.trim(), amount_minor: Math.round(n * 100) * (out ? -1 : 1), cadence, start_on: start };
-		const ok = await store.saveRecurring(f, series?.id ?? '', pay?.id ?? '');
+		const f = { ...old, account_id: acct || null, name: name.trim(), amount_minor: Math.round(n * 100) * (out ? -1 : 1), cadence, start_on: start };
+		const ok = await store.saveRecurring(f, series?.id ?? '', link);
 		busy = false;
 		if (ok) onclose();
 		else error = 'Not saved. Try again.';
@@ -46,7 +64,12 @@
 			<div class="seg">{#each EVERY as [id, word] (id)}<button type="button" aria-pressed={cadence === id} onclick={() => (cadence = id)}>{word}</button>{/each}</div>
 		</fieldset>
 		<div class="f">A day when it is due<DayInput label="A day when it is due" bind:value={start} /></div>
-		<p class="hint">The app counts on from this day. It finds the payments in your bank by the payee and the amount.</p>
+		<label>Paid from<select bind:value={acct}><option value="">Any account</option>{#each accounts as a (a.id)}<option value={a.id}>{a.label}</option>{/each}</select></label>
+		<label>Its payment<select value={link} onchange={(e) => pickLink((e.currentTarget as HTMLSelectElement).value)}>
+			<option value="">{series?.p2?.payee_id ? 'Keep the payee it follows' : 'Pick one payment of it'}</option>
+			{#each like as t (t.id)}<option value={t.id}>{M.formatDate(t.date)} · {M.transactionDisplayName(t, store.merchantNames)} · ₹{M.formatGrouped(Math.abs(t.amount))}</option>{/each}
+		</select></label>
+		<p class="hint">The app counts on from this day. It finds the payments in your bank by the payee of that payment, the account and the amount.</p>
 		{#if error}<p class="err" role="alert">{error}</p>{/if}
 	</form>
 	{#snippet foot()}<Button kind="quiet" onclick={onclose}>Cancel</Button><Button kind="main" type="submit" form="rec-form" {busy} disabled={store.offline}>{series ? 'Save' : 'Add'}</Button>{/snippet}
@@ -55,6 +78,7 @@
 <style>
 	form { display: grid; gap: 14px; }
 	label, .f { display: grid; gap: 6px; color: var(--dim-1); font-size: 13px; font-weight: 600; }
+	select { min-height: 44px; padding: 0 10px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; }
 	input, .f :global(.day > input) { min-height: 44px; padding: 0 12px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; font-weight: 500; }
 	input:focus-visible, .f :global(.day > input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 	fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
