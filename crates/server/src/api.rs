@@ -866,11 +866,16 @@ pub async fn push_test(State(st): State<AppState>, db: UserDb) -> ApiResult<Json
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    f.plan.push(crate::remind::Due {
+    let d = crate::remind::Due {
         at: now,
         tag: format!("test:{now}"),
         text: "Pennywise reminders work on this device.".into(),
+    };
+    // At once, not at the next round of the sender.
+    tokio::task::spawn_blocking(move || {
+        crate::remind::send(&st, &mut f, &d);
+        f.sent.push(d.tag);
+        crate::remind::save(&st, &id, &f);
     });
-    crate::remind::save(&st, &id, &f);
     Ok(Json(json!({ "ok": true })))
 }

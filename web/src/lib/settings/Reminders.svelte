@@ -57,7 +57,7 @@
 	}
 	async function test() {
 		await p2('/push/test', { body: {} }).catch((e) => store.toast((e as Error).message, 'debit'));
-		store.toast('A test comes in up to 5 minutes.', '');
+		store.toast('A test is on its way.', '');
 	}
 </script>
 
