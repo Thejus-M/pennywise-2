@@ -761,8 +761,8 @@ pub fn series(conn: &Connection, today: Date) -> crate::Result<Vec<SeriesView>> 
                 txn_ids: vec![h.txn_id.clone()],
             });
         }
-        s.hits.sort_by(|a, b| b.booked_on.cmp(&a.booked_on));
     }
+    one_per_due_day(&mut out, &all_picks);
     for s in &mut out {
         let c = Cadence::parse(&s.cadence).unwrap_or(Cadence::Monthly);
         s.monthly_minor = c.monthly(s.amount_minor);
@@ -835,6 +835,58 @@ pub fn series(conn: &Connection, today: Date) -> crate::Result<Vec<SeriesView>> 
             .then_with(|| a.next_on.cmp(&b.next_on))
     });
     Ok(out)
+}
+
+/// One payment for each due day of a series, and one series for each payment. Several plans of one
+/// amount with one payee (SIPs through one clearing house) would else each count every one of them:
+/// each due day takes the payment nearest to it (then the nearest amount), the user's own yes first.
+fn one_per_due_day(out: &mut [SeriesView], picks: &std::collections::HashMap<String, Picks>) {
+    // (score, series, due day, payment): lower is better.
+    let mut all: Vec<((i64, i64), usize, i64, Hit)> = vec![];
+    for (i, s) in out.iter().enumerate() {
+        let (Some(start), Some(c)) = (Date::parse(&s.start_on), Cadence::parse(&s.cadence)) else {
+            continue;
+        };
+        let yes = picks.get(&s.id);
+        for h in &s.hits {
+            let Some(d) = Date::parse(&h.booked_on) else {
+                continue;
+            };
+            // The due day nearest to the payment.
+            let k0 = (start.days_until(d) / c.days().max(1)).max(0);
+            let best = (k0.saturating_sub(1)..=k0 + 1)
+                .filter_map(|k| core::nth(start, c, k).map(|due| (k, due.days_until(d).abs())))
+                .min_by_key(|x| x.1);
+            let Some((k, gap)) = best else { continue };
+            if gap > c.days() / 2 + c.slack() {
+                continue;
+            }
+            let off = (h.amount_minor - s.amount_minor).abs();
+            let sure = yes.is_some_and(|p| p.yes.contains(&h.txn_id));
+            all.push(((if sure { -1 } else { gap }, off), i, k, h.clone()));
+        }
+    }
+    all.sort_by_key(|x| x.0);
+    let mut taken_due = std::collections::HashSet::new();
+    let mut taken_txn = std::collections::HashSet::new();
+    let mut keep: Vec<Vec<Hit>> = vec![vec![]; out.len()];
+    for (_, i, k, h) in all {
+        if taken_due.contains(&(i, k)) || taken_txn.contains(&h.txn_id) {
+            continue;
+        }
+        taken_due.insert((i, k));
+        taken_txn.insert(h.txn_id.clone());
+        keep[i].push(h);
+    }
+    for (s, mut hits) in out.iter_mut().zip(keep) {
+        hits.sort_by(|a, b| b.booked_on.cmp(&a.booked_on));
+        s.hits = hits;
+        // A question about a payment that counts for another plan now is no question.
+        s.asks.retain_mut(|a| {
+            a.txn_ids.retain(|t| !taken_txn.contains(t));
+            !a.txn_ids.is_empty()
+        });
+    }
 }
 
 /// Series found in the bank lines that are not tracked or dismissed yet.
