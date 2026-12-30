@@ -777,7 +777,7 @@ fn save_in(
                  ON CONFLICT (txn_id) DO UPDATE SET \
                  category_id = CASE WHEN excluded.category_id IS NULL AND excluded.suggest IS NOT NULL THEN NULL \
                    ELSE coalesce(excluded.category_id, category_id) END, \
-                 reason = CASE WHEN excluded.category_id IS NULL AND excluded.suggest IS NULL THEN coalesce(reason, '') ELSE excluded.reason END, \
+                 reason = CASE WHEN excluded.category_id IS NULL AND excluded.suggest IS NULL AND category_id IS NOT NULL THEN coalesce(reason, '') ELSE excluded.reason END, \
                  created_at = CASE WHEN excluded.category_id IS NULL THEN created_at ELSE excluded.created_at END, \
                  model = CASE WHEN excluded.category_id IS NULL AND model = '{PAST}' THEN model ELSE excluded.model END, \
                  over = excluded.over, note_seen = excluded.note_seen, facts_seen = excluded.facts_seen, \
@@ -797,8 +797,10 @@ pub fn dismiss(conn: &Connection, ids: &[String]) -> crate::Result<()> {
     let tx = crate::db::write_tx(conn)?;
     for id in ids {
         tx.execute(
-            "UPDATE category_guess SET rejected = json_insert(rejected, '$[#]', category_id), category_id = NULL \
-             WHERE txn_id = ?1 AND category_id IS NOT NULL",
+            "UPDATE category_guess SET rejected = CASE WHEN category_id IS NULL THEN rejected \
+               ELSE json_insert(rejected, '$[#]', category_id) END, \
+             reason = CASE WHEN category_id IS NULL THEN '' ELSE reason END, category_id = NULL, suggest = NULL \
+             WHERE txn_id = ?1 AND (category_id IS NOT NULL OR suggest IS NOT NULL)",
             [id],
         )?;
     }
@@ -941,7 +943,8 @@ pub fn of_txn(conn: &Connection, txn_id: &str) -> crate::Result<Option<Guess>> {
 pub fn reasons(conn: &Connection) -> crate::Result<Value> {
     let mut st = conn.prepare(
         "SELECT g.txn_id, g.reason FROM category_guess g JOIN d_txn d ON d.txn_id = g.txn_id AND d.line_no = 0 \
-         WHERE g.category_id = d.category_id AND g.reason <> '' AND (d.cat_source <> 'guess' OR d.reviewed) \
+         WHERE g.reason <> '' AND (g.category_id = d.category_id AND (d.cat_source <> 'guess' OR d.reviewed) \
+           OR g.category_id IS NULL AND g.suggest IS NULL AND g.rejected = '[]' AND d.category_id IS NULL) \
          ORDER BY d.booked_on DESC LIMIT 2000",
     )?;
     let rows = st

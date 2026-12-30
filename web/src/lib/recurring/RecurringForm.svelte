@@ -28,12 +28,27 @@
 	].filter((a, i, all) => a.id && all.findIndex((b) => b.id === a.id) === i));
 	/** "SBI savings ••5505": the last four once, also when the name has them already. */
 	const withLast4 = (name: string, last4?: string) => (!last4 || name.includes(last4) ? name : `${name} ••${last4}`);
+	// Its payments: only the ones that fit what the form says, the best first.
+	const COMMON = new Set(['fund', 'funds', 'direct', 'growth', 'plan', 'regular', 'option', 'india', 'the', 'and', 'sip', 'mutual', 'equity', 'equities', 'monthly', 'payment', 'bill', 'limited', 'ltd', 'private', 'pvt', 'upi']);
+	const words = $derived(name.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 3 && !COMMON.has(w)));
 	const like = $derived.by(() => {
 		const want = parseAmount(amount) ?? 0;
 		return store.transactions
-			.filter((t: any) => (t.amount < 0) === out && (!want || Math.abs(Math.abs(t.amount) - want) <= want * 0.4))
-			.slice(0, 40);
+			.filter((t: any) => (t.amount < 0) === out && (!acct || t.accountId === acct) && (!want || Math.abs(Math.abs(t.amount) - want) <= want * 0.4))
+			.map((t: any) => {
+				const text = `${t.merchant ?? ''} ${t.counterparty ?? ''} ${M.transactionDisplayName(t, store.merchantNames)}`.toLowerCase();
+				const hit = words.filter((w) => text.includes(w)).length;
+				const off = want ? Math.abs(Math.abs(t.amount) - want) / want : 0;
+				return { t, hit, off };
+			})
+			// A name word, or the amount near enough: never a far one that only shares the account.
+			.filter((x: any) => x.hit > 0 || x.off <= 0.02)
+			.sort((a: any, b: any) => b.hit - a.hit || a.off - b.off || String(b.t.date).localeCompare(String(a.t.date)))
+			.map((x: any) => x.t)
+			.slice(0, 30);
 	});
+	let all = $state(false);
+	const acctOf = (id: string) => accounts.find((a) => a.id === id);
 	function pickLink(id: string) {
 		link = id;
 		const t = store.transactions.find((x: any) => x.id === id);
@@ -73,10 +88,21 @@
 				{#each accounts as a (a.id)}<button type="button" class="acct" aria-pressed={acct === a.id} onclick={() => (acct = a.id)}><BankMark bank={a.bank} size={13} />{a.label}</button>{/each}
 			</div>
 		</fieldset>
-		<label>Its payment<select value={link} onchange={(e) => pickLink((e.currentTarget as HTMLSelectElement).value)}>
-			<option value="">{series?.p2?.payee_id ? 'Keep the payee it follows' : 'Pick one payment of it'}</option>
-			{#each like as t (t.id)}<option value={t.id}>{M.formatDate(t.date)} · {M.transactionDisplayName(t, store.merchantNames)} · ₹{M.formatGrouped(Math.abs(t.amount))}</option>{/each}
-		</select></label>
+		<fieldset><legend>Its payment</legend>
+			{#if like.length}
+				<ul class="pays">
+					{#each all ? like : like.slice(0, 5) as t (t.id)}{@const a = acctOf(t.accountId)}
+						<li><button type="button" class="pay" aria-pressed={link === t.id} onclick={() => (link === t.id ? (link = '') : pickLink(t.id))}>
+							<span class="logo"><BankMark bank={a?.bank ?? t.bank} size={16} /></span>
+							<span class="what"><b>{M.transactionDisplayName(t, store.merchantNames)}</b><small>{M.formatDate(t.date)}{#if a}{` · ${a.label}`}{/if}</small></span>
+							<span class="amt num">₹{M.formatGrouped(Math.abs(t.amount))}</span>
+							<span class="tick" aria-hidden="true">{#if link === t.id}✓{/if}</span>
+						</button></li>
+					{/each}
+				</ul>
+				{#if like.length > 5 && !all}<Button small kind="quiet" onclick={() => (all = true)}>Show {like.length - 5} more</Button>{/if}
+			{:else}<p class="hint">No payment fits this name, amount and account yet.{#if series?.p2?.payee_id} It keeps the payee it follows.{/if}</p>{/if}
+		</fieldset>
 		<p class="hint">The app counts on from this day. It finds the payments in your bank by the payee of that payment, the account and the amount.</p>
 		{#if error}<p class="err" role="alert">{error}</p>{/if}
 	</form>
@@ -86,7 +112,6 @@
 <style>
 	form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 	label, .f { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; color: var(--dim-1); font-size: 13px; font-weight: 600; }
-	select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; text-overflow: ellipsis; min-height: 44px; padding: 0 10px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; }
 	input { width: 100%; min-width: 0; box-sizing: border-box; }
 	input, .f :global(.day > input) { min-height: 44px; padding: 0 12px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; font-weight: 500; }
 	input:focus-visible, .f :global(.day > input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
@@ -96,6 +121,15 @@
 	.seg button { min-height: 44px; border-radius: var(--r-md); background: var(--chip); font-size: 14px; font-weight: 600; }
 	.seg button[aria-pressed='true'] { background: var(--accent-container); color: var(--accent-text); }
 	.accts { display: flex; flex-wrap: wrap; gap: 6px; }
+	.pays { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; }
+	.pay { width: 100%; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto 18px; align-items: center; gap: 10px; min-height: 56px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--r-md); background: var(--chip); color: var(--fg); font: inherit; text-align: left; }
+	.pay[aria-pressed='true'] { background: var(--accent-container); border-color: var(--accent); }
+	.logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface); }
+	.what { display: grid; min-width: 0; }
+	.what b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
+	.what small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim-1); font-size: 12px; }
+	.amt { font-size: 14px; font-weight: 600; }
+	.tick { color: var(--accent-text); font-weight: 700; }
 	.acct { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 999px; background: var(--chip); color: var(--fg); font: inherit; font-size: 14px; font-weight: 600; }
 	.acct[aria-pressed='true'] { background: var(--accent-container); color: var(--accent-text); }
 	.hint { margin: 0; color: var(--dim-2); font-size: 13px; }

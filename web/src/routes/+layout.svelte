@@ -2,6 +2,7 @@
 	import '#lib/tokens.css';
 	import { onDestroy, onMount } from 'svelte';
 	import { startTouch } from '#lib/touch.ts';
+	import { report } from '#lib/fault.ts';
 	import { version } from '$app/env';
 	import { afterNavigate } from '$app/navigation';
 	import { reduced } from '#lib/motion.ts';
@@ -179,6 +180,17 @@
 	let hiding = $state(false);
 
 	onMount(startTouch);
+	// A phone has no console: a fault of the page goes to the server's log, without any data.
+	onMount(() => {
+		const err = (e: ErrorEvent) => report(e.error ?? e.message);
+		const rej = (e: PromiseRejectionEvent) => report(e.reason);
+		addEventListener('error', err);
+		addEventListener('unhandledrejection', rej);
+		return () => {
+			removeEventListener('error', err);
+			removeEventListener('unhandledrejection', rej);
+		};
+	});
 	onMount(() => {
 		// The installed app on a phone stays upright (an older installation still says it may turn).
 		const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };

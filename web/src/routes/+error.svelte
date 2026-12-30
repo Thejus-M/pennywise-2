@@ -3,7 +3,11 @@
 	import { page } from '$app/state';
 	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
+	import { report } from '#lib/fault.ts';
 	const missing = $derived(page.status === 404);
+	$effect(() => {
+		if (!missing) report(page.error?.message ?? 'page error');
+	});
 </script>
 
 <svelte:head><title>{missing ? 'Not found' : 'Error'} · pennywise</title></svelte:head>
