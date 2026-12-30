@@ -59,19 +59,21 @@
 		else { a.href = 'data:text/plain;charset=utf-8,' + encodeURIComponent(text); a.download = file.replace('.png', '.txt'); }
 		a.click();
 	}
+	/** Nobody shares the bill: no choice of whose part. */
+	const alone = $derived(m.people.every((p) => p.you));
 	const ini = (n: string) => (n === 'You' ? 'Me' : personInitials(n));
 </script>
 
-<Sheet title="Share split" sub={who ? `${who}'s part · ${money(personPart(m, who).total)}` : `Everyone · ${money(m.paid)}`} {onclose}>
+<Sheet title={alone ? 'Share bill' : 'Share split'} sub={who ? `${who}'s part · ${money(personPart(m, who).total)}` : `${alone ? 'Bill' : 'Everyone'} · ${money(m.paid)}`} {onclose}>
 	{#if onsave}<div class="un"><span>This split is not saved yet.</span><Button small onclick={onsave}>Save first</Button></div>{/if}
-	<div class="who" role="group" aria-label="Whose part">
+	{#if !alone}<div class="who" role="group" aria-label="Whose part">
 		<button class="w" class:on={!who} onclick={() => (who = '')}><span class="av all">All</span><span>Everyone</span></button>
 		{#each m.people.filter((p) => !p.you) as p (p.name)}
 			<button class="w" class:on={who === p.name} onclick={() => (who = p.name)} title={p.name}>
 				<span class="av" style="--c:{splitColor(p.name, m.order)}">{ini(p.name)}</span><span>{p.name.split(' ')[0]}</span>
 			</button>
 		{/each}
-	</div>
+	</div>{/if}
 	<div class="how"><Segment full label="Share as" value={as} onpick={(v) => (as = v)} options={[{ id: 'image', label: 'Image' }, { id: 'text', label: 'Text' }]} /></div>
 	{#if as === 'image'}
 		<div class="prev">{#if url}<img src={url} alt="The split, ready to share" />{:else}<span class="hint" role="status">{failed ? 'Could not draw the picture. Share the text.' : 'Drawing…'}</span>{/if}</div>

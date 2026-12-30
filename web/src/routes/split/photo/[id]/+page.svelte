@@ -22,7 +22,7 @@
 	import { personInitials, splitColor } from '#lib/split/maths.ts';
 	import { isoDay, money as r } from '#lib/format.ts';
 	import { leaveGuard } from '#lib/leave.ts';
-	import { fits } from '#lib/read/items.ts';
+	import { fits, sumCheck } from '#lib/read/items.ts';
 	import { looks } from '#lib/read/looks.svelte.ts';
 	import { splits } from '#lib/read/splits.svelte.ts';
 	import { carry, extrasOf, picksOf, type Held } from '#lib/read/carry.ts';
@@ -39,6 +39,9 @@
 
 	// The photo beside the items, to check them: the one on this device first, else the server's copy.
 	let pic = $state(''), showPic = $state(false);
+	// The user has the paper bill in hand: the photo can go away, and stays away on this device.
+	let noPic = $state(typeof localStorage !== 'undefined' && localStorage.getItem('pw-split-no-photo') === '1');
+	const setNoPic = (v: boolean) => { noPic = v; try { localStorage.setItem('pw-split-no-photo', v ? '1' : '0'); } catch { /* private mode */ } };
 	$effect(() => {
 		const key = id, online = !store.offline && !!store.receipts.find((x: any) => x.id === key); // eslint-disable-line @typescript-eslint/no-explicit-any
 		let url = '', gone = false;
@@ -113,6 +116,8 @@
 	const rest = $derived(Math.round((h.total - sum) * 100) / 100);
 	/** The bill prints a sum of its items, and what was found is not it. */
 	const billTax = $derived(billExtras({ taxes: bill?.taxes }).reduce((a, x) => a + x.amount, 0));
+	/** The arithmetic of the bill: each line, the items, tax and the total. */
+	const check = $derived(from === 'bill' && !bill?.items?.length ? null : sumCheck(h.lines as never, h.total, look?.paper?.sub ?? null, look?.paper?.tax ?? billTax));
 	const missing = $derived.by(() => {
 		const p = look?.paper;
 		if (from !== 'here' || !p) return 0;
@@ -189,7 +194,10 @@
 		{#if look?.state === 'wait' || look?.state === 'read'}<EmptyState title="Reading the bill" text="The items show here in a few seconds." />
 		{:else}<EmptyState title="No items to split yet" text={look?.why || 'The items show here after the photo is read.'}><Button href="/receipts">Back to Receipts</Button></EmptyState>{/if}
 	{:else}
-		{#if pic}
+		{#if pic && noPic}
+			<button class="showpic" onclick={() => setNoPic(false)}><Icon name="eye" size={16} /> Show the photo</button>
+		{:else if pic}
+			<div class="pichead"><button class="hidepic" onclick={() => setNoPic(true)}><Icon name="eyeoff" size={16} /> Hide photo</button></div>
 			<button class="pic" class:big={showPic} onclick={() => (showPic = !showPic)} aria-label={showPic ? 'Make the photo small' : 'Show the photo bigger'}><img src={pic} alt="The bill" /></button>
 		{/if}
 		{#if from === 'bill' && splits.at[id]}
@@ -239,6 +247,21 @@
 		{/if}
 
 		<div class="extras"><ExtrasHow extras={rest} tax={look?.paper?.tax ?? billTax} mode={h.draft.extras?.mode ?? 'equal'} people={res?.sharing?.length ?? 0} onpick={(m) => (h.draft = S.setExtras(h.draft, m))} /></div>
+
+		{#if check}
+			<details class="check" class:bad={!check.ok}>
+				<summary><Icon name={check.ok ? 'check' : 'warning'} size={16} /> {check.ok ? 'The sums are right' : 'Check the sums'}</summary>
+				<dl>
+					{#each check.bad as b (b.line)}<div class="warn"><dt>{b.description}: count × rate is {r(b.want)}</dt><dd class="num">{r(b.got)}</dd></div>{/each}
+					<div><dt>Items ({h.lines.length})</dt><dd class="num">{r(check.items)}</dd></div>
+					{#if check.subOff != null}<div class:warn={Math.abs(check.subOff) >= 0.06}><dt>{Math.abs(check.subOff) < 0.06 ? 'Same as the bill\'s own sum ✓' : 'The bill\'s own sum is ' + r(check.items + check.subOff)}</dt><dd class="num">{Math.abs(check.subOff) < 0.06 ? '' : r(check.subOff)}</dd></div>{/if}
+					{#if check.taxIn}<div><dt>Tax is in the prices (only shown)</dt><dd class="num">{r(look?.paper?.tax ?? billTax)}</dd></div>
+					{:else if check.tax}<div><dt>+ Tax</dt><dd class="num">{r(check.tax)}</dd></div>{/if}
+					{#if Math.abs(check.other) >= 0.01}<div class:warn={Math.abs(check.other) >= 1}><dt>{Math.abs(check.other) < 1 ? 'Rounding' : check.other > 0 ? 'Charges or an item not found' : 'Discount'}</dt><dd class="num">{check.other > 0 ? '+' : ''}{r(check.other)}</dd></div>{/if}
+					<div class="total"><dt>= Total paid</dt><dd class="num">{r(check.total)}</dd></div>
+				</dl>
+			</details>
+		{/if}
 
 		<dl class="sums">
 			{#if missing > 0}<div class="warn"><dt>Not found on the photo</dt><dd class="num">{r(missing)}</dd></div>{/if}
@@ -312,4 +335,16 @@
 	.pic img { width: 100%; height: 100%; max-height: 9rem; object-fit: cover; object-position: top; display: block; }
 	.pic.big { max-height: none; cursor: zoom-out; }
 	.pic.big img { max-height: 80vh; object-fit: contain; }
+	.pichead { display: flex; justify-content: flex-end; }
+	.hidepic, .showpic { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: var(--r-md); color: var(--dim-1); font-size: 13px; font-weight: 600; }
+	.showpic { margin-block-end: 0.5rem; }
+	.check { margin-block: 0.75rem; padding: 10px 12px; border-radius: var(--r-lg); background: var(--raised); }
+	.check summary { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 650; color: var(--credit); cursor: pointer; }
+	.check.bad summary { color: var(--pending); }
+	.check dl { margin: 8px 0 0; display: grid; gap: 4px; font-size: 13px; }
+	.check dl div { display: flex; justify-content: space-between; gap: 8px; }
+	.check dt { color: var(--dim-1); }
+	.check dd { margin: 0; }
+	.check .warn dt, .check .warn dd { color: var(--pending); }
+	.check .total { border-top: 1px solid var(--hairline); padding-top: 4px; font-weight: 650; }
 </style>

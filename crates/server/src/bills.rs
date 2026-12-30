@@ -314,8 +314,21 @@ pub struct UploadQuery {
 /// What the app says about the file, for "Photo info": percent-encoded JSON in a header, because a name in
 /// the address could end in the log of a proxy. Not usable: left out, the photo counts.
 fn came(h: &HeaderMap) -> photo_fact::Came {
-    h.get("x-pw-photo")
-        .filter(|v| v.len() <= 4096)
+    header_json(h, "x-pw-photo", 4096).unwrap_or_default()
+}
+
+/// The items the device read on the photo (`x-pw-items`, JSON in percent encoding).
+fn seen(h: &HeaderMap) -> Value {
+    header_json(h, "x-pw-items", 16_384).unwrap_or(Value::Null)
+}
+
+fn header_json<T: serde::de::DeserializeOwned>(
+    h: &HeaderMap,
+    name: &str,
+    most: usize,
+) -> Option<T> {
+    h.get(name)
+        .filter(|v| v.len() <= most)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| {
             let mut out = Vec::with_capacity(s.len());
@@ -330,7 +343,6 @@ fn came(h: &HeaderMap) -> photo_fact::Came {
             }
             serde_json::from_slice(&out).ok()
         })
-        .unwrap_or_default()
 }
 
 /// `POST /api/v1/bills`: the body is the photo itself.
@@ -342,6 +354,7 @@ pub async fn upload(
     body: Body,
 ) -> ApiResult<Json<Value>> {
     let mut came = came(&headers);
+    let seen = seen(&headers);
     if q.read == Some(0) {
         came.way = Some("import".into());
     }
@@ -383,7 +396,7 @@ pub async fn upload(
             let r = UserDb::server_cmd(
                 v,
                 "bill.add",
-                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn, "taken": own.clone().or(q.taken), "taken_weak": own.is_none() && q.weak == Some(1) }),
+                &json!({ "blob_id": blob, "mime": mime, "txn_id": q.txn, "taken": own.clone().or(q.taken), "taken_weak": own.is_none() && q.weak == Some(1), "seen": if seen.is_array() { seen.clone() } else { json!([]) } }),
             )?;
             let id = r["id"].as_str().unwrap_or_default().to_string();
             if let Some(main) = q.page_of {
@@ -1279,7 +1292,7 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         return Err(HERE_ALREADY.into());
     }
     let id2 = id.to_string();
-    let (photo, cats, kind, taken, weak, turn) = db
+    let (photo, cats, kind, taken, weak, turn, seen) = db
         .with(move |v| {
             let p = bill::photo(&v.main, &v.blobs, &id2)?.ok_or_else(ApiError::not_found)?;
             let kind = pennywise_store::bill_kind::chosen(&v.main, &id2)?;
@@ -1291,6 +1304,11 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(pennywise_store::Error::from)?;
+            let seen: Option<String> = v
+                .main
+                .query_row("SELECT json_extract(details, '$.seen') FROM bill WHERE id = ?1", [&id2], |r| r.get(0))
+                .map_err(pennywise_store::Error::from)?;
+            let seen: Value = seen.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
             let turn = match photo_turn::blob(&v.main, &id2)? {
                 Some(b) => photo_turn::chosen(&v.blobs, &b)?,
                 None => None,
@@ -1302,6 +1320,7 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
                 taken,
                 weak,
                 turn,
+                seen,
             ))
         })
         .await
@@ -1312,7 +1331,7 @@ async fn read_one(st: &AppState, db: &UserDb, id: &str) -> Result<Value, String>
         _ => "bill.jpg",
     };
     let mut req = json!({
-        "t": "read", "name": ext, "categories": cats, "kind": kind, "taken": taken, "weak": weak, "turn": turn, "hold": true,
+        "t": "read", "name": ext, "categories": cats, "kind": kind, "taken": taken, "weak": weak, "turn": turn, "hold": true, "seen": seen,
         "image_b64": data_encoding::BASE64.encode(&photo.1),
     })
     .to_string();

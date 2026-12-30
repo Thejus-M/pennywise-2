@@ -107,6 +107,17 @@ pub struct Add {
     /// That is only the date of the file, which a download changes.
     #[serde(default)]
     pub taken_weak: bool,
+    /// The items this device read on the photo before it came (names as the user split them):
+    /// the reader is told, so that one item keeps one name.
+    #[serde(default)]
+    pub seen: Vec<Seen>,
+}
+
+/// One line that the device read: its name and amount.
+#[derive(Debug, Deserialize, serde::Serialize)]
+pub struct Seen {
+    pub d: String,
+    pub a: f64,
 }
 
 fn live_txn(tx: &Transaction, id: &str) -> R<()> {
@@ -138,14 +149,28 @@ pub fn add(tx: &Transaction, a: &Add) -> R<Value> {
         Some(_) => ("linked", Some("user")),
         None => ("none", None),
     };
-    let details = a
+    let mut d = serde_json::Map::new();
+    if let Some(t) = a
         .taken
         .as_deref()
         .filter(|t| t.get(..10).and_then(Date::parse).is_some())
-        .map(|t| match a.taken_weak {
-            true => json!({ "taken": t, "taken_weak": true }).to_string(),
-            false => json!({ "taken": t }).to_string(),
-        });
+    {
+        d.insert("taken".into(), json!(t));
+        if a.taken_weak {
+            d.insert("taken_weak".into(), json!(true));
+        }
+    }
+    let seen: Vec<Value> = a
+        .seen
+        .iter()
+        .filter(|s| s.a.is_finite() && !s.d.trim().is_empty())
+        .take(80)
+        .map(|s| json!({ "d": s.d.trim().chars().take(80).collect::<String>(), "a": s.a }))
+        .collect();
+    if !seen.is_empty() {
+        d.insert("seen".into(), Value::Array(seen));
+    }
+    let details = (!d.is_empty()).then(|| Value::Object(d).to_string());
     tx.execute(
         &format!(
             "INSERT INTO bill (id, blob_id, mime, state, txn_id, link_state, certainty, source, details, created_at, updated_at) \

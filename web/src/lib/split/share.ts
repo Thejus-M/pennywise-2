@@ -138,6 +138,8 @@ export function shareText(m: ShareModel, person?: string): string {
 		out.push('', `Total: ${money(p.total)}${p.settled ? ' (paid back, thanks!)' : ''}`);
 		return out.join('\n');
 	}
+	// Nobody shares it: only the bill.
+	const alone = m.people.every((p) => p.you);
 	const out = [head, '', 'Items'];
 	for (const l of m.lines) {
 		const same = l.shares.length > 1 && l.shares.every((x) => Math.abs(x.amount - l.shares[0].amount) < 0.005);
@@ -145,6 +147,7 @@ export function shareText(m: ShareModel, person?: string): string {
 		out.push(`• ${l.description} ${money(l.amount)}${sharedBy(l.shares.length)}${who && ' — ' + who}`);
 	}
 	if (Math.abs(m.extras) >= 0.01) out.push(`• ${m.extras < 0 ? 'Discount' : 'Tax and charges'} ${money(m.extras)}${extrasBy(m)}${partsText(m.extrasParts)}`);
+	if (alone) return out.join('\n');
 	out.push('', 'Totals');
 	for (const p of m.people) out.push(`${nameOf(p.name)}: ${money(p.total)}${p.you ? '' : p.settled ? ' ✓ paid' : ''}`);
 	const owed = m.people.filter((p) => !p.you && !p.settled).reduce((a, p) => a + p.total, 0);
@@ -191,7 +194,7 @@ export async function shareImage(m: ShareModel, person?: string): Promise<Blob> 
 	// header
 	rows.push({ h: 96, draw: (c, y) => {
 		c.textBaseline = 'alphabetic';
-		c.fillStyle = T.dim; c.font = font(600, 13); c.fillText(one ? `${nameOf(person!)}'s part` : 'Split bill', PAD, y + 28);
+		c.fillStyle = T.dim; c.font = font(600, 13); c.fillText(one ? `${nameOf(person!)}'s part` : m.people.every((p) => p.you) ? 'Bill' : 'Split bill', PAD, y + 28);
 		c.fillStyle = T.fg; c.font = font(700, 26); c.fillText(ell(c, m.merchant, font(700, 26), W - PAD * 2 - 170), PAD, y + 62);
 		c.fillStyle = T.dim; c.font = font(400, 14); c.fillText(m.date, PAD, y + 84);
 		const big = one ? money(one.total) : money(m.paid);
@@ -249,7 +252,7 @@ export async function shareImage(m: ShareModel, person?: string): Promise<Blob> 
 	rule();
 
 	// totals per person
-	const ppl = one ? m.people.filter((p) => p.name === person) : m.people;
+	const ppl = one ? m.people.filter((p) => p.name === person) : m.people.every((p) => p.you) ? [] : m.people;
 	for (const p of ppl) {
 		rows.push({ h: 38, draw: (c, y) => {
 			c.fillStyle = color(p.name);
@@ -263,7 +266,7 @@ export async function shareImage(m: ShareModel, person?: string): Promise<Blob> 
 			c.textAlign = 'left';
 		} });
 	}
-	rows.push({ h: 40, draw: (c, y) => { c.fillStyle = T.dim; c.font = font(400, 11); c.textBaseline = 'alphabetic'; c.fillText('Split with pennywise', PAD, y + 28); } });
+	rows.push({ h: 40, draw: (c, y) => { c.fillStyle = T.dim; c.font = font(400, 11); c.textBaseline = 'alphabetic'; c.fillText(m.people.every((p) => p.you) ? 'Shared from pennywise' : 'Split with pennywise', PAD, y + 28); } });
 
 	const H = rows.reduce((a, r) => a + r.h, 0) + 24;
 	const cv = document.createElement('canvas');
