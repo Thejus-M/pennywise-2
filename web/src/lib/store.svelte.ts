@@ -775,7 +775,7 @@ class Store {
 
 	/** Applies `patch` to the snapshot at once, then runs the command. A
 	 *  failed write reloads the real snapshot, which undoes the patch. */
-	async write(args: string[], patch?: (s: Any) => Any): Promise<{ cmd?: string; payments?: number } | null> {
+	async write(args: string[], patch?: (s: Any) => Any): Promise<{ cmd?: string; payments?: number; cmds?: string[] } | null> {
 		if (this.offline) {
 			// With Retry: a text typed in a field that has closed is not lost.
 			this.toast('Needs the server. Try again when it is back.', 'debit', () => this.write(args, patch), 'offline:' + args.slice(0, 2).join(' '));
@@ -1074,18 +1074,22 @@ class Store {
 		const done = await this.write(['category-new', name.trim(), parent, icon, income ? 'income' : 'expense']);
 		if (!done) return false;
 		await this.refresh(true);
+		this.toast(`Added ${parent ? `${parent} › ${name.trim()}` : name.trim()}.`, 'credit', undefined, 'category-new', this.back(...(done.cmds ?? [])));
 		return this.categories.some((c: Any) => (parent ? c.name === parent && (c.subcategories ?? []).includes(name.trim()) : c.name === name.trim()));
 	}
-	/** Yes to the model's new category: make it (with its icon), and file this payment under it. */
+	/** Yes to the model's new category: make it (with its subcategory and icons), and file this payment under it. Undo takes it all back. */
 	async newAiCategory(t: Any) {
 		const n = t.ai?.suggest;
 		if (!n) return;
-		const icon = hasIcon(n.icon) ? n.icon : guessIcon(n.parent ? n.subcategory : n.category);
-		const done = await this.write(['ai-new-category', t.id, n.category, n.parent ? n.subcategory : '', icon, Number(t.amount) > 0 ? 'income' : 'expense']);
+		const sub = n.subcategory || '';
+		const icon = hasIcon(n.icon) ? n.icon : guessIcon(sub || n.category);
+		const topIcon = hasIcon(n.category_icon) ? n.category_icon : guessIcon(n.category);
+		const done = await this.write(['ai-new-category', t.id, n.category, sub, icon, Number(t.amount) > 0 ? 'income' : 'expense', topIcon]);
 		if (!done) return;
 		await this.refresh(true);
-		this.toast(`Added ${n.parent ? `${n.category} › ${n.subcategory}` : n.category}.`, 'credit');
+		this.toast(`Added ${sub ? `${n.category} › ${sub}` : n.category}.`, 'credit', undefined, 'ai-new', this.back(...(done.cmds ?? [done.cmd])));
 	}
+
 	/** No: a category the model gave goes; one it wanted to change stays. */
 	async rejectAi(id: string) {
 		const t = this.transactions.find((x: Any) => x.id === id);

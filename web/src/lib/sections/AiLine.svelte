@@ -12,8 +12,8 @@
 	const own = (e: Event) => e.stopPropagation();
 	const n = $derived(t.ai.suggest);
 	const listed = $derived(!!t.ai.category);
-	const nName = $derived(n ? (n.parent ? `${n.category} › ${n.subcategory}` : n.category) : '');
-	const nGlyph = $derived(n ? (hasIcon(n.icon) ? n.icon : guessIcon(n.parent ? n.subcategory : n.category)) : '');
+	const nName = $derived(n ? (n.subcategory ? `${n.category} › ${n.subcategory}` : n.category) : '');
+	const nGlyph = $derived(n ? (hasIcon(n.icon) ? n.icon : guessIcon(n.subcategory || n.category)) : '');
 	const name = $derived(listed ? (t.ai.subcategory ? `${t.ai.category} › ${t.ai.subcategory}` : t.ai.category) : nName);
 	const glyph = $derived(listed ? M.subcategoryIcon(t.ai.category, t.ai.subcategory, store.categories) || M.categoryIcon(t.ai.category, store.categories) : nGlyph);
 	let adding = $state(false);

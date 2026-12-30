@@ -40,6 +40,35 @@ MAX_ROWS = 200
 REASON_MAX = 120
 HISTORY_MAX = 8
 
+# The icons the app can draw (web/src/lib/p2/catIconNodes.json; a test keeps them the same).
+ICONS = frozenset(
+    (
+        "alarm-clock-check anchor app-window apple armchair arrow-down-left arrow-left-right "
+        "arrow-up-right award baby badge-check badge-indian-rupee badge-percent banknote "
+        "banknote-arrow-down banknote-arrow-up bed-double beef bell biceps-flexed bird blocks book-open "
+        "bookmark bot briefcase briefcase-business brush-cleaning building building-complex bus "
+        "calculator calendar-check calendar-clock calendar-days calendar-sync camera car car-front "
+        "car-taxi-front cat chart-candlestick chart-line chart-no-axes-combined chef-hat circle-check "
+        "circle-dollar-sign circle-ellipsis circle-plus circle-question-mark clapperboard "
+        "clock-exclamation-point cloud coffee cog coins compass cookie cooking-pot credit-card croissant "
+        "cross dog droplets dumbbell egg-fried face-slightly-smiling feather file-check file-spreadsheet "
+        "file-text film fish flag flame flame-kindling flask-conical flower-2 footprints fuel gamepad-2 "
+        "gauge gavel gem gift glasses globe graduation-cap hammer hand-coins hand-heart hand-helping "
+        "handshake headphones heart heart-handshake heart-pulse hospital hourglass house house-plug "
+        "ice-cream-cone key key-round lamp landmark laptop laptop-minimal layers layout-grid leaf "
+        "library lightbulb lock lock-keyhole luggage magnet map map-pin medal message-circle-heart "
+        "microscope milestone milk moon mountain newspaper package paintbrush palette party-popper "
+        "percent person-cycling piggy-bank pill pizza plane play plug puzzle qr-code radio "
+        "receipt-indian-rupee receipt-text repeat repeat-2 ribbon rocket rotate-ccw rotate-ccw-clock "
+        "route sandwich satellite-dish scale school scissors scroll shield shield-check "
+        "shield-exclamation-point shield-plus ship shirt shopping-bag shopping-basket shopping-cart "
+        "shovel shower-head smartphone smartphone-nfc snowflake sofa soup sparkles split spray-can "
+        "square-letter-p stamp star stethoscope store sun syringe tag tent ticket tickets-plane "
+        "train-front tree-pine trending-up trophy truck umbrella umbrella-off undo-2 users utensils "
+        "vault volleyball wallet wallet-cards watch wheat wifi wrench zap zap-off "
+    ).split()
+)
+
 SYSTEM = (
     "You label Indian bank payments (UPI, cards, net banking). For each numbered row choose ONE "
     "category and, if it fits, one subcategory, from THESE lists only. A money-out row must use a "
@@ -55,11 +84,14 @@ SYSTEM = (
     "Never give a category listed after \"not\". "
     "For each answer add \"why\": one short sentence (12 words or fewer) that names the clue you used. "
     "If you are not sure, answer \"\" for the category. Never invent a category in \"category\" or \"subcategory\". "
-    "When no listed subcategory fits well, you may add \"new\": a better name for this kind of payment, "
+    "When no listed subcategory fits well, you may add \"new\": a better place for this kind of payment, "
     "{\"category\": a listed category to put it under, or a new top category when none is close, "
-    "\"subcategory\": the new subcategory (or \"\"), \"icon\": one lowercase icon word like wallet, car, pill, "
-    "plane, gift, book, dumbbell, piggy-bank}. Give \"new\" only when it is clearly better. When no listed "
-    "category truly fits, answer \"\" for the category and give \"new\": a wrong category is worse than none. "
+    "\"subcategory\": the new subcategory (always give one, also under a new top category), "
+    "\"icon\": the subcategory's icon, \"category_icon\": the new top category's icon (only for a new one)}. "
+    "Icons are words from the icon list only. Name it the way the lists name things: short, plain words, "
+    "a capital first letter, no bank or shop names, no dates, no amounts. When a listed name is close, use it "
+    "instead of a new one. Never suggest a name listed after \"not\". Give \"new\" only when it is clearly better. "
+    "When no listed category truly fits, answer \"\" for the category and give \"new\": a wrong category is worse than none. "
     "Never pick a category only because one word of the note or the bank text is in its name. "
     "Money put into my own account (opening a savings account, a deposit, FD, RD, a wallet top-up) is "
     "savings or a transfer of mine, never a purchase or a course."
@@ -168,6 +200,8 @@ def row_line(n: int, row: dict) -> str:
     b = bill_text(row.get("bill"))
     if b:
         parts.append(b)
+    if row.get("account"):
+        parts.append(f"from my {clip(str(row['account']).replace('_', ' '), 20)} account" if amount < 0 else f"into my {clip(str(row['account']).replace('_', ' '), 20)} account")
     if row.get("rail") and row["rail"] != "unknown":
         parts.append(f"paid by {clip(row['rail'], 20)}")
     for extra in (when_text(row), history_text(row.get("history"))):
@@ -194,6 +228,7 @@ def build_prompt(rows: list[dict], categories: list[dict], taught=None) -> str:
     shots = taught_lines(taught)
     if shots:
         parts += ["", "Payments the owner already labelled:", shots]
+    parts += ["", "Icon list (for \"new\"): " + " ".join(sorted(ICONS))]
     parts += ["", "Rows:"] + [row_line(i + 1, r) for i, r in enumerate(rows)]
     parts += ["", 'Reply with JSON only: {"results":[{"i":<row number>,"category":"...","subcategory":"...","why":"...","new":null}]}',
               "One result for each row."]
@@ -215,13 +250,14 @@ _ICON = re.compile(r"^[a-z0-9-]{1,30}$")
 
 
 def suggestion(it, categories: list[dict], money_out: bool) -> dict | None:
-    """A new subcategory (under a listed category) or a new top category, with an icon word. None when
+    """A new subcategory, under a listed category or under a new top category, with icon words. None when
     it only names one that is there already."""
     n = it.get("new") if isinstance(it, dict) else None
     if not isinstance(n, dict):
         return None
     cat, sub = clip(n.get("category"), 40), clip(n.get("subcategory"), 40)
     icon = clip(n.get("icon"), 30).lower().replace(" ", "-")
+    top_icon = clip(n.get("category_icon"), 30).lower().replace(" ", "-")
     if not cat:
         return None
     by_name = {c["name"].lower(): c for c in categories}
@@ -232,9 +268,12 @@ def suggestion(it, categories: list[dict], money_out: bool) -> dict | None:
         if sub.lower() in {x.lower() for x in c.get("subcategories") or []}:
             return None
         cat = c["name"]
-    else:
-        sub = ""  # a new top category stands alone
-    return {"category": cat, "subcategory": sub, "parent": c is not None, "icon": icon if _ICON.match(icon) else ""}
+    elif sub.lower() == cat.lower():
+        sub = ""
+    out_ = {"category": cat, "subcategory": sub, "parent": c is not None, "icon": icon if icon in ICONS else ""}
+    if c is None:
+        out_["category_icon"] = top_icon if top_icon in ICONS else ""
+    return out_
 
 
 def reason(text) -> str:
