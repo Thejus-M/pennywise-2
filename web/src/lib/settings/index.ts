@@ -37,6 +37,22 @@ export const PAGES: { href: string; name: string; icon: IconName; help: string; 
 	{ href: '/vehicles', name: 'Vehicles', icon: 'car', help: 'Petrol and costs of each vehicle', words: 'petrol fuel bike car scooter km mileage' },
 	{ href: '/activity', name: 'Activity', icon: 'undo', help: 'Every change, with Undo', words: 'history undo changes log mistake' }
 ];
+/** The main screens and their parts: only for the search (they have their own place in the side bar). */
+export const PLACES: { href: string; name: string; words: string }[] = [
+	{ href: '/', name: 'Home', words: 'overview start dashboard summary' },
+	{ href: '/transactions', name: 'Transactions', words: 'payments spends list upi debit credit search' },
+	{ href: '/bills', name: 'Bills and cards', words: 'credit card due pay statement' },
+	{ href: '/bills#cards', name: 'Credit cards', words: 'card due bill statement owed pay' },
+	{ href: '/bills#limits', name: 'Credit limits', words: 'card limit 30% thirty percent credit score cibil utilisation' },
+	{ href: '/bills#recurring', name: 'Recurring payments', words: 'subscription repeat monthly every month emi rent sip netflix standing' },
+	{ href: '/trips', name: 'Trips', words: 'travel holiday tour journey group' },
+	{ href: '/receipts', name: 'Receipts', words: 'bills photos scan screenshot invoice orders arriving delivery' },
+	{ href: '/accounts', name: 'Accounts', words: 'bank balance savings wallet' },
+	{ href: '/insights', name: 'Insights', words: 'charts spending trend month category report' },
+	{ href: '/#cat-title', name: 'Spending by category', words: 'categories home chart' },
+	{ href: '/#pay-title', name: 'Top payees', words: 'merchants most paid shops' },
+	{ href: '/#rec-title', name: 'Recent payments', words: 'latest last home' }
+];
 export type Step = { name: string; href: string };
 /** The way to a page from the menu, without the page itself: it stands over the title. */
 export function wayTo(path: string): Step[] {
@@ -105,7 +121,8 @@ export const SETTINGS: Setting[] = [
 	{ name: "Erase a person's data", section: 'people', words: 'delete clear wipe' },
 	{ name: 'What leaves this PC', section: 'internet', at: 'leaves', words: 'privacy telemetry internet data sent' },
 	{ name: 'Version', section: 'about', words: 'about update schema number' },
-	...PAGES.map(({ name, href, words }) => ({ name, href, words, section: 'pages' as const }))
+	...PAGES.map(({ name, href, words }) => ({ name, href, words, section: 'pages' as const })),
+	...PLACES.map(({ name, href, words }) => ({ name, href, words, section: 'pages' as const }))
 ];
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]/g, '');

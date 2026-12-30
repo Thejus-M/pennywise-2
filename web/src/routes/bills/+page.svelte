@@ -31,14 +31,14 @@
 		<EmptyState title="No credit cards yet" text="A card shows here after a bank fetch that reads it."><Button href="/accounts">Go to Accounts</Button></EmptyState>
 	{:else}
 		<div class="cols">
-			<section aria-labelledby="b-cards">
+			<section aria-labelledby="b-cards" id="cards">
 				<h2 id="b-cards">Credit cards</h2>
 				<div class="box">
 				{#if store.wide}<div class="heads" aria-hidden="true"><span>Card</span><span class="n">Next bill</span><span class="p">To pay now</span></div>{/if}
 				<ul>{#each store.cardList as c (c.accountId)}<BillRow card={c} wide={store.wide} />{/each}</ul>
 				</div>
 			</section>
-			<section aria-labelledby="b-limits">
+			<section aria-labelledby="b-limits" id="limits">
 				<h2 id="b-limits">Credit limits</h2>
 				<div class="box pools"><Limits /></div>
 			</section>
