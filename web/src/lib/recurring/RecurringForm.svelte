@@ -76,9 +76,10 @@
 </Sheet>
 
 <style>
-	form { display: grid; gap: 14px; }
-	label, .f { display: grid; gap: 6px; color: var(--dim-1); font-size: 13px; font-weight: 600; }
-	select { min-height: 44px; padding: 0 10px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; }
+	form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+	label, .f { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; color: var(--dim-1); font-size: 13px; font-weight: 600; }
+	select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; text-overflow: ellipsis; min-height: 44px; padding: 0 10px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; }
+	input { width: 100%; min-width: 0; box-sizing: border-box; }
 	input, .f :global(.day > input) { min-height: 44px; padding: 0 12px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; font-weight: 500; }
 	input:focus-visible, .f :global(.day > input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 	fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
