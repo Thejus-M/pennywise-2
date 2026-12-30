@@ -64,7 +64,8 @@ test('a change of only "Works on" is a change: Cancel asks', async () => {
 	expect(seg).toBeTruthy();
 	seg.click(); flushSync();
 	btn('Cancel').click(); flushSync();
-	expect(text()).toContain('Leave without saving?');
+	expect(text()).toContain('Your changes are lost.');
+	expect(document.querySelector('#rule-form')).toBeTruthy();
 });
 
 test('staying after the question of the browser: the next link still warns', async () => {

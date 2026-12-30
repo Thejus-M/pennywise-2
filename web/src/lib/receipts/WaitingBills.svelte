@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Ask from '#lib/ui/Ask.svelte';
 	// Bills that wait for the server, on this device. Each one is read here for a first look: the shop, the
 	// day, the total and the payment that has this amount. The server reads it again; nothing is saved
 	// from here but the payment that the user picks.
@@ -14,7 +15,7 @@
 	let sure = $state('');
 
 	// The password was changed on another device: these open with the one from before.
-	let was = $state(''), wrong = $state(''), opening = $state(false), giveUp = $state(false);
+	let was = $state(''), wrong = $state(''), opening = $state(false);
 	async function openOld() {
 		if (!was || opening) return;
 		[opening, wrong] = [true, ''];
@@ -58,7 +59,7 @@
 			{#if wrong}<p class="bad" role="alert">{wrong}</p>{/if}
 			<div class="acts">
 				<Button kind="main" type="submit" busy={opening} disabled={!was}>Open</Button>
-				<Button kind={giveUp ? 'danger' : 'quiet'} onclick={async () => { if (!giveUp) return void (giveUp = true); await device.dropOld(); await store.readOutbox(); }}>{giveUp ? 'Yes, delete them' : 'Delete them'}</Button>
+				<Ask text="These photos are lost." onyes={async () => { await device.dropOld(); await store.readOutbox(); }}><Button kind="danger">Delete them</Button></Ask>
 			</div>
 		</form>
 	{/if}

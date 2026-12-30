@@ -4,6 +4,7 @@
 	import { store } from '#lib/store.svelte.ts';
 	import { personInitials } from '#lib/split/maths.ts';
 	import { day } from '#lib/format.ts';
+	import { holdConfirm } from '#lib/motion.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -71,7 +72,6 @@
 		naming = false;
 	}
 	function dropGroup(name: string) {
-		if (armed !== name) return void (armed = name);
 		store.deleteGroup(name);
 		armed = '';
 		if (store.groups.length < 2) editing = false;
@@ -115,19 +115,19 @@
 	<div class="groups">
 		{#each groups as g (g.name)}
 			{#if editing}
-				<button type="button" class="group" class:armed={armed === g.name} aria-label="Delete the group {g.name}" onclick={() => dropGroup(g.name)}>{armed === g.name ? `Delete ${g.name}?` : g.name}<Icon name="close" size={14} /></button>
+				<button type="button" class="group" class:armed={armed === g.name} aria-label="Delete the group {g.name}" use:holdConfirm={{ onConfirm: () => dropGroup(g.name), onShort: () => (armed = g.name) }}>{armed === g.name ? `Hold to delete ${g.name}` : g.name}<Icon name="close" size={14} /></button>
 			{:else}
 				<button type="button" class="group" class:on={allIn(g)} aria-pressed={allIn(g)} title={others(g).join(', ')} onclick={() => useGroup(g)}><Icon name={allIn(g) ? 'check' : 'users'} size={15} />{g.name}<span class="hint">{others(g).length}</span></button>
 			{/if}
 		{/each}
 	</div>
 {/if}
-{#if on.filter((n) => n !== 'You').length > 1 && !known && !q}
+{#if !first.length && on.length > 1 && !known && !q}
 	{#if naming}
 		<!-- svelte-ignore a11y_autofocus -->
 		<div class="naming"><input autofocus placeholder="Name of the group" maxlength="40" enterkeyhint="done" bind:value={groupName} aria-label="Name of the group" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveGroup(); } else if (e.key === 'Escape') { e.stopPropagation(); naming = false; } }} /><Button kind="main" disabled={!groupName.trim()} onclick={saveGroup}>Save</Button></div>
 	{:else}
-		<button type="button" class="prow new" onclick={() => (naming = true)}><span class="av plus"><Icon name="users" size={14} /></span>Save these {on.filter((n) => n !== 'You').length} as a group</button>
+		<button type="button" class="prow new" onclick={() => (naming = true)}><span class="av plus"><Icon name="users" size={14} /></span>Save these {on.length} as a group</button>
 	{/if}
 {/if}
 {#if isNew}
@@ -147,7 +147,7 @@
 	<h3>From your payments</h3>
 	<ul>{#each paidShown as p, i (p.name)}{@render row(p, i + (isNew ? 1 : 0) + here.length + fresh.length + before.length, p.lastDate ? day(p.lastDate) : '')}{/each}</ul>
 	{#if paidShown.length < paid.length}<Button kind="quiet" onclick={() => (all = true)}>Show all {paid.length}</Button>{/if}
-{:else if none && !on.length && !store.failed.includes('people') && !q}
+{:else if none && !on.length && first.length < 2 && !store.failed.includes('people') && !q}
 	<p class="hint first">Type the name of the first person.</p>
 {/if}
 

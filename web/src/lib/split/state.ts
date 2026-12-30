@@ -248,7 +248,7 @@ export const openRows = (d: Draft, lines: Line[]): Row[] =>
 /** All of them are mine. */
 export const restMine = (d: Draft): Draft => ({ ...d, items: d.items.map((t) => (t.people.length ? t : { ...t, people: ['You'], mode: 'even', values: {} })) });
 /** What a line that nobody has yet costs is not mine: my part so far. */
-export const minePart = (d: Draft, lines: Line[], res: any): number => r2(Math.max(0, (res?.mine ?? 0) - openRows(d, lines).reduce((a, r) => a + r.amount, 0)));
+export const minePart = (d: Draft, lines: Line[], res: any): number => r2(Math.max(0, (res?.mine ?? 0) - (d.whole || lines.length < 2 ? [] : rows(d, lines).filter((r) => !d.items.find((t) => t.line === r.line)?.people.length)).reduce((a, r) => a + r.amount, 0)));
 
 /** Every line: everyone (even), or all mine. */
 export function setAll(d: Draft, who: 'everyone' | 'mine'): Draft {

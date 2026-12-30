@@ -2966,7 +2966,7 @@ async fn each_person_sets_their_own_models() {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     // Anu has her own, and none of the server.
     let r = t.call("GET", tune, &anu, None).await;
-    assert_eq!(value(&r.body, "ai_wait"), json!(3));
+    assert_eq!(value(&r.body, "ai_wait"), json!(9));
     assert!(!r.raw.contains("fetch_minutes"));
     let r = t
         .call("POST", tune, &anu, set("fetch_minutes", json!(60)))

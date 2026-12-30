@@ -260,7 +260,7 @@
 		{ icon: 'check', label: 'Make every line mine', run: () => all(S.setAll(draft, 'mine'), 'Every line is yours.') },
 		...(draft.people.length ? [{ icon: 'percent' as const, label: S.includesMe(draft) ? 'Leave me out' : 'Include me again', run: () => all(S.setIncludeMe(draft, !S.includesMe(draft)), S.includesMe(draft) ? 'You have no part now.' : 'You are on every line again.') }] : []),
 		...(Object.keys(draft.overrides).length ? [{ icon: 'undo' as const, label: 'Clear typed totals', run: () => all(S.resetOverrides(draft), 'The totals follow the lines again.') }] : []),
-		...(t?.split && !paidBack.length ? [{ icon: 'trash' as const, label: 'Remove split', ask: 'Remove it? Press again', danger: true, run: remove }] : [])
+		...(t?.split && !paidBack.length ? [{ icon: 'trash' as const, label: 'Remove split', ask: 'Hold to remove it', danger: true, run: remove }] : [])
 	]);
 	const open_ = $derived(S.openRows(draft, lines));
 	const nextOpen = $derived(open_.find((x) => x.line !== curLine?.line));

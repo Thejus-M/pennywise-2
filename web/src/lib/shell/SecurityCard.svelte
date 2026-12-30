@@ -210,7 +210,7 @@
 
 	{#if me && (canFinger || fingerOn)}
 		<SettingRow id="fingerprint" name="Fingerprint" help={fingerOn ? 'On. Your finger, face or screen lock unlocks the vault on this device.' : 'Unlock the vault with the finger, face or screen lock of this device. A new login still needs the password.'}>
-			{#if fingerOn}<Button {busy} onclick={fingerTest}>Test</Button><Ask text="Turn off the fingerprint here?" yes="Turn off" no="Keep it" onyes={fingerTurnOff}>{#snippet children(ask)}<Button onclick={ask}>Turn off</Button>{/snippet}</Ask>{:else}<Button onclick={() => ((fingerOpen = !fingerOpen), (fingerBad = ''))}>{fingerOpen ? 'Cancel' : 'Turn on'}</Button>{/if}
+			{#if fingerOn}<Button {busy} onclick={fingerTest}>Test</Button><Ask text="You then sign in with the password here." onyes={fingerTurnOff}><Button>Turn off</Button></Ask>{:else}<Button onclick={() => ((fingerOpen = !fingerOpen), (fingerBad = ''))}>{fingerOpen ? 'Cancel' : 'Turn on'}</Button>{/if}
 		</SettingRow>
 		{#if fingerSays}<p class="says" role="status">{fingerSays}</p>{/if}
 		{#if fingerOpen && !fingerOn}
@@ -277,7 +277,7 @@
 	{/if}
 
 	<SettingRow id="devices" name="Other devices" help="Lost a phone, or logged in on a PC that is not yours? This device stays logged in.">
-		<Ask text="Sign out every other device?" yes="Sign out" onyes={othersOut}>{#snippet children(ask)}<Button onclick={ask}>Sign out the others</Button>{/snippet}</Ask>
+		<Ask text="Every other device is signed out." onyes={othersOut}><Button>Sign out the others</Button></Ask>
 	</SettingRow>
 </section>
 

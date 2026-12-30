@@ -260,7 +260,7 @@
 			? []
 			: [
 					...(items.length && kind.category ? [{ icon: 'tag' as const, label: 'Find the categories again', run: () => void store.findCategories(receipt.id) }] : []),
-					...(hasPhoto ? [{ icon: 'image' as const, label: 'Read the photo again', ask: 'Your edits will be replaced. Read again?', run: () => void store.rereadReceipt(receipt.id) }] : [])
+					...(hasPhoto ? [{ icon: 'image' as const, label: 'Read the photo again', ask: 'Hold: your edits are replaced', run: () => void store.rereadReceipt(receipt.id) }] : [])
 				]
 	);
 	const finding = $derived(!!receipt && store.finding.includes(receipt.id));
@@ -284,7 +284,7 @@
 						: []),
 					...(loose ? [{ icon: 'unlink' as const, label: photo === loose ? 'Separate this photo' : 'Separate the second photo', run: () => { shot = 0; void store.separatePage(loose); } }] : []),
 					...(kind.joins && !receipt.scanning && receipt.state !== 'ignored' && (!delivery || delivery.state === 'not_online') ? [{ icon: 'truck' as const, label: 'Wait for delivery', run: () => void store.setDelivery(txn ? { txnId: txn.id } : { billId: receipt.id }, 'wait') }] : []),
-					{ icon: 'trash' as const, label: 'Remove', ask: 'Tap again to remove it', danger: true, run: remove }
+					{ icon: 'trash' as const, label: 'Remove', ask: 'Hold to remove it', danger: true, run: remove }
 				]
 	);
 	function remove() {

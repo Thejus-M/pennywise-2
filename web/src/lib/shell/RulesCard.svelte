@@ -246,7 +246,7 @@
 {#if editing !== null}
 	<Sheet title={editing === 'new' ? 'New rule' : 'Change the rule'} sub={why ? '' : gist(current) ? `Then: ${gist(current)}` : ''} size={560} onclose={close}>
 		{@render editor()}
-		{#snippet foot()}<Ask text="Leave without saving?" yes="Leave" no="Keep editing" onyes={() => (editing = null)}>{#snippet children(ask)}<Button kind="quiet" onclick={() => (dirty ? ask() : (editing = null))}>Cancel</Button>{/snippet}</Ask><Button type="submit" form="rule-form" kind="main" {busy} disabled={!!why || store.offline}>Save the rule</Button>{/snippet}
+		{#snippet foot()}<Ask text="Your changes are lost." when={dirty} onyes={() => (editing = null)}><Button kind="quiet" onclick={() => (editing = null)}>Cancel</Button></Ask><Button type="submit" form="rule-form" kind="main" {busy} disabled={!!why || store.offline}>Save the rule</Button>{/snippet}
 	</Sheet>
 {/if}
 

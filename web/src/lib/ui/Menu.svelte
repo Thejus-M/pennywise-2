@@ -1,13 +1,13 @@
 <script lang="ts">
 	// The one ⋯ menu: the less used actions, each with its icon and its name.
-	// The ones that throw something away ask a second time in the same place.
+	// The ones that throw something away have to be held; a short tap says so.
 	import { untrack } from 'svelte';
 	import Icon, { type IconName } from '#lib/ui/Icon.svelte';
 	import IconBtn from '#lib/ui/IconBtn.svelte';
 	import { float } from '#lib/float.ts';
-	import { popIn } from '#lib/motion.ts';
+	import { holdConfirm, popIn } from '#lib/motion.ts';
 
-	export type MenuItem = { icon: IconName; label: string; run: () => void; ask?: string; danger?: boolean; disabled?: boolean };
+	export type MenuItem = { icon: IconName; label: string; run: () => void; /** Has to be held. The words after a short tap. */ ask?: string; danger?: boolean; disabled?: boolean };
 	let { items, up = false, icon = 'more', label = 'More', disabled = false }: { items: MenuItem[]; up?: boolean; icon?: IconName; label?: string; disabled?: boolean } = $props();
 	let open = $state(false);
 	let armed = $state(-1);
@@ -25,13 +25,14 @@
 	$effect(() => {
 		if (open) untrack(() => menu?.querySelector<HTMLElement>('button:not(:disabled)')?.focus());
 	});
-	function pick(m: MenuItem, i: number) {
-		if (m.ask && armed !== i) {
-			armed = i;
-			return;
-		}
+	function pick(m: MenuItem) {
 		close();
 		m.run();
+	}
+	/** Only an item with `ask` has to be held. */
+	function hold(node: HTMLElement, [m, i]: [MenuItem, number]) {
+		const h = m.ask ? holdConfirm(node, { onConfirm: () => pick(m), onShort: () => (armed = i) }) : null;
+		return { destroy: () => h?.destroy() };
 	}
 	function keys(e: KeyboardEvent) {
 		if (!open) return;
@@ -57,7 +58,7 @@
 	{#if open}
 		<div class="menu" class:up role="menu" bind:this={menu} use:float={{ up }} in:popIn={{ duration: 160, scale: 0.96 }}>
 			{#each items as m, i (m.label)}
-				<button type="button" role="menuitem" class:danger={m.danger} class:armed={armed === i} disabled={m.disabled} onclick={() => pick(m, i)}>
+				<button type="button" role="menuitem" class:danger={m.danger} class:armed={armed === i} disabled={m.disabled} use:hold={[m, i]} onclick={() => pick(m)}>
 					<Icon name={m.icon} size={17} /><span>{armed === i ? m.ask : m.label}</span>
 				</button>
 			{/each}

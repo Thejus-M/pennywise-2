@@ -43,7 +43,7 @@
 			<span class="buttons">
 				<Button kind="main" onclick={copy}>Copy the link</Button>
 				<Button href={url.replace(/^https?:/, 'webcal:')}>Open in the calendar app</Button>
-				<Ask text="Make a new link? Calendars with the old link stop getting dates." yes="Make a new link" onyes={() => set({ rotate: true })}>{#snippet children(ask)}<Button kind="quiet" onclick={ask}>New link</Button>{/snippet}</Ask>
+				<Ask text="Calendars with the old link stop getting dates." onyes={() => set({ rotate: true })}><Button kind="quiet">New link</Button></Ask>
 			</span>
 			{#if shown}<input readonly value={url} onfocus={(e) => e.currentTarget.select()} aria-label="Calendar link" />{/if}
 			<h3>Add it</h3>

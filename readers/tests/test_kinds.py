@@ -58,7 +58,9 @@ def test_each_model_call_is_timed(monkeypatch):
     monkeypatch.setattr(kinds.llm, "_call", lambda *a: next(replies))
     assert kinds.llm.generate_json("m", "what is it", kind="kind", think=False) == {"kind": "upi"}
     assert [(t["job"], t["ok"], t["answer_tokens"], t["answer_s"]) for t in got] == [("kind", False, None, None), ("retry", True, 7, 2.0)]
-    assert all("what" not in str(t) and "upi" not in str(t) for t in got)
+    # The record keeps the answer of the model, never the question.
+    assert "upi" in got[1]["said"]
+    assert all("what is it" not in str(t) for t in got)
 
 
 def read(monkeypatch, kind, reply, text=""):

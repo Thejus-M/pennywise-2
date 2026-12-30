@@ -191,7 +191,7 @@
 							<div class="buttons">
 								<Button kind={canFetch(b) ? 'tonal' : 'normal'} disabled={!canFetch(b)} onclick={() => store.startFetch(b.id)}>Fetch new</Button>
 								<Button disabled={!canFetch(b)} onclick={() => store.startFetch(b.id, true)}>Fetch all history</Button>
-								<Menu label="More for {b.label || NAMES[b.bank]}" items={[{ icon: 'trash', label: 'Remove the bank', ask: 'Remove it and forget its login? Its payments stay.', danger: true, run: () => remove(b) }]} />
+								<Menu label="More for {b.label || NAMES[b.bank]}" items={[{ icon: 'trash', label: 'Remove the bank', ask: 'Hold to remove it with its login. Its payments stay.', danger: true, run: () => remove(b) }]} />
 							</div>
 							<p class="help">All history is slow. You need it only once.</p>
 						</div>
