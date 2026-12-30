@@ -9,6 +9,12 @@
 	const can = typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 	let on = $state(false);
 	let busy = $state(false);
+	let step = $state('');
+	let fault = $state('');
+	/** A step of the browser that may never answer: stop it with a clear reason. */
+	function limit<T>(p: Promise<T>, secs: number, why: string): Promise<T> {
+		return Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error(why)), secs * 1000))]);
+	}
 	$effect(() => {
 		if (!can) return;
 		void navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((s) => (on = !!s && Notification.permission === 'granted'));
@@ -19,13 +25,20 @@
 	};
 	async function set(want: boolean) {
 		busy = true;
+		fault = '';
 		try {
-			const reg = await navigator.serviceWorker.ready;
+			step = 'Starting the app helper…';
+			const reg = (await navigator.serviceWorker.getRegistration()) ?? (await limit(navigator.serviceWorker.ready, 10, 'The app helper is not running. Reload the page and try again.'));
 			let sub = await reg.pushManager.getSubscription();
 			if (want) {
-				if ((await Notification.requestPermission()) !== 'granted') throw new Error('The browser did not allow notifications. Allow them in its site settings.');
-				const { key: k } = await p2<{ key: string }>('/push/key');
-				sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key(k) });
+				step = 'Asking the browser for permission…';
+				const perm = await limit(Notification.requestPermission(), 60, 'The browser did not ask for permission. Allow notifications in its site settings.');
+				if (perm !== 'granted') throw new Error('Notifications are blocked for this site. Allow them in the browser site settings, then try again.');
+				step = 'Getting the server key…';
+				const { key: k } = await p2<{ key: string }>('/push/key', { timeout: 30000 });
+				step = 'Joining the browser push service…';
+				sub ??= await limit(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key(k) }), 20, 'The browser push service did not answer. Some browsers (for example Brave, or a phone with no Google services) block it: turn on Google push in the browser settings, or use Chrome.');
+				step = 'Saving…';
 				await p2('/push/subscribe', { body: { sub: sub.toJSON(), on: true } });
 				store.toast('Reminders come to this device now.', 'credit');
 			} else if (sub) {
@@ -34,9 +47,10 @@
 			}
 			on = want;
 		} catch (e) {
-			store.toast((e as Error).message, 'debit');
+			fault = (e as Error).message;
 		} finally {
 			busy = false;
+			step = '';
 		}
 	}
 	async function test() {
@@ -50,6 +64,8 @@
 	<p class="sub">A bill due in 7 days, tomorrow, and on the day every 5 hours until it is paid. Also when a card, or all cards together, use more than 30% of the limit, and 7 days before such a bill is made. This computer shows them too.</p>
 	{#if can}
 		<Switch checked={on} disabled={busy || store.offline} label="On this device" onchange={(v: boolean) => set(v)} />
+		{#if step}<p class="sub" role="status">{step}</p>{/if}
+		{#if fault}<p class="bad" role="alert">{fault}</p>{/if}
 		{#if on}<Button small kind="quiet" onclick={test}>Send a test</Button>{/if}
 	{:else}
 		<p class="sub">This browser cannot get reminders. On a phone, install the app first.</p>
@@ -58,5 +74,6 @@
 
 <style>
 	.sub { color: var(--dim-1); font-size: 13px; margin: 4px 0 8px; }
+	.bad { color: var(--debit); font-size: 13px; margin: 6px 0; }
 	h2 { margin: 0; font-size: 16px; }
 </style>
