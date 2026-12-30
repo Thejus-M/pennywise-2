@@ -46,13 +46,17 @@ pub(crate) fn after_unlock(st: &AppState, username: &str, token: &str, csrf: &st
     {
         return;
     }
-    let Some(now) = stamp() else { return };
+    let Some(now) = stamp() else {
+        tracing::warn!("old receipts import: the widget database is not there");
+        return;
+    };
     if std::fs::read_to_string(mark_file()).is_ok_and(|s| s.trim() == now) {
         return;
     }
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
+    tracing::info!("old receipts import started");
     let cookie = format!("{}={token}", st.cfg().cookie_name());
     let (csrf, user) = (csrf.to_string(), username.to_ascii_lowercase());
     let server =
