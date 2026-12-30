@@ -27,6 +27,17 @@ export function catIconName(icon: string | null | undefined, key: string | null 
 	return (k && !k.startsWith('spare.') && MAP[k]) || '';
 }
 
+/** An icon for a new category from its name ("Mutual funds" finds the seed's funds icon); '' when none fits. */
+export function guessIcon(name: string): string {
+	const words = name.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2);
+	for (const w of words) {
+		if (DRAW[w]) return w;
+		const k = Object.keys(MAP).find((key) => !key.startsWith('spare.') && key.split(/[._]/).some((p) => p === w || p === w.replace(/s$/, '')));
+		if (k) return MAP[k];
+	}
+	return '';
+}
+
 /** Gives each icon-less category a spare icon that nothing else uses (stable: list order). */
 export function spareIcons(used: Iterable<string>): () => string {
 	const taken = new Set(used);

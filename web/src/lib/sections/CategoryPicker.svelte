@@ -57,6 +57,17 @@
 	$effect(() => {
 		if (focus) untrack(() => ((focus === 'first' && root?.querySelector<HTMLElement>('.choice')) || field)?.focus({ preventScroll: true }));
 	});
+	// A new one, named by what was typed: at the top, or under the group that is open.
+	let making = $state(false);
+	let subName = $state('');
+	let naming = $state(false);
+	async function make(name: string, parent: string) {
+		making = true;
+		const ok = await store.newCategory(name, parent, amount > 0);
+		making = false;
+		if (ok) onpick(parent || name.trim(), parent ? name.trim() : '');
+	}
+	const asking = $derived(!!(txn && store.aiAsking?.[txn.id]));
 	function open(c: any) {
 		if (!c.subcategories?.length) return onpick(c.name, '');
 		main = c;
@@ -113,7 +124,15 @@
 				{/each}
 			</ul>
 		{:else}<p class="none">No category called “{q.trim()}”.</p>{/if}
+		{#if q.trim().length <= 40 && !hits.some((h) => !h.sub && h.category.toLowerCase() === q.trim().toLowerCase())}
+			<button type="button" class="make" disabled={making || store.offline} onclick={() => make(q, '')}><Icon name="plus" size={16} /> New category “{q.trim()}”</button>
+		{/if}
 	{:else if !main}
+		<div class="acts">
+			<button type="button" class="make" disabled={store.offline} onclick={() => { naming = true; queueMicrotask(() => field?.focus()); }}><Icon name="plus" size={16} /> New category</button>
+			{#if txn && !txn.ai}<button type="button" class="make ai" disabled={asking || store.offline} onclick={() => store.askAi([txn.id])}><Icon name="sparkle" size={15} /> {asking ? 'The AI is looking…' : 'Ask the AI'}</button>{/if}
+		</div>
+		{#if naming}<p class="none">Type its name in the box above.</p>{/if}
 		{#if best.length}
 			<span class="lbl">Likely</span>
 			<div class="best">
@@ -155,6 +174,10 @@
 				</button>
 			{/each}
 		</div>
+		<form class="newsub" onsubmit={(e) => { e.preventDefault(); if (subName.trim()) void make(subName, main.name); }}>
+			<input bind:value={subName} maxlength="40" placeholder="New subcategory of {main.name}" aria-label="New subcategory of {main.name}" autocomplete="off" />
+			<button type="submit" class="make" disabled={making || !subName.trim() || store.offline}><Icon name="plus" size={16} /> Add</button>
+		</form>
 	{/if}
 	{#if scope && from > 1}
 		<label class="scope"><input type="checkbox" checked={!onlyThis} onchange={(e) => (onlyThis = !e.currentTarget.checked)} /> All {from} from {M.transactionDisplayName(txn, store.merchantNames)}</label>
@@ -162,6 +185,14 @@
 </div>
 
 <style>
+	.acts { display: flex; gap: 8px; margin: 6px 0; }
+	.acts .make { flex: 1 1 0; min-width: 0; margin: 0; justify-content: center; }
+	.newsub { display: flex; gap: 8px; margin-top: 10px; }
+	.newsub input { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-normal); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; }
+	.newsub .make { width: auto; margin: 0; flex: none; }
+	.make { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin: 6px 0; padding: 0 12px; border: 1px dashed var(--border-normal); border-radius: var(--r-md); background: none; color: var(--accent-text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; }
+	.make:disabled { opacity: 0.6; cursor: default; }
+	.make.ai { border-style: solid; border-color: transparent; background: var(--accent-container); }
 	.picker { align-content: start; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; container-type: inline-size; }
 	.find { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: var(--r-md); background: var(--chip); color: var(--dim-2); }
 	.find:focus-within { outline: 2px solid var(--focus); outline-offset: 0; }
