@@ -486,7 +486,21 @@
 		const res = S.splitState(h.draft, h.lines, h.total)?.res;
 		return { paid: h.total, detail: h.draft, myShare: S.minePart(h.draft, h.lines, res), people: h.draft.people.map((n: string) => ({ person: n, share: res?.shares?.[n] ?? 0 })) };
 	});
-	const shareM = $derived(sharing && receipt ? shareModel(receipt.merchant || 'Bill', M.formatFullDate(receipt.date ?? txn?.date ?? ''), txn?.split ?? heldSplit ?? { paid: Number(receipt.total) || Math.abs(Number(txn?.amount)) || 0, myShare: 0, people: [] }, receipt) : null);
+	// The picks saved on the bill itself (who had which item), when its payment has no split yet.
+	const billSplit = $derived.by(() => {
+		if (!receipt) return null;
+		const names: string[] = [];
+		for (const a of Object.values(receipt.assign ?? {}) as any[]) for (const n of a.people ?? []) if (!names.some((x) => x.toLowerCase() === String(n).toLowerCase())) names.push(String(n));
+		if (!names.length) return null;
+		const paid = Math.abs(Number(txn?.amount)) || Number(receipt.total) || 0;
+		const lines = S.billLines(receipt, paid);
+		const detail = S.itemDetail(null, names.map((n) => ({ person: n, share: 0 })), receipt.assign, lines, paid);
+		if (!detail) return null;
+		const d = { ...detail, overrides: {} };
+		const res = S.splitState(d, lines, paid)?.res;
+		return { paid, detail: d, myShare: S.minePart(d, lines, res), people: names.map((n) => ({ person: n, share: res?.shares?.[n] ?? 0 })) };
+	});
+	const shareM = $derived(sharing && receipt ? shareModel(receipt.merchant || 'Bill', M.formatFullDate(receipt.date ?? txn?.date ?? ''), txn?.split ?? heldSplit ?? billSplit ?? { paid: Number(receipt.total) || Math.abs(Number(txn?.amount)) || 0, myShare: 0, people: [] }, receipt) : null);
 </script>
 
 <svelte:window onkeydown={keys} />
