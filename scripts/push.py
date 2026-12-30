@@ -58,6 +58,8 @@ def main() -> int:
             vapid_private_key=str(path),
             vapid_claims={"sub": "mailto:pennywise@localhost"},
             ttl=6 * 3600,
+            # Phones hold back normal pushes while they sleep: a reminder should show at once.
+            headers={"Urgency": "high"},
         )
     except WebPushException as e:
         code = getattr(e.response, "status_code", 0)
