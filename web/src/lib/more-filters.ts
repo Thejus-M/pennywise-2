@@ -12,7 +12,7 @@ export const FILTER_KINDS: { id: string; label: string; icon: IconName }[] = [
 	{ id: 'bill', label: 'Shop bill', icon: 'receipt' },
 	{ id: 'upi', label: 'UPI slip', icon: 'phone' },
 	{ id: 'salary', label: 'Salary slip', icon: 'briefcase' },
-	{ id: 'card', label: 'Card payment', icon: 'card' },
+	{ id: 'card', label: 'Card bill payment', icon: 'card' },
 	{ id: 'none', label: 'No photo', icon: 'ban' }
 ];
 const IDS = FILTER_KINDS.map((k) => k.id);
