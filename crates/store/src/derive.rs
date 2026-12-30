@@ -462,10 +462,14 @@ pub(crate) fn category_named(
             subcategory: s(&i["category"], "subcategory"),
         })
         .collect();
-    let (cat, sub) = (
+    let (mut cat, sub) = (
         s(&d["category"], "category"),
         s(&d["category"], "subcategory"),
     );
+    // A salary slip says what the money is, though it names no category: it beats a rule on the payee.
+    if cat.is_empty() && d["kind"].as_str() == Some("salary") {
+        cat = "Salary".into();
+    }
     for (c, s) in pennywise_core::bill::category_order(&items, Some((&cat, &sub))) {
         // A name this vault does not have: the next one may be known.
         if let Some(id) = crate::guess::resolve(tx, txn_id, &c, &s)? {

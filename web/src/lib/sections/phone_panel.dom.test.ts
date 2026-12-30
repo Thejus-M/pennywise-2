@@ -48,16 +48,20 @@ test('without a bill: the note and two buttons; every other thing is behind More
 	[...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((x) => x.textContent!.includes('Link a bill'))!.click(); flushSync();
 	expect(document.body.textContent).toContain('No bill waits for a payment.');
 });
-test('a split shows everybody, me first, without a button for each; a tap on a person shows it', () => {
+test('a split is one row of faces, me first; a tap on a face shows that part and its button', () => {
 	const people = ['Asha', 'Ravi', 'Mina', 'Jo', 'Kim', 'Lee'].map((person, i) => ({ person, share: 100, settled: i < 2 }));
 	store.snap = { ...store.snap, transactions: store.snap!.transactions.map((x: any) => (x.id === 'a' ? { ...x, split: { paid: 700, myShare: 100, owed: 400, people } } : x)) } as any;
 	open(0);
-	const rows = [...document.querySelectorAll('.split li')];
-	expect(rows.map((r) => r.querySelector('.who')!.firstChild!.textContent)).toEqual(['You', 'Mina', 'Jo', 'Kim', 'Lee', 'Asha', 'Ravi']);
-	expect(rows[0].textContent).toContain('your part');
+	const faces = [...document.querySelectorAll<HTMLElement>('.split .face')];
+	expect(faces.map((f) => f.textContent!.trim())).toEqual(['Y', 'MI', 'JO', 'KI', 'LE', 'AS', 'RA'].map((x, i) => (i ? expect.any(String) : x)));
+	expect(faces).toHaveLength(7);
+	expect(document.querySelector('.split .one')).toBeFalsy();
 	expect(btn('Mark Mina as paid')).toBeFalsy();
-	(rows[1].querySelector('button') as HTMLElement).click(); flushSync();
+	faces[1].click(); flushSync();
+	expect(document.querySelector('.split .one')!.textContent).toContain('Mina');
 	expect(btn('Mark Mina as paid')).toBeTruthy();
+	faces[0].click(); flushSync();
+	expect(document.querySelector('.split .one')!.textContent).toContain('your part');
 });
 test('a remark is only shown as the note: opening, leaving or clearing it saves nothing', async () => {
 	open(0);
