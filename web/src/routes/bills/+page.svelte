@@ -4,7 +4,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import BillRow from '#lib/bills/BillRow.svelte';
 	import Limits from '#lib/bills/Limits.svelte';
-	import RecurringCard from '#lib/recurring/RecurringCard.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -44,7 +44,12 @@
 			</section>
 		</div>
 	{/if}
-	<RecurringCard />
+	<a class="to-rec" href="/recurring">
+		<Icon name="repeat" size={18} />
+		<span>Recurring payments</span>
+		{#if store.recurringLate > 0}<span class="late">{store.recurringLate} late</span>{/if}
+		<Icon name="right" size={16} />
+	</a>
 </main>
 
 <style>
@@ -67,4 +72,8 @@
 	.heads .n { flex: 0 0 168px; }
 	.heads .p { flex: 0 0 150px; }
 	.pools { padding: 4px 14px; }
+	.to-rec { display: flex; align-items: center; gap: 10px; min-height: 52px; margin-top: 16px; padding: 0 14px; border-radius: var(--r-xl); background: var(--surface); color: var(--fg); font-weight: 600; text-decoration: none; }
+	.to-rec span:first-of-type { flex: 1; }
+	.to-rec .late { flex: none; color: var(--pending); font-size: 13px; }
+	.to-rec:hover { background: var(--chip-hover); }
 </style>
