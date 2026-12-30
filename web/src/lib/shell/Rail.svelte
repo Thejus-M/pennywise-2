@@ -51,8 +51,8 @@
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path d={it.icon} /></svg>
 						{#if badge(it.href) && it.href === '/transactions'}<span class="badge" bind:this={badgeEl}>{badge(it.href)}</span>
 						{:else if badge(it.href)}<span class="badge">{badge(it.href)}</span>{/if}
-						{#if it.href === '/bills' && store.recurringLate > 0}<span class="badge late" title="{store.recurringLate} recurring {store.recurringLate === 1 ? 'payment is' : 'payments are'} overdue">{store.recurringLate}</span>{/if}
-						{#if it.href === '/bills' && store.anyBillDue}<span class="dot" aria-label="A card bill is unpaid"></span>{/if}
+						{#if it.href === '/bills' && store.recurringLate > 0}<span class="badge late" title="{store.recurringLate} recurring {store.recurringLate === 1 ? 'payment is' : 'payments are'} overdue{store.anyBillDue ? ', and a card bill is unpaid' : ''}">{store.recurringLate}</span>{/if}
+						{#if it.href === '/bills' && store.anyBillDue && !(store.recurringLate > 0)}<span class="dot" aria-label="A card bill is unpaid"></span>{/if}
 					</span>
 					<span class="label">{it.label}</span>
 				</a>
