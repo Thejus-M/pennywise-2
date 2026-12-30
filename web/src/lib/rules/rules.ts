@@ -48,7 +48,7 @@ export function whenText(c: Cond, n: Names): string {
 	if (c.account_ids.length) out.push(list(c.account_ids.map((id) => n.accounts[id] ?? 'an account')));
 	if (c.direction) out.push(c.direction === 'in' ? 'money in' : 'money out');
 	if (c.payee_contains.length) out.push(`${c.direction === 'in' ? 'from' : c.direction === 'out' ? 'to' : 'with'} ${list(c.payee_contains)}`);
-	if (c.text_contains.length) out.push(`narration has ${list(c.text_contains)}`);
+	if (c.text_contains.length) out.push(`bank text has ${list(c.text_contains)}`);
 	if (c.amount_min != null && c.amount_max != null) out.push(`between ${rs(c.amount_min)} and ${rs(c.amount_max)}`);
 	else if (c.amount_min != null) out.push(`at least ${rs(c.amount_min)}`);
 	else if (c.amount_max != null) out.push(`at most ${rs(c.amount_max)}`);
@@ -57,6 +57,19 @@ export function whenText(c: Cond, n: Names): string {
 	if (c.day_from || c.day_to) out.push(`${c.day_from ?? 'start'} to ${c.day_to ?? 'now'}`);
 	if (c.added_after) out.push(newOnly(c.added_after));
 	return out.join(' · ');
+}
+
+/** The condition in parts, one for each thing it asks. */
+export function partsOf(c: Cond, n: Names): string[] {
+	const none = emptyRule().cond;
+	const say = (p: Partial<Cond>) => whenText({ ...none, ...p }, n);
+	const { payee_contains, direction, ...rest } = c;
+	const whom = payee_contains.length ? say({ payee_contains, direction }).split(' · ').slice(direction ? 1 : 0).join(' · ') : '';
+	return [
+		say({ direction }), whom, say({ text_contains: rest.text_contains }), say({ amount_min: rest.amount_min, amount_max: rest.amount_max }),
+		say({ account_ids: rest.account_ids }), say({ rails: rest.rails }), say({ day_from: rest.day_from, day_to: rest.day_to }),
+		say({ no_note: rest.no_note }), say({ added_after: rest.added_after })
+	].filter(Boolean).map((t) => t.charAt(0).toUpperCase() + t.slice(1));
 }
 
 /** The moment is UTC; the day is the one on the person's own clock. */
