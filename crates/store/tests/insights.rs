@@ -1379,3 +1379,76 @@ fn the_calendar_finds_a_plan_on_its_account_and_asks_when_two_fit() {
     assert!(all[0].asks.is_empty());
     assert_eq!(all[0].state, "paid");
 }
+
+#[test]
+fn two_plans_with_one_payee_and_amount_take_one_payment_each_per_month() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line(
+                    "2026-11-03",
+                    -1_000_00,
+                    "NACH DR CLEARING CORP",
+                    60_000_00,
+                    0,
+                ),
+                line(
+                    "2026-11-09",
+                    -1_000_00,
+                    "NACH DR CLEARING CORP",
+                    59_000_00,
+                    1,
+                ),
+                line(
+                    "2026-12-03",
+                    -1_000_00,
+                    "NACH DR CLEARING CORP",
+                    58_000_00,
+                    2,
+                ),
+                line(
+                    "2026-12-09",
+                    -1_000_00,
+                    "NACH DR CLEARING CORP",
+                    57_000_00,
+                    3,
+                ),
+            ],
+            57_000_00,
+            "2026-12-09",
+        ),
+    )
+    .unwrap();
+    let payee: String =
+        v.v.main
+            .query_row(
+                "SELECT payee_id FROM d_txn WHERE payee_id IS NOT NULL LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    for (name, day) in [("First Fund", "2026-11-03"), ("Second Fund", "2026-11-09")] {
+        v.run(
+            "recurring.add",
+            json!({ "name": name, "kind": "subscription", "payee_id": payee, "amount_minor": -1_000_00, "cadence": "monthly", "start_on": day }),
+        )
+        .unwrap();
+    }
+    let d = |s: &str| pennywise_core::calendar::Date::parse(s).unwrap();
+    let all = pennywise_store::recurring::series(&v.v.main, d("2026-12-12")).unwrap();
+    for s in &all {
+        let days: Vec<&str> = s.hits.iter().map(|h| h.booked_on.as_str()).collect();
+        let want = if s.name == "First Fund" {
+            ["2026-12-03", "2026-11-03"]
+        } else {
+            ["2026-12-09", "2026-11-09"]
+        };
+        assert_eq!(days, want, "{}", s.name);
+    }
+}

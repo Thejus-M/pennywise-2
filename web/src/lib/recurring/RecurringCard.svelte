@@ -57,23 +57,24 @@
 				{#if s.lastAmount}<p class="note">Last time {rs(s.lastAmount)}, not {rs(s.amount)}.</p>{/if}
 				{#if s.missedOn}<p class="note">No payment seen for {M.formatDate(s.missedOn)}.</p>{/if}
 				{#each s.asks ?? [] as a (a.due)}
+					{@const one = a.ids.length === 1}
 					<div class="ask">
-						<p class="aq"><Icon name="question" size={15} /><span>{a.ids.length > 1 ? `Which payment is it, for ${M.formatDate(a.due)}?` : `Is this its payment for ${M.formatDate(a.due)}?`}</span></p>
+						<p class="aq"><Icon name="question" size={16} /><span>{one ? `Is this the payment for ${M.formatDate(a.due)}?` : `Which one is the payment for ${M.formatDate(a.due)}?`}</span></p>
 						<ul class="pays">{#each a.ids as id (id)}{@const t = store.transactions.find((x: any) => x.id === id)}{#if t}
-							<li><button type="button" class="pay" disabled={store.offline} onclick={() => void store.pickRecurring(s, id, a.ids)}>
-								<span class="logo"><BankMark bank={t.bank} size={16} /></span>
-								<span class="what"><b>{M.transactionDisplayName(t, store.merchantNames)}</b><small>{M.formatFullDate(t.date)}{t.last4 ? ` · ••${t.last4}` : ''}</small></span>
-								<span class="num">{rs(Math.abs(t.amount))}</span>
-								<span class="yes">{a.ids.length > 1 ? 'This one' : 'Yes'}</span>
-							</button></li>{/if}{/each}</ul>
-						<Button small kind="quiet" disabled={store.offline} onclick={() => void store.pickRecurring(s, '', a.ids)}>{a.ids.length > 1 ? 'None of these' : 'No'}</Button>
+							<li>{#if one}<div class="pay">{@render payRow(t)}</div>
+								{:else}<button type="button" class="pay pick" disabled={store.offline} onclick={() => void store.pickRecurring(s, id, a.ids)}>{@render payRow(t)}<span class="radio" aria-hidden="true"></span></button>{/if}</li>{/if}{/each}</ul>
+						{#if one}<div class="yn">
+							<Button kind="quiet" disabled={store.offline} onclick={() => void store.pickRecurring(s, '', a.ids)}>No</Button>
+							<Button kind="main" icon="check" disabled={store.offline} onclick={() => void store.pickRecurring(s, a.ids[0], a.ids)}>Yes, it is</Button>
+						</div>
+						{:else}<Button small kind="quiet" disabled={store.offline} onclick={() => void store.pickRecurring(s, '', a.ids)}>None of these</Button>{/if}
 					</div>
 				{/each}
 				{#if s.hits.length}
 					<p class="lbl">{s.hits.length === 1 ? '1 payment' : `${s.hits.length} payments`} · {rs(s.hits.reduce((n: number, h: any) => n + h.amount, 0))} in all</p>
 					<ul class="hits" aria-label="Its payments">{#each allHits[s.id] ? s.hits : s.hits.slice(0, 6) as h (h.id)}<li><button type="button" onclick={() => openTransaction(h.id)}><span class="dot" aria-hidden="true"></span><span>{M.formatFullDate(h.date)}</span><span class="num">{rs(h.amount)}</span><Icon name="right" size={14} /></button></li>{/each}</ul>
 					{#if s.hits.length > 6 && !allHits[s.id]}<Button small kind="quiet" onclick={() => (allHits = { ...allHits, [s.id]: true })}>Show all {s.hits.length}</Button>{/if}
-				{:else}<p class="dim">No payment of this kind is in your bank data yet.</p>{/if}
+				{:else if !s.asks?.length}<p class="dim">No payment of this kind is in your bank data yet.</p>{/if}
 				<p class="dim">{[everyWord(s.cadence).replace(/^e/, 'E'), s.account].filter(Boolean).join(' · ')}</p>
 				<div class="acts">
 					<Button small icon="pencil" disabled={store.offline} onclick={() => (edit = s)}>Change</Button>
@@ -84,6 +85,11 @@
 			</div>
 		{/if}
 	</li>
+{/snippet}
+{#snippet payRow(t: any)}
+	<span class="logo"><BankMark bank={t.bank} size={18} /></span>
+	<span class="what"><b>{M.transactionDisplayName(t, store.merchantNames)}</b><small>{M.formatFullDate(t.date)}{t.last4 ? ` · ••${t.last4}` : ''}</small></span>
+	<span class="pamt num" class:credit={t.amount > 0}>{rs(Math.abs(t.amount))}</span>
 {/snippet}
 {#snippet offer(g: any)}
 	<li class="offer">
@@ -146,15 +152,22 @@
 	.dim { color: var(--dim-2); font-size: 13px; }
 	.empty { margin: 8px 0; }
 	.q { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--accent-container); color: var(--accent-text); font-size: 11px; font-weight: 700; vertical-align: middle; }
-	.ask { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--accent-container) 60%, var(--surface)); }
-	.aq { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--accent-text); font-size: 13px; font-weight: 700; }
+	.ask { display: grid; gap: 12px; padding: 14px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--accent-container) 55%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent-text) 16%, transparent); }
+	.aq { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--fg); font-size: 14px; font-weight: 700; }
+	.aq :global(svg) { flex: none; color: var(--accent-text); }
 	.pays { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-	.pay { width: 100%; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 52px; padding: 6px 10px; border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; text-align: left; }
-	.logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--chip); }
+	.pay { width: 100%; box-sizing: border-box; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 60px; padding: 10px 12px; border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; text-align: left; }
+	.pay.pick { grid-template-columns: 36px minmax(0, 1fr) auto 20px; }
+	.radio { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--dim-2); box-sizing: border-box; }
+	@media (hover: hover) { .pay.pick:hover .radio { border-color: var(--accent-text); } }
+	.pamt { font-size: 15px; font-weight: 600; }
+	.pamt.credit { color: var(--credit); }
+	.yn { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+	.yn :global(button) { width: 100%; justify-content: center; }
+	.logo { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--chip); }
 	.what { display: grid; min-width: 0; }
 	.what b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
-	.what small { color: var(--dim-1); font-size: 12px; }
-	.yes { color: var(--accent-text); font-size: 13px; font-weight: 700; }
+	.what small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim-1); font-size: 12px; }
 	.lbl { margin: 4px 0 0; color: var(--dim-1); font-size: 12px; font-weight: 600; }
 	.hits .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--credit); flex: none; }
 	.hits button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; font-size: 13px; text-align: left; border-radius: var(--r-sm); }
