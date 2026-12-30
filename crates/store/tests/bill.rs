@@ -2658,7 +2658,10 @@ fn a_salary_slip_waits_for_money_in() {
         &[("2026-11-30", 38_200_00, "NEFT DEMO WORKS SALARY")],
     );
     let pay = v.txn_id("NEFT DEMO WORKS SALARY");
-    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(pay)));
+    assert_eq!(bill_state(&v, &id), ("linked".into(), Some(pay.clone())));
+    // The slip says what the money is: Salary, whatever a rule on the payee says.
+    let cat: Option<String> = v.v.main.query_row("SELECT c.name FROM d_txn d JOIN category c ON c.id = d.category_id WHERE d.txn_id = ?1", [&pay], |r| r.get(0)).unwrap();
+    assert_eq!(cat.as_deref(), Some("Salary"));
     let view = &pennywise_store::bill::list(&v.v.main).unwrap()[0];
     assert_eq!(
         view.facts["checks"][1],
