@@ -177,9 +177,15 @@ fn round(st: &AppState, plan_too: bool) {
 }
 
 pub fn send(st: &AppState, f: &mut File, d: &Due) {
+    send_to(st, f, d, None);
+}
+
+/// `only`: the push endpoint of the one phone that asked (a test), "" this computer only; None: this
+/// computer and every phone.
+pub fn send_to(st: &AppState, f: &mut File, d: &Due, only: Option<&str>) {
     // A test server in a temp folder makes no pop-up on this desktop.
     let test = st.cfg().data.starts_with(std::env::temp_dir());
-    let _ = (!test).then(|| {
+    let _ = (!test && only.is_none_or(str::is_empty)).then(|| {
         std::process::Command::new("notify-send")
             .args([
                 "--app-name=Pennywise",
@@ -194,6 +200,9 @@ pub fn send(st: &AppState, f: &mut File, d: &Due) {
     });
     let mut gone = Vec::new();
     for (i, sub) in f.subs.iter().enumerate() {
+        if only.is_some_and(|e| sub["endpoint"].as_str() != Some(e)) {
+            continue;
+        }
         if push(st, sub, d) == Some(2) {
             gone.push(i);
         }

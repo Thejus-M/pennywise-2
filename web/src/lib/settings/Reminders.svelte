@@ -56,7 +56,7 @@
 		}
 	}
 	async function test() {
-		await p2('/push/test', { body: {} }).catch((e) => store.toast((e as Error).message, 'debit'));
+		await p2('/push/test', { body: { endpoint: (await (await navigator.serviceWorker.ready).pushManager.getSubscription())?.endpoint ?? null } }).catch((e) => store.toast((e as Error).message, 'debit'));
 		store.toast('A test is on its way.', '');
 	}
 </script>
