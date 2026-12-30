@@ -204,7 +204,7 @@ CADENCE = {(1, "week"): "weekly", (1, "month"): "monthly", (3, "month"): "quarte
 
 
 def bring_recurring(api, done: dict, apply: bool) -> tuple[int, list]:
-    """The recurring payments that the widget shows (Cashew's, read only), the active ones. Each comes once,
+    """The recurring payments that the widget shows (Cashew's, read only): the running ones, and the ended ones as ended. Each comes once,
     and one with the same name here is that one. A rhythm Pennywise 2 has no word for is listed, not brought."""
     sys.path.insert(0, common.WIDGET)
     try:
@@ -214,7 +214,15 @@ def bring_recurring(api, done: dict, apply: bool) -> tuple[int, list]:
             return 0, []
         cdb = sqlite3.connect(f"{base.as_uri()}?mode=ro", uri=True)
         try:
-            items = [s for s in cashew_recurring.series(cdb) if s["active"]]
+            every = cashew_recurring.series(cdb)
+            # One for each name: the running one, else the one paid last (it comes in as ended).
+            best: dict = {}
+            for x in every:
+                k = x["title"].strip().lower()
+                o = best.get(k)
+                if o is None or (x["active"], x["lastPaid"] or "") > (o["active"], o["lastPaid"] or ""):
+                    best[k] = x
+            items = list(best.values())
         finally:
             cdb.close()
     except Exception as e:  # noqa: BLE001 - without Cashew there is nothing to bring
@@ -225,6 +233,8 @@ def bring_recurring(api, done: dict, apply: bool) -> tuple[int, list]:
     n, skipped = 0, []
     for s in items:
         key = f"{s['title']}|{s['account']}|{s['kind']}".lower()
+        if not s["active"]:
+            key += "|ended"
         if key in brought or s["title"].strip().lower() in here:
             continue
         cadence = CADENCE.get((s["every"], s["unit"]))
@@ -235,10 +245,12 @@ def bring_recurring(api, done: dict, apply: bool) -> tuple[int, list]:
         cat = cats.get((s["category"].lower(), s["subcategory"].lower())) or cats.get((s["category"].lower(), ""))
         n += 1
         if apply:
-            api.cmd("recurring.add", {"name": s["title"], "kind": "subscription" if s["kind"] == "subscription" else "bill",
+            got = api.cmd("recurring.add", {"name": s["title"], "kind": "subscription" if s["kind"] == "subscription" else "bill",
                                       "category_id": cat, "amount_minor": amount, "cadence": cadence,
                                       "start_on": s["next"] or s["lastPaid"] or time.strftime("%Y-%m-%d"),
                                       "note": "From the widget"}, APP)
+            if not s["active"] and got.get("id"):
+                api.cmd("recurring.end", {"id": got["id"], "ended_on": s["lastPaid"] or time.strftime("%Y-%m-%d")}, APP)
             brought.append(key)
     return n, skipped
 
