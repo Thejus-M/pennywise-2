@@ -3,7 +3,7 @@
 
 import { buzz, buzzResult } from './motion.ts';
 import { money } from './format.ts';
-import { hasIcon } from './p2/catIcons.ts';
+import { guessIcon, hasIcon } from './p2/catIcons.ts';
 import * as M from '#lib/model/widget.js';
 import { api, getSnapshot, load, onUnauthorized, save, ApiError } from '#lib/api.ts';
 import { moreChips, moreFilter, removeMore } from '#lib/more-filters.ts';
@@ -1055,6 +1055,14 @@ class Store {
 		if (!done) return;
 		const cmd = done.cmd;
 		this.toast(n === 1 ? 'Category approved.' : `${n} categories approved.`, 'credit', undefined, 'ai', cmd ? () => void this.write(['undo', cmd]) : undefined);
+	}
+	/** A new category (or a subcategory of `parent`) from the picker, its icon found from its name. */
+	async newCategory(name: string, parent: string, income: boolean) {
+		const icon = guessIcon(name);
+		const done = await this.write(['category-new', name.trim(), parent, icon, income ? 'income' : 'expense']);
+		if (!done) return false;
+		await this.refresh(true);
+		return this.categories.some((c: Any) => (parent ? c.name === parent && (c.subcategories ?? []).includes(name.trim()) : c.name === name.trim()));
 	}
 	/** Yes to the model's new category: make it (with its icon), and file this payment under it. */
 	async newAiCategory(t: Any) {

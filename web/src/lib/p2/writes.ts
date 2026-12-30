@@ -391,6 +391,14 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			return commandWithId('bill.not_same', { a_id: pos[0], b_id: pos[1] });
 		case 'ai-accept':
 			return commandWithId('guess.accept', { ids: pos });
+		case 'category-new': {
+			// The user's own new category from the picker: under a listed one, or at the top.
+			const [name, parentName, icon, dir] = pos;
+			const parent = parentName ? categoryId(ctx, parentName, '') : null;
+			if (parentName && !parent) throw new P2Error(400, 'invalid', `No category called ${parentName}.`);
+			await command('category.create', { name, ...(parent ? { parent_id: parent } : { direction: dir === 'income' ? 'income' : 'expense' }), ...(icon ? { icon } : {}) });
+			return;
+		}
 		case 'ai-new-category': {
 			// The model's new name: a subcategory under a listed category, or a new top category. Then the payment gets it.
 			const [id, category, subName, icon, dir] = pos;
