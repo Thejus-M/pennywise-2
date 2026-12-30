@@ -1869,6 +1869,16 @@ class Store {
 		if (open && this.openId === id && this.rows.some((r: Any) => r.id === 'self:' + id)) this.openId = 'self:' + id;
 	}
 
+	/** Money between my own accounts: not spending and not income. The other side joins it when it is here. */
+	async markOwnTransfer(id: string) {
+		const done = await this.write(['own-transfer', id]);
+		if (!done) return;
+		this.toast('Saved as a transfer between your accounts. It is not spending or income.', 'credit', undefined, 'edit', this.back(done.cmd));
+		const open = this.openId === id;
+		await this.refresh();
+		if (open && this.openId === id && this.rows.some((r: Any) => r.id === 'self:' + id)) this.openId = 'self:' + id;
+	}
+
 	/** Money that went to UPI Lite: no other account comes for it. */
 	liteTransfer(link: string) {
 		return this.write(['transfer-lite', link], (s) => ({ ...s, transactions: s.transactions.map((t: Any) => (t.p2?.transferLink === link ? { ...t, transferLite: true } : t)) }));

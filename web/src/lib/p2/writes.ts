@@ -138,6 +138,12 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			for (const id of ids) all[id] = one === '1' ? ids[0] : '';
 			return commandWithId('setting.set', { key: 'card.one_limit', value: all });
 		}
+		case 'own-transfer': {
+			// "Between my accounts": a hidden kind, so it is found by its key, not by its name.
+			const own = (ctx.views.categories.categories ?? []).find((c: Any) => c.key === 'transfer.own');
+			if (!own) throw new P2Error(500, 'failed', 'The transfer kind is missing.');
+			return (await commandDone('txn.categorise', { id: pos[0], category_id: own.id })).cmd;
+		}
 		case 'card-bill':
 			// The payment paid the bill of a card; pos[1] is the card, when the user knows it.
 			return (await commandDone('transfer.link', { out_txn_id: pos[0], kind: 'card_bill', card_id: pos[1] ?? '' })).cmd;

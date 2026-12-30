@@ -505,9 +505,10 @@ fn a_payment_in_a_transfer_category_finds_its_other_side() {
         v.run("txn.categorise", json!({ "id": id, "category_id": c }))
             .unwrap();
     }
-    // Alone: a transfer with one side. Once only.
-    let (_, r) = v.run("transfer.scan", json!({ "all": true })).unwrap();
-    assert_eq!(r["linked"], 2, "{r}");
+    // Alone: a transfer with one side, made by the pick itself. Once only.
+    for t in ["OLD DEP TFR", "DEP TFR"] {
+        assert_eq!(v.link_of(t).map(|l| l.2).as_deref(), Some("linked"), "{t}");
+    }
     let (_, r) = v.run("transfer.scan", json!({ "all": true })).unwrap();
     assert_eq!(r["linked"], 0, "{r}");
     // The other bank is read: its old payment is far more than 120 days back.
@@ -763,5 +764,85 @@ fn a_bill_paid_in_an_app_is_a_card_bill_and_names_the_card() {
     assert_eq!(v.link_of(shop).unwrap().1, "card_bill");
     v.run("undo", json!({ "target": cmd })).unwrap();
     assert!(v.link_of(shop).is_none());
+    v.healthy();
+}
+
+/// "It is a transfer" on money that came in, from an account not in the app yet:
+/// no income at once, undo gives the income back, and the other side links later.
+#[test]
+fn money_in_marked_as_a_transfer_waits_for_its_other_side() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![line(
+                "2026-12-02",
+                5_000_00,
+                "BY TRANSFER NEFT",
+                5_000_00,
+                0,
+            )],
+            5_000_00,
+            "2026-12-05",
+        ),
+    )
+    .unwrap();
+    let own: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM category WHERE key = 'transfer.own'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    let id = v.txn_id("BY TRANSFER NEFT");
+    let flow = |v: &V| -> Option<String> {
+        v.v.main
+            .query_row("SELECT flow FROM d_txn WHERE txn_id = ?1", [&id], |r| r.get(0))
+            .unwrap()
+    };
+    let (cmd, _) = v
+        .run("txn.categorise", json!({ "id": id, "category_id": own }))
+        .unwrap();
+    assert_eq!(
+        v.link_of("BY TRANSFER NEFT").map(|l| l.2),
+        Some("linked".into())
+    );
+    assert_eq!(flow(&v).as_deref(), Some("transfer"));
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert!(
+        v.link_of("BY TRANSFER NEFT").is_none(),
+        "undo takes the transfer away"
+    );
+    assert_ne!(flow(&v).as_deref(), Some("transfer"));
+    v.run("txn.categorise", json!({ "id": id, "category_id": own }))
+        .unwrap();
+    // The other bank comes: one transfer with both sides.
+    v.import(
+        &conn,
+        &read(
+            vec![
+                on(HDFC, "2026-12-02", -5_000_00, "NEFT TO SELF", 1_00, 0),
+                line("2026-12-02", 5_000_00, "BY TRANSFER NEFT", 5_000_00, 0),
+            ],
+            5_000_00,
+            "2026-12-05",
+        ),
+    )
+    .unwrap();
+    let pair: (i64, Option<String>) = v
+        .v
+        .main
+        .query_row(
+            "SELECT count(*), max(in_txn_id) FROM transfer_link WHERE deleted_at IS NULL AND state = 'linked'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(pair, (1, Some(id.clone())));
     v.healthy();
 }
