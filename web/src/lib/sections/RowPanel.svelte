@@ -371,6 +371,7 @@
 	{/if}
 
 	{#if reviewing}
+		{#if t.ai}<AiLine {t} />{:else if t.aiReason}<p class="dim small">AI: {t.aiReason}</p>{/if}
 		<div class="pick"><CategoryPicker amount={t.amount} current={t.category} sub={t.subcategory} txn={t} focus={store.wide ? 'first' : false} scope bind:onlyThis onpick={pick} /></div>
 	{/if}
 

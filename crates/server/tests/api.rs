@@ -3451,6 +3451,7 @@ async fn a_phone_asks_for_reminders() {
     let f: Vec<_> = std::fs::read_dir(t.dir.path().join("data/remind"))
         .unwrap()
         .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .collect();
     assert_eq!(f.len(), 1);
     // The test goes out at once (in the background): then it is marked sent.

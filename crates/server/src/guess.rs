@@ -189,7 +189,12 @@ pub async fn start(
     }
     let named = !ids.is_empty();
     let ids: Vec<String> = db
-        .with(move |v| Ok(guess::asked(&v.main, &ids)?))
+        .with(move |v| {
+            if !ids.is_empty() {
+                guess::forget_no(&v.main, &ids)?;
+            }
+            Ok(guess::asked(&v.main, &ids)?)
+        })
         .await?
         .iter()
         .filter_map(|r| r["id"].as_str().map(str::to_string))

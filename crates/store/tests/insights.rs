@@ -1257,3 +1257,67 @@ fn activity_says_what_can_be_taken_back() {
     assert!(entry(&v, &n2).undone);
     v.healthy();
 }
+
+#[test]
+fn a_plan_with_no_payee_is_found_by_its_name_words_a_few_days_late() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line(
+                    "2026-11-19",
+                    -1_000_00,
+                    "ACH D- CANARA ROBECO MF-1234",
+                    50_000_00,
+                    0,
+                ),
+                line(
+                    "2026-11-23",
+                    -1_000_00,
+                    "ACH D- NIPPON INDIA MF-5678",
+                    49_000_00,
+                    1,
+                ),
+            ],
+            49_000_00,
+            "2026-11-23",
+        ),
+    )
+    .unwrap();
+    let add = |v: &mut V, name: &str, day: &str| {
+        v.run(
+            "recurring.add",
+            json!({ "name": name, "kind": "subscription", "amount_minor": -1_000_00, "cadence": "monthly", "start_on": day }),
+        )
+        .unwrap();
+    };
+    add(
+        &mut v,
+        "Canara Robeco Emerging Equities Fund Direct Growth",
+        "2026-10-17",
+    );
+    add(
+        &mut v,
+        "Motilal Oswal Midcap Fund Direct Growth",
+        "2026-10-21",
+    );
+    let d = |s: &str| pennywise_core::calendar::Date::parse(s).unwrap();
+    let all = pennywise_store::recurring::series(&v.v.main, d("2026-11-25")).unwrap();
+    let of = |n: &str| all.iter().find(|s| s.name.starts_with(n)).unwrap();
+    assert_eq!(
+        of("Canara").state,
+        "paid",
+        "two days late still counts: {:?}",
+        of("Canara")
+    );
+    assert_ne!(
+        of("Motilal").state,
+        "paid",
+        "the Nippon payment is not Motilal's"
+    );
+}
