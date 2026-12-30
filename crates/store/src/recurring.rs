@@ -194,7 +194,7 @@ pub fn dismiss(tx: &Transaction, a: &Dismiss) -> R<Value> {
     Ok(json!({ "payee_id": a.payee_id }))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 pub struct Hit {
     pub txn_id: String,
     pub booked_on: String,
@@ -229,6 +229,168 @@ pub struct SeriesView {
     pub changed_minor: Option<i64>,
     /// The last due day with no payment seen, once it is long past.
     pub missed_on: Option<String>,
+    /// Due days with more than one payment that could be it: the user says which.
+    pub asks: Vec<Ask>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct Ask {
+    pub due_on: String,
+    pub txn_ids: Vec<String>,
+}
+
+/// The user's own word on payments of a series: setting `recurring.picks`,
+/// `{series id: {"yes": [txn id], "no": [txn id]}}`.
+#[derive(Default)]
+struct Picks {
+    yes: std::collections::HashSet<String>,
+    no: std::collections::HashSet<String>,
+}
+
+fn picks(conn: &Connection) -> crate::Result<std::collections::HashMap<String, Picks>> {
+    let text: Option<String> = conn
+        .query_row(
+            "SELECT value FROM setting WHERE key = 'recurring.picks' AND deleted_at IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let v: Value = text
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    let mut out = std::collections::HashMap::new();
+    if let Some(m) = v.as_object() {
+        for (id, p) in m {
+            let set = |k: &str| -> std::collections::HashSet<String> {
+                p[k].as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            out.insert(
+                id.clone(),
+                Picks {
+                    yes: set("yes"),
+                    no: set("no"),
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// What a series needs for its calendar.
+struct Plan<'a> {
+    start_on: &'a str,
+    cadence: &'a str,
+    amount_minor: i64,
+    tolerance_pct: i64,
+    account_id: Option<&'a str>,
+    ended_on: Option<&'a str>,
+}
+
+/// The payments of a series found by the calendar: around each due day (a few days early or late),
+/// on its account, with its amount. One payment that fits counts by itself; more than one is a
+/// question for the user (only for the recent due days). Payments the user said yes to always count,
+/// the ones said no to never.
+fn by_calendar(
+    conn: &Connection,
+    p: &Plan,
+    picks: Option<&Picks>,
+    today: Date,
+    known: &std::collections::HashSet<String>,
+    taken: &std::collections::HashSet<String>,
+) -> crate::Result<(Vec<Hit>, Vec<Ask>)> {
+    let (Some(start), Some(c)) = (Date::parse(p.start_on), Cadence::parse(p.cadence)) else {
+        return Ok((vec![], vec![]));
+    };
+    let end = p
+        .ended_on
+        .and_then(Date::parse)
+        .filter(|e| *e < today)
+        .unwrap_or(today);
+    let slack = c.slack();
+    // On any account only the exact amount: else an unrelated payment of about that much could count.
+    let tol = if p.account_id.is_some() {
+        p.tolerance_pct.clamp(1, 10)
+    } else {
+        0
+    };
+    let span = p.amount_minor.abs() * tol / 100;
+    let (lo, hi) = (p.amount_minor - span, p.amount_minor + span);
+    let from = start.add_days(-slack).unwrap_or(start).to_string();
+    let mut st = conn.prepare_cached(
+        "SELECT d.txn_id, min(d.booked_on), sum(d.amount_minor) FROM d_txn d \
+         WHERE (?1 IS NULL OR d.account_id = ?1) AND d.booked_on BETWEEN ?2 AND ?3 \
+         GROUP BY d.txn_id HAVING sum(d.amount_minor) BETWEEN ?4 AND ?5",
+    )?;
+    let rows: Vec<Hit> = st
+        .query_map(
+            params![p.account_id, from, end.to_string(), lo.min(hi), lo.max(hi)],
+            |r| {
+                Ok(Hit {
+                    txn_id: r.get(0)?,
+                    booked_on: r.get(1)?,
+                    amount_minor: r.get(2)?,
+                })
+            },
+        )?
+        .collect::<std::result::Result<_, _>>()?;
+    let empty = Picks::default();
+    let picks = picks.unwrap_or(&empty);
+    let mut hits: Vec<Hit> = rows
+        .iter()
+        .filter(|h| picks.yes.contains(&h.txn_id))
+        .cloned()
+        .collect();
+    let mut asks = vec![];
+    for k in 0..2000 {
+        let Some(due) = core::nth(start, c, k) else {
+            break;
+        };
+        if due > end {
+            break;
+        }
+        let near: Vec<&Hit> = rows
+            .iter()
+            .filter(|h| {
+                !picks.no.contains(&h.txn_id)
+                    && (known.contains(&h.txn_id) || !taken.contains(&h.txn_id))
+            })
+            .filter(|h| Date::parse(&h.booked_on).is_some_and(|d| due.days_until(d).abs() <= slack))
+            .collect();
+        if near
+            .iter()
+            .any(|h| known.contains(&h.txn_id) || picks.yes.contains(&h.txn_id))
+        {
+            continue;
+        }
+        let exact: Vec<&&Hit> = near
+            .iter()
+            .filter(|h| h.amount_minor == p.amount_minor)
+            .collect();
+        let one = match (exact.len(), near.len()) {
+            (1, _) => Some(*exact[0]),
+            (_, 1) => Some(near[0]),
+            _ => None,
+        };
+        // On any account, one payment of that amount near the day is still only a guess: ask.
+        let one = one.filter(|_| p.account_id.is_some());
+        if let Some(h) = one {
+            if !hits.iter().any(|x| x.txn_id == h.txn_id) {
+                hits.push(h.clone());
+            }
+        } else if !near.is_empty() && today.days_until(due) > -120 {
+            asks.push(Ask {
+                due_on: due.to_string(),
+                txn_ids: near.iter().map(|h| h.txn_id.clone()).collect(),
+            });
+        }
+    }
+    Ok((hits, asks))
 }
 
 #[derive(Debug, Serialize)]
@@ -273,7 +435,7 @@ fn hits_of(conn: &Connection, s: &SeriesView) -> crate::Result<Vec<Hit>> {
     Ok(rows
         .into_iter()
         .filter(|h| matches(h.amount_minor, s.amount_minor, s.tolerance_pct.max(40)))
-        .take(12)
+        .take(60)
         .collect())
 }
 
@@ -396,7 +558,7 @@ fn hits_by_words(conn: &Connection, s: &SeriesView) -> crate::Result<Vec<Hit>> {
             }
         })
         .map(|(h, _)| h)
-        .take(12)
+        .take(60)
         .collect())
 }
 
@@ -461,6 +623,50 @@ pub fn paid(conn: &Connection) -> crate::Result<std::collections::HashSet<String
             }
         }
     }
+    // And the ones the calendar finds (a payment with no payee and no word of the name).
+    let all_picks = picks(conn)?;
+    let today = Date::parse(&conn.query_row("SELECT date('now')", [], |r| r.get::<_, String>(0))?);
+    let mut cal = conn.prepare(
+        "SELECT id, start_on, cadence, amount_minor, tolerance_pct, account_id, ended_on FROM recurring WHERE deleted_at IS NULL",
+    )?;
+    type Row = (
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        Option<String>,
+        Option<String>,
+    );
+    let rows: Vec<Row> = cal
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    if let Some(today) = today {
+        let none = std::collections::HashSet::new();
+        for (id, start_on, cadence, amount_minor, tolerance_pct, account_id, ended_on) in &rows {
+            let plan = Plan {
+                start_on,
+                cadence,
+                amount_minor: *amount_minor,
+                tolerance_pct: *tolerance_pct,
+                account_id: account_id.as_deref(),
+                ended_on: ended_on.as_deref(),
+            };
+            let (hits, _) =
+                by_calendar(conn, &plan, all_picks.get(id), today, &out.clone(), &none)?;
+            out.extend(hits.into_iter().map(|h| h.txn_id));
+        }
+    }
     Ok(out)
 }
 
@@ -493,13 +699,73 @@ pub fn series(conn: &Connection, today: Date) -> crate::Result<Vec<SeriesView>> 
                 hits: vec![],
                 changed_minor: None,
                 missed_on: None,
+                asks: vec![],
             })
         })?
         .collect::<std::result::Result<_, _>>()?;
+    let all_picks = picks(conn)?;
+    // First every series' own payments, then the calendar's: one payment the calendar gives to two
+    // series (two plans of one amount on one day) is a question, not a guess.
+    let mut by_cal: Vec<std::collections::HashSet<String>> = vec![];
+    for s in &mut out {
+        s.hits = hits_of(conn, s)?;
+    }
+    // A payment that is another series' own is never this one's by the calendar.
+    let owned: std::collections::HashSet<String> = out
+        .iter()
+        .flat_map(|s| s.hits.iter().map(|h| h.txn_id.clone()))
+        .collect();
+    for s in &mut out {
+        let known: std::collections::HashSet<String> =
+            s.hits.iter().map(|h| h.txn_id.clone()).collect();
+        let plan = Plan {
+            start_on: &s.start_on,
+            cadence: &s.cadence,
+            amount_minor: s.amount_minor,
+            tolerance_pct: s.tolerance_pct,
+            account_id: s.account_id.as_deref(),
+            ended_on: s.ended_on.as_deref(),
+        };
+        let (cal, asks) = by_calendar(conn, &plan, all_picks.get(&s.id), today, &known, &owned)?;
+        let picked = all_picks.get(&s.id);
+        by_cal.push(
+            cal.iter()
+                .filter(|h| !picked.is_some_and(|p| p.yes.contains(&h.txn_id)))
+                .map(|h| h.txn_id.clone())
+                .collect(),
+        );
+        for h in cal {
+            if !known.contains(&h.txn_id) {
+                s.hits.push(h);
+            }
+        }
+        s.asks = asks;
+    }
+    let mut count = std::collections::HashMap::<String, usize>::new();
+    for set in &by_cal {
+        for id in set {
+            *count.entry(id.clone()).or_default() += 1;
+        }
+    }
+    for (s, set) in out.iter_mut().zip(&by_cal) {
+        let shared: Vec<Hit> = s
+            .hits
+            .iter()
+            .filter(|h| set.contains(&h.txn_id) && count[&h.txn_id] > 1)
+            .cloned()
+            .collect();
+        for h in shared {
+            s.hits.retain(|x| x.txn_id != h.txn_id);
+            s.asks.push(Ask {
+                due_on: h.booked_on.clone(),
+                txn_ids: vec![h.txn_id.clone()],
+            });
+        }
+        s.hits.sort_by(|a, b| b.booked_on.cmp(&a.booked_on));
+    }
     for s in &mut out {
         let c = Cadence::parse(&s.cadence).unwrap_or(Cadence::Monthly);
         s.monthly_minor = c.monthly(s.amount_minor);
-        s.hits = hits_of(conn, s)?;
         if let Some(h) = s.hits.first()
             && !matches(h.amount_minor, s.amount_minor, s.tolerance_pct)
         {

@@ -12,6 +12,7 @@
 	import { store, M } from '#lib/store.svelte.ts';
 	import { openTransaction } from '#lib/open.ts';
 	import RecurringForm from './RecurringForm.svelte';
+	import BankMark from '#lib/ui/BankMark.svelte';
 	import { everyWord, groupOf, monthly, shortState, stateLine, type Group } from './words.ts';
 
 	const all = $derived<any[]>(store.snap?.recurring ?? []);
@@ -25,6 +26,7 @@
 	const dur = () => ({ duration: reduced() ? 0 : 220, easing: quintOut });
 
 	let openId = $state('');
+	let allHits = $state<Record<string, boolean>>({});
 	let showEnded = $state(false);
 	let adding = $state(false);
 	let edit = $state<any>(null);
@@ -47,15 +49,30 @@
 	<li class:open>
 		<button type="button" class="line" aria-expanded={open} aria-label="{s.name}, {s.out ? '' : '+'}{rs(s.amount)}, {stateLine(s)}" onclick={() => (openId = open ? '' : s.id)}>
 			<CatAvatar category={s.category} sub={s.subcategory} amount={s.out ? -1 : 1} size={42} badge={false} />
-			<span class="nm"><b>{s.name}</b><span class="sub" class:late={groupOf(s) === 'late'}>{w.left}</span></span>
+			<span class="nm"><b>{s.name}{#if s.asks?.length}<span class="q">{s.asks.length === 1 ? '1 question' : `${s.asks.length} questions`}</span>{/if}</b><span class="sub" class:late={groupOf(s) === 'late'}>{w.left}</span></span>
 			<span class="amt num" class:credit={!s.out}>{s.out ? '-' : '+'}{rs(s.amount)}{#if w.right}<span class="sub">{w.right}</span>{/if}</span>
 		</button>
 		{#if open}
 			<div class="in" transition:slide={dur()}>
 				{#if s.lastAmount}<p class="note">Last time {rs(s.lastAmount)}, not {rs(s.amount)}.</p>{/if}
 				{#if s.missedOn}<p class="note">No payment seen for {M.formatDate(s.missedOn)}.</p>{/if}
+				{#each s.asks ?? [] as a (a.due)}
+					<div class="ask">
+						<p class="aq"><Icon name="question" size={15} /><span>{a.ids.length > 1 ? `Which payment is it, for ${M.formatDate(a.due)}?` : `Is this its payment for ${M.formatDate(a.due)}?`}</span></p>
+						<ul class="pays">{#each a.ids as id (id)}{@const t = store.transactions.find((x: any) => x.id === id)}{#if t}
+							<li><button type="button" class="pay" disabled={store.offline} onclick={() => void store.pickRecurring(s, id, a.ids)}>
+								<span class="logo"><BankMark bank={t.bank} size={16} /></span>
+								<span class="what"><b>{M.transactionDisplayName(t, store.merchantNames)}</b><small>{M.formatFullDate(t.date)}{t.last4 ? ` · ••${t.last4}` : ''}</small></span>
+								<span class="num">{rs(Math.abs(t.amount))}</span>
+								<span class="yes">{a.ids.length > 1 ? 'This one' : 'Yes'}</span>
+							</button></li>{/if}{/each}</ul>
+						<Button small kind="quiet" disabled={store.offline} onclick={() => void store.pickRecurring(s, '', a.ids)}>{a.ids.length > 1 ? 'None of these' : 'No'}</Button>
+					</div>
+				{/each}
 				{#if s.hits.length}
-					<ul class="hits" aria-label="Last payments">{#each s.hits.slice(0, 5) as h (h.id)}<li><button type="button" onclick={() => openTransaction(h.id)}><span>{M.formatFullDate(h.date)}</span><span class="num">{rs(h.amount)}</span><Icon name="right" size={14} /></button></li>{/each}</ul>
+					<p class="lbl">{s.hits.length === 1 ? '1 payment' : `${s.hits.length} payments`} · {rs(s.hits.reduce((n: number, h: any) => n + h.amount, 0))} in all</p>
+					<ul class="hits" aria-label="Its payments">{#each allHits[s.id] ? s.hits : s.hits.slice(0, 6) as h (h.id)}<li><button type="button" onclick={() => openTransaction(h.id)}><span class="dot" aria-hidden="true"></span><span>{M.formatFullDate(h.date)}</span><span class="num">{rs(h.amount)}</span><Icon name="right" size={14} /></button></li>{/each}</ul>
+					{#if s.hits.length > 6 && !allHits[s.id]}<Button small kind="quiet" onclick={() => (allHits = { ...allHits, [s.id]: true })}>Show all {s.hits.length}</Button>{/if}
 				{:else}<p class="dim">No payment of this kind is in your bank data yet.</p>{/if}
 				<p class="dim">{[everyWord(s.cadence).replace(/^e/, 'E'), s.account].filter(Boolean).join(' · ')}</p>
 				<div class="acts">
@@ -128,8 +145,20 @@
 	.note { color: var(--pending); font-weight: 600; }
 	.dim { color: var(--dim-2); font-size: 13px; }
 	.empty { margin: 8px 0; }
+	.q { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--accent-container); color: var(--accent-text); font-size: 11px; font-weight: 700; vertical-align: middle; }
+	.ask { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--accent-container) 60%, var(--surface)); }
+	.aq { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--accent-text); font-size: 13px; font-weight: 700; }
+	.pays { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+	.pay { width: 100%; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 52px; padding: 6px 10px; border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; text-align: left; }
+	.logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--chip); }
+	.what { display: grid; min-width: 0; }
+	.what b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+	.what small { color: var(--dim-1); font-size: 12px; }
+	.yes { color: var(--accent-text); font-size: 13px; font-weight: 700; }
+	.lbl { margin: 4px 0 0; color: var(--dim-1); font-size: 12px; font-weight: 600; }
+	.hits .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--credit); flex: none; }
 	.hits button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; font-size: 13px; text-align: left; border-radius: var(--r-sm); }
-	.hits button > :first-child { flex: 1; }
+	.hits button > span:nth-child(2) { flex: 1; }
 	@media (hover: hover) { .hits button:hover { background: var(--fill-hover); } }
 	.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 	.look { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 14px; border-radius: var(--r-xl); background: var(--accent-container); color: var(--accent-text); font-size: 13px; font-weight: 600; text-align: left; }

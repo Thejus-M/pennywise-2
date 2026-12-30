@@ -897,6 +897,15 @@ class Store {
 	removeRecurring(r: Any) {
 		return this.change(['recurring-remove', r.id], (s) => ({ ...s, recurring: s.recurring.filter((x: Any) => x.id !== r.id) }), `${r.name} is out of the list. The payments stay.`);
 	}
+	/** The answer to "Which payment is it?": one of them (or none, ''). */
+	pickRecurring(r: Any, yes: string, asked: string[]) {
+		const due = r.asks?.find((a: Any) => a.ids.includes(yes) || a.ids.every((i: string) => asked.includes(i)))?.due;
+		return this.change(
+			['recurring-pick', r.id, yes, ...asked],
+			(s) => ({ ...s, recurring: s.recurring.map((x: Any) => (x.id === r.id ? { ...x, asks: (x.asks ?? []).filter((a: Any) => a.due !== due) } : x)) }),
+			yes ? 'Counted as its payment.' : 'None of them counts.'
+		);
+	}
 	dismissRecurring(g: Any) {
 		return this.change(['recurring-dismiss', g.payeeId], (s) => ({ ...s, recurringFound: s.recurringFound.filter((x: Any) => x.payeeId !== g.payeeId) }), `${g.name} is not asked about again.`);
 	}

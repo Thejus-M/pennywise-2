@@ -1321,3 +1321,61 @@ fn a_plan_with_no_payee_is_found_by_its_name_words_a_few_days_late() {
         "the Nippon payment is not Motilal's"
     );
 }
+
+#[test]
+fn the_calendar_finds_a_plan_on_its_account_and_asks_when_two_fit() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![
+                line("2026-10-20", -1_500_00, "NACH DR ICCL 1001", 60_000_00, 0),
+                line("2026-11-22", -1_500_00, "NACH DR ICCL 1002", 58_500_00, 1),
+                line("2026-12-18", -1_500_00, "NACH DR ICCL 1003", 57_000_00, 2),
+                line("2026-12-19", -1_500_00, "UPI TO A FRIEND", 55_500_00, 3),
+            ],
+            55_500_00,
+            "2026-12-19",
+        ),
+    )
+    .unwrap();
+    let account: String =
+        v.v.main
+            .query_row("SELECT id FROM account LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+    v.run(
+        "recurring.add",
+        json!({ "name": "Some Fund Direct Growth", "kind": "subscription", "account_id": account,
+                "amount_minor": -1_500_00, "cadence": "monthly", "start_on": "2026-10-18" }),
+    )
+    .unwrap();
+    let d = |s: &str| pennywise_core::calendar::Date::parse(s).unwrap();
+    let all = pennywise_store::recurring::series(&v.v.main, d("2026-12-25")).unwrap();
+    let s = &all[0];
+    // Two days late, four days late: found by the day alone. December has two that fit: a question.
+    assert_eq!(s.hits.len(), 2, "{s:?}");
+    assert_eq!(s.asks.len(), 1, "{s:?}");
+    assert_eq!(s.asks[0].due_on, "2026-12-18");
+    assert_eq!(s.asks[0].txn_ids.len(), 2);
+    // The user says which: it counts, and the question is gone.
+    let id = |v: &V, t: &str| -> String {
+        v.v.main
+            .query_row("SELECT id FROM txn WHERE text = ?1", [t], |r| r.get(0))
+            .unwrap()
+    };
+    let yes = id(&v, "NACH DR ICCL 1003");
+    let no = id(&v, "UPI TO A FRIEND");
+    v.run(
+        "setting.set",
+        json!({ "key": "recurring.picks", "value": { s.id.clone(): { "yes": [yes], "no": [no] } } }),
+    )
+    .unwrap();
+    let all = pennywise_store::recurring::series(&v.v.main, d("2026-12-25")).unwrap();
+    assert_eq!(all[0].hits.len(), 3, "{:?}", all[0]);
+    assert!(all[0].asks.is_empty());
+    assert_eq!(all[0].state, "paid");
+}

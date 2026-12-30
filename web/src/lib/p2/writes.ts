@@ -299,6 +299,16 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			return commandWithId('recurring.remove', { id: pos[0] });
 		case 'recurring-dismiss':
 			return commandWithId('recurring.dismiss', { payee_id: pos[0] });
+		case 'recurring-pick': {
+			// pos: series id, the payment it is ('' for none of them), then every payment that was asked about.
+			const [id, yes, ...asked] = pos;
+			const all: Record<string, { yes?: string[]; no?: string[] }> = structuredClone(ctx.views.settings.settings?.['recurring.picks'] ?? {});
+			const p = (all[id] ??= {});
+			// The newest few only: the setting stays small.
+			p.yes = [...new Set([...(p.yes ?? []), ...(yes ? [yes] : [])])].slice(-60);
+			p.no = [...new Set([...(p.no ?? []), ...asked.filter((x) => x !== yes)])].slice(-60);
+			return commandWithId('setting.set', { key: 'recurring.picks', value: all });
+		}
 		case 'trip-recurring':
 			await command('setting.set', { key: 'trip.count_recurring', value: flag(pos[0]) });
 			return;
