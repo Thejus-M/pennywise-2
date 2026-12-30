@@ -1452,3 +1452,55 @@ fn two_plans_with_one_payee_and_amount_take_one_payment_each_per_month() {
         assert_eq!(days, want, "{}", s.name);
     }
 }
+
+#[test]
+fn many_payments_of_one_payee_give_each_plan_one_a_month() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let mut lines = vec![];
+    let mut bal = 90_000_00;
+    let mut n = 0;
+    for m in ["2026-10", "2026-11", "2026-12"] {
+        for d in ["03", "08", "13", "17", "23"] {
+            bal -= 1_000_00;
+            lines.push(line(
+                &format!("{m}-{d}"),
+                -1_000_00,
+                "NACH DR CLEARING CORP",
+                bal,
+                n,
+            ));
+            n += 1;
+        }
+    }
+    v.import(&conn, &read(lines, bal, "2026-12-23")).unwrap();
+    let payee: String =
+        v.v.main
+            .query_row(
+                "SELECT payee_id FROM d_txn WHERE payee_id IS NOT NULL LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    for (name, day) in [("First Fund", "2026-10-03"), ("Second Fund", "2026-10-09")] {
+        v.run(
+            "recurring.add",
+            json!({ "name": name, "kind": "subscription", "payee_id": payee, "amount_minor": -1_000_00, "cadence": "monthly", "start_on": day }),
+        )
+        .unwrap();
+    }
+    let d = |s: &str| pennywise_core::calendar::Date::parse(s).unwrap();
+    let all = pennywise_store::recurring::series(&v.v.main, d("2026-12-28")).unwrap();
+    for s in &all {
+        let days: Vec<&str> = s.hits.iter().map(|h| h.booked_on.as_str()).collect();
+        let want: &[&str] = if s.name == "First Fund" {
+            &["2026-12-03", "2026-11-03", "2026-10-03"]
+        } else {
+            &["2026-12-08", "2026-11-08", "2026-10-08"]
+        };
+        assert_eq!(days, want, "{}", s.name);
+    }
+}
