@@ -3474,3 +3474,79 @@ async fn a_phone_asks_for_reminders() {
         .await;
     assert_eq!(r.body["phones"], json!(0));
 }
+
+/// A "No", then "Ask the AI" again: the answer shows again, also when it is the same one.
+#[tokio::test]
+async fn a_no_then_asking_again_shows_the_answer() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    fetch_at_qr(&t, &boss).await;
+    scan(&t);
+    t.wait_job(&boss, "done").await;
+    let mut g = guesses(&t, &boss).await;
+    for _ in 0..100 {
+        if g["guesses"].as_array().is_some_and(|a| !a.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        g = guesses(&t, &boss).await;
+    }
+    let id = g["guesses"][0]["txn_id"].as_str().unwrap().to_string();
+    for round in 0..2 {
+        let r = t
+            .call(
+                "POST",
+                "/api/v1/guess/dismiss",
+                &boss,
+                Some(json!({"ids": [id]})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        assert_eq!(guesses(&t, &boss).await["guesses"], json!([]));
+        let r = t
+            .call(
+                "POST",
+                "/api/v1/guess/run",
+                &boss,
+                Some(json!({"ids": [id]})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "round {round}: {}", r.raw);
+        let g = guesses(&t, &boss).await;
+        assert_eq!(g["run"]["answers"][&id], "waiting", "round {round}: {g}");
+        assert_eq!(g["guesses"][0]["txn_id"], json!(id), "round {round}: {g}");
+        let r = t
+            .call("GET", &format!("/api/v1/views/txns/{id}"), &boss, None)
+            .await;
+        assert_eq!(
+            r.body["guess"]["reason"], "Because of Shopping.",
+            "round {round}"
+        );
+    }
+}
+
+/// A fault of the page goes to the log, but never a digit of the user's data.
+#[tokio::test]
+async fn a_page_fault_is_logged_without_digits() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let send = |name: &str| json!({"step": "page fault", "name": name});
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/trouble",
+            &boss,
+            Some(send("TypeError: x is undefined (reading 'a')")),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/auth/trouble",
+            &boss,
+            Some(send("Error: 1500 paid")),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+}

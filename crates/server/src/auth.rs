@@ -265,8 +265,18 @@ pub async fn trouble(
     let ok = |s: &str| {
         (1..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphabetic() || b == b' ')
     };
+    // A fault of the page itself: its message, with no digit, so no amount, date or number.
+    let fault = |s: &str| {
+        (1..=160).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_alphabetic() || b" #'\"().,:;_-/[]{}<>=?!".contains(&b))
+    };
     let steps = ["finger check", "finger set up", "upright"];
-    if !steps.contains(&req.step.as_str()) || !ok(&req.name) {
+    if req.step == "page fault" {
+        if !fault(&req.name) {
+            return Err(ApiError::invalid("not a page fault"));
+        }
+    } else if !steps.contains(&req.step.as_str()) || !ok(&req.name) {
         return Err(ApiError::invalid("not a known step"));
     }
     tracing::info!(step = %req.step, error = %req.name, "browser trouble");

@@ -1536,4 +1536,21 @@ fn with_no_fitting_category_only_the_new_name_waits() {
     assert!(l[0].category_id.is_none(), "the wrong category is gone");
     assert_eq!(l[0].suggest.as_ref().unwrap()["category"], "Savings");
     assert_eq!(l[0].reason, "money to my own new account");
+    // A No to it takes the new name away too.
+    guess::dismiss(&t.v.main, &ids[..1]).unwrap();
+    assert!(guess::list(&t.v.main).unwrap().is_empty());
+    // Asked again, with no category and no new name: its reason still shows.
+    guess::forget_no(&t.v.main, &ids[..1]).unwrap();
+    let rows = guess::asked(&t.v.main, &ids[..1]).unwrap();
+    guess::save(
+        &t.v.main,
+        "m",
+        &rows,
+        &[json!({ "id": ids[0], "category": "", "reason": "no listed category fits" })],
+    )
+    .unwrap();
+    assert_eq!(
+        guess::reasons(&t.v.main).unwrap()[&ids[0]],
+        "no listed category fits"
+    );
 }

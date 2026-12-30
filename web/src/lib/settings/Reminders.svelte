@@ -5,6 +5,7 @@
 	import Switch from '#lib/ui/Switch.svelte';
 	import { p2 } from '#lib/p2/client.ts';
 	import { store } from '#lib/store.svelte.ts';
+	import { report } from '#lib/fault.ts';
 
 	const can = typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 	let on = $state(false);
@@ -56,13 +57,24 @@
 		}
 	}
 	/** Shows one pop-up from this page, with no server and no push service: can this phone show them at all? */
+	/** What happened, for the server's log too: a phone has no console. */
+	function told(what: string) {
+		fault = what;
+		report(`popup: ${what}`);
+	}
 	async function here() {
+		fault = '';
+		const perm = typeof Notification === 'undefined' ? 'none' : Notification.permission;
+		if (perm !== 'granted') return told(`This browser says pop-ups are ${perm === 'denied' ? 'blocked' : 'not allowed yet'} for this site. Allow them in the browser's site settings.`);
 		try {
-			const reg = await navigator.serviceWorker.ready;
-			await reg.showNotification('Pennywise', { body: 'A pop-up from this device. If you see it, pop-ups work here.', tag: 'pw-here' });
-			store.toast('Shown. If you see no pop-up, the phone hides them for this app.', '');
+			const reg = (await navigator.serviceWorker.getRegistration()) ?? (await limit(navigator.serviceWorker.ready, 5, 'no worker'));
+			if (!reg.active) return told('The app part that shows pop-ups is not running. Close the app fully and open it again.');
+			await limit(reg.showNotification('Pennywise', { body: 'A pop-up from this device. If you see it, pop-ups work here.', tag: 'pw-here' }), 5, 'the browser did not answer');
+			const shown = (await reg.getNotifications({ tag: 'pw-here' }).catch(() => [])).length;
+			report(`popup: shown, the browser lists ${shown ? 'it' : 'none'}`);
+			store.toast(shown ? 'Shown. If you see no pop-up, the phone hides them for this app.' : 'The browser took it but does not show it. Check the browser’s own notification setting in the phone settings.', '');
 		} catch (e) {
-			fault = `This device cannot show a pop-up: ${(e as Error).message}`;
+			told(`This device cannot show a pop-up: ${(e as Error).message}`);
 		}
 	}
 	async function test() {
