@@ -3,7 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { lineShares, splitBreakdown, splitColor, splitShares } from './maths';
 
-export type ShareLine = { description: string; amount: number; shares: { name: string; amount: number; pct: number }[] };
+export type ShareLine = { description: string; amount: number; /** How many, at what price each, as the bill prints them. */ qty?: number | null; rate?: number | null; shares: { name: string; amount: number; pct: number }[] };
 export type SharePerson = { name: string; total: number; settled: boolean; you: boolean };
 export type ShareModel = {
 	merchant: string;
@@ -26,6 +26,13 @@ export type ShareModel = {
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+/** "2 × ₹120.00", or '' for one piece with no price each. */
+export function qtyOf(l: { qty?: number | null; rate?: number | null; amount?: number; of?: number }): string {
+	const q = Number(l.qty) || 0;
+	const each = Number(l.rate) || (q > 1 ? r2(Number(l.of ?? l.amount) / q) : 0);
+	if (q > 1 || (q && each && Math.abs(q - 1) > 1e-9)) return `${+q.toFixed(3)} × ${money(each)}`;
+	return '';
+}
 export { money } from '../format.ts';
 import { money } from '../format.ts';
 
@@ -64,6 +71,8 @@ export function shareModel(merchant: string, date: string, split: any, receipt: 
 	const lines = src.map((i: any) => ({
 		description: String(i.description || 'Item'),
 		amount: Number(i.amount),
+		qty: Number(i.qty ?? i.quantity) || null,
+		rate: Number(i.rate ?? i.unit_price) || null,
 		shares: byItem ? lineShares(detail, i.line, Number(i.amount)) : []
 	}));
 	const sum = lines.reduce((a: number, l: ShareLine) => a + l.amount, 0);
@@ -92,7 +101,7 @@ export function shareModel(merchant: string, date: string, split: any, receipt: 
  *  the rows always add up to the total, to the paisa. */
 export function personPart(m: ShareModel, name: string) {
 	const lines = m.lines
-		.map((l) => ({ description: l.description, of: l.amount, n: l.shares.length, amount: l.shares.find((s) => s.name === name)?.amount ?? 0 }))
+		.map((l) => ({ description: l.description, qty: l.qty, rate: l.rate, of: l.amount, n: l.shares.length, amount: l.shares.find((s) => s.name === name)?.amount ?? 0 }))
 		.filter((l) => l.amount > 0);
 	const p = m.people.find((x) => x.name === name);
 	const total = p?.total ?? 0;
@@ -132,7 +141,7 @@ export function shareText(m: ShareModel, person?: string): string {
 	if (person && person !== 'You') {
 		const p = personPart(m, person);
 		const out = [head, '', `${nameOf(person)}'s part`];
-		for (const l of p.lines) out.push(`• ${l.description}${sharedBy(l.n)}: ${money(l.amount)}${Math.abs(l.amount - l.of) > 0.005 ? ' of ' + money(l.of) : ''}`);
+		for (const l of p.lines) out.push(`• ${l.description}${qtyOf(l) ? ' (' + qtyOf(l) + ')' : ''}${sharedBy(l.n)}: ${money(l.amount)}${Math.abs(l.amount - l.of) > 0.005 ? ' of ' + money(l.of) : ''}`);
 		if (Math.abs(p.extra) >= 0.01) out.push(`• ${p.extra < 0 ? 'Discount' : 'Tax and charges'}${m.taxByItems ? ' (by what each had)' : sharedBy(m.sharing.length)}: ${money(p.extra)}${partsText(p.extraParts)}`);
 		if (p.adjust) out.push(`• ${p.adjustLabel}: ${money(p.adjust)}`);
 		out.push('', `Total: ${money(p.total)}${p.settled ? ' (paid back, thanks!)' : ''}`);
@@ -140,11 +149,11 @@ export function shareText(m: ShareModel, person?: string): string {
 	}
 	// Nobody shares it: only the bill.
 	const alone = m.people.every((p) => p.you);
-	const out = [head, '', 'Items'];
+	const out = [head, '', `Items (${m.lines.length})`];
 	for (const l of m.lines) {
 		const same = l.shares.length > 1 && l.shares.every((x) => Math.abs(x.amount - l.shares[0].amount) < 0.005);
 		const who = !m.byItem ? '' : !l.shares.length ? 'Me' : same ? `${money(l.shares[0].amount)} each: ${l.shares.map((x) => first(x.name)).join(', ')}` : l.shares.map((x) => `${first(x.name)} ${money(x.amount)}`).join(', ');
-		out.push(`• ${l.description} ${money(l.amount)}${sharedBy(l.shares.length)}${who && ' — ' + who}`);
+		out.push(`• ${l.description}${qtyOf(l) ? ' ' + qtyOf(l) + ' =' : ''} ${money(l.amount)}${sharedBy(l.shares.length)}${who && ' — ' + who}`);
 	}
 	if (Math.abs(m.extras) >= 0.01) out.push(`• ${m.extras < 0 ? 'Discount' : 'Tax and charges'} ${money(m.extras)}${extrasBy(m)}${partsText(m.extrasParts)}`);
 	if (alone) return out.join('\n');
@@ -205,7 +214,7 @@ export async function shareImage(m: ShareModel, person?: string): Promise<Blob> 
 	rule();
 
 	// lines
-	const lines = one ? one.lines.map((l) => ({ description: l.description, amount: l.of, n: l.n, shares: [{ name: person!, amount: l.amount, pct: 0 }] })) : m.lines;
+	const lines = one ? one.lines.map((l) => ({ description: l.description, qty: l.qty, rate: l.rate, amount: l.of, n: l.n, shares: [{ name: person!, amount: l.amount, pct: 0 }] })) : m.lines;
 	for (const l of lines) {
 		// work out how many pill rows the names need
 		const probe = document.createElement('canvas').getContext('2d')!;
@@ -215,7 +224,8 @@ export async function shareImage(m: ShareModel, person?: string): Promise<Blob> 
 			if (x + w > W - PAD) { rowsN++; x = PAD; }
 			x += w;
 		}
-		const h = 30 + (l.shares.length ? rowsN * 28 : 0) + 8;
+		const q = qtyOf(l);
+		const h = 30 + (q ? 18 : 0) + (l.shares.length ? rowsN * 28 : 0) + 8;
 		rows.push({ h, draw: (c, y) => {
 			c.textBaseline = 'alphabetic';
 			c.fillStyle = T.fg; c.font = font(600, 16); c.fillText(ell(c, l.description, font(600, 16), W - PAD * 2 - 130), PAD, y + 22);
@@ -223,7 +233,8 @@ export async function shareImage(m: ShareModel, person?: string): Promise<Blob> 
 			const n = (l as any).n ?? l.shares.length;
 			if (n > 1) { const w = textW(c, money(l.amount), font(700, 15, true)); c.fillStyle = T.dim; c.font = font(500, 12); c.fillText(`÷ ${n} people`, W - PAD - w - 10, y + 22); }
 			c.textAlign = 'left';
-			let px = PAD, py = y + 32;
+			if (q) { c.fillStyle = T.dim; c.font = font(500, 13, true); c.fillText(q, PAD, y + 40); }
+			let px = PAD, py = y + 32 + (q ? 18 : 0);
 			for (const s of l.shares) {
 				const w = textW(c, (s.name === 'You' ? 'Me' : s.name.split(' ')[0]) + ' ' + money(s.amount), font(700, 12)) + 24;
 				if (px + w > W - PAD) { px = PAD; py += 28; }
