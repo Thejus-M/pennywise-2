@@ -338,7 +338,7 @@ fn migration_17_widens_the_banks_and_keeps_every_row() {
 
     let v = Vault::open(dir.path(), &id, &dek).unwrap();
     assert!(!v.versions().unwrap().pending());
-    assert_eq!(migrate::version(&v.main).unwrap(), 43);
+    assert_eq!(migrate::version(&v.main).unwrap(), 44);
     for (q, n) in before {
         assert_eq!(count(&v.main, q), n, "{q}");
     }
@@ -1465,4 +1465,26 @@ fn the_banks_own_word_does_not_send_a_filed_payment_to_the_model() {
     let open: Vec<_> = open.iter().map(|r| r["id"].as_str().unwrap()).collect();
     assert_eq!(open, [ids[3].as_str()], "only the one with a typed remark");
     t.healthy();
+}
+
+#[test]
+fn the_model_may_name_a_new_category_with_its_icon() {
+    use pennywise_store::guess;
+    let (t, _, _, ids) = hdfc_money_in(&["UPI", "rent dec"]);
+    let (_, name, _) = income(&t);
+    let rows = guess::asked(&t.v.main, &ids).unwrap();
+    let answers = vec![
+        json!({ "id": ids[0], "category": name, "reason": "x",
+                "suggest": { "category": name, "subcategory": "Dividends", "parent": true, "icon": "coins" } }),
+        json!({ "id": ids[1], "category": name, "reason": "y" }),
+    ];
+    guess::save(&t.v.main, "m", &rows, &answers).unwrap();
+    let list = guess::list(&t.v.main).unwrap();
+    let of = |id: &str| list.iter().find(|g| g.txn_id == id).unwrap();
+    assert_eq!(
+        of(&ids[0]).suggest.as_ref().unwrap()["subcategory"],
+        "Dividends"
+    );
+    assert_eq!(of(&ids[0]).suggest.as_ref().unwrap()["icon"], "coins");
+    assert!(of(&ids[1]).suggest.is_none());
 }

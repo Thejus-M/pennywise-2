@@ -361,7 +361,7 @@ export function buildSnapshot(v: Views): Any {
 		if (r.parts?.length > 1) t.categoryParts = r.parts.map(([c, m]: [string | null, number]) => ({ ...catNames(L, c), amount: rupees(m) }));
 		// The local model's answer, while it waits for a yes or a no.
 		const g = guessOf.get(r.id);
-		if (g) t.ai = { ...catNames(L, g.category_id), reason: g.reason, change: g.change };
+		if (g) t.ai = { ...catNames(L, g.category_id), reason: g.reason, change: g.change, suggest: g.suggest ?? null };
 		else if (v.guesses?.reasons?.[r.id]) t.aiReason = v.guesses.reasons[r.id];
 		else if (noClue.has(r.id)) t.noClue = true;
 		const pair = pairOf.get(r.id);

@@ -54,7 +54,12 @@ SYSTEM = (
     "When my note or the remark says what was bought, that decides, even when the shop name says otherwise. "
     "Never give a category listed after \"not\". "
     "For each answer add \"why\": one short sentence (12 words or fewer) that names the clue you used. "
-    "If you are not sure, answer \"\" for the category. Never invent a category."
+    "If you are not sure, answer \"\" for the category. Never invent a category in \"category\" or \"subcategory\". "
+    "When no listed subcategory fits well, you may add \"new\": a better name for this kind of payment, "
+    "{\"category\": a listed category to put it under, or a new top category when none is close, "
+    "\"subcategory\": the new subcategory (or \"\"), \"icon\": one lowercase icon word like wallet, car, pill, "
+    "plane, gift, book, dumbbell, piggy-bank}. Give \"new\" only when it is clearly better; still give the "
+    "closest listed category as the answer."
 )
 
 _OBJ = re.compile(r"\{.*\}", re.S)
@@ -153,7 +158,7 @@ def when_text(row: dict) -> str:
 def row_line(n: int, row: dict) -> str:
     amount = int(row.get("amount_minor") or 0)
     parts = [f"{n}. {'MONEY OUT' if amount < 0 else 'MONEY IN'} Rs {abs(amount) / 100:.2f}"]
-    for key, label in (("note", "MY NOTE"), ("remark", "UPI remark"), ("text", "bank text"), ("payee", "payee")):
+    for key, label in (("note", "MY NOTE"), ("remark", "UPI remark"), ("text", "bank text"), ("payee", "payee"), ("upi", "UPI ID")):
         v = clip(row.get(key))
         if v:
             parts.append(f'{label}: "{v}"')
@@ -187,7 +192,7 @@ def build_prompt(rows: list[dict], categories: list[dict], taught=None) -> str:
     if shots:
         parts += ["", "Payments the owner already labelled:", shots]
     parts += ["", "Rows:"] + [row_line(i + 1, r) for i, r in enumerate(rows)]
-    parts += ["", 'Reply with JSON only: {"results":[{"i":<row number>,"category":"...","subcategory":"...","why":"..."}]}',
+    parts += ["", 'Reply with JSON only: {"results":[{"i":<row number>,"category":"...","subcategory":"...","why":"...","new":null}]}',
               "One result for each row."]
     return "\n".join(parts)
 
@@ -201,6 +206,32 @@ def validate(row: dict, category, subcategory, categories: list[dict]) -> tuple[
         return "", ""
     subs = {s.lower(): s for s in c.get("subcategories") or []}
     return c["name"], subs.get(sub.lower(), "")
+
+
+_ICON = re.compile(r"^[a-z0-9-]{1,30}$")
+
+
+def suggestion(it, categories: list[dict], money_out: bool) -> dict | None:
+    """A new subcategory (under a listed category) or a new top category, with an icon word. None when
+    it only names one that is there already."""
+    n = it.get("new") if isinstance(it, dict) else None
+    if not isinstance(n, dict):
+        return None
+    cat, sub = clip(n.get("category"), 40), clip(n.get("subcategory"), 40)
+    icon = clip(n.get("icon"), 30).lower().replace(" ", "-")
+    if not cat:
+        return None
+    by_name = {c["name"].lower(): c for c in categories}
+    c = by_name.get(cat.lower())
+    if c is not None:
+        if not fits(c.get("type", "expense"), money_out) or not sub:
+            return None
+        if sub.lower() in {x.lower() for x in c.get("subcategories") or []}:
+            return None
+        cat = c["name"]
+    else:
+        sub = ""  # a new top category stands alone
+    return {"category": cat, "subcategory": sub, "parent": c is not None, "icon": icon if _ICON.match(icon) else ""}
 
 
 def reason(text) -> str:
@@ -227,7 +258,9 @@ def parse_results(text: str, rows: list[dict], categories: list[dict]) -> list[d
     for n, row in enumerate(rows, 1):
         it = by_i.get(n) or {}
         cat, sub = validate(row, it.get("category"), it.get("subcategory"), categories)
-        res.append({"id": row.get("id"), "category": cat, "subcategory": sub, "reason": reason(it.get("why")) if cat else ""})
+        new = suggestion(it, categories, int(row.get("amount_minor") or 0) < 0)
+        res.append({"id": row.get("id"), "category": cat, "subcategory": sub, "reason": reason(it.get("why")) if cat else "",
+                    **({"suggest": new} if new else {})})
     return res
 
 
