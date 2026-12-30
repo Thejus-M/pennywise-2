@@ -201,7 +201,7 @@
 					{#if mark}<span class="mark">{mark}</span>{/if}
 					{#if t.tripId != null && !onTrip}{@const trip = store.trips.find((x: any) => x.id === t.tripId)}{#if trip}<a class="trip" href="/trips/{trip.id}" title="Trip {trip.name}" onclick={(e) => e.stopPropagation()}><Icon name="plane" size={11} /> {trip.name}</a>{/if}{/if}
 					{#if splitNames}<span class="spl" class:open={splitOpen} title={splitTitle}>
-							<span class="sr">Split with {splitNames}</span>{#each splitFaces.slice(0, 4) as f, i (i)}<i class="face" class:paid={f.paid} aria-hidden="true">{f.ini}</i>{/each}{#if splitFaces.length > 4}<i class="more" aria-hidden="true">+{splitFaces.length - 4}</i>{/if}</span>{/if}
+							<span class="sr">Split with {splitNames}</span>{#each splitFaces.slice(0, splitFaces.length > 3 ? 2 : 3) as f, i (i)}<i class="face" class:paid={f.paid} aria-hidden="true">{f.ini}</i>{/each}{#if splitFaces.length > 3}<i class="more" aria-hidden="true">+{splitFaces.length - 2}</i>{/if}</span>{/if}
 					{#if t.recurring}<span class="rec" title="Recurring · {t.recurring.title} · paid">↻ paid</span>{/if}
 					{#if t.accountClosed}<span class="tag">closed card</span>{/if}
 					{#if t.dupeOf}<span class="tag dup" title="Looks like a copy of another row. Open it to check.">dup?</span>{/if}
@@ -472,4 +472,7 @@
 	@media (pointer: coarse) { .trip { pointer-events: none; } }
 	.trip :global(svg) { display: inline-block; vertical-align: -1px; }
 	.trip { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--accent-container); color: var(--accent-text); font-size: 11px; font-weight: 600; line-height: 1.6; text-decoration: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	/* The trip name gives way first, so the split faces always show whole. */
+	.where .trip { flex: 0 1 auto; min-width: 4ch; }
+	.where .spl { flex: none; padding-left: 2px; }
 </style>
