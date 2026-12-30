@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	// Who had what on a bill that this device read, with no server: at the table, right after the photo.
 	// Tap an item, then the people who had it. Nobody is picked by itself. The split stays on this device, and goes over to the
 	// bill when the server's full reading has the same items; else the user looks at it here once.
@@ -46,6 +47,10 @@
 	const dirty = $derived(!!from && !!base && same() !== base);
 	leaveGuard(() => dirty, 'This split is not saved. Go again to leave without it.', 'split');
 
+	// A UPI screen that has its payment: the payment's own split page.
+	$effect(() => {
+		if (bill && !bill.items?.length && bill.transactionId) void goto(`/split/${bill.transactionId}`, { replaceState: true });
+	});
 	const tick = (l: S.Line): S.Tick => ({ line: l.line, people: [], mode: 'even', values: {} });
 	$effect(() => {
 		const kept = splits.at[id];
@@ -61,7 +66,8 @@
 				odd = c && !c.sure ? c.odd : [];
 				// One amount with no items (a UPI screen): it is split as a whole.
 				if (!b.items?.length) {
-					const w = b.assignWhole;
+					// The split held on this device first, else the one on the bill.
+					const w = kept?.draft.whole ? { ...kept.draft.whole, people: kept.draft.people } : b.assignWhole;
 					h.lines = lines.map((x) => ({ ...x, description: 'Whole payment' }));
 					h.draft = { ...h.draft, people: [...(w?.people ?? [])], whole: { mode: w?.mode ?? 'equal', values: { ...w?.values } } };
 				}

@@ -16,3 +16,10 @@ test('leave me out keeps open lines open', () => {
 	const d = S.setIncludeMe(S.pick(blank(L), 1, 'Asha'), false);
 	expect(d.items[1].people).toEqual([]);
 });
+
+test('a discount bigger than somebody\'s items goes by the prices, as on the server', () => {
+	const L2 = [{ line: 1, description: 'Tea', amount: 10 }, { line: 2, description: 'Fish', amount: 300 }];
+	const d = S.pick(S.pick(blank(L2), 1, 'You'), 2, 'Asha');
+	const w = S.work(d, L2, 100);
+	expect([w.mine, w.shares.Asha]).toEqual([3.23, 96.77]);
+});

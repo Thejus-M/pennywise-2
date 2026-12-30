@@ -14,7 +14,9 @@
 
 	let { list = false }: { /** Show the ones that wait; else only do the work. */ list?: boolean } = $props();
 	/* eslint-disable @typescript-eslint/no-explicit-any */
-	const read = $derived(new Map<string, any>(store.receipts.filter((r: any) => splits.at[r.id] && !r.scanning && r.items?.length).map((r: any) => [r.id, r])));
+	const read = $derived(new Map<string, any>(store.receipts.filter((r: any) => splits.at[r.id] && !r.scanning && (r.items?.length || solo(r))).map((r: any) => [r.id, r])));
+	/** A UPI screen: one amount, split as a whole. */
+	const solo = (r: any) => !r.items?.length && r.kind === 'upi' && Number(r.total) > 0;
 	/** Shared out on the bill, or on its payment. */
 	const hasSplit = (r: any) => Object.keys(r.assign ?? {}).length > 0 || !!store.transactions.find((t: any) => t.id === r.transactionId)?.split;
 	const tried = new SvelteSet<string>();
@@ -28,6 +30,11 @@
 		// Shared out on the bill meanwhile: that one counts, and the user decides about this one.
 		if (hasSplit(r)) return void store.toast(`${r.merchant || 'Your bill'} has a split already. Look at the one from this device once.`, '', undefined, 'held-' + id);
 		const h = splits.at[id];
+		if (solo(r)) {
+			if (!h.draft.people.length || !(await store.assignReceipt(id, [], { ...(h.draft.whole ?? { mode: 'equal', values: {} }), people: h.draft.people }))) return;
+			await splits.drop(id);
+			return void store.toast(`Your split of ${r.merchant || 'the payment'} is on it now.`, 'credit');
+		}
 		const c = carry(h, billLines(r, r.total), Number(r.total) || 0);
 		if (!c.sure) return void store.toast(`The full reading of ${r.merchant || 'your bill'} is a little different. Look at your split once.`, '', undefined, 'held-' + id);
 		if (!(await store.assignReceipt(id, picksOf(c.draft, r), null, extrasOf(c.draft)))) return;

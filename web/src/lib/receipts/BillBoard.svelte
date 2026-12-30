@@ -212,6 +212,7 @@
 		}
 		const had = items.filter((it) => draft[it.line]?.people.includes(who)).map((it) => it.line);
 		const was = receipt.id;
+		const back = { draft: $state.snapshot(draft) as typeof draft, extra: [...extra], begun };
 		for (const it of items) {
 			const p = draft[it.line];
 			if (!p?.people.includes(who)) continue;
@@ -229,8 +230,8 @@
 		if (had.length)
 			store.toast(`${who} is off ${had.length === 1 ? '1 item' : `${had.length} items`}.`, '', undefined, 'bill-person', () => {
 				if (receipt.id !== was) return;
-				for (const line of had) if (draft[line] && !draft[line].people.includes(who)) draft[line].people = [...draft[line].people, who];
-				if (!names.includes(who)) extra = [...extra, who];
+				// All of it as it was: parts in % or ₹, and who had the rest.
+				[draft, extra, begun] = [back.draft, back.extra, back.begun];
 			});
 	}
 	// A line with a price that nobody is on.

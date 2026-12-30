@@ -70,6 +70,8 @@ export function splitShares(items, detail, paid) {
   // extras can follow each person's share of the items instead of being equal: detail.extras = {mode: "percent"}
   // (a person who has 30% of the item total pays 30% of the tax, charges and discount)
   var exMode = (detail && detail.extras && detail.extras.mode) === "percent" ? "percent" : "equal"
+  // a discount bigger than somebody's items goes by the prices, as on the server (itemize_equal)
+  if (exMode === "equal" && on.some(function (n) { return c[n] + each < 0 })) exMode = "percent"
   var exPct = {}, exErr = false, extraOf = {}
   if (exMode === "percent") {
     var itemsP = 0

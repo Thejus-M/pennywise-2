@@ -1225,9 +1225,10 @@ pub(crate) fn apply(
     let mut detail = json!({ "by_bill": bill_id });
     if let Some(w) = &whole {
         let (mine, others) = w.parts(-amount)?;
-        // The items still say the categories of my part.
+        // The items still say the categories of my part; with no items, the category set on the bill.
         if out.mine.is_empty() {
-            out.mine.push((None, 1));
+            let plan = details["plan"]["category_id"].as_str().map(String::from);
+            out.mine.push((plan, 1));
         }
         out.mine = spread(mine, &out.mine);
         names = std::iter::once(String::new())

@@ -1206,7 +1206,11 @@ pub fn keep_one(tx: &Transaction, a: &KeepOne) -> R<Value> {
     }
     let count = |v: &Value| v["items"].as_array().map_or(0, Vec::len);
     let mut moved = Vec::new();
-    if d["assign"].as_array().is_none_or(Vec::is_empty) && count(&d) == count(&old) {
+    // A split of the whole (a UPI screen) has no picks: it counts as a split too.
+    if d["assign"].as_array().is_none_or(Vec::is_empty)
+        && !d["assign_whole"].is_object()
+        && count(&d) == count(&old)
+    {
         moved.extend(["assign", "assign_whole", "assign_extras", "assign_pending"]);
     }
     if !d["plan"].is_object() {
