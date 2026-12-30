@@ -58,8 +58,11 @@ SYSTEM = (
     "When no listed subcategory fits well, you may add \"new\": a better name for this kind of payment, "
     "{\"category\": a listed category to put it under, or a new top category when none is close, "
     "\"subcategory\": the new subcategory (or \"\"), \"icon\": one lowercase icon word like wallet, car, pill, "
-    "plane, gift, book, dumbbell, piggy-bank}. Give \"new\" only when it is clearly better; still give the "
-    "closest listed category as the answer."
+    "plane, gift, book, dumbbell, piggy-bank}. Give \"new\" only when it is clearly better. When no listed "
+    "category truly fits, answer \"\" for the category and give \"new\": a wrong category is worse than none. "
+    "Never pick a category only because one word of the note or the bank text is in its name. "
+    "Money put into my own account (opening a savings account, a deposit, FD, RD, a wallet top-up) is "
+    "savings or a transfer of mine, never a purchase or a course."
 )
 
 _OBJ = re.compile(r"\{.*\}", re.S)
@@ -259,7 +262,7 @@ def parse_results(text: str, rows: list[dict], categories: list[dict]) -> list[d
         it = by_i.get(n) or {}
         cat, sub = validate(row, it.get("category"), it.get("subcategory"), categories)
         new = suggestion(it, categories, int(row.get("amount_minor") or 0) < 0)
-        res.append({"id": row.get("id"), "category": cat, "subcategory": sub, "reason": reason(it.get("why")) if cat else "",
+        res.append({"id": row.get("id"), "category": cat, "subcategory": sub, "reason": reason(it.get("why")) if cat or new else "",
                     **({"suggest": new} if new else {})})
     return res
 

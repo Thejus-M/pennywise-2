@@ -1046,6 +1046,9 @@ class Store {
 
 	/** Yes: each answer becomes the user's own pick, and the payment is reviewed. */
 	async approveAi(ids: string[]) {
+		// An answer with only a new name has nothing to approve.
+		ids = ids.filter((i) => this.transactions.find((t: Any) => t.id === i)?.ai?.category);
+		if (!ids.length) return;
 		const set = new Set(ids);
 		const n = ids.length;
 		const done = await this.write(['ai-accept', ...ids], (s) => ({

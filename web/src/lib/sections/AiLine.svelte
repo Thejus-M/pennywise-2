@@ -18,7 +18,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div class="ai" class:inrow={inRow} onclick={own}>
 	<div class="what">
-		<span class="cat"><Icon name="sparkle" size={15} /><b>{t.ai.change ? `Change to ${cat}?` : cat}</b></span>
+		<span class="cat"><Icon name="sparkle" size={15} /><b>{!t.ai.category ? 'No listed category fits' : t.ai.change ? `Change to ${cat}?` : cat}</b></span>
 		<span class="why">{t.ai.reason || 'The AI gave no reason.'}</span>
 	</div>
 	{#if n}<div class="new">
@@ -27,7 +27,7 @@
 		<Button small kind="quiet" disabled={adding} onclick={async () => { adding = true; await store.newAiCategory(t); adding = false; }}>Add and use</Button>
 	</div>{/if}
 	<div class="acts">
-		<Button kind="tonal" onclick={() => void store.approveAi([t.id])}><Icon name="check" size={15} /> Approve</Button>
+		{#if t.ai.category}<Button kind="tonal" onclick={() => void store.approveAi([t.id])}><Icon name="check" size={15} /> Approve</Button>{/if}
 		<Button title={t.ai.change ? 'Keep the category it has' : 'Take this category away'} onclick={() => void store.rejectAi(t.id)}>Reject</Button>
 	</div>
 </div>

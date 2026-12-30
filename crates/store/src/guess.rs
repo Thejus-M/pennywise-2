@@ -775,12 +775,13 @@ fn save_in(
                 "INSERT INTO category_guess (txn_id, category_id, model, created_at, reason, over, note_seen, facts_seen, suggest) \
                  VALUES (?1, ?2, ?3, {NOW}, ?4, ?5, ?6, ?7, ?8) \
                  ON CONFLICT (txn_id) DO UPDATE SET \
-                 category_id = coalesce(excluded.category_id, category_id), \
-                 reason = CASE WHEN excluded.category_id IS NULL THEN coalesce(reason, '') ELSE excluded.reason END, \
+                 category_id = CASE WHEN excluded.category_id IS NULL AND excluded.suggest IS NOT NULL THEN NULL \
+                   ELSE coalesce(excluded.category_id, category_id) END, \
+                 reason = CASE WHEN excluded.category_id IS NULL AND excluded.suggest IS NULL THEN coalesce(reason, '') ELSE excluded.reason END, \
                  created_at = CASE WHEN excluded.category_id IS NULL THEN created_at ELSE excluded.created_at END, \
                  model = CASE WHEN excluded.category_id IS NULL AND model = '{PAST}' THEN model ELSE excluded.model END, \
                  over = excluded.over, note_seen = excluded.note_seen, facts_seen = excluded.facts_seen, \
-                 suggest = CASE WHEN excluded.category_id IS NULL THEN suggest ELSE excluded.suggest END"
+                 suggest = CASE WHEN excluded.category_id IS NULL AND excluded.suggest IS NULL THEN suggest ELSE excluded.suggest END"
             ),
             params![id, cid, model, reason, over, s(row, "note_now"), row["facts"].as_str(), suggest],
         )?;
@@ -839,11 +840,15 @@ pub fn accept(tx: &rusqlite::Transaction, a: &Accept) -> Result<Value, crate::co
     let mut n = 0;
     for id in &a.ids {
         let Some(g) = of_txn(tx, id)? else { continue };
+        // Only a new name, no listed category: nothing to accept ("Add and use" does it).
+        if g.category_id.is_none() {
+            continue;
+        }
         ledger::txn_categorise(
             tx,
             &ledger::TxnCategorise {
                 id: id.clone(),
-                category_id: Some(g.category_id),
+                category_id: g.category_id,
                 flow: None,
             },
         )?;
@@ -870,7 +875,8 @@ pub struct Guess {
     pub booked_on: String,
     pub text: String,
     pub amount_minor: i64,
-    pub category_id: String,
+    /// None: no listed category fits; only `suggest` names one.
+    pub category_id: Option<String>,
     pub payee_id: Option<String>,
     pub model: String,
     /// Why the model picked it, in its own words ("" when it did not say).
@@ -886,10 +892,11 @@ const COLS: &str = "g.txn_id, d.booked_on, t.text, d.amount_minor, g.category_id
      coalesce(g.reason, ''), g.created_at, g.over IS NOT NULL, g.suggest";
 
 const LIVE: &str = "FROM category_guess g JOIN d_txn d ON d.txn_id = g.txn_id AND d.line_no = 0 \
-     JOIN txn t ON t.id = g.txn_id JOIN category c ON c.id = g.category_id \
-     WHERE (d.category_id IS NULL OR (d.cat_source = 'guess' AND NOT d.reviewed) \
+     JOIN txn t ON t.id = g.txn_id LEFT JOIN category c ON c.id = g.category_id \
+     WHERE ((d.category_id IS NULL OR (d.cat_source = 'guess' AND NOT d.reviewed) \
       OR (g.over = d.category_id || ':' || d.cat_source AND g.category_id <> d.category_id)) \
-     AND c.archived_at IS NULL AND c.deleted_at IS NULL";
+     AND c.id IS NOT NULL AND c.archived_at IS NULL AND c.deleted_at IS NULL \
+      OR g.category_id IS NULL AND g.suggest IS NOT NULL AND d.category_id IS NULL)";
 
 fn guess_of(r: &rusqlite::Row) -> rusqlite::Result<Guess> {
     Ok(Guess {
