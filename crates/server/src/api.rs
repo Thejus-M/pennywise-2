@@ -860,7 +860,18 @@ pub async fn push_subscribe(
 }
 
 /// `POST /api/v1/push/test`: one reminder now, to see that it comes.
-pub async fn push_test(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
+#[derive(serde::Deserialize, Default)]
+pub struct PushTest {
+    /// The push endpoint of the device that asked: the test goes there only. None: this computer.
+    #[serde(default)]
+    endpoint: Option<String>,
+}
+
+pub async fn push_test(
+    State(st): State<AppState>,
+    db: UserDb,
+    Json(p): Json<PushTest>,
+) -> ApiResult<Json<Value>> {
     let id = db.vault_id().to_string();
     let mut f = crate::remind::load(&st, &id);
     let now = std::time::SystemTime::now()
@@ -873,7 +884,7 @@ pub async fn push_test(State(st): State<AppState>, db: UserDb) -> ApiResult<Json
     };
     // At once, not at the next round of the sender.
     tokio::task::spawn_blocking(move || {
-        crate::remind::send(&st, &mut f, &d);
+        crate::remind::send_to(&st, &mut f, &d, Some(p.endpoint.as_deref().unwrap_or("")));
         f.sent.push(d.tag);
         crate::remind::save(&st, &id, &f);
     });
