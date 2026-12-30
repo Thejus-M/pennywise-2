@@ -24,10 +24,9 @@
 		if (!b.installed) return `${b.label} is not installed yet. Open Settings → Banks.`;
 		return b.login === 'qr' ? `Fetch ${b.label} (scan the QR)` : `Fetch ${b.label} (asks for the OTP)`;
 	}
-	// This row is for money in the bank: a bank with cards only is on Accounts and Bills, not here.
-	const shown = $derived(
-		store.banks.filter((b: any) => b.configured && (balanceOf(b.txdb).length > 0 || !store.cardList.some((c: any) => c.bank === b.txdb)))
-	);
+	// Every bank: one with cards only (no money in it) is a small pill, its logo and the refresh.
+	const shown = $derived(store.banks.filter((b: any) => b.configured));
+	const cardsOnly = (b: any) => !balanceOf(b.txdb).length && store.cardList.some((c: any) => c.bank === b.txdb);
 </script>
 
 <section class="top">
@@ -58,13 +57,14 @@
 				<button
 					class="bank"
 					class:loading={store.fetching(b.id)}
+					class:small={cardsOnly(b)}
 					title={tip(b)}
-					aria-label="Fetch {b.label}, {chipText(b)}"
+					aria-label={cardsOnly(b) ? `Fetch ${b.label} cards` : `Fetch ${b.label}, ${chipText(b)}`}
 					disabled={store.fetching(b.id) || !b.installed || store.offline}
 					onclick={() => store.startFetch(b.id)}
 				>
 					<BankMark bank={b.txdb} size={13} />
-					<span>{#if chipText(b).startsWith('₹')}<span class="num">{chipText(b).split(' ')[0]}</span> {chipText(b).split(' ').slice(1).join(' ')}{:else}{chipText(b)}{/if}</span>
+					{#if !cardsOnly(b)}<span>{#if chipText(b).startsWith('₹')}<span class="num">{chipText(b).split(' ')[0]}</span> {chipText(b).split(' ').slice(1).join(' ')}{:else}{chipText(b)}{/if}</span>{/if}
 					{#if b.installed}<span class="go" class:spin={store.fetching(b.id)}><FetchGlyph /></span>{/if}
 				</button>
 			{/each}
@@ -159,6 +159,7 @@
 	.go :global(svg) { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 	.bank:disabled:not(.loading) .go { color: var(--dim-3); opacity: 0.6; }
 	.old { color: var(--pending); }
+	.bank.small { gap: 4px; padding-inline: 10px; }
 	.bank.loading {
 		background: var(--accent-container);
 		color: var(--accent-text);
