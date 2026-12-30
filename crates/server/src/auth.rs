@@ -332,10 +332,15 @@ pub async fn session(
     let totp = state
         .blocking(move |st| Ok(st.system(|s| s.totp_enabled(&uid))?))
         .await?;
+    let unlocked = !state.is_away(&a.token) && state.inner.registry.is_open(&a.session.vault_id);
+    // The vault may have opened again by itself after a restart: the old-bills import still runs once.
+    if unlocked {
+        crate::widget_import::after_unlock(&state, &a.session.username, &a.token, &a.session.csrf);
+    }
     Ok(Json(json!({
         "username": a.session.username,
         "role": a.session.role.as_str(),
-        "unlocked": !state.is_away(&a.token) && state.inner.registry.is_open(&a.session.vault_id),
+        "unlocked": unlocked,
         "csrf": a.session.csrf,
         "totp": totp,
         "version": env!("CARGO_PKG_VERSION"),
