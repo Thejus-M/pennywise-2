@@ -1,5 +1,7 @@
 <script lang="ts">
 	import ShareSheet from '#lib/split/ShareSheet.svelte';
+	import * as S from '#lib/split/state.ts';
+	import { splits } from '#lib/read/splits.svelte.ts';
 	import { shareModel } from '#lib/split/share.ts';
 	import { photoInfoUrl } from '#lib/p2/bridge.ts';
 	import { openTransaction } from '#lib/open.ts';
@@ -477,7 +479,14 @@
 	}
 	// Share the bill: with its split when there is one, else the bill alone.
 	let sharing = $state(false);
-	const shareM = $derived(sharing && receipt ? shareModel(receipt.merchant || 'Bill', M.formatFullDate(receipt.date ?? txn?.date ?? ''), txn?.split ?? { paid: Number(receipt.total) || Math.abs(Number(txn?.amount)) || 0, myShare: 0, people: [] }, receipt) : null);
+	// A split kept on this device while the bill waits for its payment counts too.
+	const heldSplit = $derived.by(() => {
+		const h = receipt ? splits.at[receipt.id] : null;
+		if (!h?.draft?.people?.length) return null;
+		const res = S.splitState(h.draft, h.lines, h.total)?.res;
+		return { paid: h.total, detail: h.draft, myShare: S.minePart(h.draft, h.lines, res), people: h.draft.people.map((n: string) => ({ person: n, share: res?.shares?.[n] ?? 0 })) };
+	});
+	const shareM = $derived(sharing && receipt ? shareModel(receipt.merchant || 'Bill', M.formatFullDate(receipt.date ?? txn?.date ?? ''), txn?.split ?? heldSplit ?? { paid: Number(receipt.total) || Math.abs(Number(txn?.amount)) || 0, myShare: 0, people: [] }, receipt) : null);
 </script>
 
 <svelte:window onkeydown={keys} />
