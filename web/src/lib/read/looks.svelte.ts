@@ -17,6 +17,12 @@ class Looks {
 	/** The switch "Read bills on this device": the reader is here. */
 	on = $state(false);
 	#jobs: Job[] = [];
+	/** The photo of each bill that was looked at here: the split page shows it beside the items. */
+	#files: Record<string, Ask['file']> = {};
+	/** The photo on this device, or null. */
+	photo(id: string): Promise<File | null> {
+		return this.#files[id]?.() ?? Promise.resolve(null);
+	}
 	#busy = false;
 
 	async check(): Promise<boolean> {
@@ -29,6 +35,7 @@ class Looks {
 		if (this.at[id]) return;
 		this.at[id] = { state: 'wait', name: '', first: null, why: '' };
 		this.#jobs.push({ ...ask, id });
+		this.#files[id] = ask.file;
 		void this.#run();
 	}
 	/** The photo went to the server: what was seen of it goes on under the server's id. */
@@ -37,16 +44,19 @@ class Looks {
 		if (!l) return;
 		delete this.at[from];
 		this.at[to] = l;
+		if (this.#files[from]) [this.#files[to], this.#files[from]] = [this.#files[from], undefined!];
 		for (const j of this.#jobs) if (j.id === from) [j.id, j.keep] = [to, undefined];
 	}
 	drop(id: string) {
 		delete this.at[id];
+		delete this.#files[id];
 		this.#jobs = this.#jobs.filter((j) => j.id !== id);
 	}
 	/** Another user can come next: nothing of this one stays. */
 	clear() {
 		this.at = {};
 		this.#jobs = [];
+		this.#files = {};
 	}
 
 	async #run() {
