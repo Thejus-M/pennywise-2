@@ -204,3 +204,87 @@ pub fn archive(tx: &Transaction, a: &Archive) -> R<Value> {
     }
     Ok(json!({ "id": a.id }))
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Remove {
+    pub id: String,
+    /// Where its payments, payees and plans go; None leaves them with no category.
+    #[serde(default)]
+    pub move_to: Option<String>,
+}
+
+/// `category.remove`: the category and its subcategories go. What used them moves to
+/// `move_to`, or has no category. One undo brings all of it back.
+pub fn remove(tx: &Transaction, a: &Remove) -> R<Value> {
+    let key: Option<Option<String>> = tx
+        .query_row(
+            "SELECT key FROM category WHERE id = ?1 AND deleted_at IS NULL",
+            [&a.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(key) = key else {
+        return Err(rejected("no such category"));
+    };
+    // The app itself files payments under these: transfers, card bills, refunds and the like.
+    if key
+        .as_deref()
+        .is_some_and(|k| k == "transfer" || k.starts_with("transfer."))
+    {
+        return Err(rejected(
+            "this kind is part of the app and cannot be deleted",
+        ));
+    }
+    let mut st = tx.prepare(
+        "SELECT id FROM category WHERE (id = ?1 OR parent_id = ?1) AND deleted_at IS NULL",
+    )?;
+    let gone: Vec<String> = st
+        .query_map([&a.id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    drop(st);
+    if let Some(m) = &a.move_to {
+        if gone.contains(m) {
+            return Err(rejected("move them to another category"));
+        }
+        let live: bool = tx.query_row(
+            "SELECT count(*) > 0 FROM category WHERE id = ?1 AND deleted_at IS NULL",
+            [m],
+            |r| r.get(0),
+        )?;
+        if !live {
+            return Err(rejected("no such category to move to"));
+        }
+    }
+    let set = serde_json::to_string(&gone).unwrap_or_default();
+    let within = "(SELECT value FROM json_each(?1))";
+    let mut moved = 0;
+    for t in ["txn_user", "txn_alloc", "payee", "recurring"] {
+        moved += tx.execute(
+            &format!(
+                "UPDATE {t} SET category_id = ?2, updated_at = {NOW_SQL} WHERE category_id IN {within}"
+            ),
+            params![set, a.move_to],
+        )?;
+    }
+    // What pointed at it and means nothing without it.
+    tx.execute(
+        &format!("DELETE FROM category_guess WHERE category_id IN {within}"),
+        [&set],
+    )?;
+    for t in ["envelope_category", "trip_never"] {
+        tx.execute(
+            &format!(
+                "UPDATE {t} SET deleted_at = {NOW_SQL} WHERE deleted_at IS NULL AND category_id IN {within}"
+            ),
+            [&set],
+        )?;
+    }
+    tx.execute(
+        &format!(
+            "UPDATE category SET deleted_at = {NOW_SQL}, updated_at = {NOW_SQL} WHERE id IN {within}"
+        ),
+        [&set],
+    )?;
+    Ok(json!({ "id": a.id, "moved": moved }))
+}

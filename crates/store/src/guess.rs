@@ -490,7 +490,8 @@ fn rows_of(conn: &Connection, which: &str, ids: Option<&str>) -> crate::Result<V
            AND b.deleted_at IS NULL AND json_extract(b.details, '$.time') IS NOT NULL ORDER BY b.created_at LIMIT 1), \
           g.txn_id IS NOT NULL AND g.category_id IS NULL, g.facts_seen, \
           d.booked_on >= date('now', '-{NOTED_DAYS} days'), \
-          coalesce(g.model = '{PAST}' AND g.category_id IS NOT NULL, 0) \
+          coalesce(g.model = '{PAST}' AND g.category_id IS NOT NULL, 0), \
+          (SELECT a.kind FROM account a WHERE a.id = t.account_id) \
          FROM d_txn d JOIN txn t ON t.id = d.txn_id \
          LEFT JOIN txn_user u ON u.txn_id = d.txn_id \
          LEFT JOIN payee p ON p.id = d.payee_id \
@@ -554,6 +555,8 @@ fn rows_of(conn: &Connection, which: &str, ids: Option<&str>) -> crate::Result<V
                 "facts": ask.facts,
                 "past": r.get::<_, bool>(19)?,
                 "upi": display::upi_id(&text),
+                // The kind of account (savings, credit_card, wallet...): a card is never paid "into".
+                "account": r.get::<_, Option<String>>(20)?,
                 "text": text,
                 "remark": (!remark.is_empty()).then_some(remark),
                 "rail": r.get::<_, String>(3)?,

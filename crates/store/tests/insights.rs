@@ -1449,12 +1449,18 @@ fn two_plans_with_one_payee_and_amount_take_one_payment_each_per_month() {
         } else {
             ["2026-12-09", "2026-11-09"]
         };
-        assert_eq!(days, want, "{}", s.name);
+        assert_eq!(days, want, "{} from {}", s.name, s.start_on);
     }
 }
 
 #[test]
 fn many_payments_of_one_payee_give_each_plan_one_a_month() {
+    for starts in [["2026-10-03", "2026-10-09"], ["2026-12-03", "2026-12-09"]] {
+        one_a_month(starts);
+    }
+}
+
+fn one_a_month(starts: [&str; 2]) {
     let mut v = vault();
     let (_, r) = v
         .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
@@ -1485,7 +1491,7 @@ fn many_payments_of_one_payee_give_each_plan_one_a_month() {
                 |r| r.get(0),
             )
             .unwrap();
-    for (name, day) in [("First Fund", "2026-10-03"), ("Second Fund", "2026-10-09")] {
+    for (name, day) in [("First Fund", starts[0]), ("Second Fund", starts[1])] {
         v.run(
             "recurring.add",
             json!({ "name": name, "kind": "subscription", "payee_id": payee, "amount_minor": -1_000_00, "cadence": "monthly", "start_on": day }),
@@ -1501,6 +1507,151 @@ fn many_payments_of_one_payee_give_each_plan_one_a_month() {
         } else {
             &["2026-12-08", "2026-11-08", "2026-10-08"]
         };
-        assert_eq!(days, want, "{}", s.name);
+        assert_eq!(days, want, "{} from {}", s.name, s.start_on);
     }
+}
+
+#[test]
+fn a_deleted_category_moves_its_payments_and_undo_brings_all_back() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    v.import(
+        &conn,
+        &read(
+            vec![line("2026-12-02", -500_00, "PET SHOP", 9_500_00, 0)],
+            9_500_00,
+            "2026-12-05",
+        ),
+    )
+    .unwrap();
+    let txn: String =
+        v.v.main
+            .query_row("SELECT id FROM txn WHERE text = 'PET SHOP'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let (_, r) = v
+        .run(
+            "category.create",
+            json!({ "name": "Pets", "direction": "expense" }),
+        )
+        .unwrap();
+    let pets = r["id"].as_str().unwrap().to_string();
+    let (_, r) = v
+        .run(
+            "category.create",
+            json!({ "name": "Food", "parent_id": pets }),
+        )
+        .unwrap();
+    let pet_food = r["id"].as_str().unwrap().to_string();
+    v.run(
+        "txn.categorise",
+        json!({ "id": txn, "category_id": pet_food }),
+    )
+    .unwrap();
+    let food: String =
+        v.v.main
+            .query_row("SELECT id FROM category WHERE key = 'food_out'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let listed = |v: &V, id: &str| {
+        pennywise_store::views::categories(&v.v.main)
+            .unwrap()
+            .iter()
+            .any(|c| c.id == id)
+    };
+
+    let (cmd, r) = v
+        .run("category.remove", json!({ "id": pets, "move_to": food }))
+        .unwrap();
+    assert_eq!(r["moved"], 1, "{r}");
+    assert_eq!(cat_of(&v.v, &txn).0.as_deref(), Some(food.as_str()));
+    assert!(
+        !listed(&v, &pets) && !listed(&v, &pet_food),
+        "both levels go"
+    );
+    v.run("undo", json!({ "target": cmd })).unwrap();
+    assert_eq!(cat_of(&v.v, &txn).0.as_deref(), Some(pet_food.as_str()));
+    assert!(listed(&v, &pets) && listed(&v, &pet_food));
+
+    // With nowhere to go, the payment has no category.
+    v.run("category.remove", json!({ "id": pets })).unwrap();
+    assert_eq!(cat_of(&v.v, &txn).0, None);
+    // Not into itself, and not the kinds the app files by itself.
+    let own: String =
+        v.v.main
+            .query_row(
+                "SELECT id FROM category WHERE key = 'transfer.own'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert!(v.run("category.remove", json!({ "id": own })).is_err());
+    assert!(
+        v.run("category.remove", json!({ "id": food, "move_to": food }))
+            .is_err()
+    );
+    v.healthy();
+}
+
+/// The user's case: a plan added on its latest due day, paid every month for long before,
+/// with a month missing. The calendar goes back to the oldest payment, past the gap.
+#[test]
+fn a_late_plan_finds_every_earlier_month_past_a_gap() {
+    let mut v = vault();
+    let (_, r) = v
+        .run("bank.add", json!({ "bank": "sbi", "label": "SBI" }))
+        .unwrap();
+    let conn = r["id"].as_str().unwrap().to_string();
+    let mut lines = vec![];
+    let mut bal = 90_000_00;
+    for (n, day) in [
+        "2026-06-03",
+        "2026-07-04",
+        "2026-09-03",
+        "2026-10-02",
+        "2026-11-03",
+        "2026-12-03",
+    ]
+    .iter()
+    .enumerate()
+    {
+        bal -= 1_000_00;
+        lines.push(line(
+            day,
+            -1_000_00,
+            &format!("ACH D- FUND SIP {n}"),
+            bal,
+            n as i64,
+        ));
+    }
+    v.import(&conn, &read(lines, bal, "2026-12-20")).unwrap();
+    let account: String =
+        v.v.main
+            .query_row("SELECT account_id FROM d_txn LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+    v.run(
+        "recurring.add",
+        json!({ "name": "Mid Cap Fund", "kind": "sip", "account_id": account, "amount_minor": -1_000_00, "cadence": "monthly", "start_on": "2026-12-03" }),
+    )
+    .unwrap();
+    let d = |s: &str| pennywise_core::calendar::Date::parse(s).unwrap();
+    let all = pennywise_store::recurring::series(&v.v.main, d("2026-12-28")).unwrap();
+    let s = all.iter().find(|s| s.name == "Mid Cap Fund").unwrap();
+    let days: Vec<&str> = s.hits.iter().map(|h| h.booked_on.as_str()).collect();
+    assert_eq!(
+        days,
+        [
+            "2026-12-03",
+            "2026-11-03",
+            "2026-10-02",
+            "2026-09-03",
+            "2026-07-04",
+            "2026-06-03"
+        ]
+    );
 }

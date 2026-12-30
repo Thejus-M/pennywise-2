@@ -118,7 +118,9 @@ fn account(tx: &Transaction, id: &str, writable: bool) -> R<Kind> {
 fn category(tx: &Transaction, id: &str) -> R<()> {
     let archived: Option<Option<String>> = tx
         .query_row(
-            "SELECT archived_at FROM category WHERE id = ?1 AND deleted_at IS NULL",
+            // The hidden transfer kinds stay out of the lists, but "It is a transfer" files under them.
+            "SELECT CASE WHEN key LIKE 'transfer.%' THEN NULL ELSE archived_at END \
+             FROM category WHERE id = ?1 AND deleted_at IS NULL",
             [id],
             |r| r.get(0),
         )
@@ -214,6 +216,18 @@ pub fn seed(db: &mut Db) -> R<()> {
                     |r| r.get(0),
                 )
                 .optional()?;
+            // The user deleted this built-in (or its parent): a new seed does not bring it back.
+            let parent_gone = c.parent.as_ref().is_some_and(|p| !ids.contains_key(p));
+            if have.is_none() {
+                let deleted: bool = tx.query_row(
+                    "SELECT count(*) > 0 FROM category WHERE key = ?1 AND deleted_at IS NOT NULL",
+                    [&c.key],
+                    |r| r.get(0),
+                )?;
+                if deleted || parent_gone {
+                    continue;
+                }
+            }
             let id = match have {
                 Some(id) => {
                     // A later version: its new name (if the user kept the old one),
@@ -701,6 +715,23 @@ pub fn txn_categorise(tx: &Transaction, a: &TxnCategorise) -> R<Value> {
         params![a.id, a.category_id],
     )?;
     follow_pick(tx, &a.id, a.flow, &a.category_id)?;
+    // "Between my accounts" or a card bill: the payment is a transfer at once, with its
+    // other side when that is here, else alone until it comes.
+    let marked: bool = match &a.category_id {
+        Some(c) => tx
+            .query_row(
+                "SELECT key IN ('transfer.own', 'transfer.card_bill') FROM category WHERE id = ?1",
+                [c],
+                |r| r.get::<_, Option<bool>>(0),
+            )
+            .optional()?
+            .flatten()
+            .unwrap_or(false),
+        None => false,
+    };
+    if marked {
+        crate::transfer::scan(tx)?;
+    }
     Ok(json!({ "id": a.id }))
 }
 

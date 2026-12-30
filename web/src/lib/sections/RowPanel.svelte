@@ -193,6 +193,7 @@
 		if (near) list.push({ icon: 'copy', label: 'Saved twice: hide this one', disabled: off, run: () => (pairing = true) });
 		if (isLeg) return [...list, past];
 		if (out && !t.vehicleId && store.vehicles.length && !isPetrol(t, store.receiptsByTxn[t.id] ?? [])) list.push({ icon: 'car', label: 'It was for a vehicle', disabled: off, run: () => (onVehicle = true) });
+		if (!split) list.push({ icon: 'swap', label: out ? 'Moved to my own account' : 'Came from my own account', disabled: off, run: () => void store.markOwnTransfer(t.id) });
 		if (out && t.accountType !== 'credit') list.push({ icon: 'card', label: 'It paid a card bill', disabled: off, run: () => (paidCard = true) });
 		if (out && !receipt) list.push({ icon: 'link', label: 'Link a bill', disabled: off, run: () => (linking = true) });
 		if (out && folds && receipt) list.push({ icon: 'unlink', label: 'Unlink the bill', disabled: off, run: () => void store.unlinkReceipt(receipt.id) });

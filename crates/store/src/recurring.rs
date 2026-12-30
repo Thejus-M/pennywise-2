@@ -321,7 +321,27 @@ fn by_calendar(
     };
     let span = p.amount_minor.abs() * tol / 100;
     let (lo, hi) = (p.amount_minor - span, p.amount_minor + span);
-    let from = start.add_days(-slack).unwrap_or(start).to_string();
+    // Back to the oldest payment there is: a plan added late still has its whole history.
+    // A month with no fitting payment is skipped, not the end.
+    let oldest: Option<String> = conn.query_row(
+        "SELECT min(booked_on) FROM d_txn WHERE (?1 IS NULL OR account_id = ?1)",
+        [p.account_id],
+        |r| r.get(0),
+    )?;
+    let oldest = oldest
+        .as_deref()
+        .and_then(Date::parse)
+        .filter(|o| *o < start)
+        .unwrap_or(start);
+    let mut k0: i64 = 0;
+    while let Some(d) = core::nth(start, c, k0 - 1) {
+        if d.add_days(slack).is_none_or(|x| x < oldest) || k0 < -2000 {
+            break;
+        }
+        k0 -= 1;
+    }
+    let first = core::nth(start, c, k0).unwrap_or(start);
+    let from = first.add_days(-slack).unwrap_or(first).to_string();
     let mut st = conn.prepare_cached(
         "SELECT d.txn_id, min(d.booked_on), sum(d.amount_minor) FROM d_txn d \
          WHERE (?1 IS NULL OR d.account_id = ?1) AND d.booked_on BETWEEN ?2 AND ?3 \
@@ -347,7 +367,7 @@ fn by_calendar(
         .cloned()
         .collect();
     let mut asks = vec![];
-    for k in 0..2000 {
+    for k in k0..2000 {
         let Some(due) = core::nth(start, c, k) else {
             break;
         };
@@ -857,7 +877,8 @@ fn one_per_due_day(
                 continue;
             };
             // The due day nearest to the payment.
-            let k0 = (start.days_until(d) / c.days().max(1)).max(0);
+            // Before the start too: the plan may be added long after its first payment.
+            let k0 = start.days_until(d) / c.days().max(1);
             let best = (k0.saturating_sub(1)..=k0 + 1)
                 .filter_map(|k| core::nth(start, c, k).map(|due| (k, due)))
                 // Never a due day still ahead: a payment is not made for a day that has not come.

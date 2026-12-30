@@ -4,7 +4,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { command, commandDone, commandWithId, p2, P2Error } from './client.ts';
+import { command, commandResult, commandDone, commandWithId, p2, P2Error } from './client.ts';
 import { failedParts, type Views } from './snapshot.ts';
 import { lookups } from './snapshot.ts';
 import { billPatch } from '../receipts/bill-patch.ts';
@@ -79,7 +79,7 @@ async function refundLinkOf(txnId: string, wantState?: string): Promise<string |
 }
 
 /** Runs one write. Returns the command's id where the screen offers Undo (see 'undo'). */
-export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | { cmd: string; payments?: number } | void> {
+export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | { cmd: string; payments?: number; cmds?: string[] } | void> {
 	const [name, ...rest] = args;
 	const pos = positional(rest);
 	switch (name) {
@@ -137,6 +137,12 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 			const [one, ...ids] = pos;
 			for (const id of ids) all[id] = one === '1' ? ids[0] : '';
 			return commandWithId('setting.set', { key: 'card.one_limit', value: all });
+		}
+		case 'own-transfer': {
+			// "Between my accounts": a hidden kind, so it is found by its key, not by its name.
+			const own = (ctx.views.categories.categories ?? []).find((c: Any) => c.key === 'transfer.own');
+			if (!own) throw new P2Error(500, 'failed', 'The transfer kind is missing.');
+			return (await commandDone('txn.categorise', { id: pos[0], category_id: own.id })).cmd;
 		}
 		case 'card-bill':
 			// The payment paid the bill of a card; pos[1] is the card, when the user knows it.
@@ -402,22 +408,57 @@ export async function runWrite(args: string[], ctx: WriteCtx): Promise<string | 
 		case 'ai-accept':
 			return commandWithId('guess.accept', { ids: pos });
 		case 'category-new': {
-			// The user's own new category from the picker: under a listed one, or at the top.
+			// The user's own new category from the picker: under a listed one, or at the top. Undo takes it away.
 			const [name, parentName, icon, dir] = pos;
 			const parent = parentName ? categoryId(ctx, parentName, '') : null;
 			if (parentName && !parent) throw new P2Error(400, 'invalid', `No category called ${parentName}.`);
-			await command('category.create', { name, ...(parent ? { parent_id: parent } : { direction: dir === 'income' ? 'income' : 'expense' }), ...(icon ? { icon } : {}) });
-			return;
+			const made = await commandResult('category.create', { name, ...(parent ? { parent_id: parent } : { direction: dir === 'income' ? 'income' : 'expense' }), ...(icon ? { icon } : {}) });
+			return { cmd: made.cmd, cmds: [made.cmd] };
 		}
 		case 'ai-new-category': {
-			// The model's new name: a subcategory under a listed category, or a new top category. Then the payment gets it.
-			const [id, category, subName, icon, dir] = pos;
-			const parent = subName ? categoryId(ctx, category, '') : null;
-			if (subName && !parent) throw new P2Error(400, 'invalid', `No category called ${category}.`);
-			const made = (await command('category.create', { name: subName || category, ...(parent ? { parent_id: parent } : { direction: dir === 'income' ? 'income' : 'expense' }), ...(icon ? { icon } : {}) })) as { result?: { id?: string } };
-			const cid = made?.result?.id;
-			if (!cid) throw new P2Error(500, 'failed', 'The category was not made.');
-			return commandDone('txn.categorise', { id, category_id: cid });
+			// The model's new name, always with a subcategory: under a listed category, or under a new top
+			// category made first. Then the payment gets it. Every step comes back with its id, for one undo.
+			const [id, category, subName, icon, dir, topIcon] = pos;
+			const cmds: string[] = [];
+			const make = async (args: Any) => {
+				const made = await commandResult('category.create', args);
+				const cid = made?.result?.id;
+				if (!cid) throw new P2Error(500, 'failed', 'The category was not made.');
+				cmds.push(made.cmd);
+				return cid as string;
+			};
+			try {
+				// Exact names only: categoryId falls back to the parent, which would file it one level too high.
+				const exact = (c: string, sub: string) => lookups(ctx.views).catByName.get(`${c}\u0000${sub}`) ?? null;
+				let target = exact(category, subName || '');
+				if (!target) {
+					let parent = exact(category, '');
+					if (!parent) parent = await make({ name: category, direction: dir === 'income' ? 'income' : 'expense', ...((subName ? topIcon : icon) ? { icon: subName ? topIcon : icon } : {}) });
+					target = subName ? await make({ name: subName, parent_id: parent, ...(icon ? { icon } : {}) }) : parent;
+				}
+				const done = await commandDone('txn.categorise', { id, category_id: target });
+				cmds.push(done.cmd);
+				return { cmd: done.cmd, cmds };
+			} catch (e) {
+				// No half-made category stays behind.
+				for (const c of [...cmds].reverse()) await command('undo', { target: c }).catch(() => undefined);
+				throw e;
+			}
+		}
+		case 'category-remove': {
+			// [category, subcategory or '', where its payments go: category, subcategory] by exact names.
+			const exact = (c: string, sub: string) => (c ? (lookups(ctx.views).catByName.get(`${c}\u0000${sub}`) ?? null) : null);
+			const [cat, sub, toCat, toSub] = pos;
+			const id = exact(cat, sub || '');
+			if (!id) throw new P2Error(400, 'invalid', 'That category is not there any more.');
+			const to = toCat ? exact(toCat, toSub || '') : null;
+			if (toCat && !to) throw new P2Error(400, 'invalid', `No category called ${toCat}.`);
+			return (await commandDone('category.remove', { id, ...(to ? { move_to: to } : {}) })).cmd;
+		}
+		case 'category-rename': {
+			const id = lookups(ctx.views).catByName.get(`${pos[0]}\u0000${pos[1] || ''}`);
+			if (!id) throw new P2Error(400, 'invalid', 'That category is not there any more.');
+			return (await commandDone('category.update', { id, name: pos[2] })).cmd;
 		}
 		case 'ai-seen':
 			await command('setting.set', { key: 'ui.ai_seen', value: pos[0] ?? '' });
