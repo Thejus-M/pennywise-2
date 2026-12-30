@@ -203,7 +203,14 @@ pub fn send_to(st: &AppState, f: &mut File, d: &Due, only: Option<&str>) {
         if only.is_some_and(|e| sub["endpoint"].as_str() != Some(e)) {
             continue;
         }
-        if push(st, sub, d) == Some(2) {
+        let code = push(st, sub, d);
+        let host = sub["endpoint"]
+            .as_str()
+            .and_then(|e| e.split('/').nth(2))
+            .unwrap_or("")
+            .to_string();
+        tracing::info!(%host, code = ?code, test = only.is_some(), "push sent");
+        if code == Some(2) {
             gone.push(i);
         }
     }
