@@ -11,6 +11,7 @@ pub mod feed;
 mod guess;
 pub mod jobs;
 pub mod poster;
+pub mod remind;
 pub mod security;
 pub mod state;
 pub mod tenancy;
@@ -89,6 +90,9 @@ routes! {
     GET "/api/v1/views/plan" Vault api::plan;
     GET "/api/v1/views/wealth" Vault api::wealth;
     GET "/api/v1/views/cards" Vault api::cards;
+    GET "/api/v1/push/key" Session api::push_key;
+    POST "/api/v1/push/subscribe" Vault api::push_subscribe;
+    POST "/api/v1/push/test" Vault api::push_test;
     GET "/api/v1/views/accounts" Vault api::accounts;
     GET "/api/v1/views/accounts/{id}/audit" Vault api::account_audit;
     GET "/api/v1/views/held" Vault api::held;

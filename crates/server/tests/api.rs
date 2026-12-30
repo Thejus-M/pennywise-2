@@ -3410,3 +3410,61 @@ async fn the_phone_items_go_to_the_reader() {
         "{seen}"
     );
 }
+
+/// A phone asks for reminders: the subscription is kept outside the vault, a bad one is refused,
+/// and a test reminder waits in the plan.
+#[tokio::test]
+async fn a_phone_asks_for_reminders() {
+    let t = setup(1000);
+    let boss = t.login("boss", "boss-long-password").await;
+    let bad = t
+        .call(
+            "POST",
+            "/api/v1/push/subscribe",
+            &boss,
+            Some(json!({ "sub": { "endpoint": "http://x" } })),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.raw);
+    let sub =
+        json!({ "endpoint": "https://push.example/abc", "keys": { "p256dh": "k", "auth": "a" } });
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/push/subscribe",
+            &boss,
+            Some(json!({ "sub": sub })),
+        )
+        .await;
+    assert_eq!(r.body["phones"], json!(1), "{}", r.raw);
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/push/subscribe",
+            &boss,
+            Some(json!({ "sub": sub })),
+        )
+        .await;
+    assert_eq!(r.body["phones"], json!(1), "the same phone once");
+    t.call("POST", "/api/v1/push/test", &boss, Some(json!({})))
+        .await;
+    let f: Vec<_> = std::fs::read_dir(t.dir.path().join("data/remind"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(f.len(), 1);
+    let saved = std::fs::read_to_string(f[0].path()).unwrap();
+    assert!(
+        saved.contains("push.example") && saved.contains("work on this device"),
+        "{saved}"
+    );
+    let r = t
+        .call(
+            "POST",
+            "/api/v1/push/subscribe",
+            &boss,
+            Some(json!({ "sub": sub, "on": false })),
+        )
+        .await;
+    assert_eq!(r.body["phones"], json!(0));
+}

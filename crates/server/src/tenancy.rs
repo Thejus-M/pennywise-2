@@ -345,6 +345,11 @@ impl Registry {
         e.is_some()
     }
 
+    /// The vaults that are open now.
+    pub(crate) fn ids(&self) -> Vec<String> {
+        self.lock_map().keys().cloned().collect()
+    }
+
     pub fn is_open(&self, vault_id: &str) -> bool {
         self.lock_map().contains_key(vault_id)
     }

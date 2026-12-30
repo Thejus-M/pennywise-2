@@ -69,6 +69,7 @@ const SPECS: &[Spec] = &[
     Spec("net_vehicles", NET, "Vehicle pictures", "The make and the model go to Wikipedia, Wikimedia Commons, BikeWale and CarWale. Never the number plate.", Module),
     Spec("fetch_minutes", SERVER, "Longest time for one bank fetch", "", Number(45, 5, 120, "min")),
     Spec("poster_media", SERVER, "Media server for posters", "A program on this computer that knows films. Empty: Wikipedia only.", Text("")),
+    Spec("reminders", SERVER, "Card reminders", "A pop-up here and a push to your phone: a bill due in 7 days, tomorrow and on the day, and use above 30% of a limit.", Switch(true)),
     Spec("widget_import", SERVER, "Bring bills from the old Pennywise", "Each time you unlock, when the widget has new ones.", Switch(true)),
     Spec("lock_minutes", SERVER, "Lock a vault that nobody uses after", "On every device. The lock of the app itself is in Security.", Number(30, 1, 720, "min")),
 ];

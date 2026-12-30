@@ -7,6 +7,7 @@
 	import { api } from '#lib/api.ts';
 	import { store } from '#lib/store.svelte.ts';
 	import { settings } from './state.svelte.ts';
+	import Reminders from './Reminders.svelte';
 
 	const cal = $derived(settings.cal);
 	const url = $derived(cal?.token ? `${location.origin}/api/v1/calendar.ics?token=${cal.token}` : '');
@@ -28,6 +29,8 @@
 		}
 	}
 </script>
+
+<Reminders />
 
 <section class="card">
 	{#if !cal && !settings.failed.cal}
