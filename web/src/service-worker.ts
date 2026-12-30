@@ -95,3 +95,26 @@ sw.addEventListener('fetch', (event) => {
 		})()
 	);
 });
+
+// Card reminders from the server: a short text, no bank, card or amount.
+sw.addEventListener('push', (event) => {
+	let m: { text?: string; tag?: string } = {};
+	try {
+		m = event.data?.json() ?? {};
+	} catch {
+		m = { text: event.data?.text() };
+	}
+	event.waitUntil(sw.registration.showNotification('Pennywise', { body: m.text || 'A reminder about your cards.', tag: m.tag || 'pennywise', icon: '/icon-192.png', data: { url: '/bills' } }));
+});
+sw.addEventListener('notificationclick', (event) => {
+	event.notification.close();
+	const url = (event.notification.data as { url?: string } | null)?.url ?? '/';
+	event.waitUntil(
+		(async () => {
+			const open = (await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })) as WindowClient[];
+			const w = open.find((c) => new URL(c.url).origin === location.origin);
+			if (w) return void (await w.focus(), await w.navigate(url));
+			await sw.clients.openWindow(url);
+		})()
+	);
+});

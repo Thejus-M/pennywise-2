@@ -76,6 +76,7 @@ pub mod payee;
 pub mod rail;
 pub mod recurring;
 pub mod refund;
+pub mod remind;
 pub mod rule;
 pub mod transfer;
 pub mod trip;

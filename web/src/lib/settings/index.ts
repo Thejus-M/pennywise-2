@@ -74,6 +74,7 @@ export const SETTINGS: Setting[] = [
 	{ name: 'Payments saved twice', section: 'cleanup', at: 'copies', words: 'duplicate copy double same fix' },
 	{ name: 'Find transfers', section: 'cleanup', at: 'transfers', words: 'own accounts moved money between' },
 	{ name: 'How long the AI takes', section: 'times', at: 'usual', words: 'time seconds minutes model llm gemma ollama speed slow list log reader generate' },
+	{ name: 'Card reminders', section: 'calendar', at: 'reminders', words: 'notification push alert remind due bill pay 30% limit credit score phone' },
 	{ name: 'Card due dates in your calendar', section: 'calendar', words: 'feed google iphone reminder subscribe ics link bill' },
 	{ name: 'Install the app', section: 'app', words: 'home screen icon pwa phone window' },
 	{ name: 'Saved for offline use', section: 'app', words: 'no internet photos cache storage' },

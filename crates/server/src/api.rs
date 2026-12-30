@@ -812,3 +812,65 @@ pub async fn envelopes(db: UserDb, Query(q): Query<EnvMonthQ>) -> ApiResult<Json
         .await?;
     Ok(Json(json!(p)))
 }
+
+/// `GET /api/v1/push/key`: the public key a phone needs to ask for reminders.
+pub async fn push_key(
+    State(st): State<AppState>,
+    _a: crate::tenancy::Authed,
+) -> ApiResult<Json<Value>> {
+    let k = tokio::task::spawn_blocking(move || crate::remind::public_key(&st))
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| crate::error::ApiError::invalid("push is not ready on this server"))?;
+    Ok(Json(json!({ "key": k })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct PushSub {
+    sub: Value,
+    /// false: this phone wants no more reminders.
+    #[serde(default = "yes")]
+    on: bool,
+}
+fn yes() -> bool {
+    true
+}
+
+/// `POST /api/v1/push/subscribe`: this phone gets the reminders (or no more).
+pub async fn push_subscribe(
+    State(st): State<AppState>,
+    db: UserDb,
+    Json(p): Json<PushSub>,
+) -> ApiResult<Json<Value>> {
+    let endpoint = p.sub["endpoint"].as_str().unwrap_or("").to_string();
+    if !endpoint.starts_with("https://") || endpoint.len() > 1000 || p.sub.to_string().len() > 4000
+    {
+        return Err(crate::error::ApiError::invalid("not a push subscription"));
+    }
+    let id = db.vault_id().to_string();
+    let mut f = crate::remind::load(&st, &id);
+    f.subs
+        .retain(|s| s["endpoint"].as_str() != Some(endpoint.as_str()));
+    if p.on {
+        f.subs.push(p.sub);
+    }
+    crate::remind::save(&st, &id, &f);
+    Ok(Json(json!({ "phones": f.subs.len() })))
+}
+
+/// `POST /api/v1/push/test`: one reminder now, to see that it comes.
+pub async fn push_test(State(st): State<AppState>, db: UserDb) -> ApiResult<Json<Value>> {
+    let id = db.vault_id().to_string();
+    let mut f = crate::remind::load(&st, &id);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    f.plan.push(crate::remind::Due {
+        at: now,
+        tag: format!("test:{now}"),
+        text: "Pennywise reminders work on this device.".into(),
+    });
+    crate::remind::save(&st, &id, &f);
+    Ok(Json(json!({ "ok": true })))
+}

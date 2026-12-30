@@ -236,6 +236,20 @@ impl AppState {
         })
     }
 
+    /// The vaults that are open now (for the reminders).
+    pub fn open_vault_ids(&self) -> Vec<String> {
+        self.inner.registry.ids()
+    }
+
+    /// Read an open vault without counting it as use.
+    pub fn peek_vault<T>(
+        &self,
+        vault_id: &str,
+        f: impl FnOnce(&pennywise_store::vault::Vault) -> T,
+    ) -> Option<T> {
+        self.inner.registry.peek(vault_id, f)
+    }
+
     /// Lock every open vault (shutdown, tests that simulate a restart).
     pub fn lock_all(&self) {
         self.inner.registry.lock_all();
